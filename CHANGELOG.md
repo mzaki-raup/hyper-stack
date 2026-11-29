@@ -11,9 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- (nothing yet)
+
+## 0.148.0 — 2026-11-29
+
 ### Added
 
-- Analytics: a Power BI Report Server provider: the catalogue as a tree, a paginated report's picture and data, Power BI reports with Open in Browser, KPIs with their trend, data sources with their secrets masked and the cache refresh plans, read-only, signed in by username and password over HTTP Basic (FEAT-0137)
+- The Power BI Report Server provider (b0425570)
 
 ## 0.147.0 — 2026-11-28
 

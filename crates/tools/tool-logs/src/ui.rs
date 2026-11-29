@@ -4858,6 +4858,11 @@ impl LogsTool {
                             ui.end_row();
                         }
                         7 => {
+                            // A new source starts with the engine's usual
+                            // history; the field was zero until chosen.
+                            if a.tail_lines == 0 {
+                                a.tail_lines = 2000;
+                            }
                             form::label(ui, &s.t("logs-connection"));
                             let conns: Vec<(String, String, hs_ui::icons::ConnIcon)> = s
                                 .connections
@@ -4903,8 +4908,8 @@ impl LogsTool {
                                 let g = a.grafana.lock();
                                 g.state.clone()
                             };
-                            let list = match listing {
-                                Some(Ok(list)) => list,
+                            let list = match &listing {
+                                Some(Ok(list)) => list.clone(),
                                 _ => Vec::new(),
                             };
                             let chosen = list
@@ -4935,8 +4940,14 @@ impl LogsTool {
                                     }
                                 });
                             ui.end_row();
-                            if list.is_empty() && !a.conn_id.is_empty() {
-                                form::row_hint(ui, theme, &s.t("logs-datasource-hint"));
+                            match &listing {
+                                Some(Err(e)) => {
+                                    form::row_hint(ui, theme, &hs_core::fmt::sentence(e));
+                                }
+                                _ if list.is_empty() && !a.conn_id.is_empty() => {
+                                    form::row_hint(ui, theme, &s.t("logs-datasource-hint"));
+                                }
+                                _ => {}
                             }
                             form::label(ui, &s.t("logs-query"));
                             ui.add(

@@ -163,6 +163,7 @@ impl BiProvider for PowerBi {
             view_filters: false,
             kpis: true,
             explore: false,
+            pictures: false,
             extracts_keys: [
                 "analytics-kind-refresh",
                 "analytics-refresh-sub",

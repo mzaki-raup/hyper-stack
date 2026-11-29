@@ -117,6 +117,15 @@ pub struct Health {
 pub struct Folder {
     pub uid: String,
     pub title: String,
+    /// The folder it sits in; empty at the root (Grafana 11).
+    pub parent_uid: String,
+}
+
+/// The folders directly inside `parent` ("" for the root), by title.
+pub fn folders_under<'a>(folders: &'a [Folder], parent: &str) -> Vec<&'a Folder> {
+    let mut out: Vec<&Folder> = folders.iter().filter(|f| f.parent_uid == parent).collect();
+    out.sort_by_key(|f| f.title.to_lowercase());
+    out
 }
 
 /// One hit of /api/search: a dashboard, a folder or another kind.
@@ -284,22 +293,21 @@ impl Grafana {
         Ok(s(&v, "login"))
     }
 
-    /// Every folder, by title.
+    /// Every folder, by title, with its parent.
+    ///
+    /// `/api/folders` lists only the folders at the root; the search API
+    /// returns every folder and names the one it sits in (`folderUid`), so
+    /// a nested folder is found here (FEAT-0145, seen on the bench).
     pub async fn folders(&self) -> Result<Vec<Folder>> {
-        let v = self
-            .http
-            .json(self.org(self.http.request(Method::GET, "/api/folders?limit=1000")))
-            .await?;
-        let mut out: Vec<Folder> = v
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-            .iter()
-            .map(|f| Folder {
-                uid: s(f, "uid"),
-                title: s(f, "title"),
+        let mut out: Vec<Folder> = self
+            .search("", Some("dash-folder"), 1000)
+            .await?
+            .into_iter()
+            .map(|h| Folder {
+                uid: h.uid,
+                title: h.title,
+                parent_uid: h.folder_uid,
             })
-            .filter(|f| !f.uid.is_empty())
             .collect();
         out.sort_by_key(|f| f.title.to_lowercase());
         Ok(out)
@@ -419,18 +427,35 @@ impl Grafana {
             "from": window.from.to_string(),
             "to": window.to.to_string(),
         });
-        let v = self
-            .http
-            .json(
-                self.org(self.http.request(Method::POST, "/api/ds/query"))
-                    .json(&body),
-            )
-            .await?;
+        // Sent raw: `Http::send` replaces a refusal with the generic
+        // status sentence, which would hide Grafana's own query error.
+        let rb = self
+            .org(self.http.request(Method::POST, "/api/ds/query"))
+            .json(&body);
+        let resp = rb
+            .send()
+            .await
+            .map_err(|e| crate::service_http::transport_error(&e))?;
+        let status = resp.status();
+        let text = resp.text().await.map_err(|e| e.to_string())?;
+        if !status.is_success() {
+            // A rejected LogQL is a 400 whose body carries the sentence
+            // under results.<refId>.error: say that, not the raw JSON.
+            if let Ok(v) = serde_json::from_str::<Value>(&text)
+                && let Some(e) = first_query_error(&v)
+            {
+                return Err(format!("Grafana's query failed: {e}"));
+            }
+            return Err(crate::service_http::status_error(status, &text));
+        }
+        let v: Value = serde_json::from_str(&text)
+            .map_err(|e| format!("Grafana's answer was not JSON: {e}"))?;
         frames(&v)
     }
 
-    /// A panel's PNG from the Image Renderer, at width pixels. A server
-    /// without the renderer answers 404, and the caller offers no picture.
+    /// A panel's PNG from the Image Renderer, at width pixels, with the
+    /// dashboard's variables. A server without the renderer answers 404,
+    /// and the caller offers no picture.
     pub async fn render_png(
         &self,
         uid: &str,
@@ -438,11 +463,9 @@ impl Grafana {
         from: i64,
         to: i64,
         width: u32,
+        vars: &[(String, String)],
     ) -> Result<Vec<u8>> {
-        let path = format!(
-            "/render/d-solo/{}/panel?panelId={panel}&from={from}&to={to}&width={width}&height=600",
-            seg(uid)
-        );
+        let path = render_path(uid, panel, from, to, width, vars);
         let resp = self
             .http
             .send(self.org(self.http.request(Method::GET, &path)))
@@ -453,6 +476,39 @@ impl Grafana {
         }
         Ok(bytes.to_vec())
     }
+}
+
+/// The path a panel's picture is rendered from: the panel, the window and
+/// the dashboard's variables (the time ones are already in from and to).
+pub fn render_path(
+    uid: &str,
+    panel: i64,
+    from: i64,
+    to: i64,
+    width: u32,
+    vars: &[(String, String)],
+) -> String {
+    let mut path = format!(
+        "/render/d-solo/{}/panel?panelId={panel}&from={from}&to={to}&width={width}&height=600",
+        seg(uid)
+    );
+    for (name, value) in vars {
+        if name.starts_with("time") || value.is_empty() {
+            continue;
+        }
+        path.push_str(&format!("&var-{}={}", seg(name), seg(value)));
+    }
+    path
+}
+
+/// The first failed query's own sentence in a response body: Grafana puts
+/// a rejected query under results.<refId>.error, with the HTTP status 400.
+pub fn first_query_error(v: &Value) -> Option<String> {
+    let results = v.get("results")?.as_object()?;
+    results.values().find_map(|r| {
+        let error = s(r, "error");
+        (!error.is_empty()).then_some(error)
+    })
 }
 
 /// The frames of a /api/ds/query answer. A query's own error is the
@@ -645,6 +701,66 @@ mod tests {
             Some("Bearer glsa_x")
         );
         assert_eq!(rb.url().as_str(), "http://127.0.0.1:3130/api/health");
+    }
+
+    #[test]
+    fn folders_are_nested_by_their_parent() {
+        let folders = vec![
+            Folder {
+                uid: "a".into(),
+                title: "Zeta".into(),
+                parent_uid: String::new(),
+            },
+            Folder {
+                uid: "b".into(),
+                title: "Alpha".into(),
+                parent_uid: String::new(),
+            },
+            Folder {
+                uid: "c".into(),
+                title: "Inside".into(),
+                parent_uid: "a".into(),
+            },
+        ];
+        let root = folders_under(&folders, "");
+        assert_eq!(
+            root.iter().map(|f| f.uid.as_str()).collect::<Vec<_>>(),
+            ["b", "a"],
+            "by title"
+        );
+        let inside = folders_under(&folders, "a");
+        assert_eq!(inside.len(), 1);
+        assert_eq!(inside[0].uid, "c");
+        assert!(folders_under(&folders, "c").is_empty());
+    }
+
+    #[test]
+    fn a_rejected_query_says_its_own_sentence_not_the_json() {
+        let body = json!({ "results": { "Q4": {
+            "error": "parse error at line 1, col 1: syntax error: unexpected IDENTIFIER",
+            "errorSource": "downstream", "status": 500
+        }}});
+        assert_eq!(
+            first_query_error(&body).as_deref(),
+            Some("parse error at line 1, col 1: syntax error: unexpected IDENTIFIER")
+        );
+        assert_eq!(first_query_error(&json!({ "results": {} })), None);
+        assert_eq!(first_query_error(&json!({})), None);
+    }
+
+    #[test]
+    fn a_panels_picture_carries_its_variables_but_not_the_time() {
+        let vars = vec![
+            ("series".to_string(), "orders".to_string()),
+            ("time".to_string(), "Last 6 hours".to_string()),
+            ("time.from".to_string(), "2026-11-01T00:00:00Z".to_string()),
+            ("empty".to_string(), String::new()),
+        ];
+        let path = render_path("hs overview", 5, 1000, 2000, 800, &vars);
+        assert!(path.starts_with("/render/d-solo/hs%20overview/panel?panelId=5"));
+        assert!(path.contains("&var-series=orders"));
+        assert!(!path.contains("var-time"), "{path}");
+        assert!(!path.contains("var-empty"), "{path}");
     }
 
     #[test]

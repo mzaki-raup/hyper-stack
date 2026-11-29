@@ -9516,6 +9516,7 @@ dependencies = [
  "hs-core",
  "hs-editor",
  "hs-ui",
+ "image",
  "parking_lot",
  "reqwest",
  "secrecy",

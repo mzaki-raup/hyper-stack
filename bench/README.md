@@ -453,12 +453,16 @@ and CARS).
 
 ## Grafana and Loki (profile `bi`)
 
-The real **Grafana** `11.3.0` and **Loki** `3.2.0` for the Analytics activity's
-Grafana provider and the Logs activity's Grafana source (FEAT-0135,
-FEAT-0136). Grafana needs about 0.2 GB (limit 384 MB), Loki about 0.15 GB.
+The real **Grafana** `11.3.0`, **Loki** `3.2.0` and Grafana's **Image
+Renderer** `3.11.0` for the Analytics activity's Grafana provider and the
+Logs activity's Grafana source (FEAT-0135, FEAT-0136, FEAT-0145). Grafana
+needs about 0.2 GB (limit 384 MB), Loki about 0.15 GB, the renderer about
+0.5 GB. The renderer is what a panel's **Open Picture** fetches
+(`/render/d-solo/...`, on `GRAFANA_RENDERER_PORT`, default 3132); Grafana
+reaches it at `http://grafana-renderer:8081`.
 
 ```bash
-docker compose --profile bi up -d loki grafana
+docker compose --profile bi up -d loki grafana grafana-renderer
 ./seed/seed-all.sh grafana      # or just ./seed/seed-all.sh
 ```
 

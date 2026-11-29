@@ -938,8 +938,10 @@ never depend on each other.
   rows that page repeats, puts it in front of the window and renumbers the
   whole window so the line column still reads in order; the bookmarks move
   to their renumbered lines, Follow pauses and the view goes to the new
-  oldest line. The source still wears the Grafana **glyph** rather than the
-  product mark, because a saved source's icon is a glyph
-  (`SourceSpec::icon`) while a mark is a connection-level `ConnIcon`; that
-  is FEAT-0146, and its colour rotates with its place in the list.
+  oldest line. The source wears Grafana's **mark** — its sidebar row and
+  dashboard card draw the product logo, its tab and header band lead with
+  it (`ToolHeader::icon_image`, `tab_icon_uri`) and its rotating colour
+  still marks its place in the list. A rejected query is Grafana's own
+  sentence from `results.<refId>.error` ("parse error at line 1, col 1: …"),
+  not the raw HTTP body.
 

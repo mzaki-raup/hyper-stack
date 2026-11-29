@@ -677,6 +677,9 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      # The Image Renderer, so a panel's PNG (Open Picture) answers.
+      GF_RENDERING_SERVER_URL: http://grafana-renderer:8081/render
+      GF_RENDERING_CALLBACK_URL: http://grafana:3000/
     ports: ["${GRAFANA_PORT:-3130}:3000"]
     volumes:
       - grafana-data:/var/lib/grafana
@@ -684,6 +687,16 @@ services:
       - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on: [loki]
     mem_limit: 384m
+
+  # Grafana's server-side renderer: the PNG behind Open Picture (FEAT-0145).
+  grafana-renderer:
+    <<: *defaults
+    image: grafana/grafana-image-renderer:3.11.0
+    profiles: [bi]
+    environment:
+      ENABLE_METRICS: "true"
+    ports: ["${GRAFANA_RENDERER_PORT:-3132}:8081"]
+    mem_limit: 512m
 
   superset:
     <<: *defaults

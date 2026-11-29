@@ -48,6 +48,19 @@ struct Inbox {
     choices: Vec<(String, Vec<String>)>,
 }
 
+/// A picture's size and RGBA pixels, once decoded off the UI thread.
+type PictureBytes = (usize, usize, Vec<u8>);
+
+/// A picture's title and its bytes (or why there are none).
+type PictureAnswer = (String, Result<PictureBytes>);
+
+/// A panel's picture: asked for, here, or refused.
+enum Picture {
+    Fetching(String),
+    Ready(String, egui::TextureHandle),
+    Failed(String, String),
+}
+
 pub struct Board {
     node: Node,
     dash: Loaded<Arc<Dashboard>>,
@@ -66,6 +79,9 @@ pub struct Board {
     refresh_minutes: u32,
     last_run: Instant,
     inbox: Arc<Mutex<Inbox>>,
+    /// The picture on show, if one was asked for.
+    picture: Option<Picture>,
+    picture_inbox: Arc<Mutex<Option<PictureAnswer>>>,
 }
 
 impl Board {
@@ -90,6 +106,8 @@ impl Board {
             refresh_minutes: 0,
             last_run: Instant::now(),
             inbox,
+            picture: None,
+            picture_inbox: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -290,6 +308,7 @@ pub fn page(
     let b = slot.as_mut()?;
     let s = cx.services;
     b.drain(s, provider);
+    b.drain_picture(ui.ctx());
     b.enqueue();
     b.pump(s, provider);
     let url = provider.item_url(node.kind, &node.id);
@@ -329,7 +348,9 @@ pub fn page(
                 .max(Duration::from_secs(1)),
         );
     }
-    grid(b, ui, cx, theme, &dash)
+    let clicked = grid(b, ui, cx, theme, &dash, provider);
+    picture_modal(b, ui, cx, theme);
+    clicked
 }
 
 fn toolbar(
@@ -401,6 +422,7 @@ fn time_range(
     theme: &Theme,
     dash: &Dashboard,
 ) {
+    let s = cx.services;
     let Some(p) = dash
         .params
         .iter()
@@ -409,17 +431,60 @@ fn time_range(
         return;
     };
     let options = b.choices.get(&p.id).cloned().unwrap_or_default();
-    let Some(slot) = b.filters.iter_mut().find(|(id, _)| *id == p.id) else {
-        return;
+    let (changed, value) = {
+        let Some(slot) = b.filters.iter_mut().find(|(id, _)| *id == p.id) else {
+            return;
+        };
+        ui.label(&p.name);
+        let before = slot.1.clone();
+        let r = form::pick_field_width(ui, theme, &mut slot.1, &options, &p.default, 180.0);
+        (r.changed() || slot.1 != before, slot.1.clone())
     };
-    ui.label(&p.name);
-    let before = slot.1.clone();
-    let r = form::pick_field_width(ui, theme, &mut slot.1, &options, &p.default, 180.0);
-    let changed = r.changed() || slot.1 != before;
     if changed {
         b.applied = b.filters.clone();
-        b.rerun(cx.services);
+        b.rerun(s);
     }
+    if value != crate::provider::grafana::ABSOLUTE {
+        return;
+    }
+    // Absolute ends: the two fields and their own Apply, since the filter
+    // grid is skipped for a dashboard with no variable.
+    ui.label(s.t("analytics-time-from"));
+    if let Some(slot) = b
+        .filters
+        .iter_mut()
+        .find(|(id, _)| *id == crate::provider::grafana::FROM)
+    {
+        form::text_field_width(
+            ui,
+            &mut slot.1,
+            &s.t("analytics-time-hint"),
+            form::FIELD_MIN_WIDTH,
+        );
+    }
+    ui.label(s.t("analytics-time-to"));
+    if let Some(slot) = b
+        .filters
+        .iter_mut()
+        .find(|(id, _)| *id == crate::provider::grafana::TO)
+    {
+        form::text_field_width(
+            ui,
+            &mut slot.1,
+            &s.t("analytics-time-hint"),
+            form::FIELD_MIN_WIDTH,
+        );
+    }
+    if form::button(ui, theme, ph::CHECK, &s.t("analytics-apply")).clicked() {
+        b.applied = b.filters.clone();
+        b.rerun(s);
+    }
+}
+
+/// The time range and its two ends, drawn by the toolbar rather than the
+/// filter grid.
+fn time_like(ty: &str) -> bool {
+    ty == crate::provider::grafana::TIME_TYPE || ty == crate::provider::grafana::ABSOLUTE_TYPE
 }
 
 fn filters(
@@ -432,11 +497,7 @@ fn filters(
     let s = cx.services;
     // The time range is the toolbar's; with no other filter there is no
     // grid to draw (and no Apply to press).
-    if dash
-        .params
-        .iter()
-        .all(|p| p.ty == crate::provider::grafana::TIME_TYPE)
-    {
+    if dash.params.iter().all(|p| time_like(&p.ty)) {
         return;
     }
     let months: Vec<String> = (1..=12).map(|m| s.t(&format!("date-month-{m}"))).collect();
@@ -451,8 +512,9 @@ fn filters(
     let params: Vec<&DashParam> = dash.params.iter().collect();
     form::field_grid(ui, "analytics-filters", |ui| {
         for p in params {
-            // The time range sits in the toolbar, where Grafana puts it.
-            if p.ty == crate::provider::grafana::TIME_TYPE {
+            // The time range and its two absolute ends sit in the
+            // toolbar, where Grafana puts them.
+            if time_like(&p.ty) {
                 continue;
             }
             let Some(slot) = b.filters.iter_mut().find(|(id, _)| *id == p.id) else {
@@ -535,7 +597,10 @@ fn grid(
     cx: &mut ToolContext,
     theme: &Theme,
     dash: &Dashboard,
+    provider: &Arc<dyn BiProvider>,
 ) -> Option<Node> {
+    let pictures = provider.capabilities().pictures;
+    let mut want: Option<(DashCard, u32)> = None;
     let cards: Vec<&DashCard> = b.visible(dash);
     let cells: Vec<Cell> = cards
         .iter()
@@ -563,15 +628,29 @@ fn grid(
                     egui::vec2(p.w, p.h),
                 );
                 let table = b.tables.entry(card.id.clone()).or_default();
-                if let Some(n) = tile(ui, cx, theme, rect, card, b.tiles.get(&card.id), table) {
+                if let Some(n) = tile(
+                    ui,
+                    cx,
+                    theme,
+                    rect,
+                    card,
+                    b.tiles.get(&card.id),
+                    table,
+                    pictures,
+                    &mut want,
+                ) {
                     clicked = Some(n);
                 }
             }
         });
+    if let Some((card, width)) = want {
+        b.open_picture(cx.services, provider, &card, width);
+    }
     clicked
 }
 
 /// One tile: a frame, its title, and its body for the state it is in.
+#[allow(clippy::too_many_arguments)] // one tile's parts, all of them needed
 fn tile(
     ui: &mut egui::Ui,
     cx: &mut ToolContext,
@@ -580,6 +659,8 @@ fn tile(
     card: &DashCard,
     state: Option<&Tile>,
     table: &mut TableState,
+    pictures: bool,
+    want: &mut Option<(DashCard, u32)>,
 ) -> Option<Node> {
     let s = cx.services;
     let mut clicked = None;
@@ -602,31 +683,53 @@ fn tile(
                         // is drawn from its dashboard, so its title is text.
                         let opens = matches!(q.kind, Kind::Question | Kind::Model | Kind::Metric);
                         let title = egui::RichText::new(&q.name).strong();
-                        let r = ui.add(
-                            egui::Label::new(title)
-                                .sense(if opens {
-                                    egui::Sense::click()
-                                } else {
-                                    egui::Sense::hover()
-                                })
-                                .truncate(),
-                        );
-                        let r = if opens {
-                            r.on_hover_cursor(egui::CursorIcon::PointingHand)
-                        } else {
-                            r
-                        };
-                        if opens && r.clicked() {
-                            clicked = Some(Node {
-                                kind: q.kind,
-                                id: q.id.clone(),
-                                name: q.name.clone(),
-                                description: q.description.clone(),
-                                collection: String::new(),
-                                edited: String::new(),
-                                editor: String::new(),
-                            });
-                        }
+                        ui.horizontal(|ui| {
+                            let r = ui.add(
+                                egui::Label::new(title)
+                                    .sense(if opens {
+                                        egui::Sense::click()
+                                    } else {
+                                        egui::Sense::hover()
+                                    })
+                                    .truncate(),
+                            );
+                            let r = if opens {
+                                r.on_hover_cursor(egui::CursorIcon::PointingHand)
+                            } else {
+                                r
+                            };
+                            if opens && r.clicked() {
+                                clicked = Some(Node {
+                                    kind: q.kind,
+                                    id: q.id.clone(),
+                                    name: q.name.clone(),
+                                    description: q.description.clone(),
+                                    collection: String::new(),
+                                    edited: String::new(),
+                                    editor: String::new(),
+                                });
+                            }
+                            // A panel's picture, for a server with a
+                            // renderer: the native drawing stays.
+                            if pictures && !opens {
+                                // A fixed-height cell: a right-to-left layout
+                                // given the tile's height would push the panel
+                                // below the clip (seen on the bench).
+                                let room = ui.available_width();
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(room, 22.0),
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let r =
+                                            form::icon_button(ui, theme, ph::IMAGE, 16.0, false)
+                                                .on_hover_text(s.t("analytics-open-picture"));
+                                        if r.clicked() {
+                                            *want = Some((card.clone(), rect.width() as u32));
+                                        }
+                                    },
+                                );
+                            }
+                        });
                         ui.add_space(4.0);
                         match state {
                             None | Some(Tile::Queued) => {
@@ -669,6 +772,110 @@ fn tile(
             });
     });
     clicked
+}
+
+impl Board {
+    /// Ask the server to render a panel, and show the picture when it comes.
+    fn open_picture(
+        &mut self,
+        s: &Services,
+        provider: &Arc<dyn BiProvider>,
+        card: &DashCard,
+        width: u32,
+    ) {
+        let title = match &card.content {
+            Content::Card { card, .. } => card.name.clone(),
+            _ => return,
+        };
+        self.picture = Some(Picture::Fetching(title.clone()));
+        let (p, inbox, card, values) = (
+            provider.clone(),
+            self.picture_inbox.clone(),
+            card.clone(),
+            self.applied.clone(),
+        );
+        s.runtime.spawn(async move {
+            let bytes = p.panel_picture(&card, &values, width.max(320)).await;
+            let out = bytes.and_then(|bytes| {
+                // Decode off the UI thread; the texture is made there.
+                let img = image::load_from_memory(&bytes)
+                    .map_err(|e| format!("The picture would not open: {e}"))?
+                    .to_rgba8();
+                let (w, h) = img.dimensions();
+                Ok((w as usize, h as usize, img.into_raw()))
+            });
+            *inbox.lock() = Some((title, out));
+        });
+    }
+
+    /// Turn the bytes that arrived into a texture, or keep the failure.
+    fn drain_picture(&mut self, ctx: &egui::Context) {
+        if self.picture.is_none() {
+            return;
+        }
+        let taken = self.picture_inbox.lock().take();
+        let Some((title, result)) = taken else {
+            return;
+        };
+        self.picture = Some(match result {
+            Ok((w, h, pixels)) => {
+                let image = egui::ColorImage::from_rgba_unmultiplied([w, h], &pixels);
+                let tex = ctx.load_texture(
+                    format!("analytics-panel-picture-{title}"),
+                    image,
+                    egui::TextureOptions::default(),
+                );
+                Picture::Ready(title, tex)
+            }
+            Err(e) => Picture::Failed(title, e),
+        });
+        ctx.request_repaint();
+    }
+}
+
+/// The picture on show, over the board, with Close.
+fn picture_modal(b: &mut Board, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {
+    let s = cx.services;
+    let Some(p) = &b.picture else {
+        return;
+    };
+    let mut close = false;
+    egui::Modal::new(egui::Id::new("analytics-panel-picture")).show(ui.ctx(), |ui| {
+        match p {
+            Picture::Fetching(title) => {
+                ui.heading(title);
+                form::centred_row(ui, |ui| {
+                    ui.spinner();
+                    ui.label(s.t("analytics-picture-fetching"));
+                });
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(200));
+            }
+            Picture::Ready(title, tex) => {
+                ui.heading(title);
+                let size = tex.size_vec2();
+                let room = egui::vec2(ui.available_width().max(320.0), 520.0);
+                let scale = (room.x / size.x).min(room.y / size.y).min(1.0);
+                ui.add(egui::Image::new((tex.id(), size * scale)));
+            }
+            Picture::Failed(title, e) => {
+                ui.heading(title);
+                form::note(
+                    ui,
+                    theme,
+                    ph::WARNING,
+                    &format!("{} {}", s.t("analytics-picture-failed"), e),
+                );
+            }
+        }
+        ui.add_space(form::ROW_GAP);
+        if form::button(ui, theme, ph::X, &s.t("analytics-close")).clicked() {
+            close = true;
+        }
+    });
+    if close {
+        b.picture = None;
+    }
 }
 
 fn waiting(ui: &mut egui::Ui, text: &str) {

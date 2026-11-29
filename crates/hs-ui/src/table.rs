@@ -71,6 +71,24 @@ pub struct TableResponse {
     pub secondary: Option<usize>,
 }
 
+/// A numeric column's cell as a number, even when the cell is written
+/// with its currency and thousands separators ($1,234.57, 1,234): the
+/// column then sorts as numbers while it reads as the product formats it.
+/// A percentage keeps the value it shows, so the order matches the text.
+pub fn numeric_cell(text: &str) -> f64 {
+    let t = text.trim();
+    let negative = (t.starts_with('(') && t.ends_with(')')) || t.starts_with('-');
+    let digits: String = t
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    match digits.parse::<f64>() {
+        Ok(v) if negative => -v,
+        Ok(v) => v,
+        Err(_) => f64::NAN,
+    }
+}
+
 pub struct DataTable<'a> {
     pub theme: &'a Theme,
     pub columns: &'a [ColumnSpec],
@@ -108,8 +126,8 @@ impl DataTable<'_> {
             idx.sort_by(|&a, &b| {
                 let (x, y) = (self.rows[a].get(col), self.rows[b].get(col));
                 let ord = if numeric {
-                    let px = x.and_then(|s| s.parse::<f64>().ok()).unwrap_or(f64::NAN);
-                    let py = y.and_then(|s| s.parse::<f64>().ok()).unwrap_or(f64::NAN);
+                    let px = x.map(|s| numeric_cell(s)).unwrap_or(f64::NAN);
+                    let py = y.map(|s| numeric_cell(s)).unwrap_or(f64::NAN);
                     px.partial_cmp(&py).unwrap_or(std::cmp::Ordering::Equal)
                 } else {
                     x.cmp(&y)
@@ -571,6 +589,38 @@ mod tests {
 
     /// A selected row's text keeps the normal text colour, not the
     /// selection stroke's accent (owner, 2026-11-06).
+    #[test]
+    fn a_formatted_number_still_sorts_as_a_number() {
+        let theme = Theme::dark();
+        let cols = [ColumnSpec::new("amount", 100.0).numeric()];
+        let rows = vec![
+            vec!["$1,234.57".to_string()],
+            vec!["$999.00".to_string()],
+            vec!["$1,000.00".to_string()],
+        ];
+        let t = DataTable {
+            theme: &theme,
+            columns: &cols,
+            rows: &rows,
+            row_height: 18.0,
+            show_filter: false,
+            copy_row_label: "Copy Row",
+            built_in_menu: true,
+            row_icons: None,
+            empty_hint: None,
+        };
+        let st = TableState {
+            sort: Some((0, true)),
+            ..TableState::default()
+        };
+        assert_eq!(t.order(&st), vec![1, 2, 0], "999 < 1000 < 1234.57");
+        assert_eq!(numeric_cell("$1,234.57"), 1234.57);
+        assert_eq!(numeric_cell("-5"), -5.0);
+        assert_eq!(numeric_cell("(1,234)"), -1234.0);
+        assert_eq!(numeric_cell("12.5%"), 12.5);
+        assert!(numeric_cell("n/a").is_nan());
+    }
+
     #[test]
     fn selected_row_text_stays_readable() {
         let theme = Theme::dark();

@@ -283,6 +283,17 @@ impl BiProvider for Metabase {
         Ok(values_from(&v))
     }
 
+    async fn card_param_values(&self, card: &str, param: &str) -> Result<Vec<String>> {
+        let v = self
+            .get(&format!(
+                "/api/card/{}/params/{}/values",
+                hs_core::service_http::seg(card),
+                hs_core::service_http::seg(param)
+            ))
+            .await?;
+        Ok(values_from(&v))
+    }
+
     async fn export(
         &self,
         card: &Card,
@@ -859,6 +870,13 @@ fn values_from(v: &Value) -> Vec<String> {
                 .filter_map(|c| match c {
                     Value::String(t) => Some(t.clone()),
                     Value::Number(n) => Some(n.to_string()),
+                    // A card's parameter list writes each choice as a
+                    // {value, label} pair; the label is what people read.
+                    Value::Object(o) => o
+                        .get("label")
+                        .or_else(|| o.get("value"))
+                        .and_then(Value::as_str)
+                        .map(String::from),
                     _ => None,
                 })
                 .collect()
@@ -1265,6 +1283,9 @@ mod tests {
     fn a_filters_values_are_the_first_cell_of_each_row() {
         let v = json!({ "values": [["Doohickey"], ["Gadget"], [7]], "has_more_values": false });
         assert_eq!(values_from(&v), ["Doohickey", "Gadget", "7"]);
+        // A card's parameter list writes {value, label} pairs.
+        let card = json!({ "values": [{"value": "a", "label": "A"}, {"value": "b"}], "has_more_values": false });
+        assert_eq!(values_from(&card), ["A", "b"]);
         assert!(values_from(&json!({})).is_empty());
     }
 

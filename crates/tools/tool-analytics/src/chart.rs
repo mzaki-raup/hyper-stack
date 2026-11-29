@@ -54,6 +54,117 @@ fn time_text(t: &str) -> String {
     }
 }
 
+/// A card's own colour for a series (`#RRGGBB`), where it set one.
+fn colour_of(card: &Card, name: &str) -> Option<[u8; 3]> {
+    let hex = card
+        .viz
+        .pointer(&format!("/series_settings/{name}/color"))
+        .and_then(Value::as_str)?;
+    hex_colour(hex)
+}
+
+/// `#509EE3` as its three channels.
+pub fn hex_colour(hex: &str) -> Option<[u8; 3]> {
+    let h = hex.trim().strip_prefix('#')?;
+    if h.len() != 6 {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
+}
+
+/// The card's number settings for one column: `column_settings` is keyed
+/// by a JSON array such as `["name","TOTAL"]`.
+fn column_settings<'a>(card: &'a Card, name: &str) -> Option<&'a Value> {
+    let map = card.viz.get("column_settings")?.as_object()?;
+    for (key, settings) in map {
+        let Ok(parts) = serde_json::from_str::<Value>(key) else {
+            continue;
+        };
+        let Some(arr) = parts.as_array() else {
+            continue;
+        };
+        if arr.first().and_then(Value::as_str) == Some("name")
+            && arr.get(1).and_then(Value::as_str) == Some(name)
+        {
+            return Some(settings);
+        }
+    }
+    None
+}
+
+/// A result cell as the card formats it: a currency, a percentage, or a
+/// number with thousands separators, when the column carries settings.
+pub fn value_text(card: &Card, column: &Column, v: &Value) -> String {
+    let Some(settings) = column_settings(card, &column.name) else {
+        return cell_text(column.kind, v);
+    };
+    let Some(n) = number(v) else {
+        return cell_text(column.kind, v);
+    };
+    let style = settings
+        .get("number_style")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let decimals = settings
+        .get("decimals")
+        .and_then(Value::as_u64)
+        .map(|d| d as usize);
+    match style {
+        "currency" => fmt_grouped(n, decimals.unwrap_or(2), currency_symbol(settings)),
+        "percent" => {
+            let pct = n * 100.0;
+            let mut text = fmt_grouped(pct, decimals.unwrap_or(1), "");
+            text.push('%');
+            text
+        }
+        "scientific" => format!("{n:e}"),
+        _ => fmt_grouped(
+            n,
+            decimals.unwrap_or(if n.fract() == 0.0 { 0 } else { 2 }),
+            "",
+        ),
+    }
+}
+
+/// The sign, the symbol and thousands separators Metabase writes.
+fn fmt_grouped(v: f64, decimals: usize, symbol: &str) -> String {
+    let text = format!("{:.*}", decimals, v.abs());
+    let (int, frac) = text.split_once('.').unwrap_or((&text, ""));
+    let mut out = String::new();
+    if v < 0.0 {
+        out.push('-');
+    }
+    out.push_str(symbol);
+    for (i, c) in int.chars().enumerate() {
+        if i > 0 && (int.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if !frac.is_empty() {
+        out.push('.');
+        out.push_str(frac);
+    }
+    out
+}
+
+/// The currency sign a column setting asks for: its own symbol, a common
+/// code, or a dollar.
+fn currency_symbol(settings: &Value) -> &'static str {
+    let cur = settings
+        .get("currency")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    match cur {
+        "$" | "USD" | "" => "$",
+        "€" | "EUR" => "€",
+        "£" | "GBP" => "£",
+        "¥" | "JPY" | "CNY" => "¥",
+        _ => "$",
+    }
+}
+
 /// A cell as a number, where it is one.
 pub fn number(v: &Value) -> Option<f64> {
     match v {
@@ -103,6 +214,15 @@ pub struct Series {
     pub name: String,
     pub kind: SeriesKind,
     pub points: Vec<[f64; 2]>,
+    /// The card's own colour for this series (series_settings), before
+    /// the shared palette.
+    pub colour: Option<[u8; 3]>,
+    /// Drawn against a right-hand axis because its scale is far from the
+    /// biggest series'.
+    pub right: bool,
+    /// What a right-axis series' values are multiplied by to share the
+    /// plot; 1.0 on the left axis.
+    pub scale: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -217,8 +337,8 @@ fn single(card: &Card, table: &Table) -> Plan {
     };
     let last = table.rows.len() - 1;
     let cell = |row: usize| table.rows.get(row).and_then(|r| r.get(col));
-    let value_text = cell(last)
-        .map(|v| cell_text(column.kind, v))
+    let shown = cell(last)
+        .map(|v| value_text(card, column, v))
         .unwrap_or_default();
     match card.display.as_str() {
         "smartscalar" if last >= 1 => {
@@ -235,7 +355,7 @@ fn single(card: &Card, table: &Table) -> Plan {
             };
             Plan::Scalar(Scalar {
                 title: column.title.clone(),
-                value: value_text,
+                value: shown,
                 change,
             })
         }
@@ -256,14 +376,14 @@ fn single(card: &Card, table: &Table) -> Plan {
                 },
                 _ => Plan::Scalar(Scalar {
                     title: column.title.clone(),
-                    value: value_text,
+                    value: shown,
                     change: None,
                 }),
             }
         }
         _ => Plan::Scalar(Scalar {
             title: column.title.clone(),
-            value: value_text,
+            value: shown,
             change: None,
         }),
     }
@@ -385,8 +505,11 @@ fn series(card: &Card, table: &Table) -> Plan {
             let at = out.iter().position(|s| s.name == name).unwrap_or_else(|| {
                 out.push(Series {
                     kind: kind_of(&name, out.is_empty()),
+                    colour: colour_of(card, &name),
                     name,
                     points: Vec::new(),
+                    right: false,
+                    scale: 1.0,
                 });
                 out.len() - 1
             });
@@ -403,14 +526,33 @@ fn series(card: &Card, table: &Table) -> Plan {
             }
             out.push(Series {
                 kind: kind_of(&cols[metric].name, n == 0),
+                colour: colour_of(card, &cols[metric].name),
                 name,
                 points,
+                right: false,
+                scale: 1.0,
             });
         }
     }
     out.retain(|s| !s.points.is_empty());
     if out.is_empty() {
         return Plan::Table(Reason::NoNumbers);
+    }
+    // A series far below the biggest one gets a right-hand axis, scaled
+    // into the same plot: a count beside a sum otherwise reads as a flat
+    // line at zero. Ten times is the threshold Metabase users describe.
+    let big = out
+        .iter()
+        .map(|s| s.points.iter().map(|p| p[1].abs()).fold(0.0, f64::max))
+        .fold(0.0, f64::max);
+    if big > 0.0 {
+        for s in &mut out {
+            let m = s.points.iter().map(|p| p[1].abs()).fold(0.0, f64::max);
+            if m > 0.0 && m * 10.0 < big {
+                s.right = true;
+                s.scale = big / m;
+            }
+        }
     }
     // A row chart lists the first category at the top, as Metabase does.
     if display == "row" {
@@ -498,6 +640,63 @@ mod tests {
         assert_eq!(cell_text(ColumnKind::Bool, &json!(true)), "true");
         assert_eq!(cell_text(ColumnKind::Text, &Value::Null), "");
         assert_eq!(cell_text(ColumnKind::Text, &json!("hi")), "hi");
+    }
+
+    #[test]
+    fn a_currency_column_is_grouped_and_a_percent_is_a_percent() {
+        // The key is a JSON array written as a string, as Metabase stores it.
+        let viz = json!({ "column_settings": {
+            "[\"name\",\"TOTAL\"]": { "number_style": "currency", "currency": "USD" },
+            "[\"name\",\"SHARE\"]": { "number_style": "percent", "decimals": 1 }
+        }});
+        let card = card("table", viz);
+        let total = col("TOTAL", ColumnKind::Decimal);
+        assert_eq!(value_text(&card, &total, &json!(1234.567)), "$1,234.57");
+        assert_eq!(value_text(&card, &total, &json!(-50)), "-$50.00");
+        assert_eq!(value_text(&card, &total, &json!(0)), "$0.00");
+        let share = col("SHARE", ColumnKind::Decimal);
+        assert_eq!(value_text(&card, &share, &json!(0.125)), "12.5%");
+        // A column without settings reads as it did.
+        let plain = col("PLAIN", ColumnKind::Decimal);
+        assert_eq!(value_text(&card, &plain, &json!(1234.5)), "1234.5");
+    }
+
+    #[test]
+    fn the_cards_own_series_colour_wins() {
+        let viz = json!({ "series_settings": {
+            "count": { "color": "#509EE3" },
+            "revenue": { "color": "#88AF26" }
+        }});
+        let Plan::Series(p) = plan(&card("line", viz), &by_month()) else {
+            panic!("a series plan");
+        };
+        assert_eq!(p.series[0].colour, Some([0x50, 0x9E, 0xE3]));
+        assert_eq!(p.series[1].colour, Some([0x88, 0xAF, 0x26]));
+        assert_eq!(hex_colour("#509EE3"), Some([0x50, 0x9E, 0xE3]));
+        assert_eq!(hex_colour("nope"), None);
+    }
+
+    #[test]
+    fn a_series_far_below_the_others_gets_a_right_axis() {
+        let t = Table {
+            columns: vec![
+                col("day", ColumnKind::Text),
+                col("big", ColumnKind::Decimal),
+                col("small", ColumnKind::Decimal),
+            ],
+            rows: vec![
+                vec![json!("a"), json!(1000), json!(10)],
+                vec![json!("b"), json!(2000), json!(12)],
+            ],
+            ..Table::default()
+        };
+        let Plan::Series(p) = plan(&card("line", Value::Null), &t) else {
+            panic!("a series plan");
+        };
+        assert!(!p.series[0].right, "the big one keeps the left axis");
+        assert_eq!(p.series[0].scale, 1.0);
+        assert!(p.series[1].right, "the small one moves right");
+        assert_eq!(p.series[1].scale, 2000.0 / 12.0);
     }
 
     #[test]

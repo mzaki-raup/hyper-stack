@@ -42,6 +42,9 @@ enum Run {
     Failed(String),
 }
 
+/// A parameter's choices, as the card's value list answered them.
+type Choices = Vec<(String, Vec<String>)>;
+
 /// A result made ready to draw: formatted once, planned once.
 pub(super) struct Done {
     pub(super) table: Table,
@@ -62,7 +65,7 @@ impl Done {
                     .enumerate()
                     .map(|(i, c)| {
                         r.get(i)
-                            .map(|v| chart::cell_text(c.kind, v))
+                            .map(|v| chart::value_text(card, c, v))
                             .unwrap_or_default()
                     })
                     .collect()
@@ -113,6 +116,9 @@ pub struct Question {
     table: TableState,
     inbox: Arc<Mutex<Inbox>>,
     exporting: bool,
+    /// The choices a question's parameter offers, once the card answered.
+    param_choices: std::collections::HashMap<String, Vec<String>>,
+    choices: Arc<Mutex<Choices>>,
 }
 
 impl Question {
@@ -134,6 +140,8 @@ impl Question {
             table: TableState::default(),
             inbox,
             exporting: false,
+            param_choices: std::collections::HashMap::new(),
+            choices: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -201,9 +209,33 @@ impl Question {
             let mut g = self.inbox.lock();
             (g.card.take(), g.run.take(), g.export.take())
         };
+        for (param, values) in self.choices.lock().drain(..) {
+            self.param_choices.insert(param, values);
+        }
         if let Some(r) = card {
             match r {
                 Ok(card) => {
+                    // A text parameter may offer a list: ask for it once.
+                    for p in &card.params {
+                        // A list can belong to a text or a number parameter;
+                        // a date has its own field.
+                        if p.kind == ParamKind::Date {
+                            continue;
+                        }
+                        let (pr, id, param, ch) = (
+                            provider.clone(),
+                            card.id.clone(),
+                            p.id.clone(),
+                            self.choices.clone(),
+                        );
+                        cx.services.runtime.spawn(async move {
+                            if let Ok(values) = pr.card_param_values(&id, &param).await
+                                && !values.is_empty()
+                            {
+                                ch.lock().push((param, values));
+                            }
+                        });
+                    }
                     self.values = card
                         .params
                         .iter()
@@ -442,21 +474,49 @@ fn params(q: &mut Question, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &The
                 ParamKind::Date => {
                     hs_ui::datefield::date_field(ui, theme, &p.id, &mut slot.1, &labels);
                 }
-                ParamKind::Number => {
-                    form::text_field_width(
-                        ui,
-                        &mut slot.1,
-                        &s.t("analytics-param-number"),
-                        form::FIELD_MIN_WIDTH,
-                    );
-                }
+                ParamKind::Number => match q.param_choices.get(&p.id) {
+                    Some(choices) => {
+                        form::pick_field_width(
+                            ui,
+                            theme,
+                            &mut slot.1,
+                            choices,
+                            &s.t("analytics-param-number"),
+                            form::FIELD_MIN_WIDTH,
+                        );
+                    }
+                    None => {
+                        form::text_field_width(
+                            ui,
+                            &mut slot.1,
+                            &s.t("analytics-param-number"),
+                            form::FIELD_MIN_WIDTH,
+                        );
+                    }
+                },
                 ParamKind::Text => {
-                    form::text_field_width(
-                        ui,
-                        &mut slot.1,
-                        &s.t("analytics-param-text"),
-                        form::FIELD_MIN_WIDTH,
-                    );
+                    // A list the card offers becomes a picker; anything
+                    // else stays a typed field (the list may be stale).
+                    match q.param_choices.get(&p.id) {
+                        Some(choices) => {
+                            form::pick_field_width(
+                                ui,
+                                theme,
+                                &mut slot.1,
+                                choices,
+                                &s.t("analytics-param-text"),
+                                form::FIELD_MIN_WIDTH,
+                            );
+                        }
+                        None => {
+                            form::text_field_width(
+                                ui,
+                                &mut slot.1,
+                                &s.t("analytics-param-text"),
+                                form::FIELD_MIN_WIDTH,
+                            );
+                        }
+                    }
                 }
             }
             ui.end_row();
@@ -737,6 +797,22 @@ fn series(ui: &mut egui::Ui, _theme: &Theme, p: &SeriesPlan) {
         }
     };
     let horizontal = p.horizontal;
+    // The right axis is drawn in the left one's plot, so the hover reads
+    // the true value back out and says which axis it came from.
+    let scales: std::collections::HashMap<String, (f64, bool)> = p
+        .series
+        .iter()
+        .map(|s| {
+            (
+                if s.right {
+                    format!("{} (right)", s.name)
+                } else {
+                    s.name.clone()
+                },
+                (s.scale, s.right),
+            )
+        })
+        .collect();
     let mut plot = Plot::new(ui.id().with("analytics-chart"))
         .height(height)
         .legend(Legend::default())
@@ -744,6 +820,7 @@ fn series(ui: &mut egui::Ui, _theme: &Theme, p: &SeriesPlan) {
         .label_formatter({
             let labels = p.x_labels.clone();
             let horizontal = p.horizontal;
+            let scales = scales.clone();
             move |hover| {
                 use egui_plot::HoverPosition;
                 let (name, x, y) = match hover {
@@ -761,9 +838,15 @@ fn series(ui: &mut egui::Ui, _theme: &Theme, p: &SeriesPlan) {
                     }
                     _ => fmt_num(cat),
                 };
+                let note = name
+                    .and_then(|n| scales.get(n))
+                    .map(|(scale, right)| (scale, *right))
+                    .filter(|(_, right)| *right);
+                let shown = note.map(|(scale, _)| val / scale).unwrap_or(val);
+                let suffix = if note.is_some() { " (right)" } else { "" };
                 Some(match name {
-                    Some(n) => format!("{n}\n{cat}: {}", fmt_num(val)),
-                    None => format!("{cat}: {}", fmt_num(val)),
+                    Some(n) => format!("{n}\n{cat}: {}{suffix}", fmt_num(shown)),
+                    None => format!("{cat}: {}{suffix}", fmt_num(shown)),
                 })
             }
         });
@@ -786,10 +869,20 @@ fn series(ui: &mut egui::Ui, _theme: &Theme, p: &SeriesPlan) {
         let mut totals: std::collections::HashMap<i64, f64> = std::collections::HashMap::new();
         let mut bar_no = 0usize;
         for (i, s) in p.series.iter().enumerate() {
-            let colour = palette8::by_index(i);
+            let colour = s
+                .colour
+                .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b))
+                .unwrap_or_else(|| palette8::by_index(i));
+            let plot_name = if s.right {
+                format!("{} (right)", s.name)
+            } else {
+                s.name.clone()
+            };
+            // A right-axis series is scaled into the left one's range.
+            let pts: Vec<[f64; 2]> = s.points.iter().map(|[x, y]| [*x, y * s.scale]).collect();
             match s.kind {
                 SeriesKind::Line | SeriesKind::Area => {
-                    let mut line = Line::new(s.name.clone(), s.points.clone())
+                    let mut line = Line::new(plot_name.clone(), pts.clone())
                         .color(colour)
                         .width(2.0);
                     if s.kind == SeriesKind::Area {
@@ -797,14 +890,14 @@ fn series(ui: &mut egui::Ui, _theme: &Theme, p: &SeriesPlan) {
                     }
                     plot_ui.line(line);
                     plot_ui.points(
-                        Points::new(s.name.clone(), s.points.clone())
+                        Points::new(plot_name.clone(), pts.clone())
                             .color(colour)
                             .radius(3.0),
                     );
                 }
                 SeriesKind::Scatter => {
                     plot_ui.points(
-                        Points::new(s.name.clone(), s.points.clone())
+                        Points::new(plot_name.clone(), pts.clone())
                             .color(colour)
                             .radius(4.0),
                     );
@@ -816,8 +909,7 @@ fn series(ui: &mut egui::Ui, _theme: &Theme, p: &SeriesPlan) {
                         (bar_no as f64 - (n_bars as f64 - 1.0) / 2.0) * group_w
                     };
                     bar_no += 1;
-                    let items: Vec<Bar> = s
-                        .points
+                    let items: Vec<Bar> = pts
                         .iter()
                         .map(|[x, y]| {
                             let mut b = Bar::new(x + shift, *y).width(group_w).fill(colour);
@@ -833,7 +925,7 @@ fn series(ui: &mut egui::Ui, _theme: &Theme, p: &SeriesPlan) {
                             b
                         })
                         .collect();
-                    let mut chart = BarChart::new(s.name.clone(), items).color(colour);
+                    let mut chart = BarChart::new(plot_name.clone(), items).color(colour);
                     if horizontal {
                         chart = chart.horizontal();
                     }

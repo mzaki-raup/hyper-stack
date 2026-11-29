@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Added
+
+- Analytics: a card's own series colours, a right-hand axis for a combo whose series' scales differ, parameter value lists as pickers, and column formatting (currency, percent, thousands separators) that still sorts as a number (FEAT-0143)
 
 ## 0.151.1 — 2026-11-29
 

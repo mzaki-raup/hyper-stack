@@ -693,6 +693,12 @@ pub trait BiProvider: Send + Sync {
     ) -> Result<Vec<u8>> {
         Err(NOT_OFFERED.into())
     }
+    /// Metabase: the choices a question's parameter offers, where the
+    /// card carries a value list (/api/card/:id/params/:key/values).
+    async fn card_param_values(&self, _card: &str, _param: &str) -> Result<Vec<String>> {
+        Err(NOT_OFFERED.into())
+    }
+
     /// Grafana: run an ad-hoc query on one data source (read-only) over a
     /// time range (epoch milliseconds), at most `limit` rows.
     async fn explore(

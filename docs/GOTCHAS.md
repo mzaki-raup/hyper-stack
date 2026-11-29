@@ -612,6 +612,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **Grafana's Loki frame through `/api/ds/query`** has the fields `labels`, `Time`, `Line`, `tsNs` and `labelTypes` (Grafana 11.3); the line is `Line`, its nanosecond time `tsNs`, and Loki adds `detected_level` and `service_name` labels of its own (FEAT-0136).
 - **Grafana answers a query that failed with HTTP 200.** The status is `200` and the result carries `{"results":{"A":{"status":400,"error":"parse error ..."}}}`; read every result's `error` before its `frames`, or a bad LogQL shows as an empty list (FEAT-0135/0136; `hs_core::grafana::frames` does).
 - **A Grafana panel's `datasource` is an object, a uid string, or absent.** Read `{type, uid}` when it is an object, fall back to the panel's first target's `datasource`, and look the type up in `/api/datasources` when only a uid is given; the query body needs the pair, not just the uid (FEAT-0135).
+- **Grafana's `gridPos` row is 30 px; this dashboard's grid row is 56.** Mapping a panel's `gridPos.h` straight onto the board's `size_y` makes every panel nearly twice as tall as Grafana draws it, and its `y` leaves gaps; scale both by 30/56 (FEAT-0135, found after the first release).
 - **Grafana's `/api/search` has no offset.** `limit` is the only paging switch; ask for `offset + page` and slice the page in code, or "More" repeats the first page (FEAT-0135).
 
 ## Tool-Specific: Git activity (tool-git + hs-git)

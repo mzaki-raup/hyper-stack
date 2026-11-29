@@ -52,6 +52,12 @@ pub const TIME_TYPE: &str = "grafana/time";
 /// The section node holding the data sources.
 const DATASOURCES: &str = "datasources";
 
+/// Grafana's own grid row, in pixels.
+const GRAFANA_ROW_PX: f32 = 30.0;
+
+/// The grid row this dashboard draws, in points (`crate::grid::ROW`).
+const BOARD_ROW_PX: f32 = 56.0;
+
 /// The collection a data source row shows.
 const DIR_DATASOURCES: &str = "Data Sources";
 
@@ -589,6 +595,13 @@ fn walk_panels(
                 .unwrap_or(0) as u32
         };
         let (row, col, size_x, size_y) = (grid("y"), grid("x"), grid("w"), grid("h"));
+        // A Grafana grid row is 30 px; this dashboard's grid row is 56 (the
+        // board's, docs/tools/analytics.md §4.5). A panel keeps Grafana's
+        // proportions, and its row moves up by the same scale so the
+        // panels above and below still meet.
+        let scale = |rows: u32| (rows as f32 * GRAFANA_ROW_PX / BOARD_ROW_PX).round() as u32;
+        let row = scale(row);
+        let size_y = scale(size_y).max(1);
         let content = if ty == "text" {
             Content::Text {
                 text: p
@@ -1077,9 +1090,10 @@ mod tests {
         );
         assert_eq!(d.cards.len(), 4, "two panels in the row, a heatmap, a text");
         let first = &d.cards[0];
+        // Eight Grafana rows are four of this grid's (30 px against 56).
         assert_eq!(
             (first.row, first.col, first.size_x, first.size_y),
-            (1, 0, 12, 8)
+            (1, 0, 12, 4)
         );
         let Content::Card { card, .. } = &first.content else {
             panic!("a card");
@@ -1259,6 +1273,30 @@ mod tests {
         let t = panel_table(&[f], "piechart", 10);
         assert_eq!(t.rows.len(), 2);
         assert_eq!(t.rows[1], vec![json!("Gadget"), json!(31.0)]);
+    }
+
+    /// Grafana's 30 px grid row is scaled to this dashboard's 56 px row,
+    /// position and height together, so a lower panel still starts where
+    /// the one above it ends and a one-row panel is one row.
+    #[test]
+    fn a_panels_grid_row_is_scaled_to_this_boards() {
+        let model = json!({
+            "title": "stacked",
+            "panels": [
+                { "id": 1, "type": "timeseries", "title": "top",
+                  "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 }, "targets": [] },
+                { "id": 2, "type": "timeseries", "title": "below",
+                  "gridPos": { "x": 0, "y": 8, "w": 12, "h": 4 }, "targets": [] },
+                { "id": 3, "type": "stat", "title": "small",
+                  "gridPos": { "x": 12, "y": 0, "w": 4, "h": 1 }, "targets": [] }
+            ]
+        });
+        let d = provider().build("stacked", &model, &HashMap::new());
+        let (top, below, small) = (&d.cards[0], &d.cards[1], &d.cards[2]);
+        assert_eq!((top.row, top.size_y), (0, 4));
+        assert_eq!((below.row, below.size_y), (4, 2));
+        assert_eq!(top.row + top.size_y, below.row, "the two panels still meet");
+        assert_eq!((small.row, small.size_y), (0, 1), "never less than one row");
     }
 
     #[test]

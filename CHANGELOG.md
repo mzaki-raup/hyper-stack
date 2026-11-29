@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Fixed
+
+- Analytics: draw a Grafana dashboard's panels at Grafana's own 30-pixel grid row, scaled onto this board's 56-pixel row, so they keep their proportions and still meet (FEAT-0135)
 
 ## 0.149.0 — 2026-11-29
 

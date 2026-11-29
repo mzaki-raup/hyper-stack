@@ -430,7 +430,7 @@ Change Request : CR-0103
 - **Depends on:** FEAT-0136
 - [ ] Older lines; the product mark — Load Older is built (the toolbar button, a page ending at the oldest line held, deduplicated and renumbered); the **mark** remains
 - [x] Test: a page moving `to` back without repeating a line; the icon is the product's where the kind is grafana — 2026-11-29: `Shared::prepend` tests (older lines first, the window renumbered and the mapping handed back, an empty page changing nothing); the `to` window itself is not unit-tested (it needs a server), and the icon test waits for the mark
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-11-29: on the combined tree of this item and the panel-height fix, each step on its own with its exit code read: fmt, clippy --workspace --all-targets, 1,723 tests across 103 binaries, deny (advisories · bans · licenses · sources) and the exe self-test all pass; the branch's CI run 645 passed on the same tree
 - [ ] App: `--data-dir ./tmp-data` — the bench Grafana's Loki: Load Older follows the page back; the source row's mark
 - [ ] Docs: spec · README · CHANGELOG — the spec and CHANGELOG are written; the README line waits for the item to be completed
 

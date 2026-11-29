@@ -369,12 +369,12 @@ Change Request : CR-0103
 - **Source:** owner, 2026-11-26: "Grafana can also be put in both analytic activity and log activity"; chosen as *query its log data sources*
 - **Scope:** a saved Logs source of kind Grafana: a `grafana` connection, a log data source from `/api/datasources` (Loki, Elasticsearch), a LogQL or Lucene query, Max Lines, Follow by polling with an interval; lines as records with labels as fields and the level from the labels or the shared parser; read-only, errors in the tab's error state; the source's mark and rotating colour; Test Connection
 - **Depends on:** FEAT-0135
-- [x] `GrafanaSource` in `tool-logs`, the form, the sidebar mark — the source, the form (connection, data source, query, Follow, History Lines) and the rotating colour are built; the **mark** is the Grafana glyph, because a saved source's icon is a glyph and a product mark is a connection-level `ConnIcon` (the mark is FEAT-0146)
-- [x] Test: a frame into records with labels and levels; the poll dedupe; a query error is shown — 2026-11-29: `records_of` tests (a Loki row's line, time, labels and level; the same row read twice dropped; no level label falls back to the line; a Grafana query error is a sentence), and `time_of` for RFC 3339, milliseconds and nanoseconds
+- [ ] `GrafanaSource` in `tool-logs`, the form, the sidebar mark — the source, the form (connection, data source, query, Follow, History Lines), Load Older and the rotating colour are built; the **mark** is still the Grafana glyph, because a saved source's icon is a glyph and a product mark is a connection-level `ConnIcon` (see Notes)
+- [x] Test: a frame into records with labels and levels; the poll dedupe; a query error is shown — 2026-11-29: `records_of` tests (a Loki row's line, time, labels and level; the same row read twice dropped; no level label falls back to the line; a Grafana query error is a sentence), `time_of` for RFC 3339, milliseconds and nanoseconds, and `Shared::prepend` (older lines go first, the window is renumbered and the mapping handed back, an empty page changes nothing)
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-11-29: each step on its own, its exit code read: fmt, `clippy --workspace --all-targets` (and the touched crates again after the last form fix), 1,720 tests across 103 binaries, deny (advisories · bans · licenses · sources) and the exe self-test all pass
 - [ ] App: `--data-dir ./tmp-data` — the bench Grafana's Loki: a query, labels in the structured view, Follow picking up new lines, a bad query's message — not made: the bench Grafana is not up on this machine and the owner has declined screen access
 - [x] Docs: spec · README · CHANGELOG · GOTCHAS · bench/README
-- **Notes:** 2026-11-29: the seventh source type reads a Loki or Elasticsearch data source through `hs_core::grafana` (one client shared with Analytics), the first read covering the last 24 hours, Follow polling from the newest line with a 1 ms overlap and a time+line dedupe, labels as record fields and the level from `level`/`detected_level`. Not built: **older lines** by moving `to` back a page (the spec's page-backwards), and the product mark as above; the bench README gained `HS_GRAFANA` and `HS_GRAFANA_TOKEN`.
+- **Notes:** 2026-11-29: the seventh source type reads a Loki or Elasticsearch data source through `hs_core::grafana` (one client shared with Analytics), the first read covering the last 24 hours, Follow polling from the newest line with a 1 ms overlap and a time+line dedupe, labels as record fields and the level from `level`/`detected_level`. **Load Older** reads a page whose window ends at the oldest line held, drops the rows it repeats, puts it in front and renumbers the window (bookmarks move, Follow pauses, the view goes to the newest of the older lines). Not built: the **product mark** (a saved source's icon is a glyph). The bench README gained `HS_GRAFANA` and `HS_GRAFANA_TOKEN`.
 
 ### FEAT-0137 · Analytics: the Power BI Report Server provider
 - **State:** In-Progress · **Spec:** docs/tools/analytics.md §4.10, §5.4 · **Phase:** Q
@@ -415,24 +415,24 @@ Change Request : CR-0103
 ### FEAT-0145 · Analytics: a Grafana panel's picture, absolute ranges and nested folders
 - **State:** Pending · **Spec:** docs/tools/analytics.md §4.12 · **Phase:** Q
 - **Source:** the unbuilt parts of FEAT-0135, recorded while building it (2026-11-29)
-- **Scope:** a panel's PNG from the Image Renderer (the client's \`render_png\`) offered as **Open Picture** beside the native drawing, and no picture where the renderer answers 404; absolute time ranges beside the relative ones; folders inside folders walked to their children where the server has them
+- **Scope:** a panel's PNG from the Image Renderer (the client's `render_png`) offered as **Open Picture** beside the native drawing, and no picture where the renderer answers 404; absolute time ranges beside the relative ones; folders inside folders walked to their children where the server has them
 - **Depends on:** FEAT-0135
 - [ ] Open Picture, absolute ranges, nested folders
 - [ ] Test: the renderer's PNG accepted and a 404 offering nothing; an absolute range into the request; a folder of a folder
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: \`--data-dir ./tmp-data\` — the bench Grafana with the renderer: a panel's picture; an absolute range; a nested folder
+- [ ] App: `--data-dir ./tmp-data` — the bench Grafana with the renderer: a panel's picture; an absolute range; a nested folder
 - [ ] Docs: spec · README · CHANGELOG
 
 ### FEAT-0146 · Logs: Grafana older lines and the source's mark
-- **State:** Pending · **Spec:** docs/tools/logs.md §21 · **Phase:** Q
+- **State:** In-Progress · **Spec:** docs/tools/logs.md §21 · **Phase:** Q
 - **Source:** the unbuilt parts of FEAT-0136, recorded while building it (2026-11-29)
-- **Scope:** older lines by moving the query's \`to\` back a page at a time (a "Load Older" action); the Grafana **product mark** on the saved source, which needs a saved source's icon to carry a \`ConnIcon\` rather than a glyph
+- **Scope:** older lines by moving the query's `to` back a page at a time (a **Load Older** action) — built 2026-11-29; the Grafana **product mark** on the saved source, which needs a saved source's icon to carry a `ConnIcon` rather than a glyph — not built
 - **Depends on:** FEAT-0136
-- [ ] Older lines; the product mark
-- [ ] Test: a page moving \`to\` back without repeating a line; the icon is the product's where the kind is grafana
+- [ ] Older lines; the product mark — Load Older is built (the toolbar button, a page ending at the oldest line held, deduplicated and renumbered); the **mark** remains
+- [x] Test: a page moving `to` back without repeating a line; the icon is the product's where the kind is grafana — 2026-11-29: `Shared::prepend` tests (older lines first, the window renumbered and the mapping handed back, an empty page changing nothing); the `to` window itself is not unit-tested (it needs a server), and the icon test waits for the mark
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: \`--data-dir ./tmp-data\` — the bench Grafana's Loki: Load Older follows the page back; the source row's mark
-- [ ] Docs: spec · README · CHANGELOG
+- [ ] App: `--data-dir ./tmp-data` — the bench Grafana's Loki: Load Older follows the page back; the source row's mark
+- [ ] Docs: spec · README · CHANGELOG — the spec and CHANGELOG are written; the README line waits for the item to be completed
 
 ## v0.8.2 — In-Progress
 

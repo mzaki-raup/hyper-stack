@@ -933,9 +933,13 @@ never depend on each other.
   `hs_core::grafana`, shared with the Analytics provider; the vault is read
   before the read starts, so a locked vault is the tab's sentence at once.
   A refused credential, a missing profile and a query error all land in the
-  tab's error state. Not built: **older lines** (the spec's page backwards;
-  the source reads the last day and then follows), and the source wears the
-  Grafana **glyph** rather than the product mark, because a saved source's
-  icon is a glyph (`SourceSpec::icon`) while a mark is a connection-level
-  `ConnIcon`. Its colour still rotates with its place in the list.
+  tab's error state. **Load Older** (the toolbar, Grafana sources only) reads
+  one page whose window ends at the oldest line the tab holds, drops the
+  rows that page repeats, puts it in front of the window and renumbers the
+  whole window so the line column still reads in order; the bookmarks move
+  to their renumbered lines, Follow pauses and the view goes to the new
+  oldest line. The source still wears the Grafana **glyph** rather than the
+  product mark, because a saved source's icon is a glyph
+  (`SourceSpec::icon`) while a mark is a connection-level `ConnIcon`; that
+  is FEAT-0146, and its colour rotates with its place in the list.
 

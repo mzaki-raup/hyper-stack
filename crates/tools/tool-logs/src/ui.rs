@@ -572,6 +572,9 @@ pub struct LogsTool {
     stats: Option<Stats>,
     stats_at: (u64, u64),
     alerts: Mutex<AlertScan>,
+    /// A "Load Older" read is running, and its answer waits here.
+    older_running: bool,
+    older: Arc<Mutex<Option<Result<usize, String>>>>,
 }
 
 /// What the Statistics panel shows for the filtered window
@@ -756,6 +759,8 @@ impl LogsTool {
             stats: None,
             stats_at: (u64::MAX, u64::MAX),
             alerts: Mutex::new(AlertScan::default()),
+            older_running: false,
+            older: Arc::new(Mutex::new(None)),
         };
         t.bind_connection(services);
         t
@@ -859,6 +864,66 @@ impl LogsTool {
     fn chips_changed(&mut self) {
         self.filter = Filter::compile(&self.state.chips);
         self.chips_version += 1;
+    }
+
+    /// Whether "Load Older" applies: a Grafana source pages backwards,
+    /// while a file, a command and a pod are live streams with nothing
+    /// older to ask for.
+    fn older_available(&self) -> bool {
+        matches!(self.state.spec, Some(SourceSpec::Grafana { .. }))
+    }
+
+    /// Read one page before the oldest line the window holds (§21). The
+    /// read runs on the runtime; `drain_older` takes its answer.
+    fn load_older(&mut self, s: &Services) {
+        if self.older_running || !self.older_available() {
+            return;
+        }
+        let Some(spec) = self.state.spec.clone() else {
+            return;
+        };
+        self.older_running = true;
+        let (shared, slot) = (self.shared.clone(), self.older.clone());
+        let services = s.clone();
+        let waker = s.runtime.waker();
+        let max_lines = self.state.tail_lines.max(1) as usize;
+        s.runtime.spawn(async move {
+            let r = engine::older_page(&services, &spec, shared, max_lines).await;
+            *slot.lock() = Some(r);
+            waker.request_repaint();
+        });
+    }
+
+    /// Take what a "Load Older" read came back with. The page is already in
+    /// front of the window, so the filter rebuilds from scratch, the
+    /// bookmarks move to their renumbered lines, and the view goes to the
+    /// new oldest line with Follow off, which would otherwise pull to the
+    /// tail.
+    fn drain_older(&mut self, cx: &mut ToolContext) {
+        let Some(answer) = self.older.lock().take() else {
+            return;
+        };
+        self.older_running = false;
+        let renumber = {
+            let mut sh = self.shared.lock();
+            std::mem::take(&mut sh.renumber)
+        };
+        for bookmark in &mut self.state.bookmarks {
+            if let Some((_, new)) = renumber.iter().find(|(old, _)| *old == bookmark.0) {
+                bookmark.0 = *new;
+            }
+        }
+        match answer {
+            Ok(0) => cx.toast(ToastLevel::Info, cx.services.t("logs-no-older")),
+            Ok(_) => {
+                // The window moved under the filtered indices: rebuild it.
+                self.filtered_upto = usize::MAX;
+                self.paused = true;
+                self.scroll_to = Some(0);
+                self.unseen = 0;
+            }
+            Err(e) => cx.toast(ToastLevel::Error, e),
+        }
     }
 
     /// Keep `filtered` in step with the records: incremental for appends,
@@ -2150,6 +2215,25 @@ impl Tool for LogsTool {
             {
                 self.paused = !self.paused;
             }
+            if self.older_available() {
+                let label = if self.older_running {
+                    s.t("logs-loading-older")
+                } else {
+                    s.t("logs-load-older")
+                };
+                if hs_ui::toolbar::btn_enabled(
+                    ui,
+                    &theme,
+                    !self.older_running,
+                    ph::ARROW_UP,
+                    &label,
+                )
+                .tip(s.t("logs-load-older-tip"))
+                .clicked()
+                {
+                    self.load_older(s);
+                }
+            }
             ui.separator();
             ui.label(s.t("logs-format"));
             let mut chosen = self.state.format;
@@ -2310,6 +2394,7 @@ impl Tool for LogsTool {
         let theme = Theme::from_settings(&s.settings.read().appearance);
         self.is_home = cx.is_home;
         self.dialogs(ui, cx, &theme);
+        self.drain_older(cx);
         if cx.is_home {
             self.dashboard(ui, cx);
             return;

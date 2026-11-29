@@ -164,6 +164,27 @@ fn text(v: &Value) -> String {
     }
 }
 
+/// A frame's time as the table spells it. Grafana sends RFC 3339 strings
+/// for Loki and epoch milliseconds for other data sources; a raw epoch on
+/// the axis is what the chart drew before this.
+fn time_cell(v: &Value) -> Value {
+    let Value::Number(n) = v else {
+        return v.clone();
+    };
+    let raw = n.as_i64().unwrap_or(0);
+    // Seconds, milliseconds or nanoseconds, by magnitude.
+    let ms = if raw > 1_000_000_000_000_000 {
+        raw / 1_000_000
+    } else if raw > 100_000_000_000 {
+        raw
+    } else {
+        raw * 1000
+    };
+    chrono::DateTime::<chrono::Utc>::from_timestamp_millis(ms)
+        .map(|t| Value::String(t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)))
+        .unwrap_or_else(|| v.clone())
+}
+
 /// A frame field's name, or the one label value that tells its series
 /// apart (a Loki stream, a Prometheus label set).
 fn field_title(f: &gf::Field) -> String {
@@ -226,7 +247,7 @@ pub fn logs_table(frames: &[Frame], limit: usize) -> Table {
                 .unwrap_or_default();
             let when = time
                 .and_then(|c| f.cell(c, i))
-                .cloned()
+                .map(time_cell)
                 .unwrap_or(Value::Null);
             let level = labels
                 .and_then(|c| f.cell(c, i))
@@ -295,7 +316,7 @@ pub fn wide_table(frames: &[Frame], limit: usize) -> Table {
             let v = frames
                 .first()
                 .and_then(|f| f.cell(c, r))
-                .cloned()
+                .map(time_cell)
                 .unwrap_or(Value::Null);
             row.push(v);
         }
@@ -1071,6 +1092,20 @@ mod tests {
             models: Mutex::new(HashMap::new()),
             sources: Mutex::new(None),
         }
+    }
+
+    /// A numeric time cell (epoch milliseconds) reads as a date; a string
+    /// one is left as it came.
+    #[test]
+    fn an_epoch_time_cell_is_read_as_a_date() {
+        assert_eq!(
+            time_cell(&json!(1_795_860_000_000i64)),
+            json!("2026-11-28T10:00:00Z")
+        );
+        assert_eq!(
+            time_cell(&json!("2026-11-28T10:00:00Z")),
+            json!("2026-11-28T10:00:00Z")
+        );
     }
 
     #[test]

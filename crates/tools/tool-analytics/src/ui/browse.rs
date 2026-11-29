@@ -622,6 +622,12 @@ impl Browse {
                 self.request(s, provider, wb);
             } else if let Some(db) = id.strip_prefix("database:") {
                 self.request_tables(s, provider, db);
+            } else if let Some(inner) = id.strip_prefix("folder:") {
+                // A tree id is `kind:node-id`, and a Grafana folder's node
+                // id is itself `folder:<uid>` (the section's is
+                // `datasources`): strip the kind once to get the id
+                // `children` knows (FEAT-0135).
+                self.request(s, provider, inner);
             }
         }
         if let Some(key) = resp.clicked

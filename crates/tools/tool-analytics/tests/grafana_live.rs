@@ -65,18 +65,24 @@ async fn walk(p: &Grafana) {
     assert!(!caps.native_sql);
 
     let root = p.children("root").await.expect("root");
-    assert!(
-        root.iter().any(|n| n.name == "HyperStack Overview"),
-        "the bench dashboard: {root:?}"
-    );
+    // The bench seed keeps the dashboard in a folder, so the tree has to
+    // be walked through it, not read off the root (bench/seed).
+    let folder = root
+        .iter()
+        .find(|n| n.name == "HyperStack Demo" && n.kind == Kind::Folder)
+        .unwrap_or_else(|| panic!("the demo folder: {root:?}"));
     assert!(
         root.iter()
             .any(|n| n.name == "Data Sources" && n.kind == Kind::Folder)
     );
-    let node = root
+    let inside = p
+        .children(&folder.id)
+        .await
+        .expect("the folder's dashboards");
+    let node = inside
         .iter()
         .find(|n| n.name == "HyperStack Overview")
-        .expect("the dashboard");
+        .unwrap_or_else(|| panic!("the dashboard: {inside:?}"));
     assert_eq!(node.kind, Kind::Dashboard);
     assert!(p.item_url(Kind::Dashboard, &node.id).contains("/d/"));
 

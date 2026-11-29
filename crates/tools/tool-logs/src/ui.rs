@@ -4799,7 +4799,7 @@ impl LogsTool {
             ];
             let m = egui::Modal::new(egui::Id::new("logs-add")).show(ui.ctx(), |ui| {
                 ui.set_width(520.0);
-                ui.heading(s.t("logs-add-source"));
+                ui.heading(s.t("logs-add-source-title"));
                 ui.add_space(6.0);
                 form::field_grid(ui, "logs-add-grid", |ui| {
                     form::label(ui, &s.t("logs-kind"));
@@ -5093,7 +5093,12 @@ impl LogsTool {
                             ui.end_row();
                         }
                         form::label(ui, &s.t("logs-name"));
-                        form::text_field(ui, &mut a.name, &s.t("logs-name-hint"));
+                        let name_hint = if a.kind == 7 {
+                            s.t("logs-name-hint-grafana")
+                        } else {
+                            s.t("logs-name-hint")
+                        };
+                        form::text_field(ui, &mut a.name, &name_hint);
                         ui.end_row();
                         form::label(ui, "");
                         ui.checkbox(&mut a.save, s.t("logs-save-to-workspace"));

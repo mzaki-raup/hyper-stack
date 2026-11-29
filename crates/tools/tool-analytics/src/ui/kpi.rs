@@ -61,15 +61,30 @@ pub fn progress(value: f64, goal: f64) -> f32 {
     }
 }
 
-/// The trend as a one-column table the chart code draws as a line.
+/// The trend as a two-column table the chart code draws as a line: its
+/// step and its value. One column alone is a dimension and no metric, and
+/// the planner then says there is nothing to chart (seen on the bench,
+/// 2026-11-29).
 fn trend_table(k: &Kpi) -> Table {
     Table {
-        columns: vec![Column {
-            name: "Trend".into(),
-            title: "Trend".into(),
-            kind: ColumnKind::Decimal,
-        }],
-        rows: k.trend.iter().map(|v| vec![serde_json::json!(v)]).collect(),
+        columns: vec![
+            Column {
+                name: "Step".into(),
+                title: "Step".into(),
+                kind: ColumnKind::Integer,
+            },
+            Column {
+                name: "Trend".into(),
+                title: "Trend".into(),
+                kind: ColumnKind::Decimal,
+            },
+        ],
+        rows: k
+            .trend
+            .iter()
+            .enumerate()
+            .map(|(i, v)| vec![serde_json::json!(i), serde_json::json!(v)])
+            .collect(),
         ..Default::default()
     }
 }
@@ -208,6 +223,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_trend_is_a_line_with_a_step_and_a_value() {
+        let k = Kpi {
+            id: "k".into(),
+            name: "Open Backlog".into(),
+            value: 121.0,
+            goal: 100.0,
+            status: -1,
+            format: "Integer".into(),
+            trend: vec![90.0, 95.0, 110.0, 121.0],
+        };
+        let t = trend_table(&k);
+        assert_eq!(t.columns.len(), 2);
+        assert_eq!(t.columns[1].name, "Trend");
+        assert_eq!(t.rows.len(), 4);
+        let plan = crate::chart::plan(
+            &card_for(&Node {
+                kind: Kind::Kpi,
+                id: "k".into(),
+                name: "Open Backlog".into(),
+                description: String::new(),
+                collection: String::new(),
+                edited: String::new(),
+                editor: String::new(),
+            }),
+            &t,
+        );
+        assert!(plan.is_chart(), "the trend draws: {plan:?}");
+    }
+
+    #[test]
     fn a_kpis_numbers_are_written_in_its_format() {
         assert_eq!(format_value(1_284_000.0, "Currency"), "$1,284,000");
         assert_eq!(format_value(121.0, "Integer"), "121");
@@ -228,13 +273,16 @@ mod tests {
     }
 
     #[test]
-    fn the_trend_is_one_column_of_numbers() {
+    fn the_trend_is_a_step_and_its_value() {
         let k = Kpi {
             trend: vec![1.0, 2.5],
             ..Default::default()
         };
         let t = trend_table(&k);
-        assert_eq!((t.columns.len(), t.rows.len()), (1, 2));
-        assert_eq!(t.rows[1][0], serde_json::json!(2.5));
+        assert_eq!((t.columns.len(), t.rows.len()), (2, 2));
+        assert_eq!(
+            t.rows[1],
+            vec![serde_json::json!(1), serde_json::json!(2.5)]
+        );
     }
 }

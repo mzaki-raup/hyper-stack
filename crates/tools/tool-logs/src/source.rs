@@ -37,6 +37,23 @@ pub enum SourceSpec {
         #[serde(default)]
         container: String,
     },
+    /// One Grafana data source's log lines (Loki, Elasticsearch), read
+    /// through the server's query API (docs/tools/logs.md §21). The
+    /// connection is the Analytics activity's `grafana` profile, read
+    /// through `hs_core::grafana`; tools never depend on each other.
+    Grafana {
+        conn_id: String,
+        /// The data source's uid.
+        datasource: String,
+        /// Its type as the server names it (`loki`, `elasticsearch`).
+        #[serde(default)]
+        datasource_type: String,
+        /// The LogQL or Lucene query.
+        query: String,
+        /// Seconds between Follow reads; 0 reads once.
+        #[serde(default = "default_follow")]
+        follow_secs: u32,
+    },
     /// Text pasted from the clipboard, kept with the tab.
     Text { title: String },
     /// Several sources in one view, merged by timestamp with a source
@@ -60,6 +77,10 @@ fn default_tail() -> u32 {
     2000
 }
 
+fn default_follow() -> u32 {
+    5
+}
+
 impl SourceSpec {
     /// What the tab and the sidebar call it.
     pub fn label(&self) -> String {
@@ -78,6 +99,7 @@ impl SourceSpec {
                 .collect::<Vec<_>>()
                 .join(" "),
             SourceSpec::K8sPod { pod, .. } => pod.clone(),
+            SourceSpec::Grafana { query, .. } => query.chars().take(48).collect(),
             SourceSpec::Text { title } => title.clone(),
             SourceSpec::Merge { parts } => parts
                 .iter()
@@ -105,6 +127,18 @@ impl SourceSpec {
                     format!("{namespace}/{pod} [{container}]")
                 }
             }
+            SourceSpec::Grafana {
+                datasource,
+                datasource_type,
+                query,
+                ..
+            } => {
+                if datasource_type.is_empty() {
+                    format!("Grafana · {datasource} · {query}")
+                } else {
+                    format!("Grafana · {datasource_type} · {datasource} · {query}")
+                }
+            }
             SourceSpec::Text { title } => title.clone(),
             SourceSpec::Merge { parts } => parts
                 .iter()
@@ -123,6 +157,7 @@ impl SourceSpec {
             SourceSpec::SshFile { .. } => ph::HARD_DRIVES,
             SourceSpec::Command { .. } => ph::TERMINAL,
             SourceSpec::K8sPod { .. } => ph::SHIPPING_CONTAINER,
+            SourceSpec::Grafana { .. } => ph::CHART_LINE,
             SourceSpec::Text { .. } => ph::CLIPBOARD_TEXT,
             SourceSpec::Merge { .. } => ph::ROWS,
         }
@@ -133,6 +168,7 @@ impl SourceSpec {
             SourceSpec::SshFile { conn_id, .. } => Some(conn_id),
             SourceSpec::Command { conn_id, .. } => conn_id.as_deref(),
             SourceSpec::K8sPod { conn_id, .. } => Some(conn_id),
+            SourceSpec::Grafana { conn_id, .. } => Some(conn_id),
             _ => None,
         }
     }
@@ -155,6 +191,12 @@ impl SourceSpec {
                 pod,
                 container,
             } => format!("logs://k8s/{conn_id}/{namespace}/{pod}/{container}"),
+            SourceSpec::Grafana {
+                conn_id,
+                datasource,
+                query,
+                ..
+            } => format!("logs://grafana/{conn_id}/{datasource}/{query}"),
             SourceSpec::Text { title } => format!("logs://text/{title}"),
             SourceSpec::Merge { parts } => format!(
                 "logs://merge/{}",
@@ -323,5 +365,43 @@ mod tests {
         };
         assert_ne!(one.uri(), two.uri());
         assert_eq!(one.describe(), "shop/web [app]");
+    }
+
+    /// A Grafana source keeps its server, data source, query and Follow
+    /// interval through the workspace file, and its uri tells two queries
+    /// on one server apart.
+    #[test]
+    fn a_grafana_source_round_trips_and_names_its_query() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = SavedSource {
+            name: "Loki errors".into(),
+            spec: SourceSpec::Grafana {
+                conn_id: "g1".into(),
+                datasource: "loki".into(),
+                datasource_type: "loki".into(),
+                query: "{app=\"orders\"} |= \"error\"".into(),
+                follow_secs: 5,
+            },
+            ..Default::default()
+        };
+        s.save(dir.path()).unwrap();
+        assert_eq!(SavedSource::load_all(dir.path()), vec![s.clone()]);
+        assert_eq!(s.spec.conn_id(), Some("g1"));
+        assert!(s.spec.describe().contains("loki"));
+        let other = SourceSpec::Grafana {
+            conn_id: "g1".into(),
+            datasource: "loki".into(),
+            datasource_type: "loki".into(),
+            query: "{app=\"payments\"}".into(),
+            follow_secs: 5,
+        };
+        assert_ne!(s.spec.uri(), other.uri());
+        // A source written before Follow existed reads as five seconds.
+        let old: SourceSpec = serde_json::from_value(serde_json::json!({
+            "kind": "grafana", "conn_id": "g1", "datasource": "loki",
+            "datasource_type": "loki", "query": "{}"
+        }))
+        .expect("the saved shape");
+        assert!(matches!(old, SourceSpec::Grafana { follow_secs: 5, .. }));
     }
 }

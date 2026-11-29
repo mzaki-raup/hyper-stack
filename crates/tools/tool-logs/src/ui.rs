@@ -137,7 +137,6 @@ fn default_highlights() -> Vec<Highlight> {
 /// The Add Source form, which doubles as Edit Source: the fields are the
 /// same ones, and `editing` carries the name the source had so the old
 /// file can be removed when it is renamed (owner's request, 2026-10-23).
-#[derive(Default)]
 struct AddSource {
     kind: usize,
     name: String,
@@ -156,6 +155,88 @@ struct AddSource {
     editing: Option<String>,
     /// Its place in the list, kept across an edit.
     order: u32,
+    /// Grafana: the data source's uid and type, the query and Follow.
+    datasource: String,
+    datasource_type: String,
+    query: String,
+    follow: bool,
+    follow_secs: u32,
+    /// The data sources read for the chosen connection.
+    grafana: Arc<Mutex<GrafanaForm>>,
+}
+
+impl Default for AddSource {
+    fn default() -> Self {
+        Self {
+            kind: 0,
+            name: String::new(),
+            path: String::new(),
+            conn_id: String::new(),
+            command: String::new(),
+            format: Format::Auto,
+            tail_lines: 0,
+            pasted: String::new(),
+            unit: String::new(),
+            log_name: String::new(),
+            save: false,
+            editing: None,
+            order: 0,
+            datasource: String::new(),
+            datasource_type: String::new(),
+            query: String::new(),
+            follow: true,
+            follow_secs: 5,
+            grafana: Arc::new(Mutex::new(GrafanaForm::default())),
+        }
+    }
+}
+
+/// One Grafana data source as the form lists it: uid, name, type.
+type DataSourceRow = (String, String, String);
+
+/// What the Add Source form knows about one Grafana connection's data
+/// sources: read once per connection, on the runtime.
+#[derive(Default)]
+struct GrafanaForm {
+    loaded_for: String,
+    busy: bool,
+    /// Each data source, or why they could not be read.
+    state: Option<Result<Vec<DataSourceRow>, String>>,
+}
+
+/// Read the chosen connection's data sources once, if they have not been.
+fn ensure_grafana_sources(form: &Arc<Mutex<GrafanaForm>>, s: &Services, conn_id: &str) {
+    if conn_id.is_empty() {
+        return;
+    }
+    {
+        let mut g = form.lock();
+        if g.loaded_for == conn_id || g.busy {
+            return;
+        }
+        g.loaded_for = conn_id.to_string();
+        g.busy = true;
+        g.state = None;
+    }
+    // The profile and the vault are read here, on the UI thread.
+    let client = crate::grafana::client(s, conn_id);
+    let f = form.clone();
+    let waker = s.runtime.waker();
+    s.runtime.spawn(async move {
+        let result = match client {
+            Ok(c) => c.datasources().await.map(|list| {
+                list.into_iter()
+                    .map(|d| (d.uid, d.name, d.ty))
+                    .collect::<Vec<_>>()
+            }),
+            Err(e) => Err(e),
+        };
+        let mut g = f.lock();
+        g.busy = false;
+        g.state = Some(result);
+        drop(g);
+        waker.request_repaint();
+    });
 }
 
 impl AddSource {
@@ -225,6 +306,31 @@ impl AddSource {
     /// than to a path or a command. Opening the form on it anyway would
     /// turn it into something else the moment it was saved.
     fn editing(src: &SavedSource) -> Option<Self> {
+        if let SourceSpec::Grafana {
+            conn_id,
+            datasource,
+            datasource_type,
+            query,
+            follow_secs,
+        } = &src.spec
+        {
+            return Some(Self {
+                kind: 7,
+                name: src.name.clone(),
+                conn_id: conn_id.clone(),
+                datasource: datasource.clone(),
+                datasource_type: datasource_type.clone(),
+                query: query.clone(),
+                follow: *follow_secs > 0,
+                follow_secs: if *follow_secs == 0 { 5 } else { *follow_secs },
+                format: src.format,
+                tail_lines: src.tail_lines,
+                save: true,
+                editing: Some(src.name.clone()),
+                order: src.order,
+                ..Default::default()
+            });
+        }
         let (kind, path, conn_id, command) = match &src.spec {
             SourceSpec::LocalFile { path } => (0, path.clone(), String::new(), String::new()),
             SourceSpec::SshFile { conn_id, path } => {
@@ -240,6 +346,7 @@ impl AddSource {
             ),
             SourceSpec::K8sPod { .. } | SourceSpec::Merge { .. } => return None,
             SourceSpec::Text { .. } => (4, String::new(), String::new(), String::new()),
+            SourceSpec::Grafana { .. } => return None,
         };
         Some(Self {
             kind,
@@ -255,6 +362,7 @@ impl AddSource {
             save: true,
             editing: Some(src.name.clone()),
             order: src.order,
+            ..Default::default()
         })
     }
 }
@@ -1231,10 +1339,17 @@ fn resolve_record_path(raw: &str, spec: Option<&SourceSpec>, roots: &[PathBuf]) 
 }
 
 fn saved_icon_for(spec: &SourceSpec) -> &'static str {
+    // A Grafana source is a source of its own, not a file whose name
+    // happens to name a server: its glyph is its own (its labels are
+    // searched, not its query).
+    if matches!(spec, SourceSpec::Grafana { .. }) {
+        return spec.icon();
+    }
     let text = match spec {
         SourceSpec::LocalFile { path } | SourceSpec::SshFile { path, .. } => path.as_str(),
         SourceSpec::Command { command, .. } => command.as_str(),
         SourceSpec::K8sPod { pod, .. } => pod.as_str(),
+        SourceSpec::Grafana { query, .. } => query.as_str(),
         SourceSpec::Text { title } => title.as_str(),
         SourceSpec::Merge { .. } => "",
     };
@@ -1659,6 +1774,12 @@ impl Tool for LogsTool {
                     format!("{namespace}/{pod}/{container}")
                 };
             }
+            SourceSpec::Grafana {
+                datasource, query, ..
+            } => {
+                command = datasource.clone();
+                path = query.clone();
+            }
             SourceSpec::Text { .. } => {}
             SourceSpec::Merge { parts } => {
                 command = parts
@@ -1675,7 +1796,12 @@ impl Tool for LogsTool {
             Some(c) => head.icon_hex(hs_ui::theme::to_hex(c)),
             None => head,
         };
-        Some(head.fact("Command", command).fact("Path", path).fact(
+        let (first, second) = if matches!(spec, SourceSpec::Grafana { .. }) {
+            ("Data Source", "Query")
+        } else {
+            ("Command", "Path")
+        };
+        Some(head.fact(first, command).fact(second, path).fact(
             if self.session_user.is_empty() {
                 "Host"
             } else {
@@ -4584,6 +4710,7 @@ impl LogsTool {
                 "logs-kind-paste",
                 "logs-kind-journald",
                 "logs-kind-eventlog",
+                "logs-kind-grafana",
             ];
             let m = egui::Modal::new(egui::Id::new("logs-add")).show(ui.ctx(), |ui| {
                 ui.set_width(520.0);
@@ -4730,6 +4857,110 @@ impl LogsTool {
                             ui.add(egui::DragValue::new(&mut a.tail_lines).range(0..=100_000));
                             ui.end_row();
                         }
+                        7 => {
+                            form::label(ui, &s.t("logs-connection"));
+                            let conns: Vec<(String, String, hs_ui::icons::ConnIcon)> = s
+                                .connections
+                                .read()
+                                .of_kind("grafana")
+                                .map(|c| {
+                                    let icon = hs_ui::icons::profile_conn_icon(c);
+                                    (c.id.clone(), c.name.clone(), icon)
+                                })
+                                .collect();
+                            let current = conns.iter().find(|(id, ..)| *id == a.conn_id);
+                            let current_mark = match current {
+                                Some((.., icon)) => hs_ui::form::Mark::conn(*icon, theme),
+                                None => hs_ui::form::Mark::glyph(
+                                    hs_ui::icons::connection_icon("grafana", ""),
+                                    Some(theme.text_muted),
+                                ),
+                            };
+                            let current = current
+                                .map(|(_, n, _)| n.clone())
+                                .unwrap_or_else(|| s.t("logs-pick-connection"));
+                            hs_ui::form::mark_combo(
+                                ui,
+                                egui::ComboBox::from_id_salt("logs-add-conn"),
+                                current_mark,
+                                current,
+                                |ui| {
+                                    for (id, name, icon) in &conns {
+                                        hs_ui::form::mark_selectable_value(
+                                            ui,
+                                            &mut a.conn_id,
+                                            id.clone(),
+                                            hs_ui::form::Mark::conn(*icon, theme),
+                                            name,
+                                        );
+                                    }
+                                },
+                            );
+                            ui.end_row();
+                            ensure_grafana_sources(&a.grafana, &s, &a.conn_id);
+                            form::label(ui, &s.t("logs-datasource"));
+                            let listing = {
+                                let g = a.grafana.lock();
+                                g.state.clone()
+                            };
+                            let list = match listing {
+                                Some(Ok(list)) => list,
+                                _ => Vec::new(),
+                            };
+                            let chosen = list
+                                .iter()
+                                .find(|(uid, ..)| *uid == a.datasource)
+                                .map(|(_, name, ty)| format!("{name} ({ty})"))
+                                .unwrap_or_else(|| {
+                                    if a.datasource.is_empty() {
+                                        s.t("logs-datasource-pick")
+                                    } else {
+                                        a.datasource.clone()
+                                    }
+                                });
+                            egui::ComboBox::from_id_salt("logs-grafana-ds")
+                                .selected_text(chosen)
+                                .show_ui(ui, |ui| {
+                                    for (uid, name, ty) in &list {
+                                        if hs_ui::form::selectable_label(
+                                            ui,
+                                            a.datasource == *uid,
+                                            format!("{name} ({ty})"),
+                                        )
+                                        .clicked()
+                                        {
+                                            a.datasource = uid.clone();
+                                            a.datasource_type = ty.clone();
+                                        }
+                                    }
+                                });
+                            ui.end_row();
+                            if list.is_empty() && !a.conn_id.is_empty() {
+                                form::row_hint(ui, theme, &s.t("logs-datasource-hint"));
+                            }
+                            form::label(ui, &s.t("logs-query"));
+                            ui.add(
+                                egui::TextEdit::multiline(&mut a.query)
+                                    .hint_text(s.t("logs-query-hint"))
+                                    .code_editor()
+                                    .desired_rows(3)
+                                    .desired_width(f32::INFINITY),
+                            );
+                            ui.end_row();
+                            form::label(ui, &s.t("logs-follow"));
+                            hs_ui::form::centred_row(ui, |ui| {
+                                ui.checkbox(&mut a.follow, "");
+                                ui.add(
+                                    egui::DragValue::new(&mut a.follow_secs)
+                                        .range(1..=30)
+                                        .suffix(" s"),
+                                );
+                            });
+                            ui.end_row();
+                            form::label(ui, &s.t("logs-tail-lines"));
+                            ui.add(egui::DragValue::new(&mut a.tail_lines).range(1..=5000));
+                            ui.end_row();
+                        }
                         6 => {
                             form::label(ui, &s.t("logs-eventlog-name"));
                             form::centred_row_wrapped(ui, |ui| {
@@ -4799,6 +5030,11 @@ impl LogsTool {
                         3 => !a.conn_id.is_empty() && !a.command.trim().is_empty(),
                         5 => true,
                         6 => !a.log_name.trim().is_empty(),
+                        7 => {
+                            !a.conn_id.is_empty()
+                                && !a.datasource.is_empty()
+                                && !a.query.trim().is_empty()
+                        }
                         _ => !a.pasted.trim().is_empty(),
                     };
                     if ui
@@ -4874,6 +5110,16 @@ impl LogsTool {
                         SourceSpec::Command {
                             conn_id: Some(a.conn_id.clone()),
                             command: a.command.trim().to_string(),
+                        },
+                        None,
+                    ),
+                    7 => (
+                        SourceSpec::Grafana {
+                            conn_id: a.conn_id.clone(),
+                            datasource: a.datasource.clone(),
+                            datasource_type: a.datasource_type.clone(),
+                            query: a.query.trim().to_string(),
+                            follow_secs: if a.follow { a.follow_secs.max(1) } else { 0 },
                         },
                         None,
                     ),

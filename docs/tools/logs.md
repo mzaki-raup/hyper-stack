@@ -919,3 +919,23 @@ never depend on each other.
 - Testing: the bench runs **Loki** and **Grafana** (profile `bi`), with
   seeded log lines in several levels and labels (`docs/tools/analytics.md`
   §4.12; `bench/README.md`).
+- **As built (FEAT-0136).** The form's seventh source type is **Grafana
+  (Loki, Elasticsearch)**: a saved `grafana` connection (picked with its
+  mark), a **Data Source** chosen from that account's `/api/datasources`
+  (uid and type kept), the **Query**, **Follow** with its interval (1 to
+  30 s, default 5; off reads once) and **History Lines** (the engine's cap,
+  1 to 5000). The first read asks for the **last 24 hours** (Follow starts
+  from the newest line seen), and each following read overlaps by one
+  millisecond and drops duplicates by time and line, so a burst in one
+  millisecond is neither missed nor shown twice. Each frame row becomes a
+  record: the line, its time, its labels as **fields**, and the level from
+  the `level`/`detected_level` label, else the shared parser. The client is
+  `hs_core::grafana`, shared with the Analytics provider; the vault is read
+  before the read starts, so a locked vault is the tab's sentence at once.
+  A refused credential, a missing profile and a query error all land in the
+  tab's error state. Not built: **older lines** (the spec's page backwards;
+  the source reads the last day and then follows), and the source wears the
+  Grafana **glyph** rather than the product mark, because a saved source's
+  icon is a glyph (`SourceSpec::icon`) while a mark is a connection-level
+  `ConnIcon`. Its colour still rotates with its place in the list.
+

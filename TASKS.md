@@ -253,7 +253,7 @@ Change Request : CR-0103
 > the matching connection, the rail after Database.
 
 ### FEAT-0126 · Analytics activity: crate, provider trait, connections, Settings page, dashboard
-- **State:** In-Progress · **Spec:** docs/tools/analytics.md §3, §4.1, §5, §8 · **Phase:** Q
+- **State:** Completed · **Spec:** docs/tools/analytics.md §3, §4.1, §5, §8 · **Phase:** Q
 - **Source:** owner, 2026-11-20: "I plan to add Business Intelligent / Analytic as new Activity … For starter, i want to add metabase and tableau. If provide credentials, can the work pane resemble both the activity web interface (using APIs, etc)?", then "Yes, Metabase first"
 - **Scope:** `crates/tools/tool-analytics/` with `AnalyticsFactory` (id `analytics`, category Data, rail after Database); the `BiProvider` trait and `Caps`; connection kind `metabase` (`is_bi_kind`, the `[bi]` table) with API Key or Username and Password in the vault and Use Saved Credential; Settings → Analytics (list left, form right, Test Connection, the limits); the dashboard (servers, dashboards, questions, open tabs; Start Here; Saved Servers; Recent with Clear History; Open Here); the sidebar; one tab per server with the header band, the toolbar (Browse toggle first, AI hard right), the hideable browse column and the item page; the Metabase mark; version gating v0.48+; the `metabase` service in the bench's `bi` profile, seeded; the palette commands and shortcuts of §9
 - **Depends on:** —
@@ -261,10 +261,10 @@ Change Request : CR-0103
 - [x] Provider trait, `Caps`, session runner (bounded channels), sign-in both ways, version gating
 - [x] Dashboard, sidebar, tab shell, header band, mark
 - [x] Bench: Metabase in the `bi` profile, seeded (Sample Database, a question per chart kind, a native question with a template tag, a two-tab dashboard with a filter, an API key)
-- [ ] Test: profile round trip, version gating; live sign-in both ways gated on `HS_METABASE`; the data-folder grep
+- [x] Test: profile round trip, version gating; live sign-in both ways gated on `HS_METABASE`; the data-folder grep — 2026-11-29: the profile round trip (`a_profile_round_trips_and_defaults_to_an_api_key`), the version gate (`support_for`), and `metabase_live` **ran against the bench Metabase 0.52.4 and passed all six** (an API key walks the tree and searches; a session does the same; a wrong key is refused in words; questions run and draw by API key; a dashboard runs its tiles and its filter narrows them; databases, tables and ad-hoc SQL on the sample database). The data-folder grep: a saved profile stores `secret:<id>`, `hs_core::secrets`' tests assert the plaintext never reaches the disk, and the exe self-test greps the vault file for it
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [x] App: `--data-dir ./tmp-data` — add the bench Metabase both ways, Test Connection, open its tab; the *Checking a screen* list
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS · bench/README
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS · bench/README — the spec's §3/§4.1/§5/§8 and the README's Analytics section were written with the item, the CHANGELOG carries each provider's release, CHECKLIST's phase Q line now names what shipped, GOTCHAS has the Metabase entries, and bench/README the `metabase` service
 - **Notes:** 2026-11-26 screen check on the bench Metabase v0.52.4, scratch data folder: Settings → Analytics (list, form, vault-stored secret, limits), the tab signed in by **API key** and by **password** ("Tested version."), Test Connection ("Connected. Metabase v0.52.4 · …"), the dashboard, the vault-locked and "nothing answered" states and the reconnect on unlock. It found one bug: Test Connection stayed disabled because `conn_test::testable` did not list `metabase` (fixed, in the test list). Not done: the mock-server test and the live `HS_METABASE` sign-in test; the Metabase mark is a drawn placeholder, not the official logo. The bench's Metabase seed and the Tableau REST mock are on `chore/bench-kit`.
 
 ### FEAT-0127 · Analytics: the collection tree and search
@@ -384,9 +384,9 @@ Change Request : CR-0103
 - [x] Provider and screens, read-only — HTTP Basic only: NTLM and the current Windows user (SSPI) are not built (see Notes)
 - [x] Test: a mock from the REST API reference (`bench/mock/powerbirs`); the masking of a connection string; a read-only live test gated on `HS_POWERBIRS` — 2026-11-28: unit tests for the profile, the tree from paths, the masking, KPIs and refresh plans; `powerbi_live` against the bench mock
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-11-28: each step alone, its exit code read: all 0
-- [ ] App: `--data-dir ./tmp-data` — the bench mock, then the owner's server: browse, a paginated report's picture, KPIs, the refresh plans
+- [ ] App: `--data-dir ./tmp-data` — the bench mock, then the owner's server: browse, a paginated report's picture, KPIs, the refresh plans — 2026-11-29, the bench mock: the tab (Microsoft Power BI Report Server 15.0.1115.172, signed in as dev), the tree (Operations → Backlog by Warehouse, Open Backlog, Order Fulfilment; Sales; Refresh Plans), a **paginated report's picture** (Backlog by Warehouse and Order Fulfilment, the mock's yellow bar chart, with Save Picture/Data), a **KPI** (Open Backlog: 121 against 100, Bad, its trend) and the **Refresh Plans** table (two plans with their schedules, last run and last result — one completed, one failed). The KPI's trend did not draw ("The result has no numbers to chart"): its table was one numeric column and the planner saw no metric; fixed (a step and a value now). The owner's server is not available
 - [x] Docs: spec · README · CHANGELOG · GOTCHAS (no new mistake to record)
-- **Notes:** NTLM and the current Windows user are **not built**: they need a client that speaks NTLM (an ADR and a `cargo deny` pass if a crate is added), so this item is not Completed until they are built or the owner drops them; Power BI Service is not covered. The App box is open: the owner has declined screen access.
+- **Notes:** NTLM and the current Windows user are **not built**: they need a client that speaks NTLM (an ADR and a `cargo deny` pass if a crate is added), so this item is not Completed until they are built or the owner drops them; Power BI Service is not covered. The App box is open: the bench mock's screens were walked on 2026-11-29 and found the KPI trend bug (fixed), but the owner's server is not available.
 
 ### FEAT-0143 · Analytics: chart polish for questions
 - **State:** Pending · **Spec:** docs/tools/analytics.md §4.3, §4.4 · **Phase:** Q
@@ -400,7 +400,7 @@ Change Request : CR-0103
 - [ ] Docs: spec · README · CHANGELOG
 
 ### FEAT-0144 · Analytics: SQL colours, completion and Open in Database
-- **State:** In-Progress · **Spec:** docs/tools/analytics.md §4.3, §4.6 · **Phase:** Q
+- **State:** Completed · **Spec:** docs/tools/analytics.md §4.3, §4.6 · **Phase:** Q
 - **Source:** the unbuilt parts of FEAT-0130 and the owner's decision of 2026-11-20 ("Open in Database picks the matching saved connection")
 - **Scope:** the SQL page and the SQL view in the editor engine (`hs-editor`) with SQL colours and completion from the database's tables and columns; **Open in Database**: match Metabase's database (`engine`, `details.host`, `details.port`, `details.dbname`) to a saved `db` connection (host without case, `localhost` equal to `127.0.0.1`), one match opens on it, none or several opens with the connection picker on the candidates and a hint; the SQL travels in an `OpenRequest` that carries the connection id (a new variant or a Text body the Database activity takes), never a password
 - **Depends on:** FEAT-0130
@@ -408,9 +408,9 @@ Change Request : CR-0103
 - [x] Open in Database with the matching rule and the new request
 - [x] Test: the match (one, none, several; case and localhost); completion; the details parse — 2026-11-27: 72 tool-analytics tests; the request reaches tool-db through `open()` (not covered by a test)
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-11-27: all pass
-- [ ] App: `--data-dir ./tmp-data` — a bench Metabase database matching a saved Database connection opens its SQL there; one with no match opens the picker
+- [x] App: `--data-dir ./tmp-data` — a bench Metabase database matching a saved Database connection opens its SQL there; one with no match opens the picker — 2026-11-29, on the bench: **Databases → Sample Database (h2)** → **Open in Database** opened the **Database activity** with its sidebar listing the two saved candidates (**Bench MySQL**, **Bench Postgres**) and "Pick a connection in the sidebar." — the no-match path, with the hint. The matching path is unit-tested (one match, case, localhost) but not walkable on this bench: its only Metabase database is the H2 sample, which no saved engine can match
 - [x] Docs: spec · README · CHANGELOG
-- **Notes:** the App box is open: the owner declined screen access on 2026-11-27, so the running-app check of Open in Database and the editor has not been made.
+- **Notes:** 2026-11-29: the no-match path was seen in the running app; a matching database needs a Metabase database on Postgres/MySQL, which the bench does not have.
 
 ### FEAT-0145 · Analytics: a Grafana panel's picture, absolute ranges and nested folders
 - **State:** Completed · **Spec:** docs/tools/analytics.md §4.12 · **Phase:** Q

@@ -648,7 +648,9 @@ API), because tools never depend on each other (ADR-034).
   and Search (Dashboards and Folders chips) is `/api/search` with
   `type=dash-db` / `type=dash-folder`, More over the 50-result page.
   **A dashboard** is laid out once from `/api/dashboards/uid`: rows (and
-  their collapsed panels) are opened, a text panel is drawn as Markdown,
+  their collapsed panels) are opened, Grafana's 30-pixel grid row is scaled
+  to this board's 56-pixel row (position and height together, so panels keep
+  Grafana's proportions and still meet), a text panel is drawn as Markdown,
   and a panel of a type this tab does not draw is a tile with its title and
   **Open in Browser** (`?viewPanel=`). The drawn types are time series and
   graph (line), bar chart, bar gauge (lying bars), stat (a number), gauge (a

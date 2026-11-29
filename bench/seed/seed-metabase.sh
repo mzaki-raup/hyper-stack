@@ -97,15 +97,22 @@ count = [["count"]]
 by_month = mbql(orders, aggregation=count, breakout=[created])
 by_category = mbql(orders, aggregation=count, breakout=[category])
 cards = {
-    "table": card("Orders table", "table", mbql(orders, limit=200)),
+    # The TOTAL column is written as money, which the table still sorts
+    # as a number (FEAT-0143's App check).
+    "table": card("Orders table", "table", mbql(orders, limit=200),
+                  {"column_settings": {'["name","TOTAL"]': {"number_style": "currency",
+                                                           "currency": "USD"}}}),
     "line": card("Orders per month", "line", by_month),
     "area": card("Orders per month (area)", "area", by_month),
     "bar": card("Orders by category", "bar", by_category),
     "row": card("Orders by category (row)", "row", by_category),
     "pie": card("Share of orders by category", "pie", by_category),
     "scalar": card("Orders in total", "scalar", mbql(orders, aggregation=count)),
+    # Sum against count: the count gets the right-hand axis (FEAT-0143).
     "combo": card("Revenue per month", "combo",
-                  mbql(orders, aggregation=[["sum", total], ["count"]], breakout=[created])),
+                  mbql(orders, aggregation=[["sum", total], ["count"]], breakout=[created]),
+                  {"series_settings": {"sum": {"color": "#EF8C8C"},
+                                       "count": {"color": "#509EE3"}}}),
 }
 tag = {"id": str(uuid.uuid4()), "name": "min_total", "display-name": "Min total",
        "type": "number", "default": "100"}
@@ -115,9 +122,11 @@ cards["native"] = call("POST", "/api/card", {
     "dataset_query": {"type": "native", "database": db["id"], "native": {
         "query": "SELECT ID, TOTAL, CREATED_AT FROM ORDERS WHERE TOTAL > {{min_total}} LIMIT 100",
         "template-tags": {"min_total": tag}}},
+    # Its value list is what the question's parameter picker shows.
     "parameters": [{"id": tag["id"], "name": "Min total", "slug": "min_total",
                     "type": "number/=", "target": ["variable", ["template-tag", "min_total"]],
-                    "default": 100}],
+                    "default": 100, "values_source_type": "static-list",
+                    "values_source_config": {"values": ["100", "500", "1000"]}}],
 }, session)["id"]
 
 dash = call("POST", "/api/dashboard", {"name": "HyperStack Overview", "collection_id": coll}, session)["id"]

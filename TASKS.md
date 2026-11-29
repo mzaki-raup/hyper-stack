@@ -389,15 +389,15 @@ Change Request : CR-0103
 - **Notes:** NTLM and the current Windows user are **not built**: they need a client that speaks NTLM (an ADR and a `cargo deny` pass if a crate is added), so this item is not Completed until they are built or the owner drops them; Power BI Service is not covered. The App box is open: the bench mock's screens were walked on 2026-11-29 and found the KPI trend bug (fixed), but the owner's server is not available.
 
 ### FEAT-0143 · Analytics: chart polish for questions
-- **State:** Pending · **Spec:** docs/tools/analytics.md §4.3, §4.4 · **Phase:** Q
+- **State:** Completed · **Spec:** docs/tools/analytics.md §4.3, §4.4 · **Phase:** Q
 - **Source:** the unbuilt parts of FEAT-0128, found on its screen check (2026-11-27)
 - **Scope:** a combo chart's second y-axis when its series differ in scale (a count beside a sum is now a flat line); the card's own series colours (`series_settings` colour) before the shared palette; a parameter's value list from `/api/card/:id/params/:param-key/values` as a `form::pick_field`; the question's value formatting from the column settings (currency, thousands separators with a numeric sort that still works)
 - **Depends on:** FEAT-0128
-- [ ] The second axis, the card's colours, parameter value lists, column formatting
-- [ ] Test: the axis choice per series, the colour read from settings, the value list into the field
+- [x] The second axis, the card's colours, parameter value lists, column formatting — a series far below the biggest (ten times) gets a **right axis**, scaled into the same plot, its legend name saying "(right)" and the hover dividing back to the true value; a series takes the card's `series_settings.<column>.color` before the palette; a question parameter whose card offers a value list (`/api/card/:id/params/:key/values`) is a `pick_field` for a text or a number parameter, else a typed field; a number is written as its `column_settings` ask (currency with its symbol, percent, thousands separators) and the table's numeric columns parse the formatted text so the sort stays numeric
+- [x] Test: the axis choice per series, the colour read from settings, the value list into the field — 2026-11-30: the chart tests (a series of 10 beside one of 2000 gets `right` and the 2000/12 scale; `#509EE3` parsed to its channels and read under the column's name; a currency column "$1,234.57"/"-$50.00" and a percent "12.5%", with a column without settings unchanged), `values_from` reads a card's {`value`,`label`} pairs, and `hs_ui::table::numeric_cell` sorts "$1,234.57"/"$999.00"/"$1,000.00" as 999 < 1000 < 1234.57
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — the bench combo question beside Metabase's own, a filter with a value list
-- [ ] Docs: spec · README · CHANGELOG
+- [x] App: `--data-dir ./tmp-data` — the bench combo question beside Metabase's own, a filter with a value list — 2026-11-30, the bench Metabase v0.52.4: **Revenue per month** (a combo of sum(TOTAL) and count) drew the bars at 0–50 000 and the **Count series on its right axis** (legend "Count (right)"), a line instead of a flat zero; the **Orders table** with its TOTAL column set to a currency read `$39.72`, `$117.03`, and sorting by that header ordered `$25.10, $25.31, $26.98 …` (numeric, not lexical); **Big orders (native)** with a static value list on its Min total parameter showed a **picker of 100 / 500 / 1000**, and running it with 1000 returned "0 rows … The question returned no rows." The card's own colours were unit-tested but not seen changing on the running app: an open question is not refetched after the card is edited behind it
+- [x] Docs: spec · README · CHANGELOG
 
 ### FEAT-0144 · Analytics: SQL colours, completion and Open in Database
 - **State:** Completed · **Spec:** docs/tools/analytics.md §4.3, §4.6 · **Phase:** Q

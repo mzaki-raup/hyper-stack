@@ -212,10 +212,14 @@ disabled with the reason, never hidden). The trait's questions:
   compiled a query-builder question to (`data.native_form.query` of the
   result, marked as generated); **Open in Database** opens the SQL in a new
   Database tab (FEAT-0144, §4.6). Parameters are text,
-  number and date fields prefilled with the card's defaults; filling a
-  field from the server's value list (`pick_field`) is not built yet.
-  Numbers show without a thousands separator, so a column still sorts as
-  numbers; decimals show up to two places.
+  number and date fields prefilled with the card's defaults; a parameter
+  whose card offers a value list (`/api/card/:id/params/:param-key/values`)
+  is a `pick_field` (a typed value is still accepted), and anything else
+  stays a text field. A number is written as the column's
+  `column_settings` ask — `number_style` currency (with its symbol),
+  percent, or a grouped decimal with thousands separators; the table still
+  sorts it as a number, because its numeric columns parse the formatted
+  text (`numeric_cell`).
 
 ### 4.4 Charts
 
@@ -247,11 +251,14 @@ and `scalar.field` / `progress.goal` / `gauge.segments` into a plan, tested
 per kind from recorded results; a second dimension with one metric splits
 into a series per value; a row chart lists the first category at the top;
 a gauge is drawn as a progress bar against its last segment, or as a number
-where it has no goal. Series colours follow the shared palette of eight, not
-the card's own colours yet. A combo draws lines and bars on **one** axis (a
-count beside a sum shows as a flat line: Metabase's second axis is not
-built). Funnel and waterfall (phase 1b), map, pivot, sankey and object are
-the table with the hint and Open in Browser.
+where it has no goal. A series' colour is the card's own
+(`series_settings.<column>.color`) where it set one, else the shared
+palette of eight. A combo whose series differ by an order of magnitude gives
+the small one a **right-hand axis**: its values are scaled into the same
+plot, its legend name says "(right)" and the hover divides back to the true
+value and says so — a count beside a sum reads as a line, not as zero.
+Funnel and waterfall (phase 1b), map, pivot, sankey and object are the table
+with the hint and Open in Browser.
 
 ### 4.5 Dashboards
 

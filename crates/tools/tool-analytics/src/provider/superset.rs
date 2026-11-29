@@ -223,6 +223,7 @@ impl BiProvider for Superset {
             view_files: &[],
             view_filters: false,
             kpis: false,
+            explore: false,
             extracts_keys: [""; 4],
         }
     }

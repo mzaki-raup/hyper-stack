@@ -639,6 +639,36 @@ API), because tools never depend on each other (ADR-034).
 - **Version gating**: `/api/health` gives `version` (Grafana 9 to 11 are
   the targets; the bench runs 11.3); the provider uses `/api/ds/query` on
   9+ and says so on an older server.
+- **As built (FEAT-0135).** Kind `grafana`: the site root, a service-account
+  token or a username and password, an organisation id and TLS. `connect`
+  reads `/api/health` for the version and one folder page to prove the
+  credential, and names who signed in from `/api/user`. The tree is the
+  folders, the dashboards outside a folder, and a **Data Sources** section
+  listing every data source with its type; a folder opens its dashboards,
+  and Search (Dashboards and Folders chips) is `/api/search` with
+  `type=dash-db` / `type=dash-folder`, More over the 50-result page.
+  **A dashboard** is laid out once from `/api/dashboards/uid`: rows (and
+  their collapsed panels) are opened, a text panel is drawn as Markdown,
+  and a panel of a type this tab does not draw is a tile with its title and
+  **Open in Browser** (`?viewPanel=`). The drawn types are time series and
+  graph (line), bar chart, bar gauge (lying bars), stat (a number), gauge (a
+  progress bar against `fieldConfig.defaults.max`), table, pie, and logs
+  (time, level from the `level`/`detected_level` label, and the line).
+  Frames from `/api/ds/query` become a table the Metabase chart code draws
+  unchanged. **Template variables** are the dashboard's other parameters,
+  listed from the model's `options` (or a custom variable's `query`), and
+  are substituted as `$name` and its braced form in every target. The
+  **time range** is a picker in the toolbar (Last 5 minutes to Last 30 days,
+  opening on the dashboard's own `time.from` where the picker has it); a
+  choice applies and reruns the tiles. Auto-Refresh is the dashboard page's
+  own. **Explore** is the page of a data source: a query in the source's
+  language (Loki takes `expr`, anything else `query`) and a range, run as a
+  Job with cancel and read as a table or a chart. Not built: **Open Picture**
+  (the Image Renderer's `/render/d-solo`; the client has `render_png`, no
+  screen offers it), absolute time ranges, nested folders (the server's
+  folders are one level here), and a variable whose choices the model does
+  not carry (it stays a typed field). The live test reads the bench
+  Grafana's own dashboard and its Loki lines; there is no table-driven mock.
 
 ### 4.13 Later (not specified further now)
 

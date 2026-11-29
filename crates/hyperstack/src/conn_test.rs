@@ -226,6 +226,7 @@ pub fn testable(kind: &str) -> bool {
             | "sasviya"
             | "superset"
             | "powerbi"
+            | "grafana"
     )
 }
 
@@ -605,6 +606,7 @@ mod tests {
             "sasviya",
             "superset",
             "powerbi",
+            "grafana",
         ] {
             assert!(testable(k), "{k}");
         }

@@ -249,6 +249,7 @@ pub fn connection_icon(kind: &str, engine: &str) -> &'static str {
         "sasviya" => ph::CHART_BAR,
         "superset" => ph::CHART_BAR,
         "powerbi" => ph::CHART_BAR,
+        "grafana" => ph::CHART_BAR,
         // A directory: no product logo for LDAP itself, so its tree in
         // OpenLDAP's blue (§3.6).
         "ldap" => ph::TREE_STRUCTURE,
@@ -479,6 +480,10 @@ pub static PRODUCT_LOGOS: &[(&str, &[u8])] = &[
     (
         "bytes://product/powerbi.svg",
         include_bytes!("../../../assets/icons/simple/powerbi.svg"),
+    ),
+    (
+        "bytes://product/grafana.svg",
+        include_bytes!("../../../assets/icons/simple/grafana.svg"),
     ),
     (
         "bytes://product/amazons3.svg",
@@ -866,6 +871,7 @@ fn product_logo(kind: &str, engine: &str) -> Option<&'static str> {
         "sasviya" => "sasviya",
         "superset" => "superset",
         "powerbi" => "powerbi",
+        "grafana" => "grafana",
         "s3" => "amazons3",
         "jira" => "jira",
         "confluence" => "confluence",
@@ -1667,6 +1673,7 @@ mod tests {
             ("sasviya", "sasviya"),
             ("superset", "superset"),
             ("powerbi", "powerbi"),
+            ("grafana", "grafana"),
         ] {
             assert_eq!(
                 conn_icon(k, "").image.map(str::to_owned),

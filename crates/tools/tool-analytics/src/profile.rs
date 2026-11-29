@@ -27,6 +27,7 @@ pub fn auth_kinds(kind: &str) -> &'static [&'static str] {
         "sasviya" => SASVIYA_AUTH_KINDS,
         "superset" => SUPERSET_AUTH_KINDS,
         "powerbi" => POWERBI_AUTH_KINDS,
+        "grafana" => GRAFANA_AUTH_KINDS,
         _ => AUTH_KINDS,
     }
 }
@@ -49,6 +50,11 @@ pub const SUPERSET_PROVIDERS: &[&str] = &["db", "ldap"];
 /// and the current Windows user are not built.
 pub const POWERBI_AUTH_KINDS: &[&str] = &["password"];
 
+/// The credential kinds Grafana takes: a service-account token (the way a
+/// server is meant to be read; Grafana calls it `glsa_...`), or a username
+/// and password.
+pub const GRAFANA_AUTH_KINDS: &[&str] = hs_core::grafana::AUTH_KINDS;
+
 /// The header Metabase reads an API key from.
 pub const API_KEY_HEADER: &str = "x-api-key";
 
@@ -70,6 +76,7 @@ pub fn default_url(kind: &str) -> &'static str {
         "sasviya" => "http://127.0.0.1:8380",
         "superset" => "http://127.0.0.1:8188",
         "powerbi" => "http://127.0.0.1:8480",
+        "grafana" => "http://127.0.0.1:3130",
         _ => "",
     }
 }
@@ -80,6 +87,8 @@ pub struct AnalyticsFields {
     pub url: String,
     /// Tableau: the site's content URL; empty for the default site.
     pub site: String,
+    /// Grafana: the organisation id; empty for the account's own.
+    pub org: String,
     /// SAS Viya: the registered OAuth client. `sas.cli` has an empty secret.
     pub client_id: String,
     /// `secret:<id>`, `{{var}}`, or typed text until the form saves it.
@@ -95,6 +104,7 @@ impl Default for AnalyticsFields {
         AnalyticsFields {
             url: String::new(),
             site: String::new(),
+            org: String::new(),
             client_id: String::new(),
             client_secret: String::new(),
             tls_verify: true,
@@ -123,6 +133,10 @@ impl std::fmt::Display for ProfileError {
         }
     }
 }
+
+/// A profile resolved for Grafana: the shared client's own config, so the
+/// Analytics activity and the Logs Grafana source speak one shape.
+pub use hs_core::grafana::GrafanaConfig;
 
 /// A profile resolved for Power BI Report Server.
 #[derive(Debug, Clone)]
@@ -209,6 +223,7 @@ impl AnalyticsFields {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
             site: s("site"),
+            org: s("org"),
             client_id: Some(s("client_id"))
                 .filter(|c| !c.is_empty())
                 .unwrap_or_else(|| default_client(kind).to_string()),
@@ -230,6 +245,7 @@ impl AnalyticsFields {
         for (k, v) in [
             ("url", &self.url),
             ("site", &self.site),
+            ("org", &self.org),
             ("client_id", &self.client_id),
             ("client_secret", &self.client_secret),
             ("ca_file", &self.ca_file),
@@ -420,6 +436,29 @@ impl AnalyticsFields {
             auth,
             tls: self.tls(),
             timeout: TIMEOUT,
+        })
+    }
+
+    /// Resolve variables and the vault secret into Grafana's config. The
+    /// rules live in the client, because the Logs Grafana source reads the
+    /// same profile through the same function.
+    pub fn resolve_grafana(
+        &self,
+        secrets: &dyn SecretStore,
+        lookup: &dyn Fn(&str) -> Result<String, Vec<String>>,
+    ) -> Result<GrafanaConfig, ProfileError> {
+        GrafanaConfig::resolve(
+            &self.url,
+            &self.org,
+            &self.credential,
+            self.tls_verify,
+            &self.ca_file,
+            secrets,
+            lookup,
+        )
+        .map_err(|e| match e {
+            AuthError::MissingVariables(v) => ProfileError::MissingVariables(v),
+            other => ProfileError::Auth(other),
         })
     }
 

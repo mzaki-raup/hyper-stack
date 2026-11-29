@@ -610,6 +610,9 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **SAS Viya's root folder listing is a guess.** `/folders/rootFolders` is tried first, then the `@rootFolder` members, and when neither can be read the error is shown: a version that swallowed both showed an empty tree for an invalid token (found by the live test, FEAT-0133).
 - **A gate step chained after something that can fail is skipped, and the claim that it passed is wrong.** `python edit.py && cargo fmt && cargo clippy` ran neither when the script failed, and a later "all pass" summary left them out; run fmt and clippy by themselves, last, on the final tree, and read their output (run 633 failed on formatting, FEAT-0133).
 - **Grafana's Loki frame through `/api/ds/query`** has the fields `labels`, `Time`, `Line`, `tsNs` and `labelTypes` (Grafana 11.3); the line is `Line`, its nanosecond time `tsNs`, and Loki adds `detected_level` and `service_name` labels of its own (FEAT-0136).
+- **Grafana answers a query that failed with HTTP 200.** The status is `200` and the result carries `{"results":{"A":{"status":400,"error":"parse error ..."}}}`; read every result's `error` before its `frames`, or a bad LogQL shows as an empty list (FEAT-0135/0136; `hs_core::grafana::frames` does).
+- **A Grafana panel's `datasource` is an object, a uid string, or absent.** Read `{type, uid}` when it is an object, fall back to the panel's first target's `datasource`, and look the type up in `/api/datasources` when only a uid is given; the query body needs the pair, not just the uid (FEAT-0135).
+- **Grafana's `/api/search` has no offset.** `limit` is the only paging switch; ask for `offset + page` and slice the page in code, or "More" repeats the first page (FEAT-0135).
 
 ## Tool-Specific: Git activity (tool-git + hs-git)
 

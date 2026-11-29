@@ -131,6 +131,7 @@ impl BiProvider for Metabase {
             view_files: &[],
             view_filters: false,
             kpis: false,
+            explore: false,
             extracts_keys: [""; 4],
         }
     }
@@ -335,7 +336,8 @@ impl BiProvider for Metabase {
             | Kind::Extracts
             | Kind::Report
             | Kind::PowerBi
-            | Kind::Kpi => {
+            | Kind::Kpi
+            | Kind::Folder => {
                 return base.into();
             }
         };
@@ -386,7 +388,8 @@ fn model_of(k: Kind) -> &'static str {
         | Kind::Extracts
         | Kind::Report
         | Kind::PowerBi
-        | Kind::Kpi => "",
+        | Kind::Kpi
+        | Kind::Folder => "",
     }
 }
 

@@ -273,6 +273,7 @@ impl BiProvider for SasViya {
             view_files: &[ViewFile::Image],
             view_filters: false,
             kpis: false,
+            explore: false,
             extracts_keys: [""; 4],
         }
     }

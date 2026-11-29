@@ -7,7 +7,7 @@ use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
 use hs_ui::tip::TipExt;
 
-use super::{AnalyticsTool, board, extracts, kpi, preview, question, sql, view};
+use super::{AnalyticsTool, board, explore, extracts, kpi, preview, question, sql, view};
 use crate::provider::Support;
 use crate::session::Status;
 
@@ -147,6 +147,12 @@ pub fn body(tool: &mut AnalyticsTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
         }
         Some(node) if node.kind == crate::provider::Kind::Extracts => {
             extracts::page(&mut tool.extracts, ui, cx, &theme, &provider)
+        }
+        Some(node)
+            if node.kind == crate::provider::Kind::DataSource
+                && provider.capabilities().explore =>
+        {
+            explore::page(&mut tool.explore, ui, cx, &theme, &provider, &node)
         }
         Some(node) if question::is_card(&node) => question::page(
             &mut tool.question,
@@ -415,7 +421,17 @@ pub fn run_command(tool: &mut AnalyticsTool, id: &str, cx: &mut ToolContext) -> 
                     }
                 }
                 None => {
-                    if let Some(q) = tool.question.as_mut() {
+                    if tool
+                        .browse
+                        .selected
+                        .as_ref()
+                        .is_some_and(|n| n.kind == crate::provider::Kind::DataSource)
+                        && provider.capabilities().explore
+                    {
+                        if let Some(e) = tool.explore.as_mut() {
+                            e.run(cx.services, &provider);
+                        }
+                    } else if let Some(q) = tool.question.as_mut() {
                         q.run(cx.services, &provider);
                     }
                 }

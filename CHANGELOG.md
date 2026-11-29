@@ -11,13 +11,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- (nothing yet)
+
+## 0.150.0 — 2026-11-29
+
 ### Added
 
-- Logs: Load Older for a Grafana source: the next page before the oldest line, deduplicated, put in front of the window with the line numbers renumbered and the bookmarks moved (FEAT-0146)
+- Load Older for a Grafana source (d5543435)
 
 ### Fixed
 
-- Analytics: draw a Grafana dashboard's panels at Grafana's own 30-pixel grid row, scaled onto this board's 56-pixel row, so they keep their proportions and still meet (FEAT-0135)
+- Draw a Grafana panel at Grafana's grid row (6c7bb7db)
 
 ## 0.149.0 — 2026-11-29
 

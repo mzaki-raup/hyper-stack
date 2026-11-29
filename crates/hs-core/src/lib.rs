@@ -9,6 +9,7 @@
 //! - [`workspace`] — workspaces and layout persistence
 //! - [`connections`] / [`environments`] / [`secrets`] — shared profiles, variables, vault
 //! - [`tunnels`] — the SSH port-forward service interface
+//! - [`grafana`] — the Grafana HTTP API the Analytics activity and Logs share
 //! - [`objstore`] — SigV4 and the S3 client
 //! - [`ai`] — the optional AI assistant client (1min.AI, OpenAI-compatible)
 //! - [`tts`] — read-aloud through the OS voice; [`sniff`] — what a blob is
@@ -32,6 +33,7 @@ pub mod fuzzy;
 pub mod git_hosts;
 pub mod git_repos;
 pub mod globals;
+pub mod grafana;
 pub mod html;
 pub mod i18n;
 pub mod jobs;

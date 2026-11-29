@@ -243,7 +243,7 @@ Change Request : CR-0103
 - [ ] App: `--data-dir ./tmp-data` — the bench Hop Server: status, run a fixture pipeline, read its log, cancel one; a protected environment refuses the run
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS · bench/README
 
-## v0.9.0 — Planned
+## v0.9.0 — In-Progress
 
 > **Analytics (BI)**, Metabase first. Spec `docs/tools/analytics.md`,
 > decision ADR-034, depth-programme phase Q. Specified 2026-11-20 at the
@@ -353,27 +353,28 @@ Change Request : CR-0103
 - **Notes:** the bench runs the real Superset (`bench/` profile `bi`). The App box is open: the owner has declined screen access.
 
 ### FEAT-0135 · Analytics: the Grafana provider and `hs_core::grafana`
-- **State:** Pending · **Spec:** docs/tools/analytics.md §4.12, §5.6 · **Phase:** Q
+- **State:** In-Progress · **Spec:** docs/tools/analytics.md §4.12, §5.6 · **Phase:** Q
 - **Source:** owner, 2026-11-26
 - **Scope:** the shared client `hs_core::grafana` (health, user, search, folders, dashboards by uid, data sources, `/api/ds/query`) so Logs can use it without a tool-to-tool dependency; kind `grafana` (service-account token or username and password, an organisation id, TLS); folders and dashboards with tags; a dashboard's panels on the 24-column grid drawn from data frames (time series, bar, stat, gauge, bar gauge, table, pie, logs), template variables as pick fields, a time-range picker and auto-refresh; Explore as read-only query; Open Picture where the Image Renderer exists
 - **Depends on:** FEAT-0129
-- [ ] Client in `hs-core`, provider and screens, read-only
-- [ ] Test: data frames from recorded answers into each panel kind; variables; the time range into the request; live sign-in gated on `HS_GRAFANA`
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — the bench Grafana: a dashboard of each panel kind, a variable, the time range, Explore
-- [ ] Docs: spec · README · CHANGELOG · GOTCHAS
-- **Notes:** the bench runs the real Grafana with Prometheus and Loki data (`bench/` profile `bi`).
+- [x] Client in `hs-core`, provider and screens, read-only — built except Open Picture and absolute time ranges, which are FEAT-0145 (see Notes)
+- [ ] Test: data frames from recorded answers into each panel kind; variables; the time range into the request; live sign-in gated on `HS_GRAFANA` — 2026-11-29: unit tests for the frame parser, the panel tables (series, bars, a bar gauge, a stat, a pie, logs), the variables' substitution, the ranges, the dashboard's layout and the tree urls, and `hs_core::grafana`'s own; `tests/grafana_live.rs` written (password, token, a wrong password) but **not run**: this machine has no container runtime, so the bench Grafana and Loki cannot start
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-11-29: each step on its own, its exit code read: fmt, `clippy --workspace --all-targets` (and the touched crates again after the last form fix), 1,720 tests across 103 binaries, deny (advisories · bans · licenses · sources) and the exe self-test all pass
+- [ ] App: `--data-dir ./tmp-data` — the bench Grafana: a dashboard of each panel kind, a variable, the time range, Explore — not made: the owner has declined screen access, and the bench Grafana is not up on this machine
+- [x] Docs: spec · README · CHANGELOG · GOTCHAS · bench/README
+- **Notes:** 2026-11-29: kind `grafana` with a service-account token or a username and password, an organisation id and TLS; folders and root dashboards in the tree, Data Sources as a section, Search on Dashboards/Folders; a dashboard on the 24-column grid (rows opened, text panels drawn, undrawn types as Open in Browser tiles), template variables as pick fields, a time-range picker in the toolbar, Auto-Refresh; Explore runs an ad-hoc query as a Job. Not built: **Open Picture** (`render_png` exists in the client; no screen offers it), absolute time ranges, nested folders read one level, and a variable whose choices the model does not carry stays a typed field. The live test needs Grafana and Loki (bench profile `bi`) and therefore Docker, which this machine does not have.
 
 ### FEAT-0136 · Logs: the Grafana source
-- **State:** Pending · **Spec:** docs/tools/logs.md §21 · **Phase:** Q
+- **State:** In-Progress · **Spec:** docs/tools/logs.md §21 · **Phase:** Q
 - **Source:** owner, 2026-11-26: "Grafana can also be put in both analytic activity and log activity"; chosen as *query its log data sources*
 - **Scope:** a saved Logs source of kind Grafana: a `grafana` connection, a log data source from `/api/datasources` (Loki, Elasticsearch), a LogQL or Lucene query, Max Lines, Follow by polling with an interval; lines as records with labels as fields and the level from the labels or the shared parser; read-only, errors in the tab's error state; the source's mark and rotating colour; Test Connection
 - **Depends on:** FEAT-0135
-- [ ] `GrafanaSource` in `tool-logs`, the form, the sidebar mark
-- [ ] Test: a frame into records with labels and levels; the poll dedupe; a query error is shown
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — the bench Grafana's Loki: a query, labels in the structured view, Follow picking up new lines, a bad query's message
-- [ ] Docs: spec · README · CHANGELOG · GOTCHAS
+- [x] `GrafanaSource` in `tool-logs`, the form, the sidebar mark — the source, the form (connection, data source, query, Follow, History Lines) and the rotating colour are built; the **mark** is the Grafana glyph, because a saved source's icon is a glyph and a product mark is a connection-level `ConnIcon` (the mark is FEAT-0146)
+- [x] Test: a frame into records with labels and levels; the poll dedupe; a query error is shown — 2026-11-29: `records_of` tests (a Loki row's line, time, labels and level; the same row read twice dropped; no level label falls back to the line; a Grafana query error is a sentence), and `time_of` for RFC 3339, milliseconds and nanoseconds
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-11-29: each step on its own, its exit code read: fmt, `clippy --workspace --all-targets` (and the touched crates again after the last form fix), 1,720 tests across 103 binaries, deny (advisories · bans · licenses · sources) and the exe self-test all pass
+- [ ] App: `--data-dir ./tmp-data` — the bench Grafana's Loki: a query, labels in the structured view, Follow picking up new lines, a bad query's message — not made: the bench Grafana is not up on this machine and the owner has declined screen access
+- [x] Docs: spec · README · CHANGELOG · GOTCHAS · bench/README
+- **Notes:** 2026-11-29: the seventh source type reads a Loki or Elasticsearch data source through `hs_core::grafana` (one client shared with Analytics), the first read covering the last 24 hours, Follow polling from the newest line with a 1 ms overlap and a time+line dedupe, labels as record fields and the level from `level`/`detected_level`. Not built: **older lines** by moving `to` back a page (the spec's page-backwards), and the product mark as above; the bench README gained `HS_GRAFANA` and `HS_GRAFANA_TOKEN`.
 
 ### FEAT-0137 · Analytics: the Power BI Report Server provider
 - **State:** In-Progress · **Spec:** docs/tools/analytics.md §4.10, §5.4 · **Phase:** Q
@@ -410,6 +411,28 @@ Change Request : CR-0103
 - [ ] App: `--data-dir ./tmp-data` — a bench Metabase database matching a saved Database connection opens its SQL there; one with no match opens the picker
 - [x] Docs: spec · README · CHANGELOG
 - **Notes:** the App box is open: the owner declined screen access on 2026-11-27, so the running-app check of Open in Database and the editor has not been made.
+
+### FEAT-0145 · Analytics: a Grafana panel's picture, absolute ranges and nested folders
+- **State:** Pending · **Spec:** docs/tools/analytics.md §4.12 · **Phase:** Q
+- **Source:** the unbuilt parts of FEAT-0135, recorded while building it (2026-11-29)
+- **Scope:** a panel's PNG from the Image Renderer (the client's \`render_png\`) offered as **Open Picture** beside the native drawing, and no picture where the renderer answers 404; absolute time ranges beside the relative ones; folders inside folders walked to their children where the server has them
+- **Depends on:** FEAT-0135
+- [ ] Open Picture, absolute ranges, nested folders
+- [ ] Test: the renderer's PNG accepted and a 404 offering nothing; an absolute range into the request; a folder of a folder
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: \`--data-dir ./tmp-data\` — the bench Grafana with the renderer: a panel's picture; an absolute range; a nested folder
+- [ ] Docs: spec · README · CHANGELOG
+
+### FEAT-0146 · Logs: Grafana older lines and the source's mark
+- **State:** Pending · **Spec:** docs/tools/logs.md §21 · **Phase:** Q
+- **Source:** the unbuilt parts of FEAT-0136, recorded while building it (2026-11-29)
+- **Scope:** older lines by moving the query's \`to\` back a page at a time (a "Load Older" action); the Grafana **product mark** on the saved source, which needs a saved source's icon to carry a \`ConnIcon\` rather than a glyph
+- **Depends on:** FEAT-0136
+- [ ] Older lines; the product mark
+- [ ] Test: a page moving \`to\` back without repeating a line; the icon is the product's where the kind is grafana
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: \`--data-dir ./tmp-data\` — the bench Grafana's Loki: Load Older follows the page back; the source row's mark
+- [ ] Docs: spec · README · CHANGELOG
 
 ## v0.8.2 — In-Progress
 

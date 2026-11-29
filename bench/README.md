@@ -669,13 +669,17 @@ export HS_SUPERSET=http://$H:$SUPERSET_PORT\|db\|$SUPERSET_ADMIN_USER\|$SUPERSET
 export HS_SUPERSET_TOKEN=http://$H:$SUPERSET_PORT\|$(curl -s -X POST http://$H:$SUPERSET_PORT/api/v1/security/login -H 'Content-Type: application/json' -d "{\"username\":\"$SUPERSET_ADMIN_USER\",\"password\":\"$SUPERSET_ADMIN_PASSWORD\",\"provider\":\"db\"}" | python3 -c 'import sys,json; print(json.load(sys.stdin)["access_token"])')
 export HS_POWERBIRS=http://$H:$POWERBIRS_MOCK_PORT\|$POWERBIRS_MOCK_USER\|$POWERBIRS_MOCK_PASSWORD
 export HS_TABLEAU_PAT=http://$H:$TABLEAU_MOCK_PORT\|\|$TABLEAU_MOCK_PAT_NAME\|$TABLEAU_MOCK_PAT_SECRET
+export HS_GRAFANA=http://$H:${GRAFANA_PORT:-3130}\|$GRAFANA_ADMIN_USER\|$GRAFANA_ADMIN_PASSWORD
+# The service-account token the seed wrote (Grafana shows it once).
+export HS_GRAFANA_TOKEN=http://$H:${GRAFANA_PORT:-3130}\|$(cat .state/grafana-token)
 ```
 
 The Analytics values hold `|`, so they are quoted or escaped as above. Run
 them with `cargo test -p tool-analytics --test metabase_live` and
-`--test tableau_live`, `--test sasviya_live`, `--test superset_live` and
-`--test powerbi_live`; the Grafana services have no test until its provider is
-built.
+`--test tableau_live`, `--test sasviya_live`, `--test superset_live`,
+`--test powerbi_live` and `--test grafana_live` (the last needs Grafana and
+Loki, profile `bi`, with the dashboard and the logged lines
+`seed-grafana.sh` writes).
 
 (The `.state/` files live on the Linux box; copy the values across.) Note
 the bench's MySQL is on `3307` (`MYSQL_PORT`), not the usual `3306`.

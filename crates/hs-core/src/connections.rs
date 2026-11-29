@@ -56,6 +56,7 @@ pub const KINDS: &[&str] = &[
     "sasviya",
     "superset",
     "powerbi",
+    "grafana",
 ];
 
 /// The kinds the Container activity owns (ADR-026,
@@ -138,8 +139,11 @@ pub fn is_idm_kind(kind: &str) -> bool {
 }
 
 /// The kinds the **Analytics** activity opens (`docs/tools/analytics.md`
-/// §5.1): Metabase first, Tableau Server next.
-pub const ANALYTICS_KINDS: &[&str] = &["metabase", "tableau", "sasviya", "superset", "powerbi"];
+/// §5.1): Metabase first, Tableau Server next, Grafana last. Grafana is also
+/// the kind Logs reads its Grafana source through (`docs/tools/logs.md` §21).
+pub const ANALYTICS_KINDS: &[&str] = &[
+    "metabase", "tableau", "sasviya", "superset", "powerbi", "grafana",
+];
 
 /// Whether a kind is opened by the Analytics (BI) activity.
 pub fn is_analytics_kind(kind: &str) -> bool {
@@ -220,6 +224,7 @@ pub fn kind_label(kind: &str) -> &str {
         "sasviya" => "SAS Viya",
         "superset" => "Superset",
         "powerbi" => "Power BI",
+        "grafana" => "Grafana",
         other => other,
     }
 }

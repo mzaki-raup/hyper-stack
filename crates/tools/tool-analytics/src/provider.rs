@@ -4,6 +4,7 @@
 
 use async_trait::async_trait;
 
+pub mod grafana;
 pub mod metabase;
 pub mod powerbi;
 pub mod sasviya;
@@ -38,6 +39,13 @@ pub fn open(
             let mut cfg = fields.resolve_powerbi(secrets, lookup)?;
             cfg.timeout = timeout;
             powerbi::PowerBi::new(cfg)
+                .map(|p| Arc::new(p) as Arc<dyn BiProvider>)
+                .map_err(ProfileError::Invalid)
+        }
+        "grafana" => {
+            let mut cfg = fields.resolve_grafana(secrets, lookup)?;
+            cfg.timeout = timeout;
+            grafana::Grafana::new(cfg)
                 .map(|p| Arc::new(p) as Arc<dyn BiProvider>)
                 .map_err(ProfileError::Invalid)
         }
@@ -168,6 +176,8 @@ pub struct Caps {
     pub view_filters: bool,
     /// KPIs can be read (Power BI Report Server).
     pub kpis: bool,
+    /// An ad-hoc query can be run against a data source (Grafana's Explore).
+    pub explore: bool,
     /// The Fluent keys of the extract tasks page: its title, its one line,
     /// its table's heading and its empty sentence.
     pub extracts_keys: [&'static str; 4],
@@ -196,6 +206,8 @@ pub enum Kind {
     /// Power BI Report Server: a `.pbix` report (details only) and a KPI.
     PowerBi,
     Kpi,
+    /// Grafana: a folder of dashboards (its children are the dashboards).
+    Folder,
 }
 
 impl Kind {
@@ -225,6 +237,7 @@ impl Kind {
             Kind::Report => "report",
             Kind::PowerBi => "powerbi",
             Kind::Kpi => "kpi",
+            Kind::Folder => "folder",
         }
     }
 
@@ -238,13 +251,14 @@ impl Kind {
                 Kind::Report,
                 Kind::PowerBi,
                 Kind::Kpi,
+                Kind::Folder,
             ])
             .find(|k| k.tag() == tag)
     }
 
     /// Whether the browse tree opens this kind to show its children.
     pub fn is_branch(self) -> bool {
-        matches!(self, Kind::Collection | Kind::Workbook)
+        matches!(self, Kind::Collection | Kind::Folder | Kind::Workbook)
     }
 }
 
@@ -665,6 +679,18 @@ pub trait BiProvider: Send + Sync {
     }
     /// The recent background jobs.
     async fn jobs(&self) -> Result<Vec<JobInfo>> {
+        Err(NOT_OFFERED.into())
+    }
+    /// Grafana: run an ad-hoc query on one data source (read-only) over a
+    /// time range (epoch milliseconds), at most `limit` rows.
+    async fn explore(
+        &self,
+        _datasource: &str,
+        _query: &str,
+        _from: i64,
+        _to: i64,
+        _limit: usize,
+    ) -> Result<Table> {
         Err(NOT_OFFERED.into())
     }
 }

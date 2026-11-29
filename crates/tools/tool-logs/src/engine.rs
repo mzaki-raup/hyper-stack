@@ -4,6 +4,7 @@
 //! rotation by size shrink or inode change); an SSH file through `tail -F`
 //! on an exec channel; a command through its stdout; pasted text once.
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -11,10 +12,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use chrono::Utc;
 use hs_core::Services;
 use hs_ssh::config::{ConfigError, config_from_fields};
 use hs_ssh::{ExecChunk, KnownHosts, SshClient, SshFields};
 use parking_lot::Mutex;
+use serde_json::json;
 
 use crate::parse::{self, Format, Record};
 use crate::source::SourceSpec;
@@ -106,6 +109,11 @@ impl Shared {
             let token = token.to_string();
             self.aliases.learn(l, &token);
         }
+        self.push_record(rec);
+    }
+
+    /// Keep one record and the window bounded. Every source ends here.
+    fn push_record(&mut self, rec: Record) {
         self.records.push(rec);
         if self.records.len() > WINDOW {
             let extra = self.records.len() - WINDOW;
@@ -113,6 +121,24 @@ impl Shared {
             self.dropped += extra as u64;
         }
         self.version += 1;
+    }
+
+    /// A record a service already parsed and labelled (the Grafana source,
+    /// docs/tools/logs.md §21): its labels are its fields, so the
+    /// structured view and Copy JSON show them; no continuation folding,
+    /// because one frame value is one line.
+    fn push_service_record(&mut self, mut rec: Record) {
+        self.lines += 1;
+        rec.line = self.lines;
+        self.max_chars = self.max_chars.max(rec.raw.chars().take(4000).count());
+        if let Some(l) = rec.level
+            && self.aliases.wants(l)
+            && let Some(token) = parse::level_token(&rec)
+        {
+            let token = token.to_string();
+            self.aliases.learn(l, &token);
+        }
+        self.push_record(rec);
     }
 
     /// Re-read the sample with a different parser. While the format is
@@ -465,6 +491,26 @@ pub fn start(
                 conn_id,
                 command.clone(),
                 saved_format,
+                shared,
+                stop,
+                wake,
+            );
+        }
+        SourceSpec::Grafana {
+            conn_id,
+            datasource,
+            datasource_type,
+            query,
+            follow_secs,
+        } => {
+            start_grafana(
+                services,
+                conn_id,
+                datasource,
+                datasource_type,
+                query,
+                *follow_secs,
+                tail_lines,
                 shared,
                 stop,
                 wake,
@@ -824,6 +870,107 @@ fn settle(
     drop(sh);
     *format = Some(f);
     sample.clear();
+}
+
+/// Follow one Grafana data source's log lines (docs/tools/logs.md §21).
+/// Grafana has no push channel the app can rely on, so Follow polls: each
+/// interval asks for what arrived since the newest line seen, drops
+/// duplicates by time and line, and stops with the tab.
+#[allow(clippy::too_many_arguments)]
+fn start_grafana(
+    services: &Services,
+    conn_id: &str,
+    datasource: &str,
+    datasource_type: &str,
+    query: &str,
+    follow_secs: u32,
+    tail_lines: u32,
+    shared: Arc<Mutex<Shared>>,
+    stop: Arc<AtomicBool>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+) {
+    // The profile, the environment's variables and the vault are read on
+    // this thread, so a locked vault is a sentence in the tab at once.
+    let client = match crate::grafana::client(services, conn_id) {
+        Ok(c) => c,
+        Err(e) => {
+            set_status(&shared, Status::Failed(e));
+            wake();
+            return;
+        }
+    };
+    let (ds, ds_type, expr) = (
+        datasource.to_string(),
+        datasource_type.to_string(),
+        query.to_string(),
+    );
+    let max_lines = tail_lines.clamp(1, 5000) as usize;
+    services.runtime.spawn(async move {
+        // The newest line seen, in epoch milliseconds, and the lines
+        // already taken: the next read overlaps by a millisecond so a
+        // burst in one millisecond is not missed, and the set drops it.
+        let mut newest: i64 = 0;
+        let mut seen: HashSet<(i64, String)> = HashSet::new();
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            let to = Utc::now().timestamp_millis();
+            let from = if newest > 0 {
+                newest - 1
+            } else {
+                to - 24 * 60 * 60 * 1000
+            };
+            let body = if ds_type == "loki" {
+                json!({
+                    "expr": expr, "queryType": "range",
+                    "direction": "backward", "maxLines": max_lines,
+                })
+            } else {
+                json!({ "query": expr })
+            };
+            let frames = match client
+                .query(
+                    &ds,
+                    &ds_type,
+                    vec![body],
+                    hs_core::grafana::Window {
+                        from,
+                        to,
+                        max_points: 1000,
+                        interval_ms: 1000,
+                    },
+                )
+                .await
+            {
+                Ok(f) => f,
+                Err(e) => {
+                    set_status(&shared, Status::Failed(e));
+                    wake();
+                    return;
+                }
+            };
+            {
+                let records = crate::grafana::records_of(&frames, &mut seen, &mut newest);
+                let mut sh = shared.lock();
+                for rec in records {
+                    sh.push_service_record(rec);
+                }
+                if seen.len() > 100_000 {
+                    // A very long follow; the overlap costs one page at most.
+                    seen.clear();
+                }
+            }
+            set_status(&shared, Status::Following);
+            wake();
+            if follow_secs == 0 {
+                set_status(&shared, Status::Done);
+                wake();
+                return;
+            }
+            tokio::time::sleep(Duration::from_secs(u64::from(follow_secs.max(1)))).await;
+        }
+    });
 }
 
 /// Follow one pod's log through the Kubernetes API.

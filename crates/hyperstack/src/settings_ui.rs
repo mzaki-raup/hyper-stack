@@ -11055,6 +11055,7 @@ fn analytics_form(
     let sas = draft.kind == "sasviya";
     let superset = draft.kind == "superset";
     let powerbi = draft.kind == "powerbi";
+    let grafana = draft.kind == "grafana";
     let mut changed = false;
     form::section(ui, theme, &s.t("conn-analytics-section"), |ui| {
         form::field_grid(ui, "analytics-server", |ui| {
@@ -11077,6 +11078,8 @@ fn analytics_form(
                     "conn-analytics-url-hint-superset"
                 } else if powerbi {
                     "conn-analytics-url-hint-powerbi"
+                } else if grafana {
+                    "conn-analytics-url-hint-grafana"
                 } else {
                     "conn-analytics-url-hint"
                 }),
@@ -11091,10 +11094,11 @@ fn analytics_form(
     });
     form::section(ui, theme, &s.t("conn-ssh-section-auth"), |ui| {
         form::field_grid(ui, "analytics-auth", |ui| {
-            let auth_key = |a: &str| match (a, tableau) {
-                ("api-key", true) => "conn-analytics-auth-token",
-                ("api-key", false) => "conn-analytics-auth-key",
-                ("token", _) => "conn-analytics-auth-access-token",
+            let auth_key = |a: &str| match (a, tableau, grafana) {
+                ("api-key", true, _) => "conn-analytics-auth-token",
+                ("api-key", false, _) => "conn-analytics-auth-key",
+                ("token", _, true) => "conn-analytics-service-token",
+                ("token", _, _) => "conn-analytics-auth-access-token",
                 _ => "conn-analytics-auth-password",
             };
             let c = &mut f.credential;
@@ -11116,7 +11120,7 @@ fn analytics_form(
             if c.auth == "password" {
                 form::label(
                     ui,
-                    &s.t(if powerbi {
+                    &s.t(if powerbi || grafana {
                         "conn-analytics-username"
                     } else {
                         "conn-analytics-user"
@@ -11125,6 +11129,8 @@ fn analytics_form(
                 changed |= form::text_field(ui, &mut c.user, "admin@example.com").changed();
                 ui.end_row();
                 form::label(ui, &s.t("conn-queue-password"));
+            } else if grafana {
+                form::label(ui, &s.t("conn-analytics-service-token"));
             } else if sas || superset {
                 form::label(ui, &s.t("conn-analytics-access-token"));
             } else if tableau {
@@ -11141,6 +11147,8 @@ fn analytics_form(
             ui.end_row();
             let is_password = c.auth == "password";
             let hint = match (is_password, tableau, sas) {
+                (true, _, _) if grafana => "conn-analytics-hint-password-grafana",
+                (false, _, _) if grafana => "conn-analytics-hint-service-token-grafana",
                 (true, _, _) if powerbi => "conn-analytics-hint-password-powerbi",
                 (true, _, _) if superset => "conn-analytics-hint-password-superset",
                 (false, _, _) if superset => "conn-analytics-hint-access-token-superset",
@@ -11173,6 +11181,13 @@ fn analytics_form(
                     });
                 ui.end_row();
                 form::row_hint(ui, theme, &s.t("conn-analytics-provider-hint"));
+            }
+            if grafana {
+                // The organisation the account reads; empty for its own.
+                form::label(ui, &s.t("conn-analytics-org"));
+                changed |= form::text_field(ui, &mut f.org, "1").changed();
+                ui.end_row();
+                form::row_hint(ui, theme, &s.t("conn-analytics-org-hint"));
             }
             if sas && is_password {
                 // The registered OAuth client the password grant goes through.

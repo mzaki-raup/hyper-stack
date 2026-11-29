@@ -40,7 +40,9 @@ pub fn tool_for_kind(kind: &str) -> Option<&'static str> {
         | "puppet" => Some("automation"),
         "jira" | "redmine" | "github-issues" | "gitlab-issues" | "forgejo-issues"
         | "confluence" => Some("tracker"),
-        "metabase" | "tableau" | "sasviya" | "superset" | "powerbi" => Some("analytics"),
+        "metabase" | "tableau" | "sasviya" | "superset" | "powerbi" | "grafana" => {
+            Some("analytics")
+        }
         _ => None,
     }
 }

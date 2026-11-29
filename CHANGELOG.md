@@ -11,7 +11,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Added
+
+- Analytics: a Grafana provider: folders and dashboards, a Data Sources section with Explore, a dashboard on Grafana's 24-column grid with its panels drawn from data frames, its template variables as pick fields, a time-range picker and Auto-Refresh, signed in by service-account token or by username and password with an optional organisation id (FEAT-0135)
+- Logs: a Grafana source: a saved `grafana` connection, a Loki or Elasticsearch data source and a query, the lines' labels as fields and the level from them, Follow by polling that asks only for what arrived since the newest line (FEAT-0136)
 
 ## 0.148.0 — 2026-11-29
 

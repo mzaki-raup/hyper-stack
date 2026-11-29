@@ -104,6 +104,7 @@ fn glyph(k: Kind) -> &'static str {
         Kind::Report => ph::CHART_BAR,
         Kind::PowerBi => ph::CHART_PIE_SLICE,
         Kind::Kpi => ph::GAUGE,
+        Kind::Folder => ph::FOLDER,
     }
 }
 
@@ -124,6 +125,7 @@ fn picture_word(k: Kind) -> &'static str {
         Kind::Report => "view",
         Kind::PowerBi => "view",
         Kind::Kpi => "field",
+        Kind::Folder => "collection",
     }
 }
 

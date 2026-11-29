@@ -162,6 +162,7 @@ impl BiProvider for PowerBi {
             view_files: &[ViewFile::Image, ViewFile::Csv],
             view_filters: false,
             kpis: true,
+            explore: false,
             extracts_keys: [
                 "analytics-kind-refresh",
                 "analytics-refresh-sub",

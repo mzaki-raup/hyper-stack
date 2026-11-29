@@ -313,7 +313,7 @@ pub fn page(
         }
         Loaded::Ready(d) => d.clone(),
     };
-    toolbar(b, ui, cx, theme, &url);
+    toolbar(b, ui, cx, theme, &url, &dash);
     ui.add_space(form::ROW_GAP);
     filters(b, ui, cx, theme, &dash);
     tabs(b, ui, cx, theme, &dash);
@@ -332,7 +332,14 @@ pub fn page(
     grid(b, ui, cx, theme, &dash)
 }
 
-fn toolbar(b: &mut Board, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme, url: &str) {
+fn toolbar(
+    b: &mut Board,
+    ui: &mut egui::Ui,
+    cx: &mut ToolContext,
+    theme: &Theme,
+    url: &str,
+    dash: &Dashboard,
+) {
     let s = cx.services;
     form::centred_row_wrapped(ui, |ui| {
         if form::primary_button(
@@ -380,7 +387,39 @@ fn toolbar(b: &mut Board, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme
                     }
                 }
             });
+        time_range(b, ui, cx, theme, dash);
     });
+}
+
+/// Grafana's time range (docs/tools/analytics.md §4.12): a picker in the
+/// toolbar, as the product puts it, beside Auto-Refresh. A choice applies
+/// and reruns the tiles at once.
+fn time_range(
+    b: &mut Board,
+    ui: &mut egui::Ui,
+    cx: &mut ToolContext,
+    theme: &Theme,
+    dash: &Dashboard,
+) {
+    let Some(p) = dash
+        .params
+        .iter()
+        .find(|p| p.ty == crate::provider::grafana::TIME_TYPE)
+    else {
+        return;
+    };
+    let options = b.choices.get(&p.id).cloned().unwrap_or_default();
+    let Some(slot) = b.filters.iter_mut().find(|(id, _)| *id == p.id) else {
+        return;
+    };
+    ui.label(&p.name);
+    let before = slot.1.clone();
+    let r = form::pick_field_width(ui, theme, &mut slot.1, &options, &p.default, 180.0);
+    let changed = r.changed() || slot.1 != before;
+    if changed {
+        b.applied = b.filters.clone();
+        b.rerun(cx.services);
+    }
 }
 
 fn filters(
@@ -391,7 +430,13 @@ fn filters(
     dash: &Dashboard,
 ) {
     let s = cx.services;
-    if dash.params.is_empty() {
+    // The time range is the toolbar's; with no other filter there is no
+    // grid to draw (and no Apply to press).
+    if dash
+        .params
+        .iter()
+        .all(|p| p.ty == crate::provider::grafana::TIME_TYPE)
+    {
         return;
     }
     let months: Vec<String> = (1..=12).map(|m| s.t(&format!("date-month-{m}"))).collect();
@@ -406,6 +451,10 @@ fn filters(
     let params: Vec<&DashParam> = dash.params.iter().collect();
     form::field_grid(ui, "analytics-filters", |ui| {
         for p in params {
+            // The time range sits in the toolbar, where Grafana puts it.
+            if p.ty == crate::provider::grafana::TIME_TYPE {
+                continue;
+            }
             let Some(slot) = b.filters.iter_mut().find(|(id, _)| *id == p.id) else {
                 continue;
             };
@@ -549,15 +598,25 @@ fn tile(
                 ui.set_height(rect.height() - 18.0);
                 match &card.content {
                     Content::Card { card: q, .. } => {
+                        // Only a question has a page to open: a Grafana panel
+                        // is drawn from its dashboard, so its title is text.
+                        let opens = matches!(q.kind, Kind::Question | Kind::Model | Kind::Metric);
                         let title = egui::RichText::new(&q.name).strong();
-                        let r = ui
-                            .add(
-                                egui::Label::new(title)
-                                    .sense(egui::Sense::click())
-                                    .truncate(),
-                            )
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if r.clicked() {
+                        let r = ui.add(
+                            egui::Label::new(title)
+                                .sense(if opens {
+                                    egui::Sense::click()
+                                } else {
+                                    egui::Sense::hover()
+                                })
+                                .truncate(),
+                        );
+                        let r = if opens {
+                            r.on_hover_cursor(egui::CursorIcon::PointingHand)
+                        } else {
+                            r
+                        };
+                        if opens && r.clicked() {
                             clicked = Some(Node {
                                 kind: q.kind,
                                 id: q.id.clone(),

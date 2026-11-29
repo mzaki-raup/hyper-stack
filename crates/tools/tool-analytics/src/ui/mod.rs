@@ -6,6 +6,7 @@ mod board;
 mod browse;
 mod dashboard;
 mod editor;
+mod explore;
 mod extracts;
 mod kpi;
 mod open_db;
@@ -106,6 +107,8 @@ pub struct AnalyticsTool {
     preview: Option<preview::Preview>,
     /// The picked KPI's page.
     kpi: Option<kpi::KpiPage>,
+    /// The picked data source's Explore page.
+    explore: Option<explore::Explore>,
     assistant: hs_ui::ai_assistant::AssistantPanel,
 }
 
@@ -121,6 +124,7 @@ impl AnalyticsTool {
         self.extracts = None;
         self.preview = None;
         self.kpi = None;
+        self.explore = None;
         self.conn_error = None;
         self.waiting_for_vault = false;
         let Some(id) = self.state.conn_id.clone() else {

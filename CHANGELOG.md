@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Fixed
+
+- Analytics: a Power BI KPI's trend draws — its table carries a step and a value, where a single column left the chart with no metric (found on the bench)
 
 ## 0.151.0 — 2026-11-29
 

@@ -178,6 +178,8 @@ pub struct Caps {
     pub kpis: bool,
     /// An ad-hoc query can be run against a data source (Grafana's Explore).
     pub explore: bool,
+    /// A panel can be fetched from the server's own renderer as a picture.
+    pub pictures: bool,
     /// The Fluent keys of the extract tasks page: its title, its one line,
     /// its table's heading and its empty sentence.
     pub extracts_keys: [&'static str; 4],
@@ -679,6 +681,16 @@ pub trait BiProvider: Send + Sync {
     }
     /// The recent background jobs.
     async fn jobs(&self) -> Result<Vec<JobInfo>> {
+        Err(NOT_OFFERED.into())
+    }
+    /// A panel's PNG from the server's own renderer, with the dashboard's
+    /// variables and the current time range (epoch milliseconds).
+    async fn panel_picture(
+        &self,
+        _card: &DashCard,
+        _values: &[(String, String)],
+        _width: u32,
+    ) -> Result<Vec<u8>> {
         Err(NOT_OFFERED.into())
     }
     /// Grafana: run an ad-hoc query on one data source (read-only) over a

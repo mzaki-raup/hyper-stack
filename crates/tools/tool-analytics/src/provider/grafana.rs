@@ -49,6 +49,16 @@ pub const TIME: &str = "time";
 /// The type word that marks the time range rather than a template variable.
 pub const TIME_TYPE: &str = "grafana/time";
 
+/// The picker's word for an absolute range.
+pub const ABSOLUTE: &str = "Absolute";
+
+/// The type word of the two absolute end fields.
+pub const ABSOLUTE_TYPE: &str = "grafana/absolute";
+
+/// The ids of the two absolute ends among a dashboard's parameters.
+pub const FROM: &str = "time.from";
+pub const TO: &str = "time.to";
+
 /// The section node holding the data sources.
 const DATASOURCES: &str = "datasources";
 
@@ -85,6 +95,43 @@ pub fn range_bounds(label: &str) -> (i64, i64) {
         .unwrap_or(6 * 60 * 60);
     let now = chrono::Utc::now().timestamp_millis();
     (now - seconds * 1000, now)
+}
+
+/// The window a dashboard's parameters name: the two absolute fields when
+/// the range is `Absolute` and both parse, else the relative range (a
+/// bad or empty absolute pair falls back to it).
+pub fn bounds(values: &[(String, String)]) -> (i64, i64) {
+    if value_of(values, TIME) == ABSOLUTE
+        && let (Some(from), Some(to)) = (
+            parse_time(&value_of(values, FROM)),
+            parse_time(&value_of(values, TO)),
+        )
+        && to > from
+    {
+        return (from, to);
+    }
+    range_bounds(&value_of(values, TIME))
+}
+
+/// An absolute end as epoch milliseconds: RFC 3339, `YYYY-MM-DD HH:MM[:SS]`
+/// or a bare date, read as UTC.
+pub fn parse_time(text: &str) -> Option<i64> {
+    let t = text.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if let Ok(d) = chrono::DateTime::parse_from_rfc3339(t) {
+        return Some(d.timestamp_millis());
+    }
+    for fmt in ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"] {
+        if let Ok(n) = chrono::NaiveDateTime::parse_from_str(t, fmt) {
+            return Some(n.and_utc().timestamp_millis());
+        }
+    }
+    chrono::NaiveDate::parse_from_str(t, "%Y-%m-%d")
+        .ok()
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .map(|n| n.and_utc().timestamp_millis())
 }
 
 /// The label a dashboard's own time model asks for, where the picker has it.
@@ -529,6 +576,17 @@ impl Grafana {
             kind: ParamKind::Text,
             default: range_of(from).into(),
         });
+        // The two ends of an absolute range; the toolbar draws them when
+        // the picker says Absolute.
+        for (id, name) in [(FROM, "From"), (TO, "To")] {
+            params.push(DashParam {
+                id: id.into(),
+                name: name.into(),
+                ty: ABSOLUTE_TYPE.into(),
+                kind: ParamKind::Text,
+                default: String::new(),
+            });
+        }
         for v in model
             .pointer("/templating/list")
             .and_then(Value::as_array)
@@ -750,6 +808,7 @@ impl BiProvider for Grafana {
             view_filters: false,
             kpis: false,
             explore: true,
+            pictures: true,
             extracts_keys: [""; 4],
         }
     }
@@ -758,17 +817,9 @@ impl BiProvider for Grafana {
         match parent {
             "root" => {
                 let folders = self.client.folders().await?;
-                let mut out: Vec<Node> = folders
-                    .iter()
-                    .map(|f| Node {
-                        kind: Kind::Folder,
-                        id: format!("folder:{}", f.uid),
-                        name: f.title.clone(),
-                        description: String::new(),
-                        collection: String::new(),
-                        edited: String::new(),
-                        editor: String::new(),
-                    })
+                let mut out: Vec<Node> = gf::folders_under(&folders, "")
+                    .into_iter()
+                    .map(folder_node)
                     .collect();
                 let mut loose: Vec<Node> = self
                     .dashboards()
@@ -806,14 +857,21 @@ impl BiProvider for Grafana {
                 .collect()),
             p if p.starts_with("folder:") => {
                 let uid = p.trim_start_matches("folder:");
-                let mut out: Vec<Node> = self
+                let folders = self.client.folders().await?;
+                // Nested folders first, then this folder's own dashboards.
+                let mut out: Vec<Node> = gf::folders_under(&folders, uid)
+                    .into_iter()
+                    .map(folder_node)
+                    .collect();
+                let mut inside: Vec<Node> = self
                     .dashboards()
                     .await?
                     .iter()
                     .filter(|h| h.folder_uid == uid)
                     .map(dashboard_node)
                     .collect();
-                out.sort_by_key(|n| n.name.to_lowercase());
+                inside.sort_by_key(|n| n.name.to_lowercase());
+                out.extend(inside);
                 Ok(out)
             }
             _ => Ok(Vec::new()),
@@ -914,7 +972,7 @@ impl BiProvider for Grafana {
         if targets.is_empty() {
             return Err("This panel has no query.".into());
         }
-        let (from, to) = range_bounds(&value_of(values, TIME));
+        let (from, to) = bounds(values);
         let interval = ((to - from) / 500).max(1) as u64;
         let frames = self
             .client
@@ -935,7 +993,9 @@ impl BiProvider for Grafana {
 
     async fn filter_values(&self, dashboard: &str, param: &str) -> Result<Vec<String>> {
         if param == TIME {
-            return Ok(RANGES.iter().map(|(name, _)| (*name).to_string()).collect());
+            let mut out: Vec<String> = RANGES.iter().map(|(name, _)| (*name).to_string()).collect();
+            out.push(ABSOLUTE.to_string());
+            return Ok(out);
         }
         let model = self.model(dashboard).await?;
         let Some(list) = model.pointer("/templating/list").and_then(Value::as_array) else {
@@ -974,6 +1034,29 @@ impl BiProvider for Grafana {
     }
 
     async fn disconnect(&self) {}
+
+    async fn panel_picture(
+        &self,
+        tile: &DashCard,
+        values: &[(String, String)],
+        width: u32,
+    ) -> Result<Vec<u8>> {
+        let Content::Card { card, .. } = &tile.content else {
+            return Err("That tile is not a panel.".into());
+        };
+        let Some(g) = card.viz.get("grafana") else {
+            return Err(crate::provider::NOT_OFFERED.into());
+        };
+        let uid = s(g, "uid");
+        let panel = g
+            .get("panel")
+            .and_then(Value::as_i64)
+            .ok_or("That panel has no number.")?;
+        let (from, to) = bounds(values);
+        self.client
+            .render_png(&uid, panel, from, to, width.max(320), values)
+            .await
+    }
 
     async fn explore(
         &self,
@@ -1022,6 +1105,19 @@ impl BiProvider for Grafana {
         } else {
             wide_table(&frames, limit)
         })
+    }
+}
+
+/// A folder as the tree shows it.
+fn folder_node(f: &gf::Folder) -> Node {
+    Node {
+        kind: Kind::Folder,
+        id: format!("folder:{}", f.uid),
+        name: f.title.clone(),
+        description: String::new(),
+        collection: String::new(),
+        edited: String::new(),
+        editor: String::new(),
     }
 }
 
@@ -1113,14 +1209,26 @@ mod tests {
         let p = provider();
         let d = p.build("hs-overview", &model(), &HashMap::new());
         assert_eq!(d.name, "HyperStack Overview");
-        assert_eq!(d.params.len(), 2, "the time range and the shown variable");
+        assert_eq!(
+            d.params.len(),
+            4,
+            "the time range, its two absolute ends, the shown variable"
+        );
         assert_eq!(
             (d.params[0].id.as_str(), d.params[0].default.as_str()),
             (TIME, "Last 1 hour")
         );
         assert_eq!(d.params[0].ty, TIME_TYPE);
         assert_eq!(
-            (d.params[1].id.as_str(), d.params[1].name.as_str()),
+            (d.params[1].id.as_str(), d.params[1].ty.as_str()),
+            (FROM, ABSOLUTE_TYPE)
+        );
+        assert_eq!(
+            (d.params[2].id.as_str(), d.params[2].ty.as_str()),
+            (TO, ABSOLUTE_TYPE)
+        );
+        assert_eq!(
+            (d.params[3].id.as_str(), d.params[3].name.as_str()),
             ("series", "Series")
         );
         assert_eq!(d.cards.len(), 4, "two panels in the row, a heatmap, a text");
@@ -1194,6 +1302,31 @@ mod tests {
         assert_eq!(support_for(Some(11)), Support::Supported);
         assert_eq!(support_for(Some(12)), Support::Newer);
         assert_eq!(support_for(None), Support::Unknown);
+    }
+
+    #[test]
+    fn an_absolute_range_is_read_from_its_two_fields() {
+        let v = |k: &str, val: &str| (k.to_string(), val.to_string());
+        let values = vec![
+            v(TIME, ABSOLUTE),
+            v(FROM, "2026-11-01T00:00:00Z"),
+            v(TO, "2026-11-02"),
+        ];
+        let (from, to) = bounds(&values);
+        assert_eq!(to - from, 86_400_000, "one day");
+        assert_eq!(parse_time("2026-11-01T00:00:00Z"), parse_time("2026-11-01"));
+        assert_eq!(
+            parse_time("2026-11-01 06:30"),
+            parse_time("2026-11-01T06:30:00Z")
+        );
+        assert_eq!(parse_time(""), None);
+        assert_eq!(parse_time("yesterday"), None);
+        // One end missing: the relative range answers.
+        let (a, b) = bounds(&values[..2]);
+        assert!(b - a > 3_600_000, "the last 6 hours");
+        // Garbage absolute ends fall back too.
+        let bad = vec![v(TIME, ABSOLUTE), v(FROM, "x"), v(TO, "y")];
+        assert_eq!(bounds(&bad), range_bounds("Last 6 hours"));
     }
 
     fn frame(fields: Value, values: Value) -> Frame {

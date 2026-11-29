@@ -644,8 +644,9 @@ API), because tools never depend on each other (ADR-034).
   reads `/api/health` for the version and one folder page to prove the
   credential, and names who signed in from `/api/user`. The tree is the
   folders, the dashboards outside a folder, and a **Data Sources** section
-  listing every data source with its type; a folder opens its dashboards,
-  and Search (Dashboards and Folders chips) is `/api/search` with
+  listing every data source with its type; a folder opens its subfolders
+  (by `parentUid`) and its own dashboards, and Search (Dashboards and
+  Folders chips) is `/api/search` with
   `type=dash-db` / `type=dash-folder`, More over the 50-result page.
   **A dashboard** is laid out once from `/api/dashboards/uid`: rows (and
   their collapsed panels) are opened, Grafana's 30-pixel grid row is scaled
@@ -664,16 +665,21 @@ API), because tools never depend on each other (ADR-034).
   listed from the model's `options` (or a custom variable's `query`), and
   are substituted as `$name` and its braced form in every target. The
   **time range** is a picker in the toolbar (Last 5 minutes to Last 30 days,
-  opening on the dashboard's own `time.from` where the picker has it); a
-  choice applies and reruns the tiles. Auto-Refresh is the dashboard page's
-  own. **Explore** is the page of a data source: a query in the source's
-  language (Loki takes `expr`, anything else `query`) and a range, run as a
-  Job with cancel and read as a table or a chart. Not built: **Open Picture**
-  (the Image Renderer's `/render/d-solo`; the client has `render_png`, no
-  screen offers it), absolute time ranges, nested folders (the server's
-  folders are one level here), and a variable whose choices the model does
-  not carry (it stays a typed field). The live test reads the bench
-  Grafana's own dashboard and its Loki lines; there is no table-driven mock.
+  opening on the dashboard's own `time.from` where the picker has it, and
+  **Absolute**); a choice applies and reruns the tiles. Absolute shows two
+  ends (RFC 3339, `YYYY-MM-DD HH:MM:SS`, `YYYY-MM-DD` or a bare date, read as
+  UTC) and its own Apply; a pair that does not parse falls back to the last
+  six hours. Auto-Refresh is the dashboard page's own. **Open Picture** is a
+  small picture button on every drawn panel's tile: the server's renderer
+  answers `/render/d-solo/{uid}/panel` with the panel's PNG, the dashboard's
+  variables and the current range, and the picture opens over the board with
+  Close; a server without the renderer says so there and the native drawing
+  is untouched. **Explore** is the page of a data source: a query in the
+  source's language (Loki takes `expr`, anything else `query`) and a range,
+  run as a Job with cancel and read as a table or a chart. Not built: a
+  variable whose choices the model does not carry (it stays a typed field).
+  The live test reads the bench Grafana's own dashboard and its Loki lines;
+  there is no table-driven mock.
 
 ### 4.13 Later (not specified further now)
 

@@ -274,6 +274,7 @@ impl BiProvider for SasViya {
             view_filters: false,
             kpis: false,
             explore: false,
+            pictures: false,
             extracts_keys: [""; 4],
         }
     }

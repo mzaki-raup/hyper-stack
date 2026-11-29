@@ -1403,6 +1403,26 @@ fn resolve_record_path(raw: &str, spec: Option<&SourceSpec>, roots: &[PathBuf]) 
     None
 }
 
+/// The product logo a source wears, where its connection is a product's:
+/// a Grafana source is a Grafana connection (FEAT-0146, CR-0065).
+fn source_mark(spec: &SourceSpec) -> Option<&'static str> {
+    match spec {
+        SourceSpec::Grafana { .. } => {
+            hs_ui::icons::product_icon("grafana", saved_icon_for(spec)).image
+        }
+        _ => None,
+    }
+}
+
+/// The icon a saved source's row wears: the product's logo where there is
+/// one, else its glyph in the source's rotating colour.
+fn source_icon(spec: &SourceSpec, colour: egui::Color32) -> hs_ui::icons::ConnIcon {
+    match source_mark(spec) {
+        Some(_) => hs_ui::icons::product_icon("grafana", saved_icon_for(spec)),
+        None => tinted(saved_icon_for(spec), colour),
+    }
+}
+
 fn saved_icon_for(spec: &SourceSpec) -> &'static str {
     // A Grafana source is a source of its own, not a file whose name
     // happens to name a server: its glyph is its own (its labels are
@@ -1535,6 +1555,18 @@ impl Tool for LogsTool {
             return None;
         }
         self.state.spec.as_ref().map(saved_icon_for)
+    }
+
+    /// A product's source tab wears that product's logo (FEAT-0146).
+    fn tab_icon_uri(&self) -> Option<String> {
+        if self.is_home {
+            return None;
+        }
+        self.state
+            .spec
+            .as_ref()
+            .and_then(source_mark)
+            .map(String::from)
     }
 
     fn subtitle(&self) -> Option<String> {
@@ -1856,11 +1888,14 @@ impl Tool for LogsTool {
         }
         // The source's glyph in its rotating colour, as its tab and
         // sidebar row wear it (CR-0059).
-        let head = hs_core::tool::ToolHeader::new(saved_icon_for(spec), spec.label());
-        let head = match self.tab_icon_colour() {
-            Some(c) => head.icon_hex(hs_ui::theme::to_hex(c)),
-            None => head,
-        };
+        let mut head = hs_core::tool::ToolHeader::new(saved_icon_for(spec), spec.label());
+        // A product's source leads with its logo (CR-0036).
+        if let Some(uri) = source_mark(spec) {
+            head = head.icon_image(uri);
+        }
+        if let Some(c) = self.tab_icon_colour() {
+            head = head.icon_hex(hs_ui::theme::to_hex(c));
+        }
         let (first, second) = if matches!(spec, SourceSpec::Grafana { .. }) {
             ("Data Source", "Query")
         } else {
@@ -1972,7 +2007,7 @@ impl Tool for LogsTool {
                             ui,
                             &theme,
                             live,
-                            tinted(saved_icon(src), colours[i]),
+                            source_icon(&src.spec, colours[i]),
                             &src.name,
                             Some(&src.spec.describe()),
                         );
@@ -2612,7 +2647,7 @@ impl LogsTool {
                 // (CR-0058), so the card matches its row (CR-0065), in
                 // the source's own colour (CR-0059).
                 icon: saved_icon(src).to_string(),
-                image: None,
+                image: source_mark(&src.spec).map(String::from),
                 tint: Some(source_colour(i)),
             })
             .collect();
@@ -5684,6 +5719,25 @@ mod tests {
         ] {
             assert!(!src.contains(bad), "found {bad}");
         }
+    }
+
+    #[test]
+    fn a_grafana_source_wears_the_product_mark() {
+        let grafana = SourceSpec::Grafana {
+            conn_id: "c".into(),
+            datasource: "loki".into(),
+            datasource_type: "loki".into(),
+            query: "{}".into(),
+            follow_secs: 5,
+        };
+        assert_eq!(source_mark(&grafana), Some("bytes://product/grafana.svg"));
+        let text = SourceSpec::Text {
+            title: "notes".into(),
+        };
+        assert_eq!(source_mark(&text), None);
+        // The row's icon is the logo, not a tinted glyph.
+        let icon = source_icon(&grafana, egui::Color32::RED);
+        assert_eq!(icon.image, Some("bytes://product/grafana.svg"));
     }
 
     #[test]

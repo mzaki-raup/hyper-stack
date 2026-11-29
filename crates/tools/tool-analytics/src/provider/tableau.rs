@@ -233,6 +233,7 @@ impl BiProvider for Tableau {
             view_filters: true,
             kpis: false,
             explore: false,
+            pictures: false,
             extracts_keys: [
                 "analytics-kind-extracts",
                 "analytics-extracts-sub",

@@ -11,7 +11,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Added
+
+- Analytics: a Grafana panel's picture from the Image Renderer (Open Picture), absolute time ranges, and folders nested by `parentUid` (FEAT-0145)
+- Logs: a Grafana source wears the product mark (FEAT-0146)
+
+### Fixed
+
+- Logs: a rejected Grafana query shows Grafana's own sentence from `results.<refId>.error`, not the raw HTTP body (FEAT-0136, screen check)
 
 ## 0.150.1 — 2026-11-29
 

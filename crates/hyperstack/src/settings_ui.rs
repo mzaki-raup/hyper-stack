@@ -11097,7 +11097,7 @@ fn analytics_form(
             let auth_key = |a: &str| match (a, tableau, grafana) {
                 ("api-key", true, _) => "conn-analytics-auth-token",
                 ("api-key", false, _) => "conn-analytics-auth-key",
-                ("token", _, true) => "conn-analytics-auth-service-token",
+                ("token", _, true) => "conn-analytics-service-token",
                 ("token", _, _) => "conn-analytics-auth-access-token",
                 _ => "conn-analytics-auth-password",
             };
@@ -11129,7 +11129,9 @@ fn analytics_form(
                 changed |= form::text_field(ui, &mut c.user, "admin@example.com").changed();
                 ui.end_row();
                 form::label(ui, &s.t("conn-queue-password"));
-            } else if sas || superset || grafana {
+            } else if grafana {
+                form::label(ui, &s.t("conn-analytics-service-token"));
+            } else if sas || superset {
                 form::label(ui, &s.t("conn-analytics-access-token"));
             } else if tableau {
                 // A Personal Access Token is a name and a secret: the

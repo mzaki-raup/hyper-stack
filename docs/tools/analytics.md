@@ -736,6 +736,11 @@ Kind `grafana`: Server URL (with its sub-path where Grafana is served
 from one), Credential **Service Account Token** or **Username and
 Password**, an optional **Organisation id**; Verify TLS and CA File. The
 same profile serves the Analytics tab and Logs' Grafana sources (§4.12).
+**As built (FEAT-0135/0136):** the URL's path is kept (a server behind a
+reverse proxy's sub-path works), the token rides `Authorization: Bearer`,
+a password HTTP Basic, and the organisation id `X-Grafana-Org-Id`; both
+activities resolve the profile through `hs_core::grafana::GrafanaConfig::resolve`,
+so the vault and the environment's variables are read the same way.
 
 ## 6. Guards
 

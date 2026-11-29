@@ -13,6 +13,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ### Fixed
 
+- Security: the lock file takes `curve25519-dalek` 5.1.0, so `cargo deny`'s advisories pass — a new advisory covers 5.0.0's AVX-512 backend (RUSTSEC, no other backend affected)
 - Analytics: a Power BI KPI's trend draws — its table carries a step and a value, where a single column left the chart with no metric (found on the bench)
 
 ## 0.151.0 — 2026-11-29

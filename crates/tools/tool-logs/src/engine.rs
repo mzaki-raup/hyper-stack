@@ -65,6 +65,10 @@ pub struct Shared {
     pub truncated_start: bool,
     /// How this source spells each level, learned as records arrive.
     pub aliases: parse::LevelAliases,
+    /// Old line numbers and their new ones, after a load-older page
+    /// renumbered the window so the line column still reads in order.
+    /// The screen takes this and moves its bookmarks.
+    pub renumber: Vec<(u64, u64)>,
     /// The longest line seen, in characters. The list is monospaced, so
     /// this is all it needs to allocate a width wide enough to scroll to
     /// the end of the longest line rather than clipping it.
@@ -120,6 +124,37 @@ impl Shared {
             self.records.drain(..extra);
             self.dropped += extra as u64;
         }
+        self.version += 1;
+    }
+
+    /// Put older lines before the window, oldest first, and renumber the
+    /// whole window so the line column still reads in order. The mapping
+    /// from each old line number to its new one is left in `renumber` for
+    /// the bookmarks, which are the one thing keyed by that number.
+    pub fn prepend(&mut self, mut older: Vec<Record>) {
+        if older.is_empty() {
+            return;
+        }
+        older.sort_by_key(|r| r.ts);
+        let current = std::mem::take(&mut self.records);
+        let mut all: Vec<Record> = older.into_iter().chain(current).collect();
+        if all.len() > WINDOW {
+            let extra = all.len() - WINDOW;
+            all.drain(..extra);
+            self.dropped += extra as u64;
+        }
+        let mut renumber = Vec::new();
+        for (i, rec) in all.iter_mut().enumerate() {
+            let new = (i + 1) as u64;
+            if rec.line != 0 && rec.line != new {
+                renumber.push((rec.line, new));
+            }
+            rec.line = new;
+        }
+        // The next appended line continues after the window.
+        self.lines = self.dropped + all.len() as u64;
+        self.records = all;
+        self.renumber = renumber;
         self.version += 1;
     }
 
@@ -973,6 +1008,82 @@ fn start_grafana(
     });
 }
 
+/// One page before the oldest line the window holds, for a Grafana source
+/// (docs/tools/logs.md §21): the query's window ends at that line's time,
+/// the page's duplicates are dropped against the window, and the page is
+/// put in front of it. Returns how many lines were added.
+pub async fn older_page(
+    services: &Services,
+    spec: &SourceSpec,
+    shared: Arc<Mutex<Shared>>,
+    max_lines: usize,
+) -> Result<usize, String> {
+    let SourceSpec::Grafana {
+        conn_id,
+        datasource,
+        datasource_type,
+        query,
+        ..
+    } = spec
+    else {
+        return Err("Older lines are read for a Grafana source only.".into());
+    };
+    let (before, existing) = {
+        let sh = shared.lock();
+        let before = sh
+            .records
+            .iter()
+            .filter_map(|r| r.ts)
+            .map(|t| t.timestamp_millis())
+            .min();
+        let existing: HashSet<(i64, String)> = sh
+            .records
+            .iter()
+            .filter_map(|r| r.ts.map(|t| (t.timestamp_millis(), r.raw.clone())))
+            .collect();
+        (before, existing)
+    };
+    let Some(before) = before else {
+        return Ok(0);
+    };
+    let client = crate::grafana::client(services, conn_id)?;
+    let body = if datasource_type == "loki" {
+        json!({
+            "expr": query, "queryType": "range",
+            "direction": "backward", "maxLines": max_lines.max(1),
+        })
+    } else {
+        json!({ "query": query })
+    };
+    let frames = client
+        .query(
+            datasource,
+            datasource_type,
+            vec![body],
+            hs_core::grafana::Window {
+                from: before - 24 * 60 * 60 * 1000,
+                to: before,
+                max_points: 1000,
+                interval_ms: 1000,
+            },
+        )
+        .await?;
+    let (mut seen, mut newest) = (HashSet::new(), 0);
+    let mut records = crate::grafana::records_of(&frames, &mut seen, &mut newest);
+    records.retain(|r| {
+        let Some(t) = r.ts else {
+            return false;
+        };
+        let at = t.timestamp_millis();
+        at <= before && !existing.contains(&(at, r.raw.clone()))
+    });
+    let added = records.len();
+    if added > 0 {
+        shared.lock().prepend(records);
+    }
+    Ok(added)
+}
+
 /// Follow one pod's log through the Kubernetes API.
 ///
 /// The same shape as an SSH tail - a saved connection profile, a
@@ -1429,6 +1540,46 @@ mod tests {
         }
         assert_eq!(sh.records.len(), WINDOW);
         assert_eq!(sh.dropped, 12);
+    }
+
+    /// A load-older page goes before the window, oldest first, and the
+    /// whole window is renumbered so the line column reads in order; the
+    /// mapping is what the screen uses to move its bookmarks.
+    #[test]
+    fn older_lines_go_before_the_window_and_every_line_is_renumbered() {
+        let mut sh = Shared::default();
+        sh.push_line(Format::Plain, "one");
+        sh.push_line(Format::Plain, "two");
+        let at = |s| chrono::DateTime::<chrono::Utc>::from_timestamp(s, 0);
+        sh.records[0].ts = at(100);
+        sh.records[1].ts = at(200);
+        let mut zero = parse::parse(Format::Plain, 0, "zero");
+        zero.ts = at(50);
+        sh.prepend(vec![zero]);
+        assert_eq!(
+            sh.records
+                .iter()
+                .map(|r| r.raw.as_str())
+                .collect::<Vec<_>>(),
+            ["zero", "one", "two"]
+        );
+        assert_eq!(
+            sh.records.iter().map(|r| r.line).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert_eq!(sh.renumber, vec![(1, 2), (2, 3)]);
+        assert_eq!(sh.lines, 3, "the next line continues after the window");
+    }
+
+    /// An empty page changes nothing, and the bookmarks keep their lines.
+    #[test]
+    fn an_empty_page_changes_nothing() {
+        let mut sh = Shared::default();
+        sh.push_line(Format::Plain, "one");
+        sh.prepend(Vec::new());
+        assert_eq!(sh.records.len(), 1);
+        assert_eq!(sh.records[0].line, 1);
+        assert!(sh.renumber.is_empty());
     }
 }
 

@@ -11,7 +11,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Fixed
+
+- Analytics: open a Grafana folder and the Data Sources section in the tree (the tree id carries the kind and the Grafana node id its own prefix, so the folder was never read), read a numeric time column as a date instead of drawing epoch milliseconds on the axis, fit a stat's and a gauge's number inside a four-column tile, and name every product in the activity's subtitle (FEAT-0135, screen check)
+- Logs: a dialog title no longer keeps the button's ellipsis, the connection placeholder is not SSH-only, and a Grafana source has its own name hint (FEAT-0136, screen check)
 
 ## 0.150.0 — 2026-11-29
 

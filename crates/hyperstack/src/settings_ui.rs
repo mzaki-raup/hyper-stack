@@ -11185,7 +11185,7 @@ fn analytics_form(
             if grafana {
                 // The organisation the account reads; empty for its own.
                 form::label(ui, &s.t("conn-analytics-org"));
-                changed |= form::text_field(ui, &mut f.org, "1").changed();
+                changed |= form::text_field(ui, &mut f.org, "").changed();
                 ui.end_row();
                 form::row_hint(ui, theme, &s.t("conn-analytics-org-hint"));
             }

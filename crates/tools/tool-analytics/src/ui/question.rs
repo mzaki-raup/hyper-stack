@@ -618,10 +618,18 @@ pub(super) fn chart_view(ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme,
     }
 }
 
+/// A number big enough to read and small enough to fit the tile: a
+/// dashboard's tile can be four columns wide (FEAT-0135, screen check).
+fn fit_size(ui: &egui::Ui, text: &str, max: f32) -> f32 {
+    let chars = text.chars().count().max(1) as f32;
+    (ui.available_width().max(40.0) / (chars * 0.58)).clamp(14.0, max)
+}
+
 fn scalar(ui: &mut egui::Ui, theme: &Theme, sc: &chart::Scalar) {
     ui.add_space(24.0);
+    let size = fit_size(ui, &sc.value, 56.0);
     ui.vertical_centered(|ui| {
-        ui.label(egui::RichText::new(&sc.value).size(56.0).strong());
+        ui.label(egui::RichText::new(&sc.value).size(size).strong());
         ui.label(egui::RichText::new(&sc.title).color(theme.text_muted));
         if let Some(c) = &sc.change {
             let colour = if c.up { theme.success } else { theme.error };
@@ -633,12 +641,10 @@ fn scalar(ui: &mut egui::Ui, theme: &Theme, sc: &chart::Scalar) {
 
 fn progress(ui: &mut egui::Ui, theme: &Theme, title: &str, value: f64, goal: f64) {
     ui.add_space(24.0);
+    let text = format!("{} / {}", fmt_num(value), fmt_num(goal));
+    let size = fit_size(ui, &text, 40.0);
     ui.vertical_centered(|ui| {
-        ui.label(
-            egui::RichText::new(format!("{} / {}", fmt_num(value), fmt_num(goal)))
-                .size(40.0)
-                .strong(),
-        );
+        ui.label(egui::RichText::new(&text).size(size).strong());
         ui.label(egui::RichText::new(title).color(theme.text_muted));
         ui.add_space(form::ROW_GAP);
         let (rect, _) = ui.allocate_exact_size(

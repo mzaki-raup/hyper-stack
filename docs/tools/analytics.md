@@ -657,7 +657,10 @@ API), because tools never depend on each other (ADR-034).
   progress bar against `fieldConfig.defaults.max`), table, pie, and logs
   (time, level from the `level`/`detected_level` label, and the line).
   Frames from `/api/ds/query` become a table the Metabase chart code draws
-  unchanged. **Template variables** are the dashboard's other parameters,
+  unchanged; a Time column that arrives as epoch milliseconds is read as a
+  date before it reaches the table (Loki sends RFC 3339, other data sources
+  send numbers), and a stat's or a gauge's number shrinks to fit a narrow
+  tile. **Template variables** are the dashboard's other parameters,
   listed from the model's `options` (or a custom variable's `query`), and
   are substituted as `$name` and its braced form in every target. The
   **time range** is a picker in the toolbar (Last 5 minutes to Last 30 days,

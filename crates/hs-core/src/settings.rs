@@ -472,6 +472,9 @@ pub struct Appearance {
     pub ui_font_size: f32,
     /// Interface font id (`hs_ui::fonts`): "" = default, "system:<family>" for an installed font.
     pub ui_font: String,
+    /// How emoji are drawn (`hs_ui::emoji::Style`): "noto-color",
+    /// "twemoji" or "single-colour" (FEAT-0147).
+    pub emoji: String,
     pub min_tab_width: f32,
     /// Minimum width of a file tab inside an editor project tab.
     pub min_file_tab_width: f32,
@@ -986,6 +989,8 @@ impl Default for Appearance {
             light_theme: "light".into(),
             ui_font_size: 14.0,
             ui_font: String::new(),
+            // Noto Color (owner, 2026-11-30).
+            emoji: "noto-color".into(),
             min_tab_width: 140.0,
             min_file_tab_width: 160.0,
             pin_colour: default_pin_colour(),
@@ -1161,6 +1166,8 @@ mod tests {
         // A file written before the Scratchpad's font setting (CR-0104)
         // and the ETL limits comes back with their defaults.
         assert_eq!(s2.scratchpad.font_family, "fira-code-nf");
+        // And before the emoji style (FEAT-0147): Noto Color.
+        assert_eq!(s2.appearance.emoji, "noto-color");
         assert_eq!((s2.etl.max_file_mb, s2.etl.max_nodes), (16, 2000));
     }
 

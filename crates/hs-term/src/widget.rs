@@ -556,6 +556,14 @@ impl TerminalView {
                 run_len = 0;
             }
             run_text.push(if c.c == '\0' { ' ' } else { c.c });
+            // What rides on this cell without a width of its own: a
+            // combining accent, the U+FE0F that asks for an emoji's colour
+            // form, the joiner of a joined emoji. Left out, "warning sign"
+            // stays a text symbol and a family is drawn as three people
+            // (FEAT-0147).
+            if let Some(riders) = c.zerowidth() {
+                run_text.extend(riders);
+            }
             run_len += if c.flags.contains(Flags::WIDE_CHAR) {
                 2
             } else {
@@ -589,12 +597,17 @@ impl TerminalView {
                                 colour,
                             );
                             // Redraw the glyph under the block in background colour.
-                            let ch = t.grid()[cursor.point].c;
+                            let under = &t.grid()[cursor.point];
+                            let ch = under.c;
                             if ch != ' ' && ch != '\0' {
+                                // With what rides on the cell, as the run
+                                // above drew it.
+                                let mut glyph = String::from(ch);
+                                glyph.extend(under.zerowidth().into_iter().flatten());
                                 painter.text(
                                     Pos2::new(pos.x, pos.y + (cell.y - cell.y / 1.15) / 2.0),
                                     egui::Align2::LEFT_TOP,
-                                    ch,
+                                    glyph,
                                     font.clone(),
                                     theme.background,
                                 );

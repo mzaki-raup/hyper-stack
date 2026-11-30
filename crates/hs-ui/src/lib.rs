@@ -5,6 +5,7 @@ pub mod badge;
 pub mod dashboard;
 pub mod datefield;
 pub mod dialog;
+pub mod emoji;
 pub mod env_banner;
 pub mod envmark;
 pub mod fileicons;

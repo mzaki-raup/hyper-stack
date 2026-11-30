@@ -52,6 +52,8 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Patch Scripts and Text Editing
 
+- **`git apply --unidiff-zero` places a hunk by its new-side line number.** Staging only some hunks of a `git diff -U0` (one commit per item) put every hunk after a dropped one a few lines off, silently: an added match arm landed one line late. Lower each kept hunk's new start by what the dropped hunks before it added (`scratchpad/stage.py` did this), then read `git diff` of what is left before committing.
+- **A backslash pair in a heredoc reaches the script as one backslash.** A Python patch script passed inline lost half its backslashes on the way (`'\\u{00A9}'` arrived as `'\u{00A9}'`, a Python escape error; a Windows path lost its separators). Write the script to a file with raw strings and run the file.
 - **Re-running a half-applied patch duplicates work** (two `LspStatus` definitions, two toolbar blocks). Make each step idempotent: test for a marker that exists only after that step. Don't test the first line of the replacement, since it usually appears in the anchor too. Write each step to disk as it succeeds.
 - **`grep -c` the markers after any re-run.** Checking "new text present" isn't enough when the new text starts with the old text.
 - **Unicode escapes in Python.** `\u{b7}` or `\u{2192}` in a Python string is an error ("truncated \uXXXX escape"). Put the character itself in the text, or build it with `chr()`. Doubling the backslash writes a literal `\\u` into Rust, which compiles to the wrong thing.
@@ -124,6 +126,11 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Shell and UI Layout (egui)
 
+- **egui cannot draw a colour glyph, and a font setting cannot change that.** epaint 0.35 fills a glyph's outline white into the font atlas and tints it with the text colour, so a COLR, SVG or bitmap emoji font comes out flat or not at all. Colour emoji are painted *over* the text by `hs_ui::emoji`, an egui plugin's `output_hook` (ADR-037, FEAT-0147); don't try to register an emoji font as a fallback instead.
+- **A glyph's `chr` is the first character of its cluster, not its own.** egui keeps one glyph per character, but when the shaper answers a cluster with several glyphs each gets the cluster's first character: a joined family's three people all say "man", and a heart's U+FE0F says "heart". Reading `row.glyphs[i].chr` to find emoji drew three men and never saw a U+FE0F. Take the characters from `galley.job.text`, row by row (`glyphs.len()` characters, plus one for `ends_with_newline`). An elided galley is still its text's start; only the overflow character that ends its last row (`job.wrap.overflow_character`) is not in the text, so take one character fewer there. A row that does not match is left alone rather than read from `chr`. Found in the running app, the elided case in review (FEAT-0147).
+- **A text field's galley is its whole document: work per galley must not be work per emoji picture.** The first cut of `hs_ui::emoji` rasterised a picture for every emoji in a galley when it first saw it. A long note is one galley, so off-screen emoji were decoded and scaled on the UI thread, and enough of them filled the atlas, which emptied itself, filled again and asked for another frame, for ever. Lay a galley out once (which emoji, where, which glyph), make pictures only for quads inside the clip, never empty a full cache every frame, and when a picture cannot be had leave the text untouched rather than hide the outline. Also: a selected label gets a new galley address every frame (`paint_text_selection` copies it), so anything cached by galley address is a miss per frame there - keep the per-galley pass cheap and cache the shaper's answers by string. Found in review (FEAT-0147).
+- **A texture made in `output_hook` misses its own frame.** `Context::end_pass` takes the textures delta *before* it calls the plugins, so a texture allocated or updated in the hook is delivered with the next frame while this frame's shapes already use it. Take the delta again at the end of the hook and append it to `output.textures_delta` (`hs_ui::emoji`, with a test).
+- **Hide a glyph by collapsing its quad, not by making it transparent.** A text shape's `override_text_color` repaints every glyph vertex at tessellation, so a vertex made transparent in the galley comes back coloured. Put the glyph's four vertices (`first_vertex..+4`, only when its `uv_rect` is not nothing - a blank glyph has none and `first_vertex` points at its neighbour's) on one point.
 - **Selectable rows and labels grow 1 px a side on hover, with expansion
   at zero.** egui 0.35 sizes a button's inner margin as `button_padding +
   expansion - bg_stroke.width` for its state, and a selectable button
@@ -349,6 +356,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Tool-Specific: Terminal and Editor
 
+- **The terminal's cells carry zero-width characters apart from the cell's own.** alacritty keeps a combining accent, a U+FE0F or a joiner in `cell.zerowidth()`, not in `cell.c`. The widget drew `cell.c` alone, so an accent typed as a combining mark vanished, "warning sign + U+FE0F" stayed a text symbol and a joined emoji came out as its parts. The run's text now takes the riders too (FEAT-0147).
 - **`hs_core::paths::background_command`** is required for any internal command (see Windows section).
 - **Locale parse errors** are silent unless the gate runs the locale test (see Patch Scripts).
 - **`egui_kittest` (`crates/hs-editor/tests/view.rs`)** covers mouse paths headlessly. Use it alongside the running-app check.

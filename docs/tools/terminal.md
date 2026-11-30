@@ -30,7 +30,9 @@ Font fallback) but no code is taken from them.
 
 - **Grid**: `alacritty_terminal` `Term` with a `Listener` → UI wake-up; cell
   rendering with cached glyphs, true colour, bold/italic/underline/strike/
-  dim/inverse, wide characters, combining marks, Nerd Font fallback chain,
+  dim/inverse, wide characters, combining marks (a cell's zero-width
+  riders - an accent, U+FE0F, a joiner - are drawn with it), colour emoji
+  (FEAT-0147), Nerd Font fallback chain,
   cursor styles and blink, scrollback (default 10 k, configurable), reflow on
   resize, mouse reporting modes, bracketed paste, OSC 0/2 title, OSC 7 cwd,
   OSC 8 hyperlinks, OSC 52 clipboard (off by default), OSC 133 shell

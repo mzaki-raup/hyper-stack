@@ -502,11 +502,12 @@ the catalogue, its data sources and KPIs, with **Open Interactive**.
   version; v2.0 calls a build lacks are drawn disabled with the reason.
 - **As built (FEAT-0137).** Kind `powerbi`; Settings has the portal root
   (without `/reports`), a username (`DOMAIN\user` for a domain account)
-  and password sent as **HTTP Basic**, TLS and a CA file, with a hint that
-  over plain http the password travels in the clear. **NTLM and the
-  current Windows user (SSPI) are not built**: they need a client that
-  speaks NTLM, which is an ADR and a `cargo deny` pass of its own, so a
-  server that takes only Windows authentication is told so. `connect`
+  and password, sent as **HTTP Basic** or by the **NTLM handshake**
+  (ADR-036: the authentication picker's *NTLM (domain account)*; the
+  Type 1 / Type 2 / Type 3 exchange happens in `Http::send`), TLS and a CA
+  file, with a hint that over plain http the password travels in the clear.
+  **The current Windows user (SSPI) is not built**, and is the only sign-in
+  across the six providers that still needs a decision of its own. `connect`
   reads `System` for the product and version (15 and later is supported)
   and one catalogue page to prove the credentials. The catalogue is read
   once (`CatalogItems` and `DataSources`, paged with `$top` / `$skip`) and
@@ -528,9 +529,11 @@ the catalogue, its data sources and KPIs, with **Open Interactive**.
   are from Microsoft's reference and the bench mock, unconfirmed against a
   real Report Server.
 - Testing has no container: Report Server is a licensed Windows Server
-  product. The bench has a **mock** (`bench/mock/powerbirs`), and a
-  read-only live test may run against the owner's server when
-  `HS_POWERBIRS` names it.
+  product. The bench has a **mock** (`bench/mock/powerbirs`), which speaks
+  HTTP Basic and answers the NTLM handshake (any Type 3), and a read-only
+  live test may run against the owner's server when `HS_POWERBIRS` names it
+  (Basic) or `HS_POWERBIRS_NTLM=<url>|<user>|<password>` names it for the
+  handshake.
 
 ### 4.11 Apache Superset (phase 3, specified, not built now)
 

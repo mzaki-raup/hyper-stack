@@ -17,7 +17,7 @@ use crate::secrets::{SecretRef, SecretStore};
 
 /// What a credential can be. `none` is the fourth answer: a server on a
 /// developer's machine often has no login.
-pub const AUTH_KINDS: &[&str] = &["none", "password", "token", "api-key"];
+pub const AUTH_KINDS: &[&str] = &["none", "password", "token", "api-key", "ntlm"];
 
 /// The stored form, as the connection form edits it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -70,6 +70,13 @@ pub enum Auth {
         header: String,
         key: String,
     },
+    /// NTLMv2: the user is `DOMAIN\user` (or `user@domain`), and the
+    /// password is the response key. The handshake, not a header, carries
+    /// it (ADR-036).
+    Ntlm {
+        user: String,
+        password: String,
+    },
 }
 
 /// Never prints a secret, so a config holding one can be logged.
@@ -81,6 +88,7 @@ impl std::fmt::Debug for Auth {
             Auth::Token { user, .. } if user.is_empty() => f.write_str("Token"),
             Auth::Token { user, .. } => write!(f, "Token({user})"),
             Auth::ApiKey { header, .. } => write!(f, "ApiKey({header})"),
+            Auth::Ntlm { user, .. } => write!(f, "Ntlm({user})"),
         }
     }
 }
@@ -196,6 +204,10 @@ impl Credential {
                 header,
                 key: secret,
             },
+            "ntlm" => Auth::Ntlm {
+                user,
+                password: secret,
+            },
             _ => Auth::Password {
                 user,
                 password: secret,
@@ -216,6 +228,8 @@ impl Auth {
                 TokenAs::Basic => rb.basic_auth(user, Some(token)),
             },
             Auth::ApiKey { header, key } => rb.header(header.as_str(), key.as_str()),
+            // The handshake sets the header itself, one request at a time.
+            Auth::Ntlm { .. } => rb,
         }
     }
 }
@@ -280,6 +294,34 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(c.allowed(&["none", "token"]).auth, "none");
+    }
+
+    #[test]
+    fn an_ntlm_credential_resolves_and_sets_no_header() {
+        let c = Credential {
+            auth: "ntlm".into(),
+            user: "DEMO\\dev".into(),
+            secret: "hunter2".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            c.resolve(&Locked, &same),
+            Ok(Auth::Ntlm {
+                user: "DEMO\\dev".into(),
+                password: "hunter2".into()
+            })
+        );
+        // The handshake sets Authorization per request, so apply leaves it alone.
+        let client = reqwest::Client::new();
+        let rb = c
+            .resolve(&Locked, &same)
+            .expect("resolved")
+            .apply(client.get("http://127.0.0.1/"), TokenAs::Bearer);
+        assert!(!format!("{rb:?}").contains("authorization"));
+        // A profile holding it keeps the kind rather than reading it as none.
+        let mut t = toml::Table::new();
+        c.write_into(&mut t);
+        assert_eq!(Credential::from_table(&t).auth, "ntlm");
     }
 
     #[test]

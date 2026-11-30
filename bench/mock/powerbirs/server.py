@@ -10,9 +10,13 @@ Name,'x')` and `$count`): System (product and version), folders, catalogue
 items, Power BI reports, paginated reports with an Export to a PNG picture and
 CSV, KPIs, data sources (connection strings with a password in them, for the
 client to mask), and cache refresh plans. A stand-in, not the product: HTTP
-Basic only (no NTLM), checking only the credentials.
+HTTP Basic, and NTLM with a domain account (the Type 1 message is answered
+with the documented MS-NLMP 4.2.4.3 challenge and any Type 3 is accepted), so
+the client's handshake is exercised without a domain. Checks only the
+credentials.
 
-Environment: POWERBIRS_MOCK_USER / POWERBIRS_MOCK_PASSWORD, PORT.
+Environment: POWERBIRS_MOCK_USER / POWERBIRS_MOCK_PASSWORD, PORT,
+POWERBIRS_MOCK_NTLM (0 turns the NTLM challenge off).
 """
 import base64
 import json
@@ -23,6 +27,43 @@ import uuid
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
+
+
+# NTLM: the mock answers the client's Type 1 with a real Type 2 challenge and
+# accepts any Type 3, so the handshake is exercised without a domain. Basic
+# stays accepted, so the other tests keep working.
+NTLM = os.environ.get("POWERBIRS_MOCK_NTLM", "1") != "0"
+
+
+def challenge_message():
+    # MS-NLMP 4.2.4.3's CHALLENGE_MESSAGE, byte for byte (the one the
+    # published NTLMv2 example is computed against).
+    b = bytearray(b"NTLMSSP\x00")
+    b += struct.pack("<I", 2)
+    b += bytes([0x0C, 0x00, 0x0C, 0x00, 0x38, 0x00, 0x00, 0x00])
+    b += bytes([0x33, 0x82, 0x8A, 0xE2])
+    b += bytes([0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF])
+    b += bytes(8)
+    b += bytes([0x24, 0x00, 0x24, 0x00, 0x44, 0x00, 0x00, 0x00])
+    b += bytes([0x06, 0x00, 0x70, 0x17, 0x00, 0x00, 0x00, 0x0F])
+    b += "S\x00e\x00r\x00v\x00e\x00r\x00".encode("latin-1")
+    b += bytes([0x02, 0x00, 0x0C, 0x00])
+    b += "D\x00o\x00m\x00a\x00i\x00n\x00".encode("latin-1")
+    b += bytes([0x01, 0x00, 0x0C, 0x00])
+    b += "S\x00e\x00r\x00v\x00e\x00r\x00".encode("latin-1")
+    b += bytes(4)
+    return bytes(b)
+
+
+def ntlm_step(auth):
+    """1 for a Type 1 message, 3 for a Type 3 answer, 0 for anything else."""
+    try:
+        token = base64.b64decode(auth.split(None, 1)[1])
+    except Exception:
+        return 0
+    if len(token) < 12 or token[:8] != b"NTLMSSP\x00":
+        return 0
+    return struct.unpack("<I", token[8:12])[0]
 
 USER = os.environ.get("POWERBIRS_MOCK_USER", "dev")
 PASSWORD = os.environ.get("POWERBIRS_MOCK_PASSWORD", "change-me")
@@ -154,9 +195,21 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         path, query = unquote(url.path), parse_qs(url.query)
-        if not self.authed():
+        auth = self.headers.get("Authorization", "")
+        if NTLM and auth.lower().startswith("ntlm "):
+            step = ntlm_step(auth)
+            if step == 1:
+                token = base64.b64encode(challenge_message()).decode()
+                return self.send(401, {"error": {"code": "Unauthorized", "message": "Continue"}},
+                                 extra={"WWW-Authenticate": "NTLM " + token})
+            if step != 3:
+                return self.send(401, {"error": {"code": "Unauthorized", "message": "Sign in required"}},
+                                 extra={"WWW-Authenticate": "NTLM"})
+            # A Type 3 answer is accepted; the mock keeps no domain to check it.
+        elif not self.authed():
+            challenge = "NTLM" if NTLM else 'Basic realm="Report Server"'
             return self.send(401, {"error": {"code": "Unauthorized", "message": "Sign in required"}},
-                             extra={"WWW-Authenticate": 'Basic realm="Report Server"'})
+                             extra={"WWW-Authenticate": challenge})
         if not path.startswith(BASE + "/"):
             return self.send(404, {"error": {"code": "NotFound", "message": "No such resource"}})
         rest = path[len(BASE) + 1:]

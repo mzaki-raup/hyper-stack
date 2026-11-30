@@ -126,7 +126,7 @@ impl BiProvider for PowerBi {
     async fn connect(&self) -> Result<ServerInfo> {
         let system = self.get("System").await.map_err(|e| {
             format!(
-                "Power BI Report Server refused the sign-in or the address: {e}. Basic sign-in needs the account's username (DOMAIN\\user for a domain account) and password; a server that takes only Windows authentication is not supported yet."
+                "Power BI Report Server refused the sign-in or the address: {e}. A password signs in with HTTP Basic or with the NTLM handshake (the account's username is DOMAIN\\user for a domain account); the current Windows user is not supported yet."
             )
         })?;
         // One catalogue read says whether the credentials work at all.
@@ -136,7 +136,8 @@ impl BiProvider for PowerBi {
             .filter(|p| !p.is_empty())
             .unwrap_or_else(|| "Power BI Report Server".into());
         let user = match &self.cfg.auth {
-            hs_core::service_auth::Auth::Password { user, .. } => user.clone(),
+            hs_core::service_auth::Auth::Password { user, .. }
+            | hs_core::service_auth::Auth::Ntlm { user, .. } => user.clone(),
             _ => String::new(),
         };
         Ok(ServerInfo {

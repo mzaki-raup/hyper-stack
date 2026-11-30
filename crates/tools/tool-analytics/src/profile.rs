@@ -46,9 +46,9 @@ pub const SUPERSET_AUTH_KINDS: &[&str] = &["password", "token"];
 pub const SUPERSET_PROVIDERS: &[&str] = &["db", "ldap"];
 
 /// The credential kinds Power BI Report Server takes here: a username and
-/// password, sent as HTTP Basic (`DOMAIN\user` for a domain account). NTLM
-/// and the current Windows user are not built.
-pub const POWERBI_AUTH_KINDS: &[&str] = &["password"];
+/// password sent as HTTP Basic, or an NTLM handshake with a domain account
+/// (ADR-036, `DOMAIN\user`). The current Windows user (SSPI) is not built.
+pub const POWERBI_AUTH_KINDS: &[&str] = &["password", "ntlm"];
 
 /// The credential kinds Grafana takes: a service-account token (the way a
 /// server is meant to be read; Grafana calls it `glsa_...`), or a username
@@ -283,7 +283,11 @@ impl AnalyticsFields {
                 AuthError::MissingVariables(v) => ProfileError::MissingVariables(v),
                 other => ProfileError::Auth(other),
             })?;
-        if !matches!(&auth, Auth::Password { user, .. } if !user.trim().is_empty()) {
+        let named = match &auth {
+            Auth::Password { user, .. } | Auth::Ntlm { user, .. } => !user.trim().is_empty(),
+            _ => false,
+        };
+        if !named {
             return Err(ProfileError::Invalid(
                 "Enter the username (DOMAIN\\user for a domain account) and password.".into(),
             ));
@@ -806,6 +810,16 @@ mod tests {
             nameless.resolve_powerbi(&NoVault, &no_vars),
             Err(ProfileError::Invalid(_))
         ));
+        // NTLM is the same pair, a different exchange (ADR-036).
+        let mut ntlm = AnalyticsFields::from_table("powerbi", &table);
+        ntlm.credential = Credential {
+            auth: "ntlm".into(),
+            user: "DEMO\\dev".into(),
+            secret: "pw".into(),
+            ..Default::default()
+        };
+        let cfg = ntlm.resolve_powerbi(&NoVault, &no_vars).expect("resolves");
+        assert!(matches!(&cfg.auth, Auth::Ntlm { user, .. } if user == "DEMO\\dev"));
     }
 
     #[test]

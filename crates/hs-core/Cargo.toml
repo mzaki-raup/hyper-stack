@@ -57,6 +57,7 @@ rustls-platform-verifier = { workspace = true }
 zip = { workspace = true }
 flate2 = { workspace = true }
 tar = { workspace = true }
+negotiate-auth = "0.4.0"
 
 [dev-dependencies]
 tempfile = { workspace = true }

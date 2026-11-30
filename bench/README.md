@@ -149,7 +149,7 @@ defaults; each is a variable in `.env` ([Host ports](#host-ports)).
 | Grafana (profile `bi`) | `http://<host>:3130` (`GRAFANA_PORT`) | admin `$GRAFANA_ADMIN_USER` (`admin`); service account `hyperstack` (Viewer), token in `.state/grafana-token` | `$GRAFANA_ADMIN_PASSWORD` | data sources TestData and Loki; dashboard `HyperStack Overview` (uid `hs-overview`) - see [Grafana and Loki](#grafana-and-loki-profile-bi) | not on the Windows/WSL bench |
 | Loki (profile `bi`) | `http://<host>:3131` (`LOKI_PORT`) | - | no auth | 360 log lines, apps `orders`, `payments`, `shipping` | not on the Windows/WSL bench |
 | Apache Superset (profile `bi`) | `http://<host>:8188` (`SUPERSET_PORT`) | admin `$SUPERSET_ADMIN_USER` (`admin`) | `$SUPERSET_ADMIN_PASSWORD` | database `Bench Sales`, dashboard `HyperStack Overview` - see [Apache Superset](#apache-superset-profile-bi) | not on the Windows/WSL bench |
-| Power BI Report Server mock (profile `bi`) | `http://<host>:8480` (`POWERBIRS_MOCK_PORT`), REST API `/reports/api/v2.0` | `$POWERBIRS_MOCK_USER` (`dev`), HTTP Basic | `$POWERBIRS_MOCK_PASSWORD` | folders Sales and Operations - see [Power BI Report Server mock](#power-bi-report-server-mock-profile-bi) | not on the Windows/WSL bench |
+| Power BI Report Server mock (profile `bi`) | `http://<host>:8480` (`POWERBIRS_MOCK_PORT`), REST API `/reports/api/v2.0` | `$POWERBIRS_MOCK_USER` (`dev`), HTTP Basic or NTLM | `$POWERBIRS_MOCK_PASSWORD` | folders Sales and Operations - see [Power BI Report Server mock](#power-bi-report-server-mock-profile-bi) | not on the Windows/WSL bench |
 | Elasticsearch (profile `elk`) | `http://<host>:9200` (`ELASTIC_PORT`), no TLS | `elastic`, or the API key in `.state/elastic-api-key` | `$ELASTIC_PASSWORD` | indices `hs-logs` 360, `hs-orders` 60, `hs-products` 24 - see [Elasticsearch and Kibana](#elasticsearch-and-kibana-profile-elk) | not on the Windows/WSL bench |
 | Kibana (profile `elk`) | `http://<host>:5601` (`KIBANA_PORT`) | `elastic` | `$ELASTIC_PASSWORD` | data view `HyperStack logs` | not on the Windows/WSL bench |
 | Apache Hop (profile `etl`) | no port: `docker exec` | - | - | Hop's sample projects, in `.state/hop-samples` - see [Apache Hop](#apache-hop-profile-etl) | not on the Windows/WSL bench |
@@ -548,9 +548,12 @@ docker compose --profile bi up -d powerbirs-mock
 ```
 
 Nothing to load: the data is in the script, and `./seed/seed-all.sh powerbirs` signs in and prints what it holds. **Sign in** with HTTP Basic as `$POWERBIRS_MOCK_USER` /
-`$POWERBIRS_MOCK_PASSWORD`. It speaks no NTLM and checks only the credentials;
-the shapes follow the REST API reference and are unconfirmed against a real
-server.
+`$POWERBIRS_MOCK_PASSWORD`, or by **NTLM** with any domain user and that
+password: the mock answers the client's Type 1 with the documented MS-NLMP
+§4.2.4.3 challenge and accepts any Type 3, so the handshake (ADR-036) is
+exercised without a domain (`POWERBIRS_MOCK_NTLM=0` turns the challenge off
+and leaves Basic only). Either way it checks only the credentials; the shapes
+follow the REST API reference and are unconfirmed against a real server.
 
 ## Elasticsearch and Kibana (profile `elk`)
 

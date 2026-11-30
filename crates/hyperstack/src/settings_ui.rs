@@ -11099,6 +11099,7 @@ fn analytics_form(
                 ("api-key", false, _) => "conn-analytics-auth-key",
                 ("token", _, true) => "conn-analytics-service-token",
                 ("token", _, _) => "conn-analytics-auth-access-token",
+                ("ntlm", _, _) => "conn-analytics-auth-ntlm",
                 _ => "conn-analytics-auth-password",
             };
             let c = &mut f.credential;
@@ -11117,7 +11118,7 @@ fn analytics_form(
                     }
                 });
             ui.end_row();
-            if c.auth == "password" {
+            if matches!(c.auth.as_str(), "password" | "ntlm") {
                 form::label(
                     ui,
                     &s.t(if powerbi || grafana {
@@ -11126,7 +11127,13 @@ fn analytics_form(
                         "conn-analytics-user"
                     }),
                 );
-                changed |= form::text_field(ui, &mut c.user, "admin@example.com").changed();
+                // NTLM wants the domain with the account, not an e-mail.
+                let user_hint = if c.auth == "ntlm" {
+                    "DEMO\\dev"
+                } else {
+                    "admin@example.com"
+                };
+                changed |= form::text_field(ui, &mut c.user, user_hint).changed();
                 ui.end_row();
                 form::label(ui, &s.t("conn-queue-password"));
             } else if grafana {
@@ -11145,19 +11152,23 @@ fn analytics_form(
             }
             changed |= secret_field(ui, theme, s, "analytics-secret", &mut c.secret, scratch, 0);
             ui.end_row();
-            let is_password = c.auth == "password";
-            let hint = match (is_password, tableau, sas) {
-                (true, _, _) if grafana => "conn-analytics-hint-password-grafana",
-                (false, _, _) if grafana => "conn-analytics-hint-service-token-grafana",
-                (true, _, _) if powerbi => "conn-analytics-hint-password-powerbi",
-                (true, _, _) if superset => "conn-analytics-hint-password-superset",
-                (false, _, _) if superset => "conn-analytics-hint-access-token-superset",
-                (true, _, true) => "conn-analytics-hint-password-sas",
-                (false, _, true) => "conn-analytics-hint-access-token",
-                (true, true, _) => "conn-analytics-hint-password-tableau",
-                (true, false, _) => "conn-analytics-hint-password",
-                (false, true, _) => "conn-analytics-hint-token",
-                (false, false, _) => "conn-analytics-hint-key",
+            let is_password = matches!(c.auth.as_str(), "password" | "ntlm");
+            let hint = if c.auth == "ntlm" {
+                "conn-analytics-hint-ntlm"
+            } else {
+                match (is_password, tableau, sas) {
+                    (true, _, _) if grafana => "conn-analytics-hint-password-grafana",
+                    (false, _, _) if grafana => "conn-analytics-hint-service-token-grafana",
+                    (true, _, _) if powerbi => "conn-analytics-hint-password-powerbi",
+                    (true, _, _) if superset => "conn-analytics-hint-password-superset",
+                    (false, _, _) if superset => "conn-analytics-hint-access-token-superset",
+                    (true, _, true) => "conn-analytics-hint-password-sas",
+                    (false, _, true) => "conn-analytics-hint-access-token",
+                    (true, true, _) => "conn-analytics-hint-password-tableau",
+                    (true, false, _) => "conn-analytics-hint-password",
+                    (false, true, _) => "conn-analytics-hint-token",
+                    (false, false, _) => "conn-analytics-hint-key",
+                }
             };
             form::row_hint(ui, theme, &s.t(hint));
             if superset && is_password {

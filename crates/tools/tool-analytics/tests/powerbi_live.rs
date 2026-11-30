@@ -29,17 +29,24 @@ fn runtime() -> tokio::runtime::Runtime {
         .expect("runtime")
 }
 
-fn provider(url: &str, user: &str, password: &str) -> PowerBi {
+fn provider_auth(url: &str, auth: Auth) -> PowerBi {
     PowerBi::new(PowerBiConfig {
         url: url.into(),
-        auth: Auth::Password {
-            user: user.into(),
-            password: password.into(),
-        },
+        auth,
         tls: Tls::default(),
         timeout: Duration::from_secs(30),
     })
     .expect("client")
+}
+
+fn provider(url: &str, user: &str, password: &str) -> PowerBi {
+    provider_auth(
+        url,
+        Auth::Password {
+            user: user.into(),
+            password: password.into(),
+        },
+    )
 }
 
 fn parts() -> Option<Vec<String>> {
@@ -50,6 +57,39 @@ fn parts() -> Option<Vec<String>> {
 
 fn names(nodes: &[tool_analytics::provider::Node]) -> Vec<&str> {
     nodes.iter().map(|n| n.name.as_str()).collect()
+}
+
+/// `HS_POWERBIRS_NTLM=<url>|<user>|<password>`: the same server by the NTLM
+/// handshake (ADR-036).
+fn parts_ntlm() -> Option<Vec<String>> {
+    let v = std::env::var("HS_POWERBIRS_NTLM").ok()?;
+    let p: Vec<String> = v.splitn(3, '|').map(str::to_string).collect();
+    (p.len() == 3).then_some(p)
+}
+
+#[test]
+fn an_ntlm_handshake_signs_in() {
+    let Some(v) = parts_ntlm() else {
+        return;
+    };
+    runtime().block_on(async {
+        let p = provider_auth(
+            &v[0],
+            Auth::Ntlm {
+                user: v[1].clone(),
+                password: v[2].clone(),
+            },
+        );
+        let info = p.connect().await.expect("connect by NTLM");
+        assert!(
+            info.product.contains("Power BI Report Server"),
+            "{}",
+            info.product
+        );
+        assert_eq!(info.support, Support::Supported, "{}", info.version_text);
+        let root = p.children("root").await.expect("root");
+        assert_eq!(names(&root), ["Operations", "Sales"]);
+    });
 }
 
 #[test]

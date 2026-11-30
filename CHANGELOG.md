@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Added
+
+- Analytics: NTLM sign-in for Power BI Report Server (and any HTTP service): `Auth::Ntlm` drives the Type 1 / Type 2 / Type 3 handshake in `Http::send` with `negotiate-auth`, the Settings form offers *NTLM (domain account)*, and the bench mock answers the handshake (FEAT-0137, ADR-036)
 
 ## 0.152.0 — 2026-11-29
 

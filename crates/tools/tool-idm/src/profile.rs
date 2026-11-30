@@ -457,7 +457,8 @@ fn grant_of(auth: Auth, client_id: String) -> Result<Grant, ProfileError> {
             },
             token: SecretString::from(token),
         },
-        Auth::None => {
+        // NTLM is an HTTP transport sign-in, not an OAuth grant.
+        Auth::Ntlm { .. } | Auth::None => {
             return Err(ProfileError::Invalid(
                 "an identity server needs a credential".into(),
             ));

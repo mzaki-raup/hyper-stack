@@ -13,6 +13,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ### Added
 
+- Scratchpad: Settings → Appearance → Scratchpad Font picks the built-in font a note is typed in (Fira Code Nerd Font Mono by default; JetBrainsMono, BitstromWera or Ubuntu) (CR-0104)
 - ETL: a new activity for Apache Hop projects, read from their folder: Settings → ETL with the project list and limits, a dashboard, a sidebar, and a tab per project that reads `project-config.json` and walks the folder for its pipelines, workflows, metadata and variables (FEAT-0138)
 
 ### Fixed

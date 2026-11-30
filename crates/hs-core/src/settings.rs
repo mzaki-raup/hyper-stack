@@ -29,6 +29,7 @@ pub struct Settings {
     pub idm: Idm,
     pub analytics: Analytics,
     pub etl: Etl,
+    pub scratchpad: Scratchpad,
 }
 
 /// A container registry and how to sign in to it.
@@ -136,6 +137,24 @@ impl Default for Idm {
         Self {
             page_size: 50,
             timeout_secs: 15,
+        }
+    }
+}
+
+/// The Scratchpad's own settings (docs/tools/scratchpad.md §3).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Scratchpad {
+    /// The font a note is typed in: a built-in font id (`hs_ui::fonts`:
+    /// `fira-code-nf`, `jetbrains-mono-nf`, `bitstrom-wera-nf`, `ubuntu`).
+    pub font_family: String,
+}
+
+impl Default for Scratchpad {
+    fn default() -> Self {
+        Self {
+            // Fira Code Nerd Font Mono (owner, 2026-11-30).
+            font_family: "fira-code-nf".into(),
         }
     }
 }
@@ -658,6 +677,7 @@ impl Default for Settings {
             idm: Idm::default(),
             analytics: Analytics::default(),
             etl: Etl::default(),
+            scratchpad: Scratchpad::default(),
         }
     }
 }
@@ -1138,8 +1158,9 @@ mod tests {
         assert_eq!(s2.appearance.tab_height, 36.0);
         assert_eq!(s2.appearance.sub_tab_height, 30.0);
         assert_eq!(s2.general.startup_workspace, "default");
-        // A file written before the ETL limits comes back with their
-        // defaults.
+        // A file written before the Scratchpad's font setting (CR-0104)
+        // and the ETL limits comes back with their defaults.
+        assert_eq!(s2.scratchpad.font_family, "fira-code-nf");
         assert_eq!((s2.etl.max_file_mb, s2.etl.max_nodes), (16, 2000));
     }
 

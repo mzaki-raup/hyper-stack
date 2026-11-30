@@ -1457,11 +1457,18 @@ impl Scratchpad {
             .id_salt("scratchpad-edit")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // The note's own font (Settings → Appearance → Scratchpad
+                // Font), at the size code is drawn at everywhere else.
+                let font = egui::FontId::new(
+                    egui::TextStyle::Monospace.resolve(ui.style()).size,
+                    hs_ui::fonts::scratchpad_family(),
+                );
                 let r = ui.add_sized(
                     [ui.available_width(), ui.available_height().max(200.0)],
                     egui::TextEdit::multiline(&mut self.state.text)
                         .id(id)
                         .code_editor()
+                        .font(font)
                         .frame(egui::Frame::NONE),
                 );
                 if r.changed() {

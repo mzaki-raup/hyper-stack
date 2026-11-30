@@ -5116,13 +5116,14 @@ impl eframe::App for HyperStackApp {
     }
 }
 
-/// The three font choices from settings (interface, terminal, editor).
+/// The font choices from settings (interface, terminal, editor, Scratchpad).
 fn font_choice(s: &Services) -> hs_ui::fonts::FontChoice {
     let st = s.settings.read();
     hs_ui::fonts::FontChoice {
         ui: st.appearance.ui_font.clone(),
         terminal: st.terminal.font_family.clone(),
         editor: st.editor.font_family.clone(),
+        scratchpad: st.scratchpad.font_family.clone(),
     }
 }
 

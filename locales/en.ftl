@@ -828,6 +828,8 @@ settings-font-size-hint = Menus, tabs, sidebars, settings and dialogs. The termi
 settings-ui-font = Interface Font
 settings-ui-font-default = Default (Ubuntu)
 settings-ui-font-hint = Any font installed on this computer can be used; the bundled monospace fonts are listed first.
+settings-scratchpad-font = Scratchpad Font
+settings-scratchpad-font-hint = The font a Scratchpad note is typed in: one of the built-in fonts. The preview keeps the interface font.
 settings-fonts-scanning = Scanning installed fonts…
 settings-fonts-none = No installed fonts found.
 settings-ui-zoom-hint = Scales the whole window, including the terminal and the editor (Ctrl+= and Ctrl+-).

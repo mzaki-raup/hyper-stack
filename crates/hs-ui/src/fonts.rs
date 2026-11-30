@@ -17,6 +17,15 @@ pub const FIRA_CODE: &str = "fira-code-nf";
 pub const BITSTROM_WERA: &str = "bitstrom-wera-nf";
 /// Default for the terminal and the editor.
 pub const DEFAULT_MONO: &str = JETBRAINS_MONO;
+/// The interface's own default font, offered to the Scratchpad by name.
+pub const UBUNTU: &str = "ubuntu";
+/// Default for the Scratchpad's note (owner, 2026-11-30).
+pub const DEFAULT_SCRATCHPAD: &str = FIRA_CODE;
+/// What the Scratchpad's font setting offers, in the order it lists them:
+/// the built-in fonts only.
+pub const SCRATCHPAD_FONTS: &[&str] = &[FIRA_CODE, JETBRAINS_MONO, BITSTROM_WERA, UBUNTU];
+/// egui's name for the Ubuntu font it ships.
+const UBUNTU_DATA: &str = "Ubuntu-Light";
 pub const SYSTEM_PREFIX: &str = "system:";
 
 /// (id, label, bytes) for every bundled font.
@@ -40,6 +49,7 @@ pub const EMBEDDED: &[(&str, &str, &[u8])] = &[
 
 const TERMINAL_FAMILY: &str = "hs-terminal";
 const EDITOR_FAMILY: &str = "hs-editor";
+const SCRATCHPAD_FAMILY: &str = "hs-scratchpad";
 
 /// A second registration of the bundled Nerd Font, used only as the
 /// interface's last glyph fallback and scaled so the brand marks in it
@@ -82,12 +92,19 @@ pub fn editor_family() -> FontFamily {
     FontFamily::Name(EDITOR_FAMILY.into())
 }
 
+/// The family the Scratchpad's note is typed in.
+pub fn scratchpad_family() -> FontFamily {
+    FontFamily::Name(SCRATCHPAD_FAMILY.into())
+}
+
 /// Which font each surface uses (settings values).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FontChoice {
     pub ui: String,
     pub terminal: String,
     pub editor: String,
+    /// One of [`SCRATCHPAD_FONTS`]; anything else reads as the default.
+    pub scratchpad: String,
 }
 
 #[derive(Debug, Clone)]
@@ -123,6 +140,9 @@ pub fn system_fonts() -> Option<&'static [SystemFont]> {
 pub fn label(id: &str, default_label: &str) -> String {
     if id.is_empty() {
         return default_label.to_string();
+    }
+    if id == UBUNTU {
+        return "Ubuntu".to_string();
     }
     if let Some(name) = id.strip_prefix(SYSTEM_PREFIX) {
         return name.to_string();
@@ -226,6 +246,26 @@ pub fn definitions(choice: &FontChoice) -> FontDefinitions {
     let mut term_list = vec![terminal_font];
     term_list.extend(mono_fallback.iter().cloned());
     fonts.families.insert(terminal_family(), term_list);
+    // The Scratchpad's note: one of the built-in fonts, then the same
+    // fallbacks (the emoji and icon fonts among them), so a glyph the
+    // chosen font lacks is still drawn.
+    let scratch_font = match choice.scratchpad.as_str() {
+        UBUNTU => UBUNTU_DATA.to_string(),
+        id if SCRATCHPAD_FONTS.contains(&id) => id.to_string(),
+        _ => DEFAULT_SCRATCHPAD.to_string(),
+    };
+    let has_icons = scratch_font != UBUNTU_DATA;
+    let mut scratch_list = vec![scratch_font];
+    scratch_list.extend(mono_fallback.iter().cloned());
+    // Ubuntu is not a Nerd Font: without the icon fallback its icons are
+    // empty boxes. Ahead of `emoji-icon-font`, as in the interface family.
+    if !has_icons {
+        match scratch_list.iter().position(|f| f == EMOJI_ICON_FONT) {
+            Some(i) => scratch_list.insert(i, ICON_FALLBACK.to_string()),
+            None => scratch_list.push(ICON_FALLBACK.to_string()),
+        }
+    }
+    fonts.families.insert(scratchpad_family(), scratch_list);
     let mut editor_list = vec![editor_font];
     editor_list.extend(mono_fallback);
     fonts.families.insert(editor_family(), editor_list);
@@ -362,6 +402,44 @@ mod tests {
     }
 
     #[test]
+    fn the_scratchpad_draws_with_its_own_choice_of_the_built_in_fonts() {
+        let first = |choice: &str| {
+            let defs = definitions(&FontChoice {
+                scratchpad: choice.into(),
+                ..Default::default()
+            });
+            let list = defs.families[&scratchpad_family()].clone();
+            // Every name in the family is a registered font.
+            for f in &list {
+                assert!(defs.font_data.contains_key(f), "{f} is not registered");
+            }
+            // The emoji font stays among the fallbacks.
+            assert!(list.iter().any(|f| f == "NotoEmoji-Regular"), "{list:?}");
+            list[0].clone()
+        };
+        assert_eq!(first(""), FIRA_CODE, "unset is the default, Fira Code");
+        assert_eq!(first(FIRA_CODE), FIRA_CODE);
+        assert_eq!(first(JETBRAINS_MONO), JETBRAINS_MONO);
+        assert_eq!(first(BITSTROM_WERA), BITSTROM_WERA);
+        assert_eq!(first(UBUNTU), "Ubuntu-Light");
+        assert_eq!(first("system:Anything"), FIRA_CODE, "only built-in fonts");
+        assert_eq!(label(UBUNTU, "x"), "Ubuntu");
+        // The other surfaces are untouched by the Scratchpad's choice.
+        let defs = definitions(&FontChoice {
+            scratchpad: UBUNTU.into(),
+            ..Default::default()
+        });
+        assert_eq!(defs.families[&editor_family()][0], DEFAULT_MONO);
+        // Ubuntu has no Nerd Font icons of its own: the icon fallback
+        // draws them, ahead of the legacy icon font that claims the same
+        // private-use codepoints.
+        let list = &defs.families[&scratchpad_family()];
+        let icon = list.iter().position(|f| f == ICON_FALLBACK);
+        let legacy = list.iter().position(|f| f == EMOJI_ICON_FONT);
+        assert!(icon.is_some() && icon < legacy, "{list:?}");
+    }
+
+    #[test]
     fn the_interface_falls_back_to_a_scaled_copy_of_the_nerd_font() {
         // The brand marks are drawn from this copy, so that it is scaled
         // and the terminal's and editor's own copy is not is what keeps a
@@ -408,6 +486,7 @@ mod tests {
             ui: "system:Definitely Not Installed".into(),
             terminal: FIRA_CODE.into(),
             editor: "nonsense".into(),
+            ..Default::default()
         };
         install(&ctx, &choice);
         let _ = ctx.run_ui(egui::RawInput::default(), |ui| {

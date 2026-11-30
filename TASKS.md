@@ -153,7 +153,7 @@ Refs: BUG-0003
 Version : v0.10.0
 Features : FEAT-0146
 Bugs : BUG-0077
-Change Request : CR-0103
+Change Request : CR-0104
 ```
 
 ---
@@ -450,6 +450,18 @@ Change Request : CR-0103
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-11-26: fmt, clippy, deny, the touched crates' tests and the self-test pass; the whole workspace's run is blocked here by AdGuard resetting loopback connections (`tool-automation`'s mock tests fail 2-8 of 10 at random, on the unmodified tree too; GOTCHAS: Windows Environment and Build) until `Adguard Service` is stopped
 - [x] App: `--data-dir ./tmp-data` — Settings → Security → Credentials, rows with a host, a user and a masked password — 2026-11-26: the name, type, host, username and masked password of each row on the Copy and eye buttons' middle line (the text sat about 6 px high before)
 - [x] Docs: CHANGELOG
+
+### CR-0104 · Scratchpad: a font setting for the note, Fira Code by default
+- **State:** Completed · **Spec:** docs/tools/scratchpad.md §3, docs/04-ui-design.md §9 (Appearance)
+- **Source:** owner, 2026-11-30: "please add a settings for scratchpad font, so that user can select built in font either ubuntu, jetbrain nerd font, bitstromwera or fira code. For default, use firacode nerd font mono, because in scratchpad, it not display emoji icon."
+- **Scope:** Settings → Appearance → *Scratchpad Font*, a dropdown of the four built-in fonts (Fira Code Nerd Font Mono, JetBrainsMono Nerd Font Mono, BitstromWera Nerd Font Mono, Ubuntu), default Fira Code; the note's text in the Scratchpad's edit pane is drawn in it, with the emoji and icon fonts kept as its fallbacks; saved in `settings.scratchpad.font_family`; the preview is not changed (it keeps the interface font); installed system fonts are not offered (the owner asked for the built-in ones)
+- **Depends on:** —
+- [x] Setting, font family, the picker, the edit pane
+- [x] Test: the family's first font per choice, the default, a foreign value falling back; the setting's default
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — Settings → Appearance: pick each font and see the note change; a note with an emoji and a Nerd Font icon
+- [x] Docs: spec · README · CHANGELOG
+- **Notes:** gate green 2026-11-30. App: Settings → Appearance → Scratchpad Font shows Fira Code Nerd Font Mono by default and lists the four fonts; each was picked and the same note (plain text with ligature pairs, six emoji, six Nerd Font icons) looked at in the edit pane - Fira Code and JetBrainsMono with their ligatures, BitstromWera without, Ubuntu proportional; the preview kept the interface font; the choice survived a restart. Found on screen and fixed: with Ubuntu the icons were empty boxes, because the note's family had no Nerd Font behind it; it now takes the icon fallback (test, GOTCHAS). Emoji are still single-colour; colour is FEAT-0147.
 
 ### FEAT-0132 · JSON laid out in every preview, and Format Document for JSON
 - **State:** In-Progress · **Spec:** docs/04-ui-design.md

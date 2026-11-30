@@ -1859,6 +1859,36 @@ fn appearance(
                 effects.push(SettingsEffect::FontsChanged);
             }
             ui.end_row();
+            // The Scratchpad's note has a font of its own: the built-in
+            // fonts only (owner, 2026-11-30).
+            form::label(ui, &s.t("settings-scratchpad-font"));
+            let current = if hs_ui::fonts::SCRATCHPAD_FONTS
+                .contains(&settings.scratchpad.font_family.as_str())
+            {
+                settings.scratchpad.font_family.clone()
+            } else {
+                hs_ui::fonts::DEFAULT_SCRATCHPAD.to_string()
+            };
+            hs_ui::form::match_field_height(ui);
+            egui::ComboBox::from_id_salt("scratchpad-font")
+                .selected_text(hs_ui::fonts::label(&current, ""))
+                .width(form::FIELD_MIN_WIDTH)
+                .show_ui(ui, |ui| {
+                    for id in hs_ui::fonts::SCRATCHPAD_FONTS {
+                        if hs_ui::form::selectable_label(
+                            ui,
+                            current == *id,
+                            hs_ui::fonts::label(id, ""),
+                        )
+                        .clicked()
+                        {
+                            settings.scratchpad.font_family = (*id).to_string();
+                            effects.push(SettingsEffect::FontsChanged);
+                        }
+                    }
+                });
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("settings-scratchpad-font-hint"));
             form::label(ui, &s.t("settings-font-size"));
             if ui
                 .add(

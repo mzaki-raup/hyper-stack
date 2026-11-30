@@ -150,15 +150,37 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.10.0
-Features : FEAT-0146
+Version : v0.11.0
+Features : FEAT-0147
 Bugs : BUG-0077
 Change Request : CR-0104
 ```
 
 ---
 
-## v0.10.0 — Planned
+## v0.11.0 — Planned
+
+> **Colour emoji everywhere.** Owner, 2026-11-30, while asking for the
+> Scratchpad's font setting (CR-0104): "allow also emoji icon can have
+> color", then "add both; twemoji and noto color. Those emoji will reflect
+> in editor, markdown, scratchpad, terminal, data field, etc". Decision
+> ADR-037; spec docs/04-ui-design.md (addendum 2026-11-30).
+
+### FEAT-0147 · Colour emoji in every text surface, Twemoji or Noto Color
+- **State:** Pending · **Spec:** docs/04-ui-design.md (addendum 2026-11-30), ADR-037
+- **Source:** owner, 2026-11-30 (above); scope answered "Everywhere text is drawn", style answered "add both"
+- **Scope:** the two emoji fonts vendored under `assets/fonts/` with their licences and provenance (Twemoji's CC-BY 4.0 attribution in About and the README); `hs_ui::emoji`, an egui plugin whose `output_hook` finds emoji glyphs in every text shape, hides the outline glyph and paints the colour picture over it at the same place and clip; pictures rasterised from the bundled font at the drawn size and cached (bounded); Settings → Appearance → *Emoji* (Noto Color, Twemoji, Single Colour; default Noto Color - owner, 2026-11-30); an emoji the chosen font lacks keeps its single-colour outline; sequences (flags, skin tones, joined families) as one picture where the layout gives one cluster
+- **Depends on:** CR-0104
+- [ ] Vendor the two fonts with licence files and `assets/fonts/README.md`; `cargo deny`; the exe's size before and after
+- [ ] Rasteriser and cache: an emoji to a picture at a size, for a COLR font and for a bitmap font
+- [ ] The plugin: every text shape, the outline hidden, the picture placed and clipped
+- [ ] Settings → Appearance → Emoji, and the attribution line
+- [ ] Test: emoji detection (plain, variation selector, flag, skin tone, joined sequence, a digit keycap, plain text untouched); the rasteriser gives a non-empty colour picture for each font; a font without the emoji falls back; the cache stays within its bound
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the same emoji line in the Editor, a Terminal, a Database result cell, a form field, a Scratchpad note and its preview, in each of the three styles; a terminal screen full of emoji stays smooth
+- [ ] Docs: spec · README (with a screenshot) · CHANGELOG · GOTCHAS · assets/fonts/README.md
+
+## v0.10.0 — In-Progress
 
 > **ETL**, Apache Hop alone. Spec `docs/tools/etl.md`, decision ADR-035,
 > depth-programme phase R. Specified 2026-11-26 at the owner's request

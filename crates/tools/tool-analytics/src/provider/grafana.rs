@@ -778,8 +778,10 @@ impl BiProvider for Grafana {
         let health = self.client.health().await?;
         // Folders prove the credential: /api/health is public.
         self.client.folders().await.map_err(|e| {
-            format!(
-                "Grafana refused the sign-in: {e}. Check the token, or the username and password."
+            super::sign_in_error(
+                "Grafana",
+                &e,
+                "Check the token, or the username and password.",
             )
         })?;
         let signed_in_as = self.client.user().await.unwrap_or_default();

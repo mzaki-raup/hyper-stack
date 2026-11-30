@@ -140,6 +140,22 @@ def page(items, key, query):
                            "totalAvailable": str(len(items))}, key: part}
 
 
+def filtered(text, query):
+    """A view's CSV with its `vf_<field>=<value>` filters applied: a row stays
+    when the named column equals the value (ignoring case); a filter that names
+    no column of the view is ignored, as a real Server ignores it."""
+    lines = text.strip().split("\n")
+    head = lines[0].split(",")
+    rows = [ln.split(",") for ln in lines[1:]]
+    for key, values in query.items():
+        if not key.startswith("vf_") or key[3:] not in head:
+            continue
+        i = head.index(key[3:])
+        wanted = {v.lower() for v in values}
+        rows = [r for r in rows if r[i].lower() in wanted]
+    return "\n".join([",".join(head)] + [",".join(r) for r in rows]) + "\n"
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "TableauMock/1"
 
@@ -230,7 +246,7 @@ class Handler(BaseHTTPRequestHandler):
         if m and any(v["id"] == m.group(1) for v in VIEWS):
             if m.group(2) == "image":
                 return self.send(200, PICTURE, "image/png")
-            return self.send(200, CSV[m.group(1)].encode(), "text/csv")
+            return self.send(200, filtered(CSV[m.group(1)], query).encode(), "text/csv")
         self.fail(404, "404000", "Resource Not Found", "No such resource")
 
 

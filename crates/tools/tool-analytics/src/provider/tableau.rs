@@ -158,9 +158,7 @@ impl Tableau {
             )
             .json(&sign_in_body(&self.cfg.auth, &self.cfg.site)?);
         let v = self.http.json(rb).await.map_err(|e| {
-            format!(
-                "Tableau refused the sign-in: {e}. Check the site's content URL: it is the part after /site/ in the address, and empty for the default site."
-            )
+            super::sign_in_error("Tableau", &e, "Check the site's content URL: it is the part after /site/ in the address, and empty for the default site.")
         })?;
         let token = s(&v["credentials"], "token");
         if token.is_empty() {

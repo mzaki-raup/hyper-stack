@@ -478,8 +478,8 @@ the catalogue, its data sources and KPIs, with **Open Interactive**.
 
 - **Sign-in**: Report Server accepts Windows authentication (NTLM or
   Kerberos) or, over HTTPS, Basic. The profile offers **Username and
-  Password** (Basic, or NTLM with a domain `DOMAIN\user`) and, on
-  Windows only, **the current Windows user** (SSPI, nothing stored). On a
+  Password** (Basic, or NTLM with a domain `DOMAIN\user`). Signing in as
+  the current Windows user (SSPI) was dropped from scope (§10.11). On a
   plain-HTTP server the form warns that a password travels in the clear
   and asks to confirm.
 - **Browse**: folders, Power BI reports (`PowerBIReports`), paginated
@@ -506,8 +506,8 @@ the catalogue, its data sources and KPIs, with **Open Interactive**.
   (ADR-036: the authentication picker's *NTLM (domain account)*; the
   Type 1 / Type 2 / Type 3 exchange happens in `Http::send`), TLS and a CA
   file, with a hint that over plain http the password travels in the clear.
-  **The current Windows user (SSPI) is not built**, and is the only sign-in
-  across the six providers that still needs a decision of its own. `connect`
+  The current Windows user (SSPI) is **not offered**: the owner dropped it
+  from scope on 2026-11-30 (§10.11). `connect`
   reads `System` for the product and version (15 and later is supported)
   and one catalogue page to prove the credentials. The catalogue is read
   once (`CatalogItems` and `DataSources`, paged with `$top` / `$skip`) and
@@ -742,8 +742,7 @@ the vault.
 
 Kind `powerbi`: Server URL (the web portal root, e.g.
 `https://reports.example.com`), Credential **Username and Password**
-(Basic, or `DOMAIN\user` for NTLM) or, on Windows, **Current Windows
-user**; Verify TLS and CA File.
+(Basic, or `DOMAIN\user` for NTLM); Verify TLS and CA File.
 
 ### 5.5 Apache Superset (phase 3)
 
@@ -889,6 +888,9 @@ The questions this section held, answered:
     and one client in `hs-core` (§4.12; `logs.md` §21): in Logs it is a
     source whose lines come from a Loki or Elasticsearch data source
     through Grafana's API (owner's choice, 2026-11-26).
+11. **No sign-in as the current Windows user** (SSPI) for Power BI Report
+    Server (owner, 2026-11-30: "Drop SSPI"). Basic and NTLM with a
+    username and password are the two ways in (ADR-036).
 
 ## What is implemented (2026-11-27)
 

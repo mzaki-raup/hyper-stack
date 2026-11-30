@@ -115,9 +115,7 @@ impl SasViya {
                 ))
                 .await
                 .map_err(|e| {
-                    format!(
-                        "SAS Logon refused the sign-in: {e}. Check the OAuth client, its secret and the account; a site that signs people in through single sign-on takes an access token instead."
-                    )
+                    super::sign_in_error("SAS Logon", &e, "Check the OAuth client, its secret and the account; a site that signs people in through single sign-on takes an access token instead.")
                 }),
             Auth::Token { token, .. } => {
                 self.tokens.write().access = Some(token.clone());

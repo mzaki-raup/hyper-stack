@@ -70,8 +70,10 @@ impl Metabase {
             .request_as(Method::POST, "/api/session", &Auth::None)
             .json(&json!({ "username": user, "password": password }));
         let v = self.http.json(rb).await.map_err(|e| {
-            format!(
-                "Metabase refused the sign-in: {e}. A server that signs people in through single sign-on takes an API key instead."
+            super::sign_in_error(
+                "Metabase",
+                &e,
+                "A server that signs people in through single sign-on takes an API key instead.",
             )
         })?;
         let id = s(&v, "id");

@@ -91,7 +91,8 @@ A local packaging dry run.
 - Use `cargo test -j 4`. A full parallel build can exhaust the page file and
   corrupt `.rmeta`/`.rlib` files; if that happens, delete `target/debug` and
   rebuild.
-- Watch disk space. Delete `target/debug/incremental` after long sessions of
+- Watch disk space. Delete `target/debug/incremental` and `target/debug/build`
+  (stale test binaries and their `.pdb` files; GOTCHAS, 2026-11-30) after long sessions of
   repeated builds. Do **not** set `CARGO_PROFILE_DEV_DEBUG=0` on the command
   line.
 - Keep `.cargo/config.toml` (`+crt-static`) so the MSVC build stays portable.

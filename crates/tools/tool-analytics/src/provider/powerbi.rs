@@ -125,9 +125,7 @@ impl PowerBi {
 impl BiProvider for PowerBi {
     async fn connect(&self) -> Result<ServerInfo> {
         let system = self.get("System").await.map_err(|e| {
-            format!(
-                "Power BI Report Server refused the sign-in or the address: {e}. A password signs in with HTTP Basic or with the NTLM handshake (the account's username is DOMAIN\\user for a domain account); the current Windows user is not supported yet."
-            )
+            super::sign_in_error("Power BI Report Server", &e, "A password signs in with HTTP Basic or with the NTLM handshake (the account's username is DOMAIN\\user for a domain account).")
         })?;
         // One catalogue read says whether the credentials work at all.
         self.get("CatalogItems?$top=1").await?;

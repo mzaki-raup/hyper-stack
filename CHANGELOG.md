@@ -11,6 +11,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+### Added
+
+- ETL: a new activity for Apache Hop projects, read from their folder: Settings → ETL with the project list and limits, a dashboard, a sidebar, and a tab per project that reads `project-config.json` and walks the folder for its pipelines, workflows, metadata and variables (FEAT-0138)
+
 ### Fixed
 
 - Analytics: the SQL view of a Superset chart no longer says the SQL was written by Metabase; it says the server wrote it (FEAT-0134)

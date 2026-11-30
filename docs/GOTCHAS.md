@@ -623,6 +623,11 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **Grafana's `gridPos` row is 30 px; this dashboard's grid row is 56.** Mapping a panel's `gridPos.h` straight onto the board's `size_y` makes every panel nearly twice as tall as Grafana draws it, and its `y` leaves gaps; scale both by 30/56 (FEAT-0135, found after the first release).
 - **Grafana's `/api/search` has no offset.** `limit` is the only paging switch; ask for `offset + page` and slice the page in code, or "More" repeats the first page (FEAT-0135).
 
+## Tool-Specific: ETL (tool-etl)
+
+- **Hop writes `/` after `${PROJECT_HOME}`, on Windows too.** `"${PROJECT_HOME}/metadata"` with the home replaced is `D:\work\etl/metadata`: it opens, and `PathBuf` equality compares parts, so a test with `assert_eq!` on the path passed while the screen showed both separators. `project::resolve` rebuilds the path from its components; the test checks the shown text, not the path (FEAT-0138, found in the running app).
+- **A dependency nothing uses yet fails the gate.** The item listed `hs-diagram` and `roxmltree` for the shell; with no code using them the workspace's unused-dependency lint refuses the crate. A dependency is added by the item whose code first uses it (they moved to FEAT-0140), and the ledger says so.
+
 ## Tool-Specific: Git activity (tool-git + hs-git)
 
 - **"Unset the key so it inherits" does not hold for `remote.origin.url`.** Every other key the project form writes (`user.name`, `user.email`, `user.signingkey`, `commit.gpgsign`, `init.defaultBranch`) has a global value behind it, so clearing the box and unsetting the key hands the repository back to git's own setting. A remote URL has nothing behind it: `git config --local --unset remote.origin.url` leaves the rest of the `[remote "origin"]` section in place, and `git fetch --all --prune` then reads "origin" as a URL and dies with `fatal: 'origin' does not appear to be a git repository` plus `Could not read from remote repository`. A freshly cloned repository broke this way the first time its settings were saved with the URL box empty. An empty URL field must leave the remote alone; removing a remote belongs to the Remotes tree, which runs `git remote remove` and drops the whole section (BUG-0037).

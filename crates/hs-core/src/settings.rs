@@ -28,6 +28,7 @@ pub struct Settings {
     pub tracker: Tracker,
     pub idm: Idm,
     pub analytics: Analytics,
+    pub etl: Etl,
 }
 
 /// A container registry and how to sign in to it.
@@ -135,6 +136,29 @@ impl Default for Idm {
         Self {
             page_size: 50,
             timeout_secs: 15,
+        }
+    }
+}
+
+/// Settings → ETL: the bounds a Hop project's tab works within
+/// (`docs/tools/etl.md` §3.4, §7). The projects are the activity's own
+/// list, not settings.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Etl {
+    /// The largest pipeline or workflow file parsed, in megabytes; a
+    /// larger one is refused with the reason.
+    pub max_file_mb: u32,
+    /// The most nodes the canvas draws; beyond it the node list is
+    /// offered instead.
+    pub max_nodes: u32,
+}
+
+impl Default for Etl {
+    fn default() -> Self {
+        Self {
+            max_file_mb: 16,
+            max_nodes: 2000,
         }
     }
 }
@@ -508,6 +532,7 @@ pub const MATERIAL_ICON_TOOLS: &[&str] = &[
     "s3",
     "queue",
     "analytics",
+    "etl",
     "browser",
 ];
 
@@ -632,6 +657,7 @@ impl Default for Settings {
             tracker: Tracker::default(),
             idm: Idm::default(),
             analytics: Analytics::default(),
+            etl: Etl::default(),
         }
     }
 }
@@ -1112,6 +1138,9 @@ mod tests {
         assert_eq!(s2.appearance.tab_height, 36.0);
         assert_eq!(s2.appearance.sub_tab_height, 30.0);
         assert_eq!(s2.general.startup_workspace, "default");
+        // A file written before the ETL limits comes back with their
+        // defaults.
+        assert_eq!((s2.etl.max_file_mb, s2.etl.max_nodes), (16, 2000));
     }
 
     /// A settings file written before the outline existed must come back

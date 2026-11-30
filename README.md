@@ -451,6 +451,17 @@ One tab per BI server, **Metabase** first (v0.48 and newer), through its REST AP
 | ![Databases and SQL](docs/screenshots/analytics-sql.png) | |
 | **Databases and SQL** - the tree's Databases section down to a table's typed columns, a statement run as a job, and its result as a bar chart through the View picker | |
 
+### ETL
+
+Apache **Hop** projects, read from their folder and read-only: there is no server and no credential. Settings → ETL holds the projects (a name, a folder and an optional environment) and two limits. The home tab is a dashboard of the saved projects; a project's tab reads its `project-config.json` (with `${PROJECT_HOME}` resolved; a folder with none still opens) and walks the folder as a job you can cancel, then shows the pipelines, workflows, metadata kinds and variables it found with their counts, beside a browse column you can hide and resize. **Open in Editor** opens the project's folder in the Editor. The pipeline and workflow canvas, node detail, metadata tables and Hop Server runs come next (`docs/tools/etl.md`).
+
+| | |
+|---|---|
+| ![ETL dashboard](docs/screenshots/etl.png) | ![A Hop project's tab](docs/screenshots/etl-project.png) |
+| **Dashboard** - the saved Hop projects with the Hop mark, and the pipelines and workflows of the open ones | **A project** - the header band with its folder and counts, the browse column (hidden from the toolbar, resized by its edge) and the project's facts read from `project-config.json` |
+| ![Settings → ETL](docs/screenshots/etl-settings.png) | |
+| **Settings → ETL** - a name, the project's folder and an optional environment; the largest file parsed and the most nodes drawn | |
+
 ### Identity
 
 One tab per identity server, **Keycloak** first (22 to 26), through its Admin REST API. The home tab is a dashboard of the saved servers, the realms and users of the open ones and this workspace's Recent Changes; Settings → Identity holds the servers, the page size and the request timeout.

@@ -46,6 +46,12 @@ pub struct ProjectEntry {
     /// runs under, and what to hand the build tool (owner's requirement,
     /// 2026-10-29).
     pub run: RunConfig,
+    /// The environment this entry belongs to, for a list that ties its
+    /// entries to one (the ETL activity's Hop projects, docs/tools/etl.md
+    /// §5). The Editor's and Git's lists leave it unset, and unset is not
+    /// written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
 }
 
 /// How a project is run, beyond "the command its build tool implies".
@@ -131,6 +137,7 @@ impl Default for ProjectEntry {
             git_name: String::new(),
             git_email: String::new(),
             run: RunConfig::default(),
+            environment: None,
         }
     }
 }

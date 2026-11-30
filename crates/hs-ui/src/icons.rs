@@ -250,6 +250,9 @@ pub fn connection_icon(kind: &str, engine: &str) -> &'static str {
         "superset" => ph::CHART_BAR,
         "powerbi" => ph::CHART_BAR,
         "grafana" => ph::CHART_BAR,
+        // A Hop project (docs/tools/etl.md §3.2): not a connection, but it
+        // wears a product mark the same way.
+        "hop" => ph::SHUFFLE,
         // A directory: no product logo for LDAP itself, so its tree in
         // OpenLDAP's blue (§3.6).
         "ldap" => ph::TREE_STRUCTURE,
@@ -484,6 +487,10 @@ pub static PRODUCT_LOGOS: &[(&str, &[u8])] = &[
     (
         "bytes://product/grafana.svg",
         include_bytes!("../../../assets/icons/simple/grafana.svg"),
+    ),
+    (
+        "bytes://product/apachehop.svg",
+        include_bytes!("../../../assets/icons/simple/apachehop.svg"),
     ),
     (
         "bytes://product/amazons3.svg",
@@ -872,6 +879,7 @@ fn product_logo(kind: &str, engine: &str) -> Option<&'static str> {
         "superset" => "superset",
         "powerbi" => "powerbi",
         "grafana" => "grafana",
+        "hop" => "apachehop",
         "s3" => "amazons3",
         "jira" => "jira",
         "confluence" => "confluence",
@@ -1674,6 +1682,7 @@ mod tests {
             ("superset", "superset"),
             ("powerbi", "powerbi"),
             ("grafana", "grafana"),
+            ("hop", "apachehop"),
         ] {
             assert_eq!(
                 conn_icon(k, "").image.map(str::to_owned),
@@ -1855,6 +1864,9 @@ mod tests {
             used.extend(git_host_icon(kind).image);
         }
         used.extend(logo("minio"));
+        // A Hop project's mark (docs/tools/etl.md §3.2): not a connection
+        // kind, so the walk over the kinds above does not reach it.
+        used.extend(conn_icon("hop", "").image);
         used.extend(os_conn_icon("alpine").image);
         used.extend(os_conn_icon("freebsd").image);
         for name in PROVIDER_LOGOS {

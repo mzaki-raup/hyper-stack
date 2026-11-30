@@ -5147,6 +5147,71 @@ settings-identity-page-size = Rows per Page
 settings-identity-timeout = Request Timeout
 settings-identity-limits-hint = Every list is read a page at a time, never whole; a read that takes longer than the timeout is reported rather than waited on.
 
+## ETL activity (docs/tools/etl.md)
+tool-etl = ETL
+etl-dashboard-sub = Apache Hop projects, read from their folder: pipelines, workflows, metadata and variables. Read-only.
+etl-projects = Hop Projects
+etl-add = Add Hop Project
+etl-saved = Saved Projects
+etl-none = No Hop projects yet. Add one by its folder.
+etl-open = Open this project in a tab
+etl-stat-projects = Projects
+etl-menu-open = Open
+etl-menu-edit = Edit
+etl-menu-delete = Delete
+etl-delete-title = Delete Hop Project
+etl-delete-body = Remove { $name } from this list? Its folder and files are not touched.
+etl-browse = Browse
+etl-browse-tip = Show or hide the browse column
+etl-refresh = Refresh
+etl-refresh-tip = Read the project's folder again
+etl-open-editor = Open in Editor
+etl-open-editor-tip = Open the project's folder in the Editor activity
+etl-protected = { $env } is a protected environment. This activity only reads, so nothing here can change the project.
+etl-pick-project = Pick a Hop project in the sidebar, or add one.
+etl-reading = Reading { $name }…
+etl-cancel = Cancel
+etl-cancelled = Cancelled. Refresh to read the project again.
+etl-retry = Retry
+etl-manage = Manage Projects
+etl-no-project = This project is no longer in the list. Add it again from Settings → ETL.
+etl-project-sub = An Apache Hop project, read from its folder.
+etl-no-config = This folder has no project-config.json, so the metadata folder is assumed to be metadata.
+etl-truncated = Only the first { $n } pipelines and workflows are listed.
+etl-pick-item = Pick a pipeline or a workflow to see it here.
+etl-section-pipelines = Pipelines
+etl-section-workflows = Workflows
+etl-section-metadata = Metadata
+etl-section-variables = Variables
+etl-fact-folder = Folder
+etl-fact-config = Project Config
+etl-fact-config-found = project-config.json
+etl-fact-config-assumed = None (defaults assumed)
+etl-fact-metadata-folder = Metadata Folder
+etl-fact-none = None
+etl-count-pipelines = { $n ->
+    [one] 1 pipeline
+   *[other] { $n } pipelines
+}
+etl-count-workflows = { $n ->
+    [one] 1 workflow
+   *[other] { $n } workflows
+}
+etl-count-variables = { $n ->
+    [one] 1 variable
+   *[other] { $n } variables
+}
+settings-etl = ETL
+settings-etl-sub = Apache Hop projects, each a folder on this machine, and how their tabs read them.
+settings-etl-projects = Hop Projects
+settings-etl-select-hint = Pick a project to edit it, or add one.
+settings-etl-path-hint = The folder that holds project-config.json
+settings-etl-path-note = The project's own folder. It is only read: nothing here writes inside it.
+settings-etl-limits = Limits
+settings-etl-max-file = Largest File Parsed
+settings-etl-max-nodes = Most Nodes Drawn
+settings-etl-limits-hint = A pipeline or workflow file larger than this is not parsed; a canvas with more nodes than this shows its node list instead.
+
 ## Analytics activity (docs/tools/analytics.md)
 tool-analytics = Analytics
 analytics-servers = BI Servers

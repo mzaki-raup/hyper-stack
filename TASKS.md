@@ -177,25 +177,26 @@ Change Request : CR-0103
 > rather than reused.
 
 ### FEAT-0138 · ETL activity: crate, project entries, Settings page, dashboard, sidebar, tab shell
-- **State:** Pending · **Spec:** docs/tools/etl.md §3, §4.1, §5, §8 · **Phase:** R
+- **State:** Completed · **Spec:** docs/tools/etl.md §3, §4.1, §5, §8 · **Phase:** R
 - **Source:** owner, 2026-11-26: "I plan to add ETL as new Activity … For starter, i want to add apache airflow, talend, etc. If provide credentials, can the work pane resemble both the activity web interface (using APIs, etc)?", then "ditch talend", "ditch all, except hop and nifi", "ditch nifi, only hop remain", and the five answers of §10
-- **Scope:** `crates/tools/tool-etl/` with `EtlFactory` (id `etl`, category Data, rail after Analytics); the project list reusing the `hs_core::projects::Projects` type from the activity's **own** `etl-projects.toml`, not the shared `Services.projects` the Editor and Git read (name, path, optional environment — **no connection and no vault entry in phase 1**, §5); `project-config.json` read with `${PROJECT_HOME}` resolved and a folder with none still opened; Settings → ETL (list left, form right, the path field leaving its Browse button room per BUG-0069, the limits of §7); the dashboard (projects, pipelines, workflows, open tabs; Start Here; Saved Projects; Recent with Clear History and Remove; Open Here); the sidebar with the Hop mark and the reorder grip; one tab per project with the header band wearing the same mark, the toolbar (Browse toggle first, AI hard right) and the hideable, resizable browse column; `hs-diagram` and `roxmltree` added as dependencies per ADR-035; the palette commands and shortcuts of §9
+- **Scope:** `crates/tools/tool-etl/` with `EtlFactory` (id `etl`, category Data, rail after Analytics); the project list reusing the `hs_core::projects::Projects` type from the activity's **own** `etl-projects.toml`, not the shared `Services.projects` the Editor and Git read (name, path, optional environment — **no connection and no vault entry in phase 1**, §5); `project-config.json` read with `${PROJECT_HOME}` resolved and a folder with none still opened; Settings → ETL (list left, form right, the path field leaving its Browse button room per BUG-0069, the limits of §7); the dashboard (projects, pipelines, workflows, open tabs; Start Here; Saved Projects; Open Here; **Recent moved to FEAT-0139**, which adds the files it lists); the sidebar with the Hop mark and the reorder grip; one tab per project with the header band wearing the same mark, the toolbar (Browse toggle first, AI hard right) and the hideable, resizable browse column; **`hs-diagram` and `roxmltree` moved to FEAT-0140**, the first code that uses them (a dependency nothing uses fails the gate); the palette commands and shortcuts of §9
 - **Depends on:** —
-- [ ] Crate, factory, rail entry, project list, Settings page
-- [ ] `project-config.json` and the folder walk as a Job with cancel, bounded channels
-- [ ] Dashboard, sidebar, tab shell, header band, the Hop mark
-- [ ] ADR-035's `hs-diagram` and `roxmltree` dependencies; `cargo deny`
-- [ ] Test: the project entry round trip; `metadataBaseFolder` with `${PROJECT_HOME}`; a folder with no `project-config.json`
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — add a Hop project, open its tab, hide and resize the column; the *Checking a screen* list
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Crate, factory, rail entry, project list, Settings page
+- [x] `project-config.json` and the folder walk as a Job with cancel, bounded channels
+- [x] Dashboard, sidebar, tab shell, header band, the Hop mark
+- [x] Test: the project entry round trip; `metadataBaseFolder` with `${PROJECT_HOME}`; a folder with no `project-config.json`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — add a Hop project, open its tab, hide and resize the column; the *Checking a screen* list
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** gate green 2026-11-30 (fmt, clippy, 105 test binaries, deny, self-test). App, release build on a scratch data folder, 1736 x 900: ETL on the rail after Analytics and in Home's grid; the dashboard's empty states, then its figures, Saved Projects and Open Here; Settings → ETL - Add Hop Project with the name focused, Save disabled until a folder is set, Browse beside the folder field inside its card, the environment list, the limits card; the bench's Hop samples saved and opened: the header band with the Hop mark (Folder, Pipelines: 354, Workflows: 78), the toolbar (Browse first, AI Assistant hard right), the browse column hidden by Browse and dragged wider by its edge with the facts table reflowing, the right-click menu (Open, Edit, Delete). The *Checking a screen* list held; the window cannot go under 1720 wide (GOTCHAS), so the narrow pass was the widened column. Found on screen and fixed: the Metadata Folder mixed `\` and `/` (Hop writes `/` after `${PROJECT_HOME}`); `resolve` now rebuilds the path from its parts, with a test. Recent moved to FEAT-0139 and the two ADR-035 dependencies to FEAT-0140 (scope above).
 
 ### FEAT-0139 · ETL: the project tree and search
 - **State:** Pending · **Spec:** docs/tools/etl.md §4.2 · **Phase:** R
 - **Source:** owner, 2026-11-26 (as FEAT-0138)
-- **Scope:** Pipelines and Workflows as two sections with the project's folders beneath, folders first then items by name (CR-0038); Metadata's children per kind with counts; Variables with its count; each row its kind's coloured picture from `hs_ui::fileicons` when Material icons are on, else a coloured glyph (CR-0065, CR-0068), a pipeline and a workflow distinct; keyboard navigation; a filter field; Search over file names **and** transform and action names, the index built once per Refresh, results with their path
+- **Scope:** Pipelines and Workflows as two sections with the project's folders beneath, folders first then items by name (CR-0038); Metadata's children per kind with counts; Variables with its count; each row its kind's coloured picture from `hs_ui::fileicons` when Material icons are on, else a coloured glyph (CR-0065, CR-0068), a pipeline and a workflow distinct; keyboard navigation; a filter field; Search over file names **and** transform and action names, the index built once per Refresh, results with their path; the dashboard's **Recent** (the files opened here) with Clear History and Remove behind a confirmation (CR-0067), and the `etl.search` command and shortcut - both moved here from FEAT-0138
 - **Depends on:** FEAT-0138
 - [ ] Tree, filter, keyboard navigation, pictures
+- [ ] Recent on the dashboard with Clear History and Remove; `etl.search`
 - [ ] Search index on Refresh, results in the column
 - [ ] Test: ordering (folders first, then by name); the index from a fixture project; the filter
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
@@ -207,6 +208,7 @@ Change Request : CR-0103
 - **Source:** owner, 2026-11-26 (as FEAT-0138)
 - **Scope:** the `FlowGraph` model (nodes with kind, label, position; edges with `via`, label and style) and one renderer; `.hpl` parsed from `<pipeline>`/`<transform>`/`<GUI><xloc>`/`<order><hop>`; `.hwf` from `<workflow>`/`<actions><action>` with coordinates on the action and `<hops><hop>` with `enabled`, `evaluation` and `unconditional`, mapped to plain, success and failure styles with the raw flags kept on the edge and an unexpected combination drawn unconditional with a tooltip; dashed for a disabled hop; error-handling hops apart; `<notepads>` as labels; node pictures per known type and the generic picture named for an unknown one; pan, zoom, click to select, arrow keys, Enter, `Home` to fit; hover never grows a node; Export SVG through `hs_diagram::export::svg`; missing coordinates fall back to `layout_approx` with a hint; tolerant reading per §8.3; the graph converted and laid out once per file change, keyed on a hash of the bytes, never inside `ui()`; the largest-file and most-nodes limits with their states. **The egui painter is new code here** — `hs-diagram` has no painter (§8.2)
 - **Depends on:** FEAT-0139
+- [ ] ADR-035's `hs-diagram` and `roxmltree` dependencies (moved here from FEAT-0138); `cargo deny`
 - [ ] `.hpl` and `.hwf` parsers, tolerant per §8.3
 - [ ] `FlowGraph`, the conversion, the cache keyed on the file's bytes
 - [ ] The canvas: painting, hit-testing, pan, zoom, selection, keyboard, fit

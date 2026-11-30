@@ -33,6 +33,7 @@ pub enum Page {
     Tracker,
     Identity,
     Analytics,
+    Etl,
     Security,
     Terminal,
     Editor,
@@ -82,7 +83,7 @@ fn take_named_focus(ui: &egui::Ui, state: &mut SettingsState, which: FocusSectio
 }
 
 impl Page {
-    pub fn all() -> [(Page, &'static str); 20] {
+    pub fn all() -> [(Page, &'static str); 21] {
         [
             (Page::General, "settings-general"),
             (Page::Appearance, "settings-appearance"),
@@ -98,6 +99,7 @@ impl Page {
             (Page::Tracker, "settings-tracker"),
             (Page::Identity, "settings-identity"),
             (Page::Analytics, "settings-analytics"),
+            (Page::Etl, "settings-etl"),
             (Page::Editor, "settings-editor"),
             (Page::Git, "settings-git"),
             (Page::Browser, "settings-browser"),
@@ -123,6 +125,7 @@ impl Page {
             Page::Tracker => ph::KANBAN,
             Page::Identity => ph::IDENTIFICATION_BADGE,
             Page::Analytics => ph::CHART_BAR,
+            Page::Etl => ph::SHUFFLE,
             Page::Security => ph::LOCK_KEY,
             Page::Terminal => ph::TERMINAL_WINDOW,
             Page::Editor => ph::CODE,
@@ -238,6 +241,11 @@ pub struct SettingsState {
     /// what was actually changed on screen.
     pub project_selected: Option<String>,
     pub project_draft: Option<ProjectDraft>,
+    /// Settings -> ETL: the Hop project open for editing, the copy being
+    /// edited, and the one whose Delete is waiting to be confirmed.
+    pub etl_selected: Option<String>,
+    pub etl_draft: Option<hs_core::projects::ProjectEntry>,
+    pub etl_confirm_remove: Option<String>,
     /// Settings -> Git -> Repositories: the entry open for editing and
     /// the copy being edited (docs/tools/git-activity.md §3).
     pub repo_selected: Option<String>,
@@ -604,6 +612,7 @@ fn page_inner(
         Page::Tracker => tracker(ui, theme, services, state, effects),
         Page::Identity => identity(ui, theme, services, state, effects),
         Page::Analytics => analytics(ui, theme, services, state, effects),
+        Page::Etl => etl(ui, theme, services, state, effects),
         Page::Security => security(ui, theme, services, state, effects),
         Page::Terminal => terminal(ui, theme, services, state, effects),
         Page::Editor => editor(ui, theme, services, state, effects),
@@ -1850,6 +1859,36 @@ fn appearance(
                 effects.push(SettingsEffect::FontsChanged);
             }
             ui.end_row();
+            // The Scratchpad's note has a font of its own: the built-in
+            // fonts only (owner, 2026-11-30).
+            form::label(ui, &s.t("settings-scratchpad-font"));
+            let current = if hs_ui::fonts::SCRATCHPAD_FONTS
+                .contains(&settings.scratchpad.font_family.as_str())
+            {
+                settings.scratchpad.font_family.clone()
+            } else {
+                hs_ui::fonts::DEFAULT_SCRATCHPAD.to_string()
+            };
+            hs_ui::form::match_field_height(ui);
+            egui::ComboBox::from_id_salt("scratchpad-font")
+                .selected_text(hs_ui::fonts::label(&current, ""))
+                .width(form::FIELD_MIN_WIDTH)
+                .show_ui(ui, |ui| {
+                    for id in hs_ui::fonts::SCRATCHPAD_FONTS {
+                        if hs_ui::form::selectable_label(
+                            ui,
+                            current == *id,
+                            hs_ui::fonts::label(id, ""),
+                        )
+                        .clicked()
+                        {
+                            settings.scratchpad.font_family = (*id).to_string();
+                            effects.push(SettingsEffect::FontsChanged);
+                        }
+                    }
+                });
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("settings-scratchpad-font-hint"));
             form::label(ui, &s.t("settings-font-size"));
             if ui
                 .add(
@@ -4584,6 +4623,309 @@ fn analytics(
     });
     if changed {
         effects.push(SettingsEffect::SettingsChanged);
+    }
+}
+
+/// Settings -> ETL (docs/tools/etl.md §3.4): the saved Hop projects listed
+/// left and the form right, then the limits a project's tab works within.
+/// A project is a name, a folder and an optional environment: there is no
+/// connection and no credential.
+fn etl(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    state: &mut SettingsState,
+    effects: &mut Vec<SettingsEffect>,
+) {
+    form::page_title(
+        ui,
+        theme,
+        &s.t("settings-etl"),
+        Some(&s.t("settings-etl-sub")),
+    );
+    let list = tool_etl::project::list(s);
+    let list_w = (ui.available_width() * 0.4).clamp(320.0, 460.0);
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_min_width(320.0);
+            ui.set_width(list_w);
+            form::section(ui, theme, &s.t("settings-etl-projects"), |ui| {
+                if form::primary_button(
+                    ui,
+                    theme,
+                    &format!("{} {}", hs_ui::icons::ph::PLUS, s.t("etl-add")),
+                )
+                .clicked()
+                {
+                    state.etl_selected = None;
+                    state.etl_draft = Some(hs_core::projects::ProjectEntry::default());
+                    state.focus_form = true;
+                }
+                ui.add_space(form::ROW_GAP);
+                let rows: Vec<(String, String, String)> = list
+                    .read()
+                    .all()
+                    .iter()
+                    .map(|p| (p.id.clone(), p.label(), p.root.display().to_string()))
+                    .collect();
+                if rows.is_empty() {
+                    form::hint(ui, theme, &s.t("etl-none"));
+                }
+                let mark = hs_ui::icons::conn_icon("hop", "");
+                let mut reorder = hs_ui::reorder::Reorder::new("etl-settings-reorder");
+                let mut pick: Option<String> = None;
+                for (i, (id, name, path)) in rows.iter().enumerate() {
+                    let selected = state.etl_selected.as_deref() == Some(id.as_str());
+                    reorder.row(ui, i, |ui| {
+                        if form::conn_list_row(ui, theme, selected, mark, name, Some(path))
+                            .clicked()
+                        {
+                            pick = Some(id.clone());
+                        }
+                    });
+                }
+                if let Some((from, to)) = reorder.finish(ui, theme.accent)
+                    && let Err(e) = list.write().reorder(from, to)
+                {
+                    effects.push(SettingsEffect::Toast(
+                        hs_core::tool::ToastLevel::Error,
+                        e.to_string(),
+                    ));
+                }
+                if let Some(id) = pick {
+                    state.etl_draft = list.read().by_id(&id).cloned();
+                    state.etl_selected = Some(id);
+                }
+            });
+        });
+        ui.add_space(12.0);
+        ui.vertical(|ui| {
+            if state.etl_draft.is_some() {
+                etl_detail(ui, theme, s, state, effects);
+            } else {
+                form::note(
+                    ui,
+                    theme,
+                    hs_ui::icons::INFO,
+                    &s.t("settings-etl-select-hint"),
+                );
+            }
+        });
+    });
+    ui.add_space(12.0);
+    let mut changed = false;
+    form::section(ui, theme, &s.t("settings-etl-limits"), |ui| {
+        let mut st = s.settings.write();
+        let d = &mut st.etl;
+        form::field_grid(ui, "etl-limits", |ui| {
+            form::label(ui, &s.t("settings-etl-max-file"));
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut d.max_file_mb)
+                        .range(1..=256)
+                        .suffix(" MB"),
+                )
+                .changed();
+            ui.end_row();
+            form::label(ui, &s.t("settings-etl-max-nodes"));
+            changed |= ui
+                .add(egui::DragValue::new(&mut d.max_nodes).range(100..=20_000))
+                .changed();
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("settings-etl-limits-hint"));
+        });
+    });
+    if changed {
+        effects.push(SettingsEffect::SettingsChanged);
+    }
+}
+
+/// One Hop project's form: its name, its folder and its environment.
+fn etl_detail(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    state: &mut SettingsState,
+    effects: &mut Vec<SettingsEffect>,
+) {
+    let Some(draft) = state.etl_draft.as_mut() else {
+        return;
+    };
+    let list = tool_etl::project::list(s);
+    let is_new = state.etl_selected.is_none();
+    let (mut save, mut remove, mut close) = (false, false, false);
+    let title = if draft.label().is_empty() {
+        s.t("etl-add")
+    } else {
+        draft.label()
+    };
+    form::section(ui, theme, &title, |ui| {
+        form::field_grid(ui, "etl-project", |ui| {
+            form::label(ui, &s.t("settings-project-name"));
+            let name = form::text_field(ui, &mut draft.name, &s.t("settings-project-name-hint"));
+            take_focus(&mut state.focus_form, &name);
+            ui.end_row();
+
+            form::label(ui, &s.t("settings-project-root"));
+            // The field leaves its Browse button room, so the row stops
+            // inside the card (BUG-0069).
+            form::centred_row_wrapped(ui, |ui| {
+                let browse = s.t("browse");
+                let w = (ui.available_width()
+                    - form::button_width(ui, hs_ui::icons::ph::FOLDER_OPEN, &browse)
+                    - form::BUTTON_GAP)
+                    .clamp(160.0, form::FIELD_MAX_WIDTH);
+                let mut path = draft.root.display().to_string();
+                if form::text_field_width(ui, &mut path, &s.t("settings-etl-path-hint"), w)
+                    .changed()
+                {
+                    draft.root = std::path::PathBuf::from(path);
+                }
+                if form::button(ui, theme, hs_ui::icons::ph::FOLDER_OPEN, &browse).clicked()
+                    && let Some(p) = rfd::FileDialog::new().pick_folder()
+                {
+                    draft.root = p;
+                }
+            });
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("settings-etl-path-note"));
+
+            form::label(ui, &s.t("conn-environment"));
+            let envs: Vec<(String, String, form::Mark)> = s
+                .environments
+                .read()
+                .all()
+                .iter()
+                .map(|e| {
+                    (
+                        e.id.clone(),
+                        e.name.clone(),
+                        crate::app::env_dropdown_mark(theme, Some(e)),
+                    )
+                })
+                .collect();
+            let cur = draft
+                .environment
+                .clone()
+                .and_then(|id| envs.iter().find(|(i, ..)| *i == id));
+            let cur_mark = cur
+                .map(|(_, _, m)| m.clone())
+                .unwrap_or_else(|| crate::app::env_dropdown_mark(theme, None));
+            let cur = cur.map(|(_, n, _)| n.clone()).unwrap_or_else(|| "—".into());
+            form::mark_combo(
+                ui,
+                egui::ComboBox::from_id_salt("etl-env").width(form::FIELD_MIN_WIDTH),
+                cur_mark,
+                cur,
+                |ui| {
+                    if form::mark_selectable(
+                        ui,
+                        draft.environment.is_none(),
+                        crate::app::env_dropdown_mark(theme, None),
+                        "—",
+                    )
+                    .clicked()
+                    {
+                        draft.environment = None;
+                    }
+                    for (id, name, mark) in &envs {
+                        if form::mark_selectable(
+                            ui,
+                            draft.environment.as_deref() == Some(id.as_str()),
+                            mark.clone(),
+                            name,
+                        )
+                        .clicked()
+                        {
+                            draft.environment = Some(id.clone());
+                        }
+                    }
+                },
+            );
+            ui.end_row();
+        });
+        ui.add_space(form::ROW_GAP);
+        form::centred_row_wrapped(ui, |ui| {
+            let can_save = !draft.root.as_os_str().is_empty();
+            ui.add_enabled_ui(can_save, |ui| {
+                if form::primary_button(
+                    ui,
+                    theme,
+                    &format!("{} {}", hs_ui::icons::ph::FLOPPY_DISK, s.t("save")),
+                )
+                .clicked()
+                {
+                    save = true;
+                }
+            });
+            ui.add_space(form::BUTTON_GAP);
+            if !is_new {
+                if form::button(ui, theme, hs_ui::icons::ph::TRASH, &s.t("delete")).clicked() {
+                    remove = true;
+                }
+                ui.add_space(form::BUTTON_GAP);
+            }
+            if form::button(ui, theme, hs_ui::icons::ph::X, &s.t("cancel")).clicked() {
+                close = true;
+            }
+        });
+    });
+    if save {
+        let entry = draft.clone();
+        let id = entry.id.clone();
+        match list.write().upsert(entry) {
+            Ok(()) => {
+                state.etl_selected = Some(id);
+                tool_etl::project::notify_changed(s);
+            }
+            Err(e) => effects.push(SettingsEffect::Toast(
+                hs_core::tool::ToastLevel::Error,
+                e.to_string(),
+            )),
+        }
+    }
+    if remove {
+        state.etl_confirm_remove = state.etl_selected.clone();
+    }
+    if close {
+        state.etl_draft = None;
+        state.etl_selected = None;
+    }
+    // Delete asks first; it removes the entry from the list and nothing
+    // from the disk (CR-0067).
+    if let Some(id) = state.etl_confirm_remove.clone() {
+        let name = list
+            .read()
+            .by_id(&id)
+            .map(|p| p.label())
+            .unwrap_or_default();
+        match hs_ui::dialog::confirm(
+            ui.ctx(),
+            theme,
+            "settings-etl-delete",
+            &s.t("etl-delete-title"),
+            &s.i18n.t_args("etl-delete-body", &[("name", &name)]),
+            &s.t("delete"),
+            &s.t("cancel"),
+            true,
+        ) {
+            hs_ui::dialog::DialogResult::Ok => {
+                state.etl_confirm_remove = None;
+                match list.write().remove(&id) {
+                    Ok(()) => {
+                        state.etl_draft = None;
+                        state.etl_selected = None;
+                        tool_etl::project::notify_changed(s);
+                    }
+                    Err(e) => effects.push(SettingsEffect::Toast(
+                        hs_core::tool::ToastLevel::Error,
+                        e.to_string(),
+                    )),
+                }
+            }
+            hs_ui::dialog::DialogResult::Cancel => state.etl_confirm_remove = None,
+            hs_ui::dialog::DialogResult::Open => {}
+        }
     }
 }
 

@@ -150,15 +150,37 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.10.0
-Features : FEAT-0146
+Version : v0.11.0
+Features : FEAT-0147
 Bugs : BUG-0077
-Change Request : CR-0103
+Change Request : CR-0104
 ```
 
 ---
 
-## v0.10.0 — Planned
+## v0.11.0 — Planned
+
+> **Colour emoji everywhere.** Owner, 2026-11-30, while asking for the
+> Scratchpad's font setting (CR-0104): "allow also emoji icon can have
+> color", then "add both; twemoji and noto color. Those emoji will reflect
+> in editor, markdown, scratchpad, terminal, data field, etc". Decision
+> ADR-037; spec docs/04-ui-design.md (addendum 2026-11-30).
+
+### FEAT-0147 · Colour emoji in every text surface, Twemoji or Noto Color
+- **State:** Pending · **Spec:** docs/04-ui-design.md (addendum 2026-11-30), ADR-037
+- **Source:** owner, 2026-11-30 (above); scope answered "Everywhere text is drawn", style answered "add both"
+- **Scope:** the two emoji fonts vendored under `assets/fonts/` with their licences and provenance (Twemoji's CC-BY 4.0 attribution in About and the README); `hs_ui::emoji`, an egui plugin whose `output_hook` finds emoji glyphs in every text shape, hides the outline glyph and paints the colour picture over it at the same place and clip; pictures rasterised from the bundled font at the drawn size and cached (bounded); Settings → Appearance → *Emoji* (Noto Color, Twemoji, Single Colour; default Noto Color - owner, 2026-11-30); an emoji the chosen font lacks keeps its single-colour outline; sequences (flags, skin tones, joined families) as one picture where the layout gives one cluster
+- **Depends on:** CR-0104
+- [ ] Vendor the two fonts with licence files and `assets/fonts/README.md`; `cargo deny`; the exe's size before and after
+- [ ] Rasteriser and cache: an emoji to a picture at a size, for a COLR font and for a bitmap font
+- [ ] The plugin: every text shape, the outline hidden, the picture placed and clipped
+- [ ] Settings → Appearance → Emoji, and the attribution line
+- [ ] Test: emoji detection (plain, variation selector, flag, skin tone, joined sequence, a digit keycap, plain text untouched); the rasteriser gives a non-empty colour picture for each font; a font without the emoji falls back; the cache stays within its bound
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the same emoji line in the Editor, a Terminal, a Database result cell, a form field, a Scratchpad note and its preview, in each of the three styles; a terminal screen full of emoji stays smooth
+- [ ] Docs: spec · README (with a screenshot) · CHANGELOG · GOTCHAS · assets/fonts/README.md
+
+## v0.10.0 — In-Progress
 
 > **ETL**, Apache Hop alone. Spec `docs/tools/etl.md`, decision ADR-035,
 > depth-programme phase R. Specified 2026-11-26 at the owner's request
@@ -177,25 +199,26 @@ Change Request : CR-0103
 > rather than reused.
 
 ### FEAT-0138 · ETL activity: crate, project entries, Settings page, dashboard, sidebar, tab shell
-- **State:** Pending · **Spec:** docs/tools/etl.md §3, §4.1, §5, §8 · **Phase:** R
+- **State:** Completed · **Spec:** docs/tools/etl.md §3, §4.1, §5, §8 · **Phase:** R
 - **Source:** owner, 2026-11-26: "I plan to add ETL as new Activity … For starter, i want to add apache airflow, talend, etc. If provide credentials, can the work pane resemble both the activity web interface (using APIs, etc)?", then "ditch talend", "ditch all, except hop and nifi", "ditch nifi, only hop remain", and the five answers of §10
-- **Scope:** `crates/tools/tool-etl/` with `EtlFactory` (id `etl`, category Data, rail after Analytics); the project list reusing the `hs_core::projects::Projects` type from the activity's **own** `etl-projects.toml`, not the shared `Services.projects` the Editor and Git read (name, path, optional environment — **no connection and no vault entry in phase 1**, §5); `project-config.json` read with `${PROJECT_HOME}` resolved and a folder with none still opened; Settings → ETL (list left, form right, the path field leaving its Browse button room per BUG-0069, the limits of §7); the dashboard (projects, pipelines, workflows, open tabs; Start Here; Saved Projects; Recent with Clear History and Remove; Open Here); the sidebar with the Hop mark and the reorder grip; one tab per project with the header band wearing the same mark, the toolbar (Browse toggle first, AI hard right) and the hideable, resizable browse column; `hs-diagram` and `roxmltree` added as dependencies per ADR-035; the palette commands and shortcuts of §9
+- **Scope:** `crates/tools/tool-etl/` with `EtlFactory` (id `etl`, category Data, rail after Analytics); the project list reusing the `hs_core::projects::Projects` type from the activity's **own** `etl-projects.toml`, not the shared `Services.projects` the Editor and Git read (name, path, optional environment — **no connection and no vault entry in phase 1**, §5); `project-config.json` read with `${PROJECT_HOME}` resolved and a folder with none still opened; Settings → ETL (list left, form right, the path field leaving its Browse button room per BUG-0069, the limits of §7); the dashboard (projects, pipelines, workflows, open tabs; Start Here; Saved Projects; Open Here; **Recent moved to FEAT-0139**, which adds the files it lists); the sidebar with the Hop mark and the reorder grip; one tab per project with the header band wearing the same mark, the toolbar (Browse toggle first, AI hard right) and the hideable, resizable browse column; **`hs-diagram` and `roxmltree` moved to FEAT-0140**, the first code that uses them (a dependency nothing uses fails the gate); the palette commands and shortcuts of §9
 - **Depends on:** —
-- [ ] Crate, factory, rail entry, project list, Settings page
-- [ ] `project-config.json` and the folder walk as a Job with cancel, bounded channels
-- [ ] Dashboard, sidebar, tab shell, header band, the Hop mark
-- [ ] ADR-035's `hs-diagram` and `roxmltree` dependencies; `cargo deny`
-- [ ] Test: the project entry round trip; `metadataBaseFolder` with `${PROJECT_HOME}`; a folder with no `project-config.json`
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — add a Hop project, open its tab, hide and resize the column; the *Checking a screen* list
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Crate, factory, rail entry, project list, Settings page
+- [x] `project-config.json` and the folder walk as a Job with cancel, bounded channels
+- [x] Dashboard, sidebar, tab shell, header band, the Hop mark
+- [x] Test: the project entry round trip; `metadataBaseFolder` with `${PROJECT_HOME}`; a folder with no `project-config.json`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — add a Hop project, open its tab, hide and resize the column; the *Checking a screen* list
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** gate green 2026-11-30 (fmt, clippy, 105 test binaries, deny, self-test). App, release build on a scratch data folder, 1736 x 900: ETL on the rail after Analytics and in Home's grid; the dashboard's empty states, then its figures, Saved Projects and Open Here; Settings → ETL - Add Hop Project with the name focused, Save disabled until a folder is set, Browse beside the folder field inside its card, the environment list, the limits card; the bench's Hop samples saved and opened: the header band with the Hop mark (Folder, Pipelines: 354, Workflows: 78), the toolbar (Browse first, AI Assistant hard right), the browse column hidden by Browse and dragged wider by its edge with the facts table reflowing, the right-click menu (Open, Edit, Delete). The *Checking a screen* list held; the window cannot go under 1720 wide (GOTCHAS), so the narrow pass was the widened column. Found on screen and fixed: the Metadata Folder mixed `\` and `/` (Hop writes `/` after `${PROJECT_HOME}`); `resolve` now rebuilds the path from its parts, with a test. Recent moved to FEAT-0139 and the two ADR-035 dependencies to FEAT-0140 (scope above).
 
 ### FEAT-0139 · ETL: the project tree and search
 - **State:** Pending · **Spec:** docs/tools/etl.md §4.2 · **Phase:** R
 - **Source:** owner, 2026-11-26 (as FEAT-0138)
-- **Scope:** Pipelines and Workflows as two sections with the project's folders beneath, folders first then items by name (CR-0038); Metadata's children per kind with counts; Variables with its count; each row its kind's coloured picture from `hs_ui::fileicons` when Material icons are on, else a coloured glyph (CR-0065, CR-0068), a pipeline and a workflow distinct; keyboard navigation; a filter field; Search over file names **and** transform and action names, the index built once per Refresh, results with their path
+- **Scope:** Pipelines and Workflows as two sections with the project's folders beneath, folders first then items by name (CR-0038); Metadata's children per kind with counts; Variables with its count; each row its kind's coloured picture from `hs_ui::fileicons` when Material icons are on, else a coloured glyph (CR-0065, CR-0068), a pipeline and a workflow distinct; keyboard navigation; a filter field; Search over file names **and** transform and action names, the index built once per Refresh, results with their path; the dashboard's **Recent** (the files opened here) with Clear History and Remove behind a confirmation (CR-0067), and the `etl.search` command and shortcut - both moved here from FEAT-0138
 - **Depends on:** FEAT-0138
 - [ ] Tree, filter, keyboard navigation, pictures
+- [ ] Recent on the dashboard with Clear History and Remove; `etl.search`
 - [ ] Search index on Refresh, results in the column
 - [ ] Test: ordering (folders first, then by name); the index from a fixture project; the filter
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
@@ -207,6 +230,7 @@ Change Request : CR-0103
 - **Source:** owner, 2026-11-26 (as FEAT-0138)
 - **Scope:** the `FlowGraph` model (nodes with kind, label, position; edges with `via`, label and style) and one renderer; `.hpl` parsed from `<pipeline>`/`<transform>`/`<GUI><xloc>`/`<order><hop>`; `.hwf` from `<workflow>`/`<actions><action>` with coordinates on the action and `<hops><hop>` with `enabled`, `evaluation` and `unconditional`, mapped to plain, success and failure styles with the raw flags kept on the edge and an unexpected combination drawn unconditional with a tooltip; dashed for a disabled hop; error-handling hops apart; `<notepads>` as labels; node pictures per known type and the generic picture named for an unknown one; pan, zoom, click to select, arrow keys, Enter, `Home` to fit; hover never grows a node; Export SVG through `hs_diagram::export::svg`; missing coordinates fall back to `layout_approx` with a hint; tolerant reading per §8.3; the graph converted and laid out once per file change, keyed on a hash of the bytes, never inside `ui()`; the largest-file and most-nodes limits with their states. **The egui painter is new code here** — `hs-diagram` has no painter (§8.2)
 - **Depends on:** FEAT-0139
+- [ ] ADR-035's `hs-diagram` and `roxmltree` dependencies (moved here from FEAT-0138); `cargo deny`
 - [ ] `.hpl` and `.hwf` parsers, tolerant per §8.3
 - [ ] `FlowGraph`, the conversion, the cache keyed on the file's bytes
 - [ ] The canvas: painting, hit-testing, pan, zoom, selection, keyboard, fit
@@ -448,6 +472,18 @@ Change Request : CR-0103
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-11-26: fmt, clippy, deny, the touched crates' tests and the self-test pass; the whole workspace's run is blocked here by AdGuard resetting loopback connections (`tool-automation`'s mock tests fail 2-8 of 10 at random, on the unmodified tree too; GOTCHAS: Windows Environment and Build) until `Adguard Service` is stopped
 - [x] App: `--data-dir ./tmp-data` — Settings → Security → Credentials, rows with a host, a user and a masked password — 2026-11-26: the name, type, host, username and masked password of each row on the Copy and eye buttons' middle line (the text sat about 6 px high before)
 - [x] Docs: CHANGELOG
+
+### CR-0104 · Scratchpad: a font setting for the note, Fira Code by default
+- **State:** Completed · **Spec:** docs/tools/scratchpad.md §3, docs/04-ui-design.md §9 (Appearance)
+- **Source:** owner, 2026-11-30: "please add a settings for scratchpad font, so that user can select built in font either ubuntu, jetbrain nerd font, bitstromwera or fira code. For default, use firacode nerd font mono, because in scratchpad, it not display emoji icon."
+- **Scope:** Settings → Appearance → *Scratchpad Font*, a dropdown of the four built-in fonts (Fira Code Nerd Font Mono, JetBrainsMono Nerd Font Mono, BitstromWera Nerd Font Mono, Ubuntu), default Fira Code; the note's text in the Scratchpad's edit pane is drawn in it, with the emoji and icon fonts kept as its fallbacks; saved in `settings.scratchpad.font_family`; the preview is not changed (it keeps the interface font); installed system fonts are not offered (the owner asked for the built-in ones)
+- **Depends on:** —
+- [x] Setting, font family, the picker, the edit pane
+- [x] Test: the family's first font per choice, the default, a foreign value falling back; the setting's default
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — Settings → Appearance: pick each font and see the note change; a note with an emoji and a Nerd Font icon
+- [x] Docs: spec · README · CHANGELOG
+- **Notes:** gate green 2026-11-30. App: Settings → Appearance → Scratchpad Font shows Fira Code Nerd Font Mono by default and lists the four fonts; each was picked and the same note (plain text with ligature pairs, six emoji, six Nerd Font icons) looked at in the edit pane - Fira Code and JetBrainsMono with their ligatures, BitstromWera without, Ubuntu proportional; the preview kept the interface font; the choice survived a restart. Found on screen and fixed: with Ubuntu the icons were empty boxes, because the note's family had no Nerd Font behind it; it now takes the icon fallback (test, GOTCHAS). Emoji are still single-colour; colour is FEAT-0147.
 
 ### FEAT-0132 · JSON laid out in every preview, and Format Document for JSON
 - **State:** In-Progress · **Spec:** docs/04-ui-design.md

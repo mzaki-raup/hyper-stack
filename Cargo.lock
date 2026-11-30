@@ -4239,6 +4239,7 @@ dependencies = [
  "tool-db",
  "tool-devtools",
  "tool-editor",
+ "tool-etl",
  "tool-git",
  "tool-graphics",
  "tool-idm",
@@ -9744,6 +9745,20 @@ dependencies = [
  "tokio",
  "tracing",
  "zip",
+]
+
+[[package]]
+name = "tool-etl"
+version = "0.153.1"
+dependencies = [
+ "egui",
+ "hs-core",
+ "hs-ui",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

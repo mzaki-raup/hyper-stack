@@ -451,6 +451,17 @@ One tab per BI server, **Metabase** first (v0.48 and newer), through its REST AP
 | ![Databases and SQL](docs/screenshots/analytics-sql.png) | |
 | **Databases and SQL** - the tree's Databases section down to a table's typed columns, a statement run as a job, and its result as a bar chart through the View picker | |
 
+### ETL
+
+Apache **Hop** projects, read from their folder and read-only: there is no server and no credential. Settings → ETL holds the projects (a name, a folder and an optional environment) and two limits. The home tab is a dashboard of the saved projects; a project's tab reads its `project-config.json` (with `${PROJECT_HOME}` resolved; a folder with none still opens) and walks the folder as a job you can cancel, then shows the pipelines, workflows, metadata kinds and variables it found with their counts, beside a browse column you can hide and resize. **Open in Editor** opens the project's folder in the Editor. The pipeline and workflow canvas, node detail, metadata tables and Hop Server runs come next (`docs/tools/etl.md`).
+
+| | |
+|---|---|
+| ![ETL dashboard](docs/screenshots/etl.png) | ![A Hop project's tab](docs/screenshots/etl-project.png) |
+| **Dashboard** - the saved Hop projects with the Hop mark, and the pipelines and workflows of the open ones | **A project** - the header band with its folder and counts, the browse column (hidden from the toolbar, resized by its edge) and the project's facts read from `project-config.json` |
+| ![Settings → ETL](docs/screenshots/etl-settings.png) | |
+| **Settings → ETL** - a name, the project's folder and an optional environment; the largest file parsed and the most nodes drawn | |
+
 ### Identity
 
 One tab per identity server, **Keycloak** first (22 to 26), through its Admin REST API. The home tab is a dashboard of the saved servers, the realms and users of the open ones and this workspace's Recent Changes; Settings → Identity holds the servers, the page size and the request timeout.
@@ -606,11 +617,11 @@ Properties toggle that hides the settings column.
 | | |
 |---|---|
 | ![Scratchpad](docs/screenshots/scratchpad.png) | ![Scratchpad AI assistant](docs/screenshots/scratchpad-ai.png) |
-| **Notes** — a collection of Markdown notes per workspace: the sidebar lists them newest first with pinned notes on top, one tab per note, source and preview side by side, saved 1.5 s after typing stops | **Assistant** — drafts checklists, tables, Mermaid diagrams and command fences; each block inserts at the cursor |
+| **Notes** — a collection of Markdown notes per workspace: the sidebar lists them newest first with pinned notes on top, one tab per note, source and preview side by side, saved 1.5 s after typing stops; the note is typed in a built-in font of your choice (Settings → Appearance → Scratchpad Font: Fira Code Nerd Font Mono by default, JetBrainsMono, BitstromWera or Ubuntu) | **Assistant** — drafts checklists, tables, Mermaid diagrams and command fences; each block inserts at the cursor |
 | ![Pinned note](docs/screenshots/scratchpad-pin.png) | ![Folders of notes](docs/screenshots/scratchpad-folders.png) |
 | **Pinned notes** - right-click a note to pin it above the rest; source and preview share the pane and save a moment after typing stops | **Folders** — notes filed in folders and subfolders at any depth, each a real directory; drag a note by its grip to reorder it or onto a folder to move it in, a taken name gets ` 001`, folders stay collapsed across a restart, and search and Ctrl+P show the folder a note is in |
-| ![Dictation into an assistant](docs/screenshots/ai-dictation.png) | |
-| **Dictate to any assistant** — the microphone beside Send runs the operating system's own speech recognition (offline); phrases are typed into the box, a stop keeps the phrase in flight, the session ends on its own after a set time, and nothing is sent until you press Send | |
+| ![Dictation into an assistant](docs/screenshots/ai-dictation.png) | ![Scratchpad Font](docs/screenshots/scratchpad-font.png) |
+| **Dictate to any assistant** — the microphone beside Send runs the operating system's own speech recognition (offline); phrases are typed into the box, a stop keeps the phrase in flight, the session ends on its own after a set time, and nothing is sent until you press Send | **Scratchpad Font** - Settings → Appearance picks the built-in font a note is typed in: Fira Code Nerd Font Mono (the default), JetBrainsMono, BitstromWera or Ubuntu, each with the emoji and icon fonts behind it |
 
 ### Browser
 

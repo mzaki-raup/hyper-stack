@@ -523,6 +523,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **Ctrl+P hands a choice to the tab that listed it, not to the tab that should show it.** `quick_open_items` results come back as `OpenRequest::File` to the contributing tab directly (`qo:<tab>:<id>` in `app.rs`), bypassing `uri_affinity` routing. A tool whose tabs each hold one document must not just load whatever it is handed: the Scratchpad's `open` passes a note it does not hold back to the shell with `cx.open`, or a pick would overwrite another note's tab, unsaved edits included. This cannot loop, because the shell never routes a document to a tab whose affinity is `None` for it, nor to a dashboard home tab.
 - **Don't remember where a note's file is; look it up.** With folders a note can move while a tab has it open - another tab's sidebar drag does it. Saving to a cached path would write a second copy where the note used to be. `save` calls `find_note` every time; a cached path is only a hint for the header's timestamps.
 - **`download::safe_name("")` returns `"download"`.** Reused for a folder name, an empty name would silently create a folder called *download*. Check for an empty name before cleaning it.
+- **A font family built by hand has only the fallbacks you give it.** The note's family (`hs-scratchpad`) was the chosen font plus egui's monospace fallbacks, which hold no Nerd Font. With one of the three Nerd Fonts chosen that never showed; with Ubuntu every icon in the note was an empty box. A family whose first font is not a Nerd Font takes the icon fallback (`hs-icon-fallback`) ahead of `emoji-icon-font`, as the interface family does. The unit test only checked the first font of each choice; it now checks the fallback too. Found in the running app, 2026-11-30 (CR-0104).
 
 ## Tool-Specific: Automation (tool-automation)
 
@@ -622,6 +623,11 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **A Grafana panel's `datasource` is an object, a uid string, or absent.** Read `{type, uid}` when it is an object, fall back to the panel's first target's `datasource`, and look the type up in `/api/datasources` when only a uid is given; the query body needs the pair, not just the uid (FEAT-0135).
 - **Grafana's `gridPos` row is 30 px; this dashboard's grid row is 56.** Mapping a panel's `gridPos.h` straight onto the board's `size_y` makes every panel nearly twice as tall as Grafana draws it, and its `y` leaves gaps; scale both by 30/56 (FEAT-0135, found after the first release).
 - **Grafana's `/api/search` has no offset.** `limit` is the only paging switch; ask for `offset + page` and slice the page in code, or "More" repeats the first page (FEAT-0135).
+
+## Tool-Specific: ETL (tool-etl)
+
+- **Hop writes `/` after `${PROJECT_HOME}`, on Windows too.** `"${PROJECT_HOME}/metadata"` with the home replaced is `D:\work\etl/metadata`: it opens, and `PathBuf` equality compares parts, so a test with `assert_eq!` on the path passed while the screen showed both separators. `project::resolve` rebuilds the path from its components; the test checks the shown text, not the path (FEAT-0138, found in the running app).
+- **A dependency nothing uses yet fails the gate.** The item listed `hs-diagram` and `roxmltree` for the shell; with no code using them the workspace's unused-dependency lint refuses the crate. A dependency is added by the item whose code first uses it (they moved to FEAT-0140), and the ledger says so.
 
 ## Tool-Specific: Git activity (tool-git + hs-git)
 

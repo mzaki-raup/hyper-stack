@@ -31,6 +31,7 @@ members = [
   "crates/tools/tool-tracker",
   "crates/tools/tool-idm",
   "crates/tools/tool-analytics",
+  "crates/tools/tool-etl",
 ]
 
 # The single source of truth for the version. scripts/update-version.ps1 moves it;
@@ -75,6 +76,7 @@ tool-automation = { path = "crates/tools/tool-automation" }
 tool-tracker = { path = "crates/tools/tool-tracker" }
 tool-idm = { path = "crates/tools/tool-idm" }
 tool-analytics = { path = "crates/tools/tool-analytics" }
+tool-etl = { path = "crates/tools/tool-etl" }
 
 # UI
 eframe = "0.35"

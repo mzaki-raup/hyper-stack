@@ -1387,6 +1387,29 @@ impl HyperStackApp {
             "settings:identity" => self.open_settings(Some(settings_ui::Page::Identity)),
             "settings:analytics" => self.open_settings(Some(settings_ui::Page::Analytics)),
             "settings:editor" => self.open_settings(Some(settings_ui::Page::Editor)),
+            // The ETL activity's routes (docs/tools/etl.md §3.4): the page,
+            // an empty Add Hop Project form, and one project's form.
+            "settings:etl" => self.open_settings(Some(settings_ui::Page::Etl)),
+            "settings:etl:new" => {
+                self.open_settings(Some(settings_ui::Page::Etl));
+                let mut ui = self.settings_ui.lock();
+                ui.state.etl_selected = None;
+                ui.state.etl_draft = Some(hs_core::projects::ProjectEntry::default());
+                ui.state.focus_form = true;
+            }
+            _ if action.starts_with("settings:etl:") => {
+                let id = action.trim_start_matches("settings:etl:").to_string();
+                self.open_settings(Some(settings_ui::Page::Etl));
+                let entry = tool_etl::project::list(&self.services)
+                    .read()
+                    .by_id(&id)
+                    .cloned();
+                if let Some(entry) = entry {
+                    let mut ui = self.settings_ui.lock();
+                    ui.state.etl_selected = Some(id);
+                    ui.state.etl_draft = Some(entry);
+                }
+            }
             // Add, from an activity whose kinds each have their own form:
             // an empty form of the page's first kind, Name focused; the
             // Kind field switches it (CR-0044, over FEAT-0093's landing
@@ -5093,13 +5116,14 @@ impl eframe::App for HyperStackApp {
     }
 }
 
-/// The three font choices from settings (interface, terminal, editor).
+/// The font choices from settings (interface, terminal, editor, Scratchpad).
 fn font_choice(s: &Services) -> hs_ui::fonts::FontChoice {
     let st = s.settings.read();
     hs_ui::fonts::FontChoice {
         ui: st.appearance.ui_font.clone(),
         terminal: st.terminal.font_family.clone(),
         editor: st.editor.font_family.clone(),
+        scratchpad: st.scratchpad.font_family.clone(),
     }
 }
 
@@ -5160,6 +5184,8 @@ fn shows_new_tab(group: Option<&str>) -> bool {
                 | "tracker"
                 // A BI tab is a saved server, like a broker's.
                 | "analytics"
+                // An ETL tab is a saved Hop project.
+                | "etl"
                 // A container tab is a host, picked on the dashboard or
                 // in the sidebar; a tab with no host in it is not a new
                 // document, it is the dashboard in a closable tab
@@ -5384,6 +5410,8 @@ pub(crate) fn activity_colour(id: &str) -> egui::Color32 {
         "tracker" => egui::Color32::from_rgb(0x4c, 0x9a, 0xff),
         // Metabase's blue, a shade deeper than the tracker's.
         "analytics" => egui::Color32::from_rgb(0x50, 0x9e, 0xe3),
+        // Apache Hop's blue, deeper than Analytics'.
+        "etl" => egui::Color32::from_rgb(0x2f, 0x6f, 0xb7),
         "settings" => egui::Color32::from_rgb(0x9c, 0xa3, 0xaf),
         _ => egui::Color32::from_rgb(0x9c, 0xa3, 0xaf),
     }
@@ -5508,6 +5536,7 @@ mod tests {
             "automation",
             "tracker",
             "analytics",
+            "etl",
             // Settings is one tab, always open, so a + beside it could
             // only open a second of the same thing (owner's report,
             // CR-0029). It used to keep the button.

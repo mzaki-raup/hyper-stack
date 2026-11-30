@@ -1550,3 +1550,14 @@ Redmine here without probing them: each does say something, found on the
 bench on 2026-11-15 (owner: "Why is some of s3, queue, tracker and
 automation connection not displaying version"). A product goes on this
 list only after its headers, its API and its admin pages have been read.
+
+## Addendum (2026-11-30): colour emoji (FEAT-0147, ADR-037)
+
+Emoji are drawn in colour wherever text is drawn - the editor, the
+terminal, tables and form fields, labels, rendered Markdown, the Scratchpad -
+from one of two bundled emoji fonts. **Settings → Appearance → Emoji**
+chooses **Noto Color** (the default), **Twemoji** or **Single Colour**; the
+last is how emoji looked before, and it is also what an emoji the chosen
+font lacks falls back to. An emoji keeps its own colours whatever the text
+colour around it. Selection, the caret, copying and column width do not
+change. Specified here before the code; nothing of it is built yet.

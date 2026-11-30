@@ -576,7 +576,51 @@ What the research and the owner's answers settled:
 11. **Phase R, the rail after Analytics** (owner).
 12. **No provider trait** (ADR-035): one product, so no abstraction.
 
-## What is implemented (2026-11-26)
+## What is implemented (2026-11-30)
 
-Nothing yet: this document is the specification, written before the code
-at the owner's request. The work is FEAT-0138 to FEAT-0142 in `TASKS.md`.
+**FEAT-0138, the shell.** `crates/tools/tool-etl` (`EtlFactory`, id `etl`,
+category Data, on the rail after Analytics):
+
+- **The project list** is the activity's own `etl-projects.toml` beside
+  the workspace's other files, of the type `hs_core::projects::Projects`
+  and never `Services.projects` (§5). One copy is shared by the sidebar,
+  the dashboard, every tab and Settings → ETL (`project::list`), and an
+  edit or a delete reaches an open tab through an event. The shared
+  `ProjectEntry` gained an optional `environment`, written only when it is
+  set, so the Editor's and Git's lists read and write exactly as before.
+- **`project-config.json`** is read with `${PROJECT_HOME}` resolved and a
+  relative folder taken from the project; an unknown key is ignored; a
+  folder with none is still opened with `metadata/` assumed and a hint; a
+  broken one is said, and the folder still opens.
+- **The walk** is a Job with cancel that stops it: every `.hpl` and
+  `.hwf` under the folder (version control, `target`, `node_modules` and
+  dot-folders skipped), each metadata kind with its count of entries, and
+  a limit of 50,000 files that says when it was hit. It runs off the UI
+  thread and its answer is taken at frame start; an older walk's answer is
+  dropped.
+- **Screens:** the dashboard (Projects, Pipelines, Workflows and Open Tabs,
+  the two middle figures from open tabs only; Start Here; Saved Projects;
+  Open Here), the sidebar (the Hop mark, name and path; the reorder grip;
+  right-click Open, Edit and Delete behind a confirmation that says the
+  folder is not touched), and a tab per project: the header band with the
+  same mark, the folder and the counts; the toolbar with Browse first, then
+  Refresh and Open in Editor (the project's folder), the AI assistant hard
+  right; the browse column, resizable and hideable, listing the four
+  sections with their counts; and the project's facts beside it. A
+  protected environment is said in a note; nothing here writes, so no
+  guard is needed yet.
+- **Settings → ETL:** the projects left and the form right (name, folder
+  with Browse leaving the button room, environment), Save, Delete behind
+  the same confirmation, and the two limits (Largest File Parsed, Most
+  Nodes Drawn), which the canvas reads when it arrives.
+- **Keyboard:** `etl.refresh` (F5), `etl.browse` (`Ctrl+Alt+Shift+H`),
+  `etl.editor`, `etl.add`, `etl.ai`.
+
+**Not built yet**, each with its own item: the tree under each section,
+the filter and Search with `etl.search` (FEAT-0139); the canvas, Export
+SVG and the `hs-diagram` and `roxmltree` dependencies ADR-035 records,
+added where they are first used (FEAT-0140); node detail, the metadata
+tables, variables and the secret rules (FEAT-0141); Hop Server
+(FEAT-0142). **Recent** on the dashboard comes with FEAT-0139, since
+nothing can be opened before the tree exists. The Hop mark is a drawn
+placeholder, not Apache Hop's own logo.

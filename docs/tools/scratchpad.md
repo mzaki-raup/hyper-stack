@@ -112,6 +112,15 @@ saved travels in the layout as a draft.
   a note row's 20 px glyph, so a folder reads as the container at a
   glance (FEAT-0076).
 
+- **The note's font** (CR-0104, owner 2026-11-30): the edit pane draws the
+  note in the font chosen at Settings → Appearance → *Scratchpad Font*, one
+  of the four built-in fonts - Fira Code Nerd Font Mono (the default),
+  JetBrainsMono Nerd Font Mono, BitstromWera Nerd Font Mono or Ubuntu - at
+  the size code is drawn at elsewhere. The emoji and icon fonts stay its
+  fallbacks, so a glyph the chosen font lacks is still drawn. The preview
+  is not affected: it keeps the interface font. Installed system fonts are
+  not offered here.
+
 ## 4. AI assistant
 
 The shared review-only `AssistantPanel` opens on the right with the note

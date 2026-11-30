@@ -37,6 +37,23 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-11-30: the ETL activity and the Scratchpad font (FEAT-0138, CR-0104)
+
+Taken from the `batch/v0.10.0` release build with `scripts/gui-smoke.ps1` on
+the scratch data folder at 1736 x 900. The project is the bench's copy of
+Apache Hop's own samples (`bench/.state/hop-samples`, 354 pipelines and 78
+workflows); it is a folder, so there is no server and no credential in any
+capture.
+
+- `etl.png` - the home dashboard: the figures, Start Here, the saved project
+  and its open tab.
+- `etl-project.png` - the project's tab: the header band, the toolbar, the
+  browse column dragged wider and the project's facts.
+- `etl-settings.png` - Settings -> ETL with the project picked: name, folder
+  with Browse, environment, and the limits card.
+- `scratchpad-font.png` - Settings -> Appearance scrolled to the Interface
+  Font card with the Scratchpad Font list open on its four built-in fonts.
+
 ## 2026-11-27: the Analytics activity (FEAT-0126, FEAT-0127)
 
 Taken from the `feat/analytics-tree` debug build with `scripts/gui-smoke.ps1`

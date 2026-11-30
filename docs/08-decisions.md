@@ -1379,3 +1379,66 @@ challenge from WWW-Authenticate, and answer with Type 3.
   refuse NTLM over plain HTTP; TLS with tls-server-end-point is what the crate
   offers, and the profile's CA/TLS settings already reach it.
 
+## ADR-037 · Colour emoji everywhere, from two bundled emoji fonts painted over the text
+
+**Date** 2026-11-30 · **Status** accepted (owner: "allow also emoji icon can
+have color", then "add both; twemoji and noto color. Those emoji will reflect
+in editor, markdown, scratchpad, terminal, data field, etc", scope
+"Everywhere text is drawn") · **Ledger** FEAT-0147.
+
+**Context.** egui 0.35 cannot draw a colour glyph. `epaint` takes a glyph's
+outline from the font (`skrifa`), fills it in white with `vello_cpu` and
+stores that coverage in the font atlas; the text colour then tints it
+(`epaint/src/text/font.rs`). A COLR, SVG or bitmap emoji font is therefore
+drawn as one flat shape, or not at all, and emoji in HyperStack are the
+single-colour outlines of the bundled `NotoEmoji-Regular`. No font setting
+can change that. The owner wants emoji in colour, in two styles, in every
+place text is drawn.
+
+**Decision.**
+
+- **Two emoji fonts are bundled**, beside the three text fonts in
+  `assets/fonts/`: **Twemoji** (Mozilla's COLR build; the graphics are
+  CC-BY 4.0, so an attribution line goes in About and the README) and
+  **Noto Color Emoji** (Google's, SIL OFL 1.1, like the text fonts). Fonts
+  rather than thousands of loose pictures: one file each, and the font's
+  own tables say which sequence is which picture.
+- **One place paints them: an egui plugin's `output_hook`** (`hs_ui::emoji`),
+  which is handed every shape of the frame before the backend sees it. It
+  walks the text shapes, finds the glyphs that are emoji, makes the
+  outline glyph under each transparent, and adds a textured rectangle with
+  the colour picture at the same place and clip. Nothing is written per
+  surface: the editor, the terminal, tables, form fields, labels and
+  rendered Markdown all draw text through these shapes, so all of them
+  follow.
+- **The pictures are rasterised from the bundled font on demand** at the
+  size they are drawn (`skrifa` for the outlines and the colour layers,
+  `vello_cpu` to fill them; the embedded PNG strikes for a bitmap font),
+  and kept as textures in a bounded cache keyed by emoji, style and pixel
+  size. `skrifa` and `vello_cpu` are already in the tree through `epaint`;
+  they become direct dependencies of `hs-ui` at the versions `epaint` pins.
+- **A setting chooses the style:** Settings → Appearance → *Emoji*:
+  **Twemoji**, **Noto Color**, or **Single Colour** (today's outlines, and
+  the fallback for an emoji the chosen font lacks). **Noto Color is the
+  default** (owner, 2026-11-30: "default to noto color").
+- **Sequences** (a flag, a skin tone, a family joined with zero-width
+  joiners) are one picture when the text layout hands them over as one
+  cluster, and are drawn piece by piece otherwise; the item's tests fix
+  which sequences are guaranteed.
+
+**Consequences.**
+
+- The exe grows by the two fonts (about 1.5 MB and about 10 MB; the
+  numbers are confirmed when the files are vendored). If that is too much
+  the Noto file can be dropped without touching the code path.
+- Work is done every frame for text that holds emoji and none for text
+  that does not; the cache bounds the textures. The item measures a
+  terminal full of emoji before it is called done.
+- An emoji keeps its own colours whatever the text colour, so it no longer
+  dims with muted text or reddens in an error line. That is the point of
+  the change, and it is the one visible difference outside the emoji
+  themselves.
+- Copy, selection, the caret and width are untouched: the text and its
+  layout are egui's own, only the paint over each emoji changes.
+- If a later egui draws colour glyphs itself, the plugin is removed and
+  the two fonts move into the ordinary font fallback list.

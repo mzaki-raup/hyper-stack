@@ -1560,4 +1560,7 @@ chooses **Noto Color** (the default), **Twemoji** or **Single Colour**; the
 last is how emoji looked before, and it is also what an emoji the chosen
 font lacks falls back to. An emoji keeps its own colours whatever the text
 colour around it. Selection, the caret, copying and column width do not
-change. Specified here before the code; nothing of it is built yet.
+change. A pictograph is an emoji by itself; an older text symbol (a check
+mark, a heart, a warning sign) is one only when U+FE0F follows it, as
+Unicode has it, so a terminal's own ticks and arrows keep the colour the
+program gave them. Built in `hs_ui::emoji` (2026-11-30).

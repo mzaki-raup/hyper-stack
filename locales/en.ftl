@@ -830,6 +830,11 @@ settings-ui-font-default = Default (Ubuntu)
 settings-ui-font-hint = Any font installed on this computer can be used; the bundled monospace fonts are listed first.
 settings-scratchpad-font = Scratchpad Font
 settings-scratchpad-font-hint = The font a Scratchpad note is typed in: one of the built-in fonts. The preview keeps the interface font.
+settings-emoji = Emoji
+settings-emoji-noto = Noto Color
+settings-emoji-twemoji = Twemoji
+settings-emoji-single = Single Colour
+settings-emoji-hint = How emoji are drawn everywhere text is: the editor, the terminal, tables, fields and notes. Single Colour draws them as outlines in the text colour.
 settings-fonts-scanning = Scanning installed fonts…
 settings-fonts-none = No installed fonts found.
 settings-ui-zoom-hint = Scales the whole window, including the terminal and the editor (Ctrl+= and Ctrl+-).
@@ -899,7 +904,7 @@ settings-about-project = Project
 settings-about-license = MIT license · no telemetry · portable
 settings-about-icons = File and folder icons: Material Icon Theme (MIT), assets/icons/material.
 settings-about-notices = Third-Party Notices
-settings-about-fonts = Bundled fonts: JetBrainsMono, Fira Code (SIL OFL 1.1) and Bitstream Vera Sans Mono (Bitstream Vera licence), Nerd Fonts patched (MIT). Licence texts ship in assets/fonts.
+settings-about-fonts = Bundled fonts: JetBrainsMono, Fira Code (SIL OFL 1.1) and Bitstream Vera Sans Mono (Bitstream Vera licence), Nerd Fonts patched (MIT). Emoji: Noto Color Emoji (Google, SIL OFL 1.1) and Twemoji (graphics by Twitter and contributors, CC-BY 4.0, in Mozilla's font build). Licence texts ship in assets/fonts.
 
 ## Environments editor
 env-name = Name

@@ -637,7 +637,9 @@ Properties toggle that hides the settings column.
 | | |
 |---|---|
 | ![General](docs/screenshots/settings-general.png) | ![Appearance](docs/screenshots/settings-appearance.png) |
-| **General** — startup workspace, restore tabs, language; export and import settings and shortcuts behind the master password | **Appearance** — System / Dark / Light mode with a scheme for each (clickable swatches), interface font and size, UI zoom, plain or coloured activity icons, tab widths, rail labels, and the rail's order and visibility per workspace (pick the workspace, the change applies to it at once) |
+| **General** — startup workspace, restore tabs, language; export and import settings and shortcuts behind the master password | **Appearance** — System / Dark / Light mode with a scheme for each (clickable swatches), interface font and size, the emoji style (colour emoji from Noto Color Emoji, the default, or Twemoji, drawn everywhere text is - the editor, the terminal, tables, fields and notes - or Single Colour outlines), UI zoom, plain or coloured activity icons, tab widths, rail labels, and the rail's order and visibility per workspace (pick the workspace, the change applies to it at once) |
+| ![Colour emoji](docs/screenshots/emoji.png) | |
+| **Colour emoji** — Settings → Appearance → Emoji draws emoji in colour everywhere text is (here a Scratchpad note and its preview; the editor, the terminal, result grids and fields follow) from Noto Color Emoji, the default, or Twemoji; flags, skin tones, keycaps and joined emoji are one picture, and a text symbol such as ✔ stays text unless U+FE0F follows it | |
 | ![Accessibility](docs/screenshots/settings-accessibility.png) | ![Workspace](docs/screenshots/settings-workspace.png) |
 | **Accessibility** — Read Aloud through the OS voice, speech rate, reduce motion | **Workspace** — rename, logo, folder, compare environments with another workspace and copy the missing ones |
 | ![Environments](docs/screenshots/settings-environments.png) | ![Security](docs/screenshots/settings-security.png) |
@@ -829,3 +831,8 @@ the full layout and the rules for non-writable locations.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+Bundled third-party work is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and in
+[assets/fonts/](assets/fonts/README.md). The colour emoji are **Noto Color Emoji** (Google, SIL OFL 1.1) and
+**Twemoji** (graphics © Twitter, Inc and other contributors, [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+in Mozilla's font build), both unchanged.

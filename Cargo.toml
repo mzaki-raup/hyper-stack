@@ -160,6 +160,12 @@ sqlformat = "0.5"
 notify = "8"
 tempfile = "3"
 ttf-parser = "0.25"
+# Colour emoji (ADR-037): the font tables and the shaper are the ones egui's
+# own text layout already brings in, at the same versions; tiny-skia fills
+# Twemoji's layers and is in the tree through resvg.
+skrifa = "0.42"
+harfrust = "0.7"
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 reqwest = { version = "0.13", features = ["stream", "json", "gzip"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 async-trait = "0.1"

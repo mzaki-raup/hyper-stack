@@ -347,6 +347,7 @@ impl HyperStackApp {
         let theme = Theme::from_settings(&services.settings.read().appearance);
         hs_ui::theme::install(&cc.egui_ctx, &services.settings.read().appearance);
         hs_ui::fonts::install(&cc.egui_ctx, &font_choice(&services));
+        hs_ui::emoji::install(&cc.egui_ctx, emoji_style(&services));
         // `{{name}}` references show their value on hover in every shared
         // field and editor (owner, 2026-11-07).
         hs_ui::varpeek::install(&cc.egui_ctx, &services);
@@ -2084,6 +2085,7 @@ impl HyperStackApp {
                 }
                 SettingsEffect::FontsChanged => {
                     hs_ui::fonts::install(ctx, &font_choice(&self.services));
+                    hs_ui::emoji::install(ctx, emoji_style(&self.services));
                     let _ = self.services.save_settings();
                 }
                 SettingsEffect::CheckUpdates => self.start_update_check(),
@@ -5125,6 +5127,11 @@ fn font_choice(s: &Services) -> hs_ui::fonts::FontChoice {
         editor: st.editor.font_family.clone(),
         scratchpad: st.scratchpad.font_family.clone(),
     }
+}
+
+/// How emoji are drawn, from settings (FEAT-0147).
+fn emoji_style(s: &Services) -> hs_ui::emoji::Style {
+    hs_ui::emoji::Style::from_id(&s.settings.read().appearance.emoji)
 }
 
 /// Comparable form of a file URI/path: no `file://`, one separator style,

@@ -158,7 +158,7 @@ Change Request : CR-0104
 
 ---
 
-## v0.11.0 — Planned
+## v0.11.0 — Completed
 
 > **Colour emoji everywhere.** Owner, 2026-11-30, while asking for the
 > Scratchpad's font setting (CR-0104): "allow also emoji icon can have
@@ -167,18 +167,19 @@ Change Request : CR-0104
 > ADR-037; spec docs/04-ui-design.md (addendum 2026-11-30).
 
 ### FEAT-0147 · Colour emoji in every text surface, Twemoji or Noto Color
-- **State:** Pending · **Spec:** docs/04-ui-design.md (addendum 2026-11-30), ADR-037
+- **State:** Completed · **Spec:** docs/04-ui-design.md (addendum 2026-11-30), ADR-037
 - **Source:** owner, 2026-11-30 (above); scope answered "Everywhere text is drawn", style answered "add both"
 - **Scope:** the two emoji fonts vendored under `assets/fonts/` with their licences and provenance (Twemoji's CC-BY 4.0 attribution in About and the README); `hs_ui::emoji`, an egui plugin whose `output_hook` finds emoji glyphs in every text shape, hides the outline glyph and paints the colour picture over it at the same place and clip; pictures rasterised from the bundled font at the drawn size and cached (bounded); Settings → Appearance → *Emoji* (Noto Color, Twemoji, Single Colour; default Noto Color - owner, 2026-11-30); an emoji the chosen font lacks keeps its single-colour outline; sequences (flags, skin tones, joined families) as one picture where the layout gives one cluster
 - **Depends on:** CR-0104
-- [ ] Vendor the two fonts with licence files and `assets/fonts/README.md`; `cargo deny`; the exe's size before and after
-- [ ] Rasteriser and cache: an emoji to a picture at a size, for a COLR font and for a bitmap font
-- [ ] The plugin: every text shape, the outline hidden, the picture placed and clipped
-- [ ] Settings → Appearance → Emoji, and the attribution line
-- [ ] Test: emoji detection (plain, variation selector, flag, skin tone, joined sequence, a digit keycap, plain text untouched); the rasteriser gives a non-empty colour picture for each font; a font without the emoji falls back; the cache stays within its bound
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — the same emoji line in the Editor, a Terminal, a Database result cell, a form field, a Scratchpad note and its preview, in each of the three styles; a terminal screen full of emoji stays smooth
-- [ ] Docs: spec · README (with a screenshot) · CHANGELOG · GOTCHAS · assets/fonts/README.md
+- [x] Vendor the two fonts with licence files and `assets/fonts/README.md`; `cargo deny`; the exe's size before and after
+- [x] Rasteriser and cache: an emoji to a picture at a size, for a COLR font and for a bitmap font
+- [x] The plugin: every text shape, the outline hidden, the picture placed and clipped
+- [x] Settings → Appearance → Emoji, and the attribution line
+- [x] Test: emoji detection (plain, variation selector, flag, skin tone, joined sequence, a digit keycap, plain text untouched); the rasteriser gives a non-empty colour picture for each font; a font without the emoji falls back; the cache stays within its bound
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — the same emoji line in the Editor, a Terminal, a Database result cell, a form field, a Scratchpad note and its preview, in each of the three styles; a terminal screen full of emoji stays smooth
+- [x] Docs: spec · README (with a screenshot) · CHANGELOG · GOTCHAS · assets/fonts/README.md
+- **Notes:** gate green 2026-11-30 (fmt, clippy, test --workspace, deny, self-test). Fonts: `NotoColorEmoji.ttf` 10,730,124 bytes (googlefonts/noto-emoji tag v2026-09-24-unicode18_0) and `TwemojiMozilla.ttf` 1,474,284 bytes (mozilla/twemoji-colr v0.7.0), unchanged, with their licences and SHA-256 in `assets/fonts/README.md`; the release exe went from 183,908,352 to 196,743,680 bytes. `skrifa`, `harfrust` and `tiny-skia` became direct dependencies of `hs-ui` at the versions already in `Cargo.lock` (ADR-037 amended: `tiny-skia`, not `vello_cpu`). 17 unit tests. App, release build on a scratch data folder, 1736 x 900, the same lines (faces, symbols with and without U+FE0F, flags, keycaps, skin tones, joined emoji) in: a Scratchpad note and its preview with a Markdown table; the Editor (a Rust file, emoji in strings and comments, syntax colours kept); a PowerShell terminal; a SQLite result grid, an elided cell included; the connection's Name field in Settings; sidebar rows, dashboard cards, the tab title and the header band of a connection named with an emoji. Noto Color and Twemoji were each looked at, Single Colour drew the outlines as before, and switching was live with no restart. A terminal screen of 1,750 emoji drew at once; the overlay costs about 0.1 ms a frame for 2,520 emoji in a release build (measured in a throwaway test). Found on screen and fixed: sequences with U+FE0F or a joiner were wrong because a glyph's `chr` is its cluster's first character (the text is read instead, with a test); the terminal dropped a cell's zero-width characters, so U+FE0F and joined emoji never reached the text (they are passed on now); an emoji a monospace font draws in one narrow cell came out a speck (the picture is at least 0.72 of the line); Twemoji's pictures touched (a 4% margin). Found in review (rust-reviewer) and fixed before the commit: a picture was made for every emoji of a galley, on screen or not, so a long note could stall a frame and overfill the atlas, which then emptied itself every frame and redrew for ever - pictures are now made only for what is on screen, the atlas is emptied at most every 120 frames and a text with no room for a picture is left as it came (tests); a truncated label read its glyphs' `chr` and mis-drew sequences - it reads its text up to the overflow character (test); the shaper was asked again for every emoji of every new galley - its answers are kept by string; U+FE0E (the text form) is honoured; remembered galleys are dropped two frames after they were last drawn (test); a glyph with no picture keeps its outline (test). The 0.1 ms figure is the steady state; a galley seen for the first time costs one pass over its text. Not done: a COLR version 1 font would need gradients and transforms, which neither bundled font uses; both fonts draw `✔️` nearly black, which is their design and hard to see on a dark theme.
 
 ## v0.10.0 — In-Progress
 

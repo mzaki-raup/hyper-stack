@@ -1,6 +1,7 @@
 # Third-party notices
 
-HyperStack includes material adapted from Archify.
+HyperStack includes material adapted from Archify, and bundles two emoji
+fonts unchanged (Twemoji and Noto Color Emoji, at the end of this file).
 
 ## Archify
 
@@ -61,3 +62,30 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Twemoji
+
+Source: <https://github.com/mozilla/twemoji-colr> (release v0.7.0,
+`Twemoji.Mozilla.ttf`), built from <https://github.com/twitter/twemoji>
+Bundled: 2026-11-30, unchanged, as `assets/fonts/TwemojiMozilla.ttf`
+
+The emoji graphics are Copyright Twitter, Inc and other contributors and
+are licensed under Creative Commons Attribution 4.0 International
+(CC BY 4.0): <https://creativecommons.org/licenses/by/4.0/>. No changes
+were made to them. Mozilla's font build is licensed under the Apache
+License 2.0. The full text ships as `assets/fonts/Twemoji-LICENSE.md`.
+
+HyperStack draws these pictures over emoji when Settings -> Appearance ->
+Emoji is set to Twemoji.
+
+## Noto Color Emoji
+
+Source: <https://github.com/googlefonts/noto-emoji> (tag
+`v2026-09-24-unicode18_0`, `2D/fonts/NotoColorEmoji.ttf`)
+Bundled: 2026-11-30, unchanged, as `assets/fonts/NotoColorEmoji.ttf`
+
+Copyright Google LLC. Licensed under the SIL Open Font License, Version
+1.1; the full text ships as `assets/fonts/NotoColorEmoji-OFL.txt`.
+
+HyperStack draws these pictures over emoji when Settings -> Appearance ->
+Emoji is set to Noto Color, which is the default.

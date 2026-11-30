@@ -1412,25 +1412,46 @@ place text is drawn.
   rendered Markdown all draw text through these shapes, so all of them
   follow.
 - **The pictures are rasterised from the bundled font on demand** at the
-  size they are drawn (`skrifa` for the outlines and the colour layers,
-  `vello_cpu` to fill them; the embedded PNG strikes for a bitmap font),
-  and kept as textures in a bounded cache keyed by emoji, style and pixel
-  size. `skrifa` and `vello_cpu` are already in the tree through `epaint`;
-  they become direct dependencies of `hs-ui` at the versions `epaint` pins.
+  size they are drawn, and packed into one atlas texture (1024 x 1024), so
+  every emoji of a frame shares a texture and the meshes batch. **Only an
+  emoji that is on screen gets a picture**: a text field's galley holds its
+  whole document, and making a picture for each emoji of a long one would
+  stall the frame and overfill the atlas. What is remembered per galley is
+  where each emoji is and which glyph it is, not a place in the atlas. A
+  full atlas is emptied and built again, at most once every 120 frames;
+  until then an emoji with no room keeps its outline, and the text it is
+  in is drawn exactly as it came, so an emoji is never a hole and the
+  window never redraws for ever. `skrifa` reads the font: Twemoji's
+  colour layers (COLR version 0, each an outline in one palette colour,
+  filled with `tiny-skia`) and Noto's PNG strikes (decoded and scaled with
+  `image`, premultiplied first so no dark fringe forms). `harfrust`, the
+  shaper egui's own layout uses, applies the font's substitution tables,
+  which is what says that a flag, a skin tone or a joined family is one
+  glyph. `skrifa` and `harfrust` are already in the tree through `epaint`
+  and `tiny-skia` through `resvg`; they become direct dependencies of
+  `hs-ui` at the versions the tree already pins, so nothing new is
+  downloaded or audited. (`vello_cpu`, first written here, is what epaint
+  fills its own glyphs with; `tiny-skia` does the same job behind an API
+  this code base already knows.)
+- **What counts as an emoji** follows Unicode: a pictograph is one by
+  itself; an older text symbol (a check mark, a heart, an arrow, a warning
+  sign) only when U+FE0F follows it. Colouring those unasked would repaint
+  a terminal's own ticks and arrows.
 - **A setting chooses the style:** Settings → Appearance → *Emoji*:
   **Twemoji**, **Noto Color**, or **Single Colour** (today's outlines, and
   the fallback for an emoji the chosen font lacks). **Noto Color is the
   default** (owner, 2026-11-30: "default to noto color").
-- **Sequences** (a flag, a skin tone, a family joined with zero-width
-  joiners) are one picture when the text layout hands them over as one
-  cluster, and are drawn piece by piece otherwise; the item's tests fix
-  which sequences are guaranteed.
+- **Sequences** (a flag, a skin tone, a keycap, a family joined with
+  zero-width joiners) are one picture when the chosen font has one glyph
+  for the whole; otherwise each joined part is drawn by itself. egui keeps
+  one glyph per character, so the picture is centred over the characters
+  it replaces and their width is left as it was laid out.
 
 **Consequences.**
 
-- The exe grows by the two fonts (about 1.5 MB and about 10 MB; the
-  numbers are confirmed when the files are vendored). If that is too much
-  the Noto file can be dropped without touching the code path.
+- The exe grows by the two fonts: 1,474,284 bytes (Twemoji) and
+  10,730,124 bytes (Noto Color Emoji). If that is too much the Noto file
+  can be dropped without touching the code path.
 - Work is done every frame for text that holds emoji and none for text
   that does not; the cache bounds the textures. The item measures a
   terminal full of emoji before it is called done.

@@ -20,6 +20,10 @@ egui = { workspace = true }
 egui_extras = { workspace = true }
 egui-phosphor = { workspace = true }
 ttf-parser = { workspace = true }
+skrifa = { workspace = true }
+harfrust = { workspace = true }
+tiny-skia = { workspace = true }
+image = { workspace = true }
 serde = { workspace = true }
 
 [dev-dependencies]

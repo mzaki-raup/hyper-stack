@@ -1889,6 +1889,31 @@ fn appearance(
                 });
             ui.end_row();
             form::row_hint(ui, theme, &s.t("settings-scratchpad-font-hint"));
+            // Colour emoji from one of two bundled fonts, or the outlines
+            // as before (FEAT-0147).
+            form::label(ui, &s.t("settings-emoji"));
+            let emoji_label = |style: hs_ui::emoji::Style| match style {
+                hs_ui::emoji::Style::NotoColor => s.t("settings-emoji-noto"),
+                hs_ui::emoji::Style::Twemoji => s.t("settings-emoji-twemoji"),
+                hs_ui::emoji::Style::SingleColour => s.t("settings-emoji-single"),
+            };
+            let current = hs_ui::emoji::Style::from_id(&settings.appearance.emoji);
+            hs_ui::form::match_field_height(ui);
+            egui::ComboBox::from_id_salt("emoji-style")
+                .selected_text(emoji_label(current))
+                .width(form::FIELD_MIN_WIDTH)
+                .show_ui(ui, |ui| {
+                    for style in hs_ui::emoji::Style::ALL {
+                        if hs_ui::form::selectable_label(ui, current == style, emoji_label(style))
+                            .clicked()
+                        {
+                            settings.appearance.emoji = style.id().to_string();
+                            effects.push(SettingsEffect::FontsChanged);
+                        }
+                    }
+                });
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("settings-emoji-hint"));
             form::label(ui, &s.t("settings-font-size"));
             if ui
                 .add(

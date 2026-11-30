@@ -37,6 +37,16 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-11-30: colour emoji (FEAT-0147)
+
+Taken from the `feat/colour-emoji` release build with `scripts/gui-smoke.ps1` on
+the scratch data folder at 1736 x 900, Settings -> Appearance -> Emoji on
+Noto Color (the default).
+
+- `emoji.png` - a Scratchpad note, source and preview: faces, symbols with
+  and without U+FE0F, flags, keycaps, skin tones, joined emoji, and a
+  Markdown table with emoji in its cells.
+
 ## 2026-11-30: the ETL activity and the Scratchpad font (FEAT-0138, CR-0104)
 
 Taken from the `batch/v0.10.0` release build with `scripts/gui-smoke.ps1` on

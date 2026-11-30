@@ -27,3 +27,4 @@ Thumbs.db
 *.stackdump
 
 bench/.env
+__pycache__/

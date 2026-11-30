@@ -11,14 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- (nothing yet)
+
+## 0.153.1 — 2026-11-30
+
 ### Fixed
 
-- Analytics: the SQL view of a Superset chart no longer says the SQL was written by Metabase; it says the server wrote it (FEAT-0134)
-- Analytics: a BI server that is not answering says so in one sentence, instead of "refused the sign-in" with a doubled full stop and advice about credentials (FEAT-0134)
-
-### Changed
-
-- Analytics: signing in to Power BI Report Server as the current Windows user (SSPI) is dropped from scope; Basic and NTLM with a username and password remain, and the form's hint says so (FEAT-0137)
+- Close out v0.9.0 - SSPI dropped, sign-in errors and the SQL note reworded (b5db0eeb)
 
 ## 0.153.0 — 2026-11-30
 

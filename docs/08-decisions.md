@@ -1333,3 +1333,47 @@ and can it be tested here.
   format, so a PDI shop gets partial coverage if they run the import
   themselves; reading those formats directly is not planned.
 - With no write, the activity keeps no audit log.
+
+## ADR-036 · NTLM sign-in for HTTP services, with negotiate-auth and a two-request handshake
+
+**Date** 2026-11-30 · **Status** accepted (owner: "i want ntlm") ·
+**Owner's request** (2026-11-30): finish FEAT-0137's unbuilt sign-in by adding NTLM.
+
+**Context.** Power BI Report Server and most on-premises Microsoft HTTP
+services offer Basic only when an administrator enables it; their default is
+Negotiate and NTLM. FEAT-0137 shipped Basic alone, and the ledger holds the
+item open for that reason. NTLM is a three-message challenge/response bound to
+a connection (MS-NLMP §3.1.5), so it cannot be a header computed before the
+first request: the client must send a Type 1 message, read the server's Type 2
+challenge from WWW-Authenticate, and answer with Type 3.
+
+**Decision.**
+
+- **negotiate-auth 0.4** (MIT OR Apache-2.0) does the NTLMv2 state machine and
+  the SPNEGO wrapping, with no I/O of its own. It brings md4/aes, which the
+  cargo deny pass accepts (the same licences the tree already carries).
+- **Auth::Ntlm { user, password }** joins service_auth; the user is
+  DOMAIN\user or user@domain as it was typed. Credential's auth kind ntlm
+  resolves to it, and the password still comes from the vault.
+- **Http::send drives the handshake** when the auth is NTLM: it clones the
+  request builder (RequestBuilder::try_clone), sends it with the Type 1 header,
+  and on a 401 with an NTLM challenge sends the clone with Type 3. The body is
+  sent twice; the read-only providers that use NTLM issue GETs, so nothing is
+  written twice. A Basic-only server that ignores the handshake keeps its
+  ordinary 401 sentence.
+- **Only NTLM now.** The current Windows user (SSPI) is a separate decision and
+  a separate ADR: it needs the operating system's credentials, which is why it
+  is not part of this client. The ledger keeps that half open.
+
+**Consequences.**
+
+- A Power BI (or any) profile can sign in against a default-configured Report
+  Server without touching its Basic setting.
+- The bench mock learns the same three-message dance (accepting any Type 3), so
+  HS_POWERBIRS_NTLM exercises the client end to end without a domain.
+- No server certificate name is checked against the SPN: the crate's NTLMv2
+  path needs no SPN, and Kerberos stays out of scope.
+- A service that insists on Extended Protection with channel binding will
+  refuse NTLM over plain HTTP; TLS with tls-server-end-point is what the crate
+  offers, and the profile's CA/TLS settings already reach it.
+

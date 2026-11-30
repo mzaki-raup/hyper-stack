@@ -53,6 +53,18 @@ pub fn status_error(status: reqwest::StatusCode, body: &str) -> String {
     }
 }
 
+/// The eight random bytes and the clock the NTLM handshake binds its
+/// responses to.
+fn ntlm_entropy() -> negotiate_auth::Entropy {
+    use rand::RngCore;
+    let mut seed = [0u8; 8];
+    rand::rng().fill_bytes(&mut seed);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    negotiate_auth::Entropy::from_unix_time(seed, now)
+}
+
 /// A request that never got an answer, in words: reqwest says "error
 /// sending request for url", which does not say whether anything is
 /// listening.
@@ -170,7 +182,57 @@ impl Http {
 
     /// Send, and turn a refusal into words.
     pub async fn send(&self, rb: RequestBuilder) -> Result<Response> {
+        // NTLM is a handshake, not a header (ADR-036).
+        if let Auth::Ntlm { user, password } = &self.auth {
+            return self.send_ntlm(rb, user, password).await;
+        }
         let resp = rb.send().await.map_err(|e| transport_error(&e))?;
+        if resp.status().is_success() {
+            return Ok(resp);
+        }
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        Err(status_error(status, &body))
+    }
+
+    /// The Type 1 message goes with the first request, the server's Type 2
+    /// challenge comes back on a 401, and the Type 3 answer goes with the
+    /// replayed request. The body is sent twice; a reader sends GETs.
+    async fn send_ntlm(&self, rb: RequestBuilder, user: &str, password: &str) -> Result<Response> {
+        let replay = rb
+            .try_clone()
+            .ok_or("This request cannot be replayed for NTLM.")?;
+        let mut handshake = negotiate_auth::Handshake::new(
+            negotiate_auth::Scheme::Ntlm,
+            negotiate_auth::Identity::new(user, password),
+            ntlm_entropy(),
+        );
+        let first = handshake.initial().map_err(|e| e.to_string())?;
+        let resp = rb
+            .header("Authorization", &first)
+            .send()
+            .await
+            .map_err(|e| transport_error(&e))?;
+        if resp.status().is_success() {
+            return Ok(resp);
+        }
+        let status = resp.status();
+        let challenge = resp
+            .headers()
+            .get("www-authenticate")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        if !challenge.to_ascii_uppercase().contains("NTLM") {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(status_error(status, &body));
+        }
+        let third = handshake.advance(&challenge).map_err(|e| e.to_string())?;
+        let resp = replay
+            .header("Authorization", &third)
+            .send()
+            .await
+            .map_err(|e| transport_error(&e))?;
         if resp.status().is_success() {
             return Ok(resp);
         }

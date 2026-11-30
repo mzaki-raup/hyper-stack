@@ -77,9 +77,7 @@ impl Superset {
                         "username": user, "password": password,
                         "provider": self.cfg.provider, "refresh": true }));
                 let v = self.http.json(rb).await.map_err(|e| {
-                    format!(
-                        "Superset refused the sign-in: {e}. Check the provider (db or ldap); a server that signs people in through OAuth or SSO takes an access token instead."
-                    )
+                    super::sign_in_error("Superset", &e, "Check the provider (db or ldap); a server that signs people in through OAuth or SSO takes an access token instead.")
                 })?;
                 let access = s(&v, "access_token");
                 if access.is_empty() {

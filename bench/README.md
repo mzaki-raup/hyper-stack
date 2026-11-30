@@ -416,7 +416,9 @@ jobs by password and by token.
   site, and any wrong credential, answers 401 in Tableau's error shape.
 - Ask for JSON (`Accept: application/json`); the mock does not speak XML.
 - It checks only the credentials and the `X-Tableau-Auth` token; `Get View` (`views/<id>`) is answered too. A real
-  Server's permissions, filters (`vf_`), and `Refresh Now` are not modelled.
+  Server's permissions and `Refresh Now` are not modelled; a `vf_<field>=<value>`
+  filter narrows a view's CSV data to the rows whose column equals the value
+  (the picture is the same canned PNG either way).
 
 ## SAS Viya mock (profile `bi`)
 

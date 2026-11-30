@@ -1361,7 +1361,9 @@ challenge from WWW-Authenticate, and answer with Type 3.
   sent twice; the read-only providers that use NTLM issue GETs, so nothing is
   written twice. A Basic-only server that ignores the handshake keeps its
   ordinary 401 sentence.
-- **Only NTLM now.** The current Windows user (SSPI) is a separate decision and
+- **Only NTLM.** (2026-11-30, later the same day: the owner dropped SSPI
+  from scope, so no further ADR follows; docs/tools/analytics.md §10.11.)
+  The current Windows user (SSPI) was a separate decision and
   a separate ADR: it needs the operating system's credentials, which is why it
   is not part of this client. The ledger keeps that half open.
 

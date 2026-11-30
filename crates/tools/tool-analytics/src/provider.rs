@@ -15,6 +15,19 @@ use std::sync::Arc;
 
 use crate::profile::AnalyticsFields;
 
+/// A failed sign-in in words. A server that never answered is not a refusal:
+/// that sentence stands alone (it ends in its own question), without the
+/// advice about credentials. Anything else is "<product> refused the
+/// sign-in: <what it said>. <advice>", with no doubled full stop.
+pub(crate) fn sign_in_error(product: &str, e: &str, advice: &str) -> String {
+    if e.starts_with("nothing answered") || e.ends_with("did not answer in time") {
+        return hs_core::fmt::sentence(e);
+    }
+    let said = e.trim_end_matches('.');
+    let stop = if said.ends_with(['?', '!']) { "" } else { "." };
+    format!("{product} refused the sign-in: {said}{stop} {advice}")
+}
+
 /// What a provider says when asked for something its product does not have.
 pub const NOT_OFFERED: &str = "This server's product does not offer that.";
 
@@ -732,6 +745,33 @@ mod tests {
         assert_eq!(Version::parse("v0.52").map(|v| v.patch), Some(0));
         assert_eq!(Version::parse("vLOCAL_DEV"), None);
         assert_eq!(Version::parse(""), None);
+    }
+
+    #[test]
+    fn a_failed_sign_in_reads_as_one_clean_sentence_or_two() {
+        // Nothing listening is not a refusal, and keeps its own question mark.
+        let down = sign_in_error(
+            "Superset",
+            "nothing answered at 127.0.0.1:8188: is the server running, and is the URL right?",
+            "Check the provider.",
+        );
+        assert!(down.ends_with("is the URL right?"), "{down}");
+        assert!(!down.contains("refused") && !down.contains("?."), "{down}");
+        let slow = sign_in_error("Tableau", "t.example.com did not answer in time", "Check.");
+        assert!(!slow.contains("refused"), "{slow}");
+        // A refusal carries what the server said and the advice, one stop each.
+        assert_eq!(
+            sign_in_error(
+                "Metabase",
+                "the server refused the credentials (401).",
+                "Use an API key."
+            ),
+            "Metabase refused the sign-in: the server refused the credentials (401). Use an API key."
+        );
+        assert_eq!(
+            sign_in_error("Grafana", "is that right?", "Check the token."),
+            "Grafana refused the sign-in: is that right? Check the token."
+        );
     }
 
     #[test]

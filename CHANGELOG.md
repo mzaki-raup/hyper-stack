@@ -11,13 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- (nothing yet)
+
+## 0.155.0 — 2026-11-30
+
 ### Added
 
-- Colour emoji wherever text is drawn - the editor, the terminal, result grids, fields, labels, notes and rendered Markdown - from two bundled fonts, Noto Color Emoji (the default) and Twemoji; Settings → Appearance → Emoji picks one, or Single Colour for the outlines as before. Flags, skin tones, keycaps and joined emoji are one picture; a text symbol such as ✔ is an emoji only with U+FE0F (FEAT-0147)
-
-### Fixed
-
-- Terminal: a cell's zero-width characters are drawn with it - a combining accent no longer vanishes, and U+FE0F and joined emoji reach the text (FEAT-0147)
+- Colour emoji wherever text is drawn, Noto Color or Twemoji (fbb9089f)
 
 ## 0.154.0 — 2026-11-30
 

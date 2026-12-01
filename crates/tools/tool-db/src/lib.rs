@@ -609,18 +609,11 @@ fn reusable_tab(tabs: impl Iterator<Item = (bool, String)>) -> Option<usize> {
 }
 
 /// Lay a statement out again: one clause to a line, indented, keywords
-/// as they were typed. `sqlformat` is dialect-agnostic, which suits a tool
-/// that speaks three of them. Owner's requirement, 2026-10-17.
+/// as they were typed - this lays a statement out, it does not have
+/// opinions about case. The formatter is `hs_core::fmt::pretty_sql`,
+/// shared with the devtools Format page. Owner's requirement, 2026-10-17.
 fn prettify_sql(sql: &str, indent: u8) -> String {
-    let options = sqlformat::FormatOptions {
-        indent: sqlformat::Indent::Spaces(indent),
-        lines_between_queries: 1,
-        // Keywords stay as the user typed them: this lays a statement out,
-        // it does not have opinions about case.
-        uppercase: None,
-        ..Default::default()
-    };
-    sqlformat::format(sql, &sqlformat::QueryParams::None, &options)
+    hs_core::fmt::pretty_sql(sql, &" ".repeat(usize::from(indent)), None)
 }
 
 impl DbTool {

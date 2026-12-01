@@ -684,3 +684,13 @@ and ADR-025.
 | Clear History / Remove / Delete from a right-click in every activity (CR-0067) | In-Progress | Database, API, Graphics, Home Recent, SSH forwards, Devtools snippets, Editor and Git cards built; the sweep and the app check follow |
 | Material icons on every list row (CR-0068) | In-Progress | Database, Git, Editor, Containers, NoSQL, Redis, S3, Scratchpad built; the sweep and the app check follow |
 | Database: a new or filled query tab comes to the front (BUG-0047) | In-Progress | Fixed 2026-11-06; the app check follows |
+
+## Owner's requests, 2026-12-01 (Devtools: five more tools)
+
+| Item | State | Notes |
+|---|---|---|
+| YAML to JSON and JSON to YAML, all of YAML, key order kept (FEAT-0153) | Completed | Two more modes on the YAML tab; merge keys applied in place, `.inf` and `.nan` refused, YAML 1.1 words quoted. Seen on screen 2026-12-01 |
+| Lorem Ipsum generator with a length in paragraphs, sentences, words or characters (FEAT-0154) | Completed | The fifth generator on the Generators tab; exact counts, a seed, the classic opening as an option. Seen on screen 2026-12-01 |
+| QR Code: text, link, Wi-Fi, contact, email, SMS, phone and place (FEAT-0155) | Completed | Drawn dark on white, saved as PNG or SVG; every kind's code read back by an independent decoder in a test. Seen on screen 2026-12-01 |
+| Delimited Text: CSV, tabs or any delimiter to a table, another delimiter, Markdown or JSON (FEAT-0156) | Completed | Delimiter detected; ragged rows counted. Seen on screen 2026-12-01 |
+| Format: prettify and minify JSON, XML and SQL (FEAT-0157) | Completed | Language detected; the two minifiers never change what the text says. The Database activity shares the SQL formatter. Seen on screen 2026-12-01 |

@@ -11,7 +11,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Added
+
+- Devtools → YAML: YAML to JSON and JSON to YAML, reading all of YAML (anchors, flow maps, tags,
+  several documents as a JSON array) and keeping the order of the keys both ways; JSON indent of 2, 4,
+  a tab or minified (FEAT-0153)
+- Devtools → Generators: Lorem Ipsum by paragraphs, sentences, words or an exact number of characters,
+  opening with the classic words or not, repeatable with a seed (FEAT-0154)
+- Devtools → QR Code: a code for a text, a link, a Wi-Fi network, a contact, an email, an SMS, a phone
+  number or a place, with error correction, module size and quiet zone, saved as PNG or SVG; a typed
+  Wi-Fi password is never saved with the tab (FEAT-0155)
+- Devtools → Delimited Text: CSV, tab-separated or any one-character delimiter, detected or chosen, as
+  a table, with another delimiter, as a Markdown table or as JSON (FEAT-0156)
+- Devtools → Format: prettify or minify JSON, XML and SQL, with the indent and SQL's keyword case; a
+  line comment in minified SQL becomes a block comment so it cannot swallow what follows (FEAT-0157)
+
+### Changed
+
+- The Database activity's SQL formatter moved to `hs_core::fmt::pretty_sql`, shared with Devtools →
+  Format; its output is unchanged (FEAT-0157)
 
 ## 0.157.0 — 2026-12-01
 

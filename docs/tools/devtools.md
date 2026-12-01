@@ -396,3 +396,158 @@ it wherever they appear, even run together (`DBPASSWORD`); `PASS`, `PWD`,
 `AUTH_LOCKOUT_DURATION_MINUTES` are not.
 Devtools inputs that take `{{variables}}` show the hover tooltip of
 docs/04 (FEAT-0107).
+
+## Addendum (2026-12-01): JSON and YAML, QR codes, Lorem Ipsum, delimited text, Format (FEAT-0153 to FEAT-0157)
+
+The owner's list of 2026-12-01: "JSON to YAML, Yaml to json converter; QR
+Code generator for different type; Lorem Ipsum generator with option of
+text length; Text delimiter converter - csv to table/text, other
+text/char delimiter; Text formatter/minifier/prettifier for JSON, SQL,
+XML", added "where applicable". Two join a tab that already does their
+kind of work, three are tabs of their own. Everything runs locally and
+nothing is sent anywhere, as with every other utility here (§4).
+
+### YAML ↔ JSON, in the YAML tab (FEAT-0153)
+
+Two more modes beside Check and the `.properties` converters: **YAML to
+JSON** and **JSON to YAML**, each with its own buffer.
+
+- These two read **all of YAML**, through `serde_norway` (already in the
+  workspace): anchors and aliases, flow maps, tags, block scalars. The
+  tab's own reader stays for Check and `.properties`, where it reports
+  the subset it understands; the subset hint is shown only there.
+- **Key order is kept** both ways: the document is read into
+  `serde_norway`'s ordered value, never through a sorted map.
+- A YAML stream of several documents (`---`) becomes a JSON array, one
+  element per document; one document becomes that document, and nothing
+  but comments becomes `null`.
+- **What YAML has and JSON has not** is carried over where it can be and
+  refused where it cannot: a merge key (`<<: *base`) is applied, the
+  map's own keys winning; a tag becomes an object of one key
+  (`!Ref foo` is `{"!Ref": "foo"}`); `.inf` and `.nan`, which a JSON
+  writer would silently turn into `null`, are an error.
+- JSON has only text keys: a YAML key that is a number or a boolean is
+  written as its text, and a key that is a sequence, a map or null is an
+  error that says so. A parse error says its line and column.
+- **JSON to YAML quotes what an older reader would misread.** YAML 1.2
+  takes `yes`, `no`, `on`, `off` and their capitalised forms for text;
+  YAML 1.1 readers - SnakeYAML under Spring Boot, PyYAML, Ansible - take
+  them for booleans. A text value that is one of those words is written
+  quoted (`country: 'NO'`). Keys and the lines of a block scalar are
+  left as they are.
+- A whole number wider than 64 bits is read as a float by both formats'
+  readers here, and loses digits; nothing can be done about that short
+  of another parser, so it is said here.
+- Options: the JSON indent (2, 4, Tab, or Minified).
+- More than 4 MB of text is said to be too large and is not converted:
+  these pages work on the frame the text changes (the same guard is on
+  Delimited Text and Format).
+
+### Lorem Ipsum, in the Generators tab (FEAT-0154)
+
+A fifth generator. **Length** is a count of a unit - **Paragraphs**,
+**Sentences**, **Words** or **Characters** - so "option of text length"
+is exact in whichever measure is wanted: 3 paragraphs, 40 words, or 280
+characters to the character. **Start with "Lorem ipsum dolor sit amet"**
+is on by default. **Generate** draws a new text; the text on screen
+stays until then, and the same settings with the same seed give the same
+text (tests). The words are the classic passage's; nothing is fetched.
+
+### QR Code, a tab of its own (FEAT-0155)
+
+Category Identifiers and time's neighbour in the sidebar: Generators.
+The **kind** of code sets the form and builds the payload:
+
+| Kind | Fields | Payload |
+|---|---|---|
+| Text | text | as typed |
+| URL | address | as typed |
+| Wi-Fi | network name, password, security (WPA, WEP, None), hidden | `WIFI:S:…;T:…;P:…;H:true;;` with `\`, `;`, `,`, `:` and `"` escaped; an open network is `T:nopass` with no password |
+| Contact | name, organisation, phone, email, website | a vCard 3.0 |
+| Email | address, subject, body | `mailto:` with the subject and body percent-encoded |
+| SMS | number, message | `SMSTO:number:message` |
+| Phone | number | `tel:` |
+| Location | latitude, longitude | `geo:lat,lon` |
+
+- Options: **Error Correction** (Low, Medium, Quartile, High), **Module
+  Size** in pixels, **Quiet Zone** on or off.
+- The code is drawn as it is typed, dark on white whatever the theme (a
+  scanner needs the contrast) on a white card of its own, never wider
+  than the pane, with the payload under it. **Save PNG**, **Save SVG**
+  and **Copy Payload**. A saved PNG is at most 4,096 pixels a side: the
+  module size is lowered for a large code.
+- Text too long for a QR code at the chosen error correction says so,
+  with its size and the limit in bytes (2,953, 2,331, 1,663 and 1,273);
+  nothing is drawn rather than a code that will not scan.
+- A `{{variable}}` in any field is resolved before the code is made. One
+  that cannot be resolved - the vault is locked, the variable is not set
+  - is an error: a code carrying the literal `{{name}}` would scan as a
+  wrong value.
+- The Wi-Fi password is a secret field: masked, never saved with the tab
+  unless it is a `{{reference}}` (as the other secret inputs here), and
+  a Wi-Fi code's payload is neither shown under the code nor kept after
+  the frame that drew it.
+- Dependency: a QR encoding crate (`qrcode`, its image and SVG renderers
+  off - the tab draws the modules itself and writes the PNG with the
+  workspace's `image`).
+
+### Delimited Text, a tab of its own (FEAT-0156)
+
+Category Text. Pasted rows in, the same rows out another way.
+
+- **Input delimiter:** Detect (the default: the candidate - comma, tab,
+  semicolon, pipe - that gives the most columns and the same count on
+  every row), Comma, Tab, Semicolon, Pipe, Space, or a custom character.
+  **First Row Is a Header** (on by default). Quoted fields follow CSV's
+  rule (`"a ""quoted"" value"`); rows of different lengths are read and
+  said, not refused.
+- **Output:** **Table** (a `DataTable`: sort, copy a row), **Delimited**
+  with another delimiter (fields quoted only where they must be),
+  **Markdown** table (a pipe and a backslash escaped, a line break as
+  `<br>`), **JSON** (objects keyed by the header, or arrays without one;
+  every value text). The three text outputs have Copy and Download, as
+  the other outputs here. A column with no name is `Column N`.
+- The status line says rows and columns, the delimiter detected, and
+  how many rows had another length.
+- Bounds: the table shows the first 5,000 rows and says so; the text
+  outputs are whole.
+
+### Format, a tab of its own (FEAT-0157)
+
+Category Data formats (the sidebar's Encoding group). One input, one
+**language** - JSON, XML or SQL, or **Detect** - and two verbs:
+**Prettify** and **Minify**.
+
+- JSON: re-indented or minified by `hs_core::fmt`, which rewrites the
+  text and so keeps key order and number spelling; a parse error says
+  its line and column.
+- XML: re-indented by `hs_core::fmt::pretty_xml_with`. **Minified
+  without changing what it says:** only indentation is dropped - a text
+  node that is nothing but white space and holds a line break. Every
+  other text node (the inline spaces of mixed content among them), a
+  tag, CDATA, a comment and a processing instruction stay exactly as
+  written; nothing at all is dropped inside `xml:space="preserve"`; a
+  `>` inside an attribute does not end its tag. XML that is not
+  well-formed says so (without a position: the reader here does not
+  keep one).
+- SQL: prettified by `sqlformat`, the Database activity's formatter,
+  moved to `hs_core::fmt::pretty_sql` so both use one; **Keywords**
+  Upper, Lower or As Written.
+- SQL is **minified without changing what it means in any dialect**:
+  runs of white space outside strings, quoted names and comments become
+  one space, and wherever the dialects disagree about what a piece of
+  text is, that text and its line break are left as written -
+  - a `--` comment becomes a `/* */` one (on one line it would comment
+    out what follows), unless it holds a comment mark or has no space
+    after the dashes (arithmetic in MySQL): then it keeps its own line;
+  - a block comment is kept whole, nested ones too (it may be a hint);
+  - `'…'`, `"…"`, `` `…` ``, `[…]` and PostgreSQL's `$tag$…$tag$` are
+    kept as written;
+  - a backslash before a quote ends a string in MySQL and not in
+    standard SQL: from that string on, nothing is touched;
+  - a line with a `#` on it (a comment in MySQL, an operator or a
+    temporary table elsewhere) keeps its line break;
+  - `GO`, a `\` meta-command and `DELIMITER` keep a line of their own.
+- Options: indent 2, 4 or Tab.
+- The XML tab keeps its check and its re-indent; this tab does not
+  replace it.

@@ -105,6 +105,7 @@ pub fn show(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) -> bool
                 match list.write().remove(&id) {
                     Ok(()) => {
                         super::dashboard::FIGURES.lock().remove(&id);
+                        crate::recent::forget_project(s, &id);
                         project::notify_changed(s);
                     }
                     Err(e) => cx.toast(ToastLevel::Error, e.to_string()),

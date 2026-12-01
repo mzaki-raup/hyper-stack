@@ -1,18 +1,23 @@
 //! The dashboard on the activity's home tab (§3.1): the band, the figures,
-//! Start Here, Saved Projects and Open Here. Recent (the files opened here)
-//! comes with the tree that opens them (FEAT-0139).
+//! Start Here, Saved Projects, Recent (the files opened here, with Clear
+//! History and Remove behind a confirmation, CR-0067) and Open Here.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use hs_core::tool::{Action, OpenRequest, ToolContext};
 use hs_ui::dashboard as dash;
+use hs_ui::dialog::{self, DialogResult};
+use hs_ui::form;
 use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
+use hs_ui::tree::TreeIcon;
 use parking_lot::Mutex;
 
 use super::EtlTool;
 use crate::project;
+use crate::recent::{self, Recent};
+use crate::search;
 
 /// What each open tab last counted, by project: pipelines and workflows.
 /// The figures come from open tabs only; a saved project is never walked
@@ -20,9 +25,37 @@ use crate::project;
 pub static FIGURES: LazyLock<Mutex<HashMap<String, (usize, usize)>>> =
     LazyLock::new(Default::default);
 
-pub fn show(_tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
+/// One Recent card: the file's picture (the one its tree row wears), its
+/// name, and its project with the folder it is in.
+fn recent_card(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    material: bool,
+    recent: &Recent,
+    project: &str,
+    width: f32,
+) -> egui::Response {
+    let name = search::file_name(&recent.path);
+    let detail = match search::folder(&recent.path) {
+        "" => project.to_string(),
+        folder => format!("{project} · {folder}"),
+    };
+    let art = super::file_art(recent.kind, material, theme);
+    match &art.icon {
+        TreeIcon::Image(egui::ImageSource::Bytes { uri, bytes }) => {
+            // The card draws by URI, so the picture's bytes are handed
+            // over first; the loader keeps the first copy.
+            ui.ctx().include_bytes(uri.clone(), bytes.clone());
+            dash::item_button_image(ui, theme, Some(uri), "", name, &detail, width)
+        }
+        _ => dash::item_button_icon(ui, theme, art.tinted(), name, &detail, width),
+    }
+}
+
+pub fn show(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     let s = cx.services;
     let theme = Theme::from_settings(&s.settings.read().appearance);
+    let material = s.settings.read().appearance.material_icons("etl");
     let tabs = s.open_tabs.of("etl");
     let saved: Vec<(String, String, String)> = project::list(s)
         .read()
@@ -42,6 +75,26 @@ pub fn show(_tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
         }
     };
     let shown = |n: Option<usize>| n.map(|n| n.to_string()).unwrap_or_else(|| "—".into());
+    // Recent: the files opened here, newest first. Only the files of a
+    // project the list still has are shown; nothing is taken out of the
+    // stored list here (deleting a project does that), so a project list
+    // that failed to load cannot empty it.
+    let recents = recent::shared(s);
+    let recent: Vec<Recent> = recents
+        .read()
+        .items()
+        .iter()
+        .filter(|r| saved.iter().any(|(sid, ..)| *sid == r.project))
+        .cloned()
+        .collect();
+    let project_name = |id: &str| {
+        saved
+            .iter()
+            .find(|(sid, ..)| sid == id)
+            .map(|(_, name, _)| name.as_str())
+            .unwrap_or_default()
+    };
+    let mut open_recent: Option<usize> = None;
     let mut pick = None;
     egui::ScrollArea::vertical()
         .id_salt("etl-dashboard")
@@ -102,6 +155,52 @@ pub fn show(_tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
                 },
             );
             dash::rule(ui, &theme);
+            let heading = ui
+                .scope(|ui| dash::section(ui, &theme, &s.t("etl-recent")))
+                .response;
+            ui.interact(
+                heading.rect,
+                ui.id().with("etl-recent-head"),
+                egui::Sense::click(),
+            )
+            .context_menu(|ui| {
+                // Disabled, not hidden, when there is nothing to clear.
+                ui.add_enabled_ui(!recent.is_empty(), |ui| {
+                    if form::menu_item(ui, ph::BROOM, &s.t("etl-recent-clear")).clicked() {
+                        tool.confirm_recent = Some(None);
+                        ui.close();
+                    }
+                });
+            });
+            dash::grid(
+                ui,
+                &theme,
+                "etl-recent",
+                recent.len(),
+                &s.t("etl-recent-none"),
+                |ui, i, w| {
+                    let r = &recent[i];
+                    let card = recent_card(ui, &theme, material, r, project_name(&r.project), w);
+                    if card.clicked() {
+                        open_recent = Some(i);
+                    }
+                    card.context_menu(|ui| {
+                        if form::menu_item(ui, ph::ARROW_RIGHT, &s.t("etl-menu-open")).clicked() {
+                            open_recent = Some(i);
+                            ui.close();
+                        }
+                        if form::menu_item(ui, ph::TRASH, &s.t("remove")).clicked() {
+                            tool.confirm_recent = Some(Some((r.project.clone(), r.path.clone())));
+                            ui.close();
+                        }
+                        if form::menu_item(ui, ph::BROOM, &s.t("etl-recent-clear")).clicked() {
+                            tool.confirm_recent = Some(None);
+                            ui.close();
+                        }
+                    });
+                },
+            );
+            dash::rule(ui, &theme);
             let labels = dash::DashboardLabels {
                 open_heading: &s.t("dash-open"),
                 nothing_open: &s.t("dash-nothing-open"),
@@ -112,6 +211,57 @@ pub fn show(_tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
             }
             ui.add_space(8.0);
         });
+    // Remove and Clear History ask first; they forget what is stored and
+    // touch no file of the project.
+    if let Some(which) = tool.confirm_recent.clone() {
+        let (title, body) = match &which {
+            Some((_, path)) => (
+                s.t("etl-recent-remove-title"),
+                s.i18n.t_args(
+                    "etl-recent-remove-body",
+                    &[("name", search::file_name(path))],
+                ),
+            ),
+            None => (s.t("etl-recent-clear"), s.t("etl-recent-clear-body")),
+        };
+        let ok = match &which {
+            Some(_) => s.t("remove"),
+            None => s.t("etl-recent-clear"),
+        };
+        match dialog::confirm(
+            ui.ctx(),
+            &theme,
+            "etl-recent-confirm",
+            &title,
+            &body,
+            &ok,
+            &s.t("cancel"),
+            true,
+        ) {
+            DialogResult::Ok => {
+                tool.confirm_recent = None;
+                let changed = match which {
+                    Some((project, path)) => recents.write().remove(&project, &path),
+                    None => recents.write().clear(),
+                };
+                if changed {
+                    recent::save(s, &recents);
+                }
+            }
+            DialogResult::Cancel => tool.confirm_recent = None,
+            DialogResult::Open => {}
+        }
+    }
+    if let Some(r) = open_recent.and_then(|i| recent.get(i)) {
+        // The project's tab if it is open, else a new one, on this file.
+        cx.open(
+            "etl",
+            Some(OpenRequest::File {
+                uri: super::file_uri(&r.project, &r.path),
+                line: None,
+            }),
+        );
+    }
     match pick {
         Some(dash::Pick::Action(_)) => cx.actions.push(Action::RunCommand {
             id: "settings:etl:new".into(),

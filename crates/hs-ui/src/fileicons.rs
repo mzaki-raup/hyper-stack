@@ -966,6 +966,13 @@ pub fn for_kind(kind: &str) -> Option<ImageSource<'static>> {
         "queue" => "queue",
         "topic" => "topic",
         "broker" => "node",
+        // ETL (Hop): a pipeline and a workflow are told apart
+        "pipeline" => "network",
+        "workflow" => "github-actions-workflow",
+        "run-configuration" => "settings",
+        "dataset" => "table",
+        "unit-test" => "test-ts",
+        "variable" => "tune",
         // Notes
         "note" => "note",
         // Browser favourites with no favicon, and saved logins (CR-0060)
@@ -1094,6 +1101,13 @@ mod tests {
             "queue",
             "topic",
             "broker",
+            // ETL
+            "pipeline",
+            "workflow",
+            "run-configuration",
+            "dataset",
+            "unit-test",
+            "variable",
             // Browser (CR-0060)
             "url",
             "link",

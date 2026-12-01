@@ -1,6 +1,6 @@
 # Tool spec — ETL
 
-**Status:** draft, decisions recorded (§10) · **Last updated:** 2026-11-26 · **Phase:** R
+**Status:** draft, decisions recorded (§10) · **Last updated:** 2026-12-01 · **Phase:** R
 (`docs/10-depth-programme.md`) · **Decisions:** ADR-035
 
 ## 1. Purpose
@@ -154,10 +154,39 @@ A project is added by path; there is no server and no credential (§5).
   when `material_icons(etl)` is on, else a coloured glyph (CR-0065,
   CR-0068). A pipeline and a workflow have distinct pictures, the same
   ones their tabs wear.
+- **The filter field** above the tree keeps the items whose name holds
+  the text, without case, under their folders, all of them open; a folder
+  is kept for what is in it, not for its own name. Nothing matching says
+  so.
+- **The keyboard:** the tree is one Tab stop. Up, Down, Home and End move
+  the row the keyboard is on; Right opens a folder and Left closes it or
+  goes to its parent; Enter and Space open a folder or pick an item. A
+  row's click does the same and gives the tree the keyboard.
 - **Search** (toolbar, `Ctrl+Alt+H`): a field over the project's file
   names **and** the transform and action names inside them, results in
   the left column with their file path. The index is built once per
-  Refresh, not per keystroke (§7).
+  Refresh, not per keystroke (§7). Search is a mode of the column: the
+  toolbar's toggle swaps the tree for the field and its results and back.
+  The files whose name matches come first, then the transforms and
+  actions, each with its type and its file's path; at most 500 are listed
+  and more than that says so. With the keyboard in the field, Up and Down
+  walk the results and Enter opens the one they are on. A result for a
+  transform or an action opens its file with that row selected.
+- **Both lists draw only the rows on screen**, so a project at the walk's
+  limit of files costs a frame no more than a small one.
+- **What a pick shows until the canvas is built** (FEAT-0140): a file's
+  header (its picture and name; its kind, its count of transforms or
+  actions and of hops), its path, and its transforms or actions as a table
+  of name and type; a file that could not be read says why (too large for
+  the limit, unreadable, not valid XML - with the line) and is still
+  listed and found by its name. A metadata kind shows its folder and its
+  count of entries, and Variables their count; their tables come with
+  FEAT-0141, with the secret rules.
+- **Recent** (§3.1) is the files picked in a tree or opened from a search
+  result, newest first, at most 20, kept in `etl-recent.json` beside the
+  project list. A card opens the file in its project's tab - the one that
+  is open, else a new one. Deleting a project takes its files out of the
+  stored list.
 
 ### 4.3 The canvas
 
@@ -388,18 +417,21 @@ Connection, like every other connection form.
 - **Protected environments** matter in phase 2: a project whose
   environment is protected refuses every run verb, as other activities'
   query editors do.
-- **Portability:** the activity stores only the project list and the
-  recent files, under `HyperStackData/`. It never writes inside the
-  user's Hop project folder.
+- **Portability:** the activity stores only the project list
+  (`etl-projects.toml`) and the recent files (`etl-recent.json`, a
+  project's id and a path, nothing of a file's content), under
+  `HyperStackData/`. It never writes inside the user's Hop project folder.
 
 ## 7. Work and progress
 
 - Parsing and the file walk run on the tokio runtime
   (`hs_core::runtime`); results reach the UI through **bounded** channels
   drained at frame start; nothing blocks the UI thread.
-- Opening a project (the walk, `project-config.json`, the metadata) and
-  parsing a large file are **Jobs** (`hs_core::jobs`) with progress and
-  **cancel**; cancel stops the walk rather than hiding it.
+- Opening a project (the walk, `project-config.json`, the metadata, then
+  every file's outline for the search index) and parsing a large file are
+  **Jobs** (`hs_core::jobs`) with progress and **cancel**; cancel stops
+  the walk, or the index between two files, rather than hiding it, and
+  closing the tab cancels it too.
 - Bounds, in Settings (§3.4): the largest file parsed (default 16 MB,
   refused above with the reason), the most nodes drawn (default 2,000,
   beyond which the canvas says so and offers the node list instead), and
@@ -418,12 +450,15 @@ Data, rail after Analytics):
 
 ```
 project.rs              project-config.json, the folder walk, metadata, variables
-hopfile/mod.rs          the shared XML helpers and the file kind
+hopfile/mod.rs          the shared XML helpers, the file kind, a file's outline
 hopfile/pipeline.rs     .hpl → nodes, hops, notepads
 hopfile/workflow.rs     .hwf → actions, hops with their flags
 graph.rs                FlowGraph and the conversion from either file kind
+search.rs               the index over every file's outline, and Search
+tree.rs                 the tree's model: sections, folders first, the filter
+recent.rs               the files opened in this workspace
 secrets.rs              the whole-word mask and Hop's Encrypted redaction
-ui/{mod,tab,dashboard,sidebar,tree,canvas,detail,metadata,variables}.rs
+ui/{mod,tab,dashboard,sidebar,tree,page,canvas,detail,metadata,variables}.rs
 ```
 
 Depends on `hs-core`, `hs-ui`, `hs-diagram` and `roxmltree`; **no other
@@ -616,11 +651,51 @@ category Data, on the rail after Analytics):
 - **Keyboard:** `etl.refresh` (F5), `etl.browse` (`Ctrl+Alt+Shift+H`),
   `etl.editor`, `etl.add`, `etl.ai`.
 
-**Not built yet**, each with its own item: the tree under each section,
-the filter and Search with `etl.search` (FEAT-0139); the canvas, Export
-SVG and the `hs-diagram` and `roxmltree` dependencies ADR-035 records,
-added where they are first used (FEAT-0140); node detail, the metadata
-tables, variables and the secret rules (FEAT-0141); Hop Server
-(FEAT-0142). **Recent** on the dashboard comes with FEAT-0139, since
-nothing can be opened before the tree exists. The Hop mark is a drawn
-placeholder, not Apache Hop's own logo.
+**FEAT-0139, the tree and Search (2026-12-01).**
+
+- **The outline** (`hopfile::outline`): a file's transforms or actions by
+  name and type and its count of hops, read with `roxmltree` from the
+  root's own children, so a transform's fields - which carry a `<name>`
+  and a `<type>` of their own - are not mistaken for one. An unknown
+  element is ignored, an unknown type kept, a nameless node left out; a
+  file that is not XML or not of its kind is an error with the line.
+- **The index** (`search::Index`) is built in the walk's Job, once per
+  Refresh, with progress per file and a cancel between files; a file over
+  Settings → ETL → Largest File Parsed is listed but not read. Search is
+  a scan of names lower-cased when the index was built, run when the
+  query changes.
+- **The tree** (`tree::Tree`) is built once per walk; its rows are worked
+  out when the filter or what is open changes, and what was open stays
+  open across Refresh. The pictures are `hs_ui::fileicons` kinds
+  (`pipeline`, `workflow`, `run-configuration`, `dataset`, `unit-test`,
+  `variable`, added there) when Material icons are on for ETL, else a
+  glyph in the picture's colour; a metadata kind Hop adds that is not one
+  of the five named here is shown under its folder's name in Title Case.
+- **Screens:** the browse column (`ui/tree.rs`) and the item page
+  (`ui/page.rs`) of §4.2; the toolbar's Search toggle; the dashboard's
+  **Recent** with Open, Remove and Clear History on a card's right-click
+  menu, Clear History on the heading's (disabled when there is nothing to
+  clear), each behind a confirmation. A tab restores what was picked in
+  it. **Open in Editor** still opens the project's folder; the picked
+  file's own comes with §4.7 (FEAT-0141).
+- **The walk's Job** stops when its tab closes, and a cancelled walk that
+  finishes late cannot replace a newer walk's answer. **The recent list**
+  is saved off the UI thread, one save at a time, from a copy taken when
+  the save runs, so a pick never waits on the disk; its entries leave the
+  stored list only by Remove, Clear History or their project's deletion -
+  a project list that failed to load empties nothing.
+- **The tree's rows** are painted with `hs_ui::tree`'s own row painter
+  (`paint_row_start`, `paint_row_icon`, extracted for this), so the
+  measures are the shared tree's; what is ETL's own is drawing only the
+  rows on screen, the keyboard's row, the count and the ellipsis.
+- **Keyboard:** `etl.search` (`Ctrl+Alt+H`) beside the commands above.
+- **Fixtures:** seven files of Apache Hop 2.20.0's own samples project
+  under `crates/tools/tool-etl/tests/fixtures/`, unchanged, with their
+  provenance in the `README.md` beside them (§8.4).
+
+**Not built yet**, each with its own item: the canvas, Export SVG and the
+`hs-diagram` dependency ADR-035 records, added where it is first used
+(FEAT-0140; `roxmltree` came with the outline above); node detail, the
+metadata tables, variables and the secret rules (FEAT-0141); Hop Server
+(FEAT-0142). The Hop mark is a drawn placeholder, not Apache Hop's own
+logo.

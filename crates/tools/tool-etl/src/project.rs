@@ -181,6 +181,15 @@ fn relative(root: &Path, path: &Path) -> String {
         .join("/")
 }
 
+/// A file of the project as a path of this machine: `path` is the walk's,
+/// with `/` between its parts, and joining it whole would leave those `/`
+/// after a Windows folder's `\`.
+pub fn absolute(root: &Path, path: &str) -> PathBuf {
+    let mut full = root.to_path_buf();
+    full.extend(path.split('/'));
+    full
+}
+
 /// Walk the project at `root`. `cancelled` is asked before every folder: a
 /// cancelled walk stops there and says so, rather than finishing unseen.
 /// Reads only; blocking, so it runs off the UI thread.
@@ -350,6 +359,21 @@ mod tests {
         assert_eq!(rel.metadata_folder, root.join("meta"));
         assert_eq!(rel.datasets_folder, root.join("datasets"));
         assert!(ProjectConfig::parse(root, "{ not json").is_err());
+    }
+
+    #[test]
+    fn a_files_path_is_shown_with_one_kind_of_separator() {
+        let root = Path::new("work").join("sales-etl");
+        let full = absolute(&root, "staging/deep/load.hpl");
+        assert_eq!(full, root.join("staging").join("deep").join("load.hpl"));
+        let shown = full.to_string_lossy().into_owned();
+        let other = if std::path::MAIN_SEPARATOR == '/' {
+            '\\'
+        } else {
+            '/'
+        };
+        assert!(!shown.contains(other), "{shown}");
+        assert_eq!(absolute(&root, "top.hwf"), root.join("top.hwf"));
     }
 
     #[test]

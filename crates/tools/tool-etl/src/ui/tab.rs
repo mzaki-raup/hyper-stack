@@ -1,6 +1,6 @@
-//! A project's tab (§3.3): the toolbar, the browse column and the page
-//! beside it. The tree, the canvas and the node detail arrive with their own
-//! items (FEAT-0139 to FEAT-0141); this is the shell they sit in.
+//! A project's tab (§3.3): the toolbar, the browse column (`tree`) and the
+//! page beside it (`page`). The canvas and the node detail arrive with
+//! their own items (FEAT-0140, FEAT-0141).
 
 use hs_core::tool::{Action, CommandDescriptor, OpenRequest, ToolContext};
 use hs_ui::form;
@@ -8,18 +8,18 @@ use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
 use hs_ui::tip::TipExt;
 
-use super::{EtlTool, Loaded};
+use super::{EtlTool, Loaded, page};
 use crate::project::Walk;
 
 /// The browse column's width: its default, and how far it can be dragged.
-/// The floor keeps the longest section name ("Pipelines", with its count)
-/// whole.
-const BROWSE_DEFAULT: f32 = 280.0;
+/// The default shows the longest name the tree has of its own ("Workflow
+/// Run Configurations", with its count) whole; the floor keeps the longest
+/// section name ("Pipelines", with its count) whole.
+const BROWSE_DEFAULT: f32 = 330.0;
 const BROWSE_RANGE: std::ops::RangeInclusive<f32> = 220.0..=520.0;
 
 /// The main toolbar (§3.3): the Browse toggle first (CR-0073), then
-/// Refresh and Open in Editor. Search and Export SVG come with the tree
-/// and the canvas.
+/// Refresh, Search and Open in Editor. Export SVG comes with the canvas.
 pub fn toolbar(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     let s = cx.services;
     let theme = Theme::from_settings(&s.settings.read().appearance);
@@ -43,6 +43,21 @@ pub fn toolbar(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     {
         run_command(tool, "etl.refresh", cx);
     }
+    let was_searching = tool.browse.searching;
+    hs_ui::toolbar::toggle(
+        ui,
+        &theme,
+        &mut tool.browse.searching,
+        ph::MAGNIFYING_GLASS,
+        &s.t("etl-search"),
+    )
+    .tip(s.t("etl-search-tip"));
+    if !was_searching && tool.browse.searching {
+        // Search lives in the browse column: show it, and give the field
+        // the keyboard.
+        tool.state.browse = true;
+        tool.browse.open_search();
+    }
     if hs_ui::toolbar::btn_enabled(
         ui,
         &theme,
@@ -65,6 +80,7 @@ pub fn commands() -> Vec<CommandDescriptor> {
     };
     vec![
         c("etl.refresh", "ETL: Refresh", Some("run.alt")),
+        c("etl.search", "ETL: Search…", Some("etl.search")),
         c("etl.browse", "ETL: Show or Hide Browse", Some("etl.browse")),
         c("etl.editor", "ETL: Open in Editor", None),
         c("etl.add", "ETL: Add Hop Project…", None),
@@ -76,6 +92,11 @@ pub fn run_command(tool: &mut EtlTool, id: &str, cx: &mut ToolContext) -> bool {
     match id {
         "etl.refresh" | "run.alt" => {
             tool.load(cx.services);
+            true
+        }
+        "etl.search" => {
+            tool.state.browse = true;
+            tool.browse.open_search();
             true
         }
         "etl.browse" => {
@@ -118,7 +139,7 @@ fn counted(s: &hs_core::Services, key: &str, n: usize) -> String {
 pub fn body(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     let s = cx.services;
     let theme = Theme::from_settings(&s.settings.read().appearance);
-    tool.drain();
+    tool.drain(s);
     // A protected environment is said (§3.3); phase 1 writes nothing, so
     // the banner informs and no guard is needed yet.
     if let Some(env) = protected_env(tool, s) {
@@ -176,48 +197,46 @@ pub fn body(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
         }
         Loaded::Ready(_) => {}
     }
-    let Loaded::Ready(walk) = &tool.loaded else {
-        return;
-    };
-    if tool.state.browse {
-        egui::Panel::left(ui.id().with("etl-browse"))
-            .resizable(true)
-            .default_size(BROWSE_DEFAULT)
-            .size_range(BROWSE_RANGE)
-            .show(ui, |ui| {
-                form::pane(ui, |ui| browse_column(ui, s, &theme, walk));
-            });
-    }
-    form::pane(ui, |ui| project_page(ui, s, &theme, tool, walk));
-}
-
-/// The browse column: the project's sections with their counts. The tree
-/// beneath each, the filter and Search come with FEAT-0139.
-fn browse_column(ui: &mut egui::Ui, s: &hs_core::Services, theme: &Theme, walk: &Walk) {
-    form::subsection(ui, theme, &s.t("etl-browse"));
-    ui.add_space(form::PANE_GAP);
-    egui::ScrollArea::vertical()
-        .id_salt("etl-browse-sections")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let metadata: usize = walk.metadata.iter().map(|(_, n)| n).sum();
-            for (glyph, key, n) in [
-                (ph::SHUFFLE, "etl-section-pipelines", walk.pipelines.len()),
-                (ph::GEAR_SIX, "etl-section-workflows", walk.workflows.len()),
-                (ph::DATABASE, "etl-section-metadata", metadata),
-                (
-                    ph::CLIPBOARD_TEXT,
-                    "etl-section-variables",
-                    walk.config.variables.len(),
-                ),
-            ] {
-                form::centred_row(ui, |ui| {
-                    ui.label(egui::RichText::new(glyph).color(theme.accent));
-                    ui.label(format!("{} ({n})", s.t(key)));
+    let mut chosen = None;
+    {
+        let Loaded::Ready(project) = &tool.loaded else {
+            return;
+        };
+        if tool.state.browse {
+            egui::Panel::left(ui.id().with("etl-browse"))
+                .resizable(true)
+                .default_size(BROWSE_DEFAULT)
+                .size_range(BROWSE_RANGE)
+                .show(ui, |ui| {
+                    form::pane(ui, |ui| {
+                        chosen = tool.browse.show(
+                            ui,
+                            s,
+                            &theme,
+                            project,
+                            tool.state.picked.as_ref(),
+                            tool.picked_node.as_deref(),
+                        );
+                    });
                 });
-                ui.add_space(2.0);
-            }
+        }
+        form::pane(ui, |ui| match &tool.state.picked {
+            Some(pick) => page::show(
+                ui,
+                s,
+                &theme,
+                &mut tool.page,
+                project,
+                &tool.root,
+                pick,
+                tool.picked_node.as_deref(),
+            ),
+            None => project_page(ui, s, &theme, &tool.name, &tool.root, &project.walk),
         });
+    }
+    if let Some(chosen) = chosen {
+        tool.pick(s, chosen.pick, chosen.node);
+    }
 }
 
 /// The page beside the column, with nothing picked: the project's facts,
@@ -226,14 +245,15 @@ fn project_page(
     ui: &mut egui::Ui,
     s: &hs_core::Services,
     theme: &Theme,
-    tool: &EtlTool,
+    name: &str,
+    root: &std::path::Path,
     walk: &Walk,
 ) {
     form::page_title_marked(
         ui,
         theme,
         form::Mark::conn(super::mark(), theme),
-        &tool.name,
+        name,
         Some(&s.t("etl-project-sub")),
     );
     if let Some(e) = &walk.config_error {
@@ -265,7 +285,7 @@ fn project_page(
             .join(", ")
     };
     let facts = [
-        (s.t("etl-fact-folder"), tool.root.display().to_string()),
+        (s.t("etl-fact-folder"), root.display().to_string()),
         (
             s.t("etl-fact-config"),
             s.t(if walk.config.found {
@@ -330,10 +350,10 @@ pub fn assistant_column(
     let s = cx.services;
     let theme = Theme::from_settings(&s.settings.read().appearance);
     let counts = match &tool.loaded {
-        Loaded::Ready(w) => format!(
+        Loaded::Ready(p) => format!(
             ", {} pipelines, {} workflows",
-            w.pipelines.len(),
-            w.workflows.len()
+            p.walk.pipelines.len(),
+            p.walk.workflows.len()
         ),
         _ => String::new(),
     };

@@ -107,6 +107,82 @@ pub struct TreeResponse {
 
 pub const ROW: f32 = 22.0;
 pub const INDENT: f32 = 16.0;
+/// Where a row's name starts, from the x [`paint_row_start`] returns.
+pub const LABEL_X: f32 = 34.0;
+/// The size a row's name is drawn at.
+pub const LABEL_FONT: f32 = 13.0;
+
+/// A row's fill and caret, as every tree draws them: the selection or
+/// hover fill over `rect`, and for a row with children (`open` is `Some`)
+/// the caret at the row's depth. Returns the x the caret sits at, which
+/// the picture and the name are placed from. A tree that draws its own
+/// rows - to draw only those on screen, or to answer the keyboard - starts
+/// each row here, so its measures stay this file's.
+pub fn paint_row_start(
+    ui: &egui::Ui,
+    theme: &Theme,
+    rect: egui::Rect,
+    depth: usize,
+    open: Option<bool>,
+    selected: bool,
+    hovered: bool,
+) -> f32 {
+    if selected {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(3),
+            theme.accent.linear_multiply(0.3),
+        );
+    } else if hovered {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(3), theme.surface_hover);
+    }
+    let x0 = rect.left() + 6.0 + depth as f32 * INDENT;
+    if let Some(open) = open {
+        let caret = if open {
+            crate::icons::CARET_DOWN
+        } else {
+            crate::icons::CARET_RIGHT
+        };
+        ui.painter().text(
+            egui::pos2(x0, rect.center().y),
+            Align2::LEFT_CENTER,
+            caret,
+            egui::FontId::proportional(11.0),
+            theme.text_muted,
+        );
+    }
+    x0
+}
+
+/// A row's picture, after the caret [`paint_row_start`] drew at `x0`: an
+/// image at 16 px, or a glyph in `glyph_colour`, on the middle line `mid`.
+pub fn paint_row_icon(
+    ui: &egui::Ui,
+    x0: f32,
+    mid: f32,
+    icon: &TreeIcon,
+    glyph_colour: egui::Color32,
+) {
+    match icon {
+        TreeIcon::Glyph(g) => {
+            ui.painter().text(
+                egui::pos2(x0 + 14.0, mid),
+                Align2::LEFT_CENTER,
+                g,
+                egui::FontId::proportional(LABEL_FONT),
+                glyph_colour,
+            );
+        }
+        TreeIcon::Image(src) => {
+            let icon_rect =
+                egui::Rect::from_center_size(egui::pos2(x0 + 14.0 + 8.0, mid), Vec2::splat(16.0));
+            egui::Image::new(src.clone())
+                .fit_to_exact_size(Vec2::splat(16.0))
+                .paint_at(ui, icon_rect);
+        }
+    }
+}
 
 pub fn show(
     ui: &mut egui::Ui,
@@ -131,58 +207,22 @@ fn show_node(
 ) {
     let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
     let selected = state.selected.as_deref() == Some(node.id.as_str());
-    if selected {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(3),
-            theme.accent.linear_multiply(0.3),
-        );
-    } else if r.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(3), theme.surface_hover);
-    }
-    let x0 = rect.left() + 6.0 + depth as f32 * INDENT;
-    let font = egui::FontId::proportional(13.0);
     let expanded = state.expanded.contains(&node.id);
-    if !node.leaf {
-        let caret = if expanded {
-            crate::icons::CARET_DOWN
-        } else {
-            crate::icons::CARET_RIGHT
-        };
-        ui.painter().text(
-            egui::pos2(x0, rect.center().y),
-            Align2::LEFT_CENTER,
-            caret,
-            egui::FontId::proportional(11.0),
-            theme.text_muted,
-        );
-    }
-    match &node.icon {
-        TreeIcon::Glyph(g) => {
-            ui.painter().text(
-                egui::pos2(x0 + 14.0, rect.center().y),
-                Align2::LEFT_CENTER,
-                g,
-                font.clone(),
-                theme.text_muted,
-            );
-        }
-        TreeIcon::Image(src) => {
-            let icon_rect = egui::Rect::from_center_size(
-                egui::pos2(x0 + 14.0 + 8.0, rect.center().y),
-                Vec2::splat(16.0),
-            );
-            egui::Image::new(src.clone())
-                .fit_to_exact_size(Vec2::splat(16.0))
-                .paint_at(ui, icon_rect);
-        }
-    }
+    let x0 = paint_row_start(
+        ui,
+        theme,
+        rect,
+        depth,
+        (!node.leaf).then_some(expanded),
+        selected,
+        r.hovered(),
+    );
+    paint_row_icon(ui, x0, rect.center().y, &node.icon, theme.text_muted);
     let label_rect = ui.painter().text(
-        egui::pos2(x0 + 34.0, rect.center().y),
+        egui::pos2(x0 + LABEL_X, rect.center().y),
         Align2::LEFT_CENTER,
         &node.label,
-        font,
+        egui::FontId::proportional(LABEL_FONT),
         node.tint.unwrap_or(theme.text),
     );
     let mut r = r;

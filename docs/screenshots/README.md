@@ -47,6 +47,21 @@ Noto Color (the default).
   and without U+FE0F, flags, keycaps, skin tones, joined emoji, and a
   Markdown table with emoji in its cells.
 
+## 2026-12-01: the ETL tree, Search and Recent (FEAT-0139)
+
+Taken from the `feat/etl-tree` release build with `scripts/gui-smoke.ps1` on
+the scratch data folder at 1736 x 900, Material icons on. The project is the
+bench's copy of Apache Hop's own samples, as below; no server and no
+credential is in any capture.
+
+- `etl.png` - retaken: the dashboard with Recent (two pipelines and a
+  workflow, each with its kind's picture) and the open tab.
+- `etl-project.png` - retaken: the tree with `transforms` open, the filter
+  field above it, and the picked pipeline's page - kind and counts, path,
+  and its transforms with their Hop types.
+- `etl-search.png` - Search on: a query, the count, the results with their
+  type and path, and the picked result's transform selected in the table.
+
 ## 2026-11-30: the ETL activity and the Scratchpad font (FEAT-0138, CR-0104)
 
 Taken from the `batch/v0.10.0` release build with `scripts/gui-smoke.ps1` on

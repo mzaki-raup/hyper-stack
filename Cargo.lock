@@ -9759,10 +9759,12 @@ dependencies = [
  "hs-core",
  "hs-ui",
  "parking_lot",
+ "roxmltree",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

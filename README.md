@@ -453,14 +453,14 @@ One tab per BI server, **Metabase** first (v0.48 and newer), through its REST AP
 
 ### ETL
 
-Apache **Hop** projects, read from their folder and read-only: there is no server and no credential. Settings → ETL holds the projects (a name, a folder and an optional environment) and two limits. The home tab is a dashboard of the saved projects; a project's tab reads its `project-config.json` (with `${PROJECT_HOME}` resolved; a folder with none still opens) and walks the folder as a job you can cancel, then shows the pipelines, workflows, metadata kinds and variables it found with their counts, beside a browse column you can hide and resize. **Open in Editor** opens the project's folder in the Editor. The pipeline and workflow canvas, node detail, metadata tables and Hop Server runs come next (`docs/tools/etl.md`).
+Apache **Hop** projects, read from their folder and read-only: there is no server and no credential. Settings → ETL holds the projects (a name, a folder and an optional environment) and two limits. The home tab is a dashboard of the saved projects; a project's tab reads its `project-config.json` (with `${PROJECT_HOME}` resolved; a folder with none still opens) and walks the folder as a job you can cancel, then shows what it found in a browse column you can hide and resize: **Pipelines** and **Workflows** with the project's folders beneath them (folders first, then files, each by name), **Metadata** with a row per kind and its count, and **Variables**. A **filter** field narrows the tree by name, and the arrow keys, Enter and Space walk it. **Search** (`Ctrl+Alt+H`) looks through the file names and the names of the transforms and actions inside them, from an index read once per Refresh; a result opens its file with that transform selected. Picking a file shows its kind, its counts and its transforms or actions with their Hop types. The dashboard's **Recent** lists the files you opened, with Remove and Clear History on right-click. **Open in Editor** opens the project's folder in the Editor. The pipeline and workflow canvas, node detail, metadata tables and Hop Server runs come next (`docs/tools/etl.md`).
 
 | | |
 |---|---|
 | ![ETL dashboard](docs/screenshots/etl.png) | ![A Hop project's tab](docs/screenshots/etl-project.png) |
-| **Dashboard** - the saved Hop projects with the Hop mark, and the pipelines and workflows of the open ones | **A project** - the header band with its folder and counts, the browse column (hidden from the toolbar, resized by its edge) and the project's facts read from `project-config.json` |
-| ![Settings → ETL](docs/screenshots/etl-settings.png) | |
-| **Settings → ETL** - a name, the project's folder and an optional environment; the largest file parsed and the most nodes drawn | |
+| **Dashboard** - the saved Hop projects with the Hop mark, the pipelines and workflows of the open ones, and Recent: the files opened here, each with its kind's picture | **A project** - the header band with its folder and counts, the tree (Pipelines and Workflows with their folders, Metadata by kind, Variables) with its filter, and the picked pipeline: its kind, its counts and its transforms with their Hop types |
+| ![Search in a Hop project](docs/screenshots/etl-search.png) | ![Settings → ETL](docs/screenshots/etl-settings.png) |
+| **Search** - file names and the transforms and actions inside them, each result with its type and its file's path; the picked result's transform is selected on the page | **Settings → ETL** - a name, the project's folder and an optional environment; the largest file parsed and the most nodes drawn |
 
 ### Identity
 

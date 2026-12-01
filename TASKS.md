@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.12.0
 Features : FEAT-0152
-Bugs : BUG-0077
+Bugs : BUG-0078
 Change Request : CR-0104
 ```
 
@@ -348,6 +348,15 @@ Change Request : CR-0104
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the bench Hop Server: status, run a fixture pipeline, read its log, cancel one; a protected environment refuses the run
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS · bench/README
+
+### BUG-0078 · A table in a short pane runs past it
+- **State:** Completed · fixed 2026-12-01
+- **Source:** found on screen under FEAT-0140, 2026-12-01: the list of transforms under the ETL canvas ran 19 px past its panel, and the status line above it had the list's rule drawn through it
+- **Scope:** `hs_ui::table::DataTable` left `egui_extras`'s `min_scrolled_height` at its default of 200 px, so a table with more rows than its pane held claimed at least 234 px (header and body) whatever height it was given. In an `egui::Panel` the overflow is cut back from the wrong edge, which hands the panel's top to its neighbour. The table's least scrolling body is now three rows; above that it takes what its pane has. Shared code: every activity's `DataTable` in a pane shorter than 234 px now stays inside it instead of running past
+- [x] Test: `a_long_table_in_a_short_pane_stays_inside_it` - 40 rows in a 150 px area; it failed at 237 px before the fix
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — the ETL list under its canvas at 1736 x 900 with five and with 1,200 rows — 2026-12-01: the list stays in its panel and the status line above it is clear, with 3, 5, 6 and 1,200 rows
+- [x] Docs: CHANGELOG · GOTCHAS
 
 ## v0.9.0 — In-Progress
 

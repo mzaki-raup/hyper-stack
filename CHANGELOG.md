@@ -18,6 +18,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
   with its text, HTML source, headers, raw source and attachments, Open in Browser, delete and mark
   read; phase S, spec `docs/tools/email.md`, decision ADR-038, ledger FEAT-0148 to FEAT-0152 (v0.12.0)
 
+### Fixed
+
+- A table in a pane shorter than its rows stays inside the pane: its scrolling body no longer insists on
+  200 px, which ran it past a short panel and let the panel's neighbour draw over its top (BUG-0078)
+
 ## 0.156.0 — 2026-12-01
 
 ### Added

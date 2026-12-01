@@ -227,6 +227,12 @@ impl DataTable<'_> {
                 let mut builder = TableBuilder::new(ui)
                     .striped(true)
                     .resizable(true)
+                    // `egui_extras` never lets a scrolling body go under
+                    // 200 px, whatever room it was given, so a table in a
+                    // short pane ran past it. Three rows is the least a
+                    // table is worth scrolling; above that it takes what
+                    // its pane has (BUG-0078).
+                    .min_scrolled_height(self.row_height * 3.0)
                     .cell_layout(cell_layout())
                     .sense(egui::Sense::click());
                 for c in self.columns {
@@ -717,5 +723,49 @@ mod tests {
                 .iter()
                 .any(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill == fill))
         );
+    }
+
+    /// A table with more rows than its pane holds scrolls inside the pane:
+    /// it never claims more height than it was given (BUG-0078: a table
+    /// under the ETL canvas ran 19 px past its panel, and egui then gave
+    /// the canvas the panel's top).
+    #[test]
+    fn a_long_table_in_a_short_pane_stays_inside_it() {
+        let theme = Theme::dark();
+        let cols = [ColumnSpec::new("Name", 120.0)];
+        let rows: Vec<Vec<String>> = (0..40).map(|i| vec![format!("row {i}")]).collect();
+        let t = DataTable {
+            theme: &theme,
+            columns: &cols,
+            rows: &rows,
+            row_height: ROW_HEIGHT,
+            show_filter: false,
+            copy_row_label: "Copy Row",
+            built_in_menu: false,
+            row_icons: None,
+            empty_hint: None,
+        };
+        let ctx = egui::Context::default();
+        let mut state = TableState::default();
+        let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 150.0));
+        let mut used = egui::Rect::NOTHING;
+        for _ in 0..3 {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                used = ui
+                    .scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                        t.show(ui, &mut state);
+                    })
+                    .response
+                    .rect;
+            });
+        }
+        assert!(
+            used.bottom() <= area.bottom() + 0.5,
+            "the table runs to {} in a pane that ends at {}",
+            used.bottom(),
+            area.bottom()
+        );
+        // And it still shows rows: the header and at least three of them.
+        assert!(used.height() >= HEADER_HEIGHT + 3.0 * ROW_HEIGHT);
     }
 }

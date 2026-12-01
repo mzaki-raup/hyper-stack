@@ -11,35 +11,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- (nothing yet)
+
+## 0.157.0 — 2026-12-01
+
 ### Added
 
-- Email activity specified: the test mail a local SMTP catcher holds (Mailpit, MailCatcher, MailHog,
-  smtp4dev, Inbucket) read in a tab per server behind one provider trait - list, search, the message
-  with its text, HTML source, headers, raw source and attachments, Open in Browser, delete and mark
-  read; phase S, spec `docs/tools/email.md`, decision ADR-038, ledger FEAT-0148 to FEAT-0152 (v0.12.0)
-- ETL: the canvas - a pipeline or a workflow drawn as its designer laid it out in Hop, rebuilt from the
-  `.hpl` or `.hwf` file: each transform or action a square with a picture for what it does at the
-  file's coordinates, its name under it, the hops and the notes; a disabled hop dashed, a workflow's
-  success and failure paths and a pipeline's error-handling hop each in their own colour, a hop's
-  tooltip saying how it is followed (FEAT-0140)
-- ETL: pan by drag or wheel, zoom by Ctrl and wheel or a pinch, `Home` to fit, a click or the arrow
-  keys and Enter to select a node; the list of transforms or actions under the canvas and the canvas
-  follow each other's selection (FEAT-0140)
-- ETL: Export SVG - the canvas saved as a file drawn for a white page, from the toolbar and the palette
-  (`etl.export`), with Fit Canvas (`etl.fit`) beside it (FEAT-0140)
-- ETL: a file with no positions is laid out, one with more nodes than Settings → ETL → Most Nodes Drawn
-  is listed and not drawn, and a hop that names a transform the file does not have is left out and
-  counted in the file's facts (FEAT-0140)
-
-### Changed
-
-- ETL: a file's page is its canvas with its transforms or actions listed under it; an empty file has no
-  list (FEAT-0140)
+- The pipeline and workflow canvas, with Export SVG (c0eefecd)
 
 ### Fixed
 
-- A table in a pane shorter than its rows stays inside the pane: its scrolling body no longer insists on
-  200 px, which ran it past a short panel and let the panel's neighbour draw over its top (BUG-0078)
+- A table in a short pane stays inside it (6d1e0321)
 
 ## 0.156.0 — 2026-12-01
 

@@ -11,16 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- (nothing yet)
+
+## 0.156.0 — 2026-12-01
+
 ### Added
 
-- ETL: the project tree - Pipelines and Workflows with the project's folders beneath (folders first, then files, each by name), Metadata with a row per kind and its count, Variables; each row its kind's coloured picture, a pipeline and a workflow told apart; a filter field; Up, Down, Left, Right, Home, End, Enter and Space walk it (FEAT-0139)
-- ETL: Search (`Ctrl+Alt+H`, the toolbar's Search toggle, `etl.search`) over file names and the transform and action names inside them, from an index read once per Refresh inside the walk's job; a result opens its file with that transform or action selected (FEAT-0139)
-- ETL: picking a file shows its kind, its counts of transforms or actions and hops, its path and its transforms or actions with their Hop types; a file that is too large, unreadable or not valid XML says why and is still listed (FEAT-0139)
-- ETL: Recent on the dashboard - the files opened in this workspace, a card opening the file in its project's tab, with Remove and Clear History behind a confirmation (FEAT-0139, CR-0067)
-
-### Changed
-
-- ETL: a project tab that closes stops its walk, which now also reads every file for the search index; before, a closed tab's walk ran to its end (FEAT-0139)
+- The project tree, its filter, Search and Recent (88b3ca97)
 
 ## 0.155.0 — 2026-11-30
 

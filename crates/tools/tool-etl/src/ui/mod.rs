@@ -2,8 +2,11 @@
 //! home tab, the saved Hop projects in the sidebar, and one tab per project
 //! with its header band, toolbar, browse column and item page.
 
+mod canvas;
 mod dashboard;
+mod export;
 mod page;
+mod picture;
 mod sidebar;
 mod tab;
 mod tree;
@@ -256,14 +259,18 @@ pub(crate) enum Loaded {
 /// A walk's answer, with the number of the walk it answers.
 type Inbox = Arc<Mutex<Option<(u64, Result<(Walk, Index), String>)>>>;
 
-/// Leave walk `no`'s answer for the UI. A cancelled walk still finishes -
-/// it may be inside one large file - and by then a newer walk's answer can
-/// be waiting: that one is kept, or the tab would wait for ever on an
-/// answer the older walk wrote over.
-fn deliver(inbox: &Inbox, no: u64, read: Result<(Walk, Index), String>) {
+/// A screen's strings by their Fluent key and arguments. The canvas takes
+/// them this way, so it is drawn in a test without the app's services.
+pub(crate) type Words<'a> = &'a dyn Fn(&str, &[(&str, &str)]) -> String;
+
+/// Leave Job `no`'s answer for the UI. A cancelled Job still finishes - a
+/// walk may be inside one large file - and by then a newer one's answer
+/// can be waiting: that one is kept, or the tab would wait for ever on an
+/// answer the older Job wrote over.
+fn deliver<T>(inbox: &Mutex<Option<(u64, T)>>, no: u64, answer: T) {
     let mut slot = inbox.lock();
     if slot.as_ref().is_none_or(|(held, _)| *held <= no) {
-        *slot = Some((no, read));
+        *slot = Some((no, answer));
     }
 }
 
@@ -290,6 +297,8 @@ pub struct EtlTool {
     picked_node: Option<String>,
     /// The page's table, built when the pick changes and not per frame.
     page: page::Page,
+    /// The picked file's canvas: its graph, read in a Job, and the view.
+    canvas: canvas::Canvas,
     /// A Recent change on the dashboard, waiting for its confirmation
     /// (CR-0067): `Some(None)` clears the list, `Some(Some(..))` removes
     /// that project's file.
@@ -390,6 +399,26 @@ impl EtlTool {
             }
             Err(e) => Loaded::Failed(e),
         };
+        // Refresh reads the picked file again; unchanged bytes keep the
+        // graph and the view on it.
+        self.read_canvas(s);
+    }
+
+    /// Read the picked file for the canvas, when the project is read and
+    /// the file is one its index could read; otherwise there is no canvas.
+    fn read_canvas(&mut self, s: &Services) {
+        let file = match (&self.loaded, &self.state.picked) {
+            (Loaded::Ready(project), Some(Pick::File(path))) => project
+                .index
+                .get(path)
+                .filter(|f| f.problem.is_none())
+                .map(|f| (f.path.clone(), f.kind)),
+            _ => None,
+        };
+        match file {
+            Some((path, kind)) => self.canvas.request(s, &self.root, &path, kind),
+            None => self.canvas.clear(),
+        }
     }
 
     /// Show an item on the page. A file the user opened is remembered for
@@ -410,16 +439,19 @@ impl EtlTool {
         self.state.picked = Some(pick);
         self.picked_node = node;
         self.page.reset();
+        self.read_canvas(s);
     }
 }
 
 impl Drop for EtlTool {
     /// A closed tab's walk stops with it: left running, it would go on to
-    /// read every file of a project nobody is looking at (§7).
+    /// read every file of a project nobody is looking at (§7). So does the
+    /// read of the file on its canvas.
     fn drop(&mut self) {
         if let Some(job) = self.job.take() {
             job.cancel_token().cancel();
         }
+        self.canvas.stop();
     }
 }
 
@@ -565,6 +597,7 @@ impl Tool for EtlTool {
             // Another project's open folders, filter and results are not
             // this one's.
             self.browse = tree::Browse::default();
+            self.canvas.clear();
             self.load(cx.services);
         }
         if let Some(path) = file {
@@ -630,14 +663,14 @@ mod tests {
     #[test]
     fn an_older_walks_answer_does_not_replace_a_newer_ones() {
         let inbox = Inbox::default();
-        deliver(&inbox, 2, Err("the newer walk".into()));
-        deliver(&inbox, 1, Err("Cancelled".into()));
+        deliver(&*inbox, 2, Err("the newer walk".into()));
+        deliver(&*inbox, 1, Err("Cancelled".into()));
         let held = inbox.lock().take().expect("an answer");
         assert_eq!(held.0, 2);
         assert_eq!(held.1.err().as_deref(), Some("the newer walk"));
         // In order, the later one wins.
-        deliver(&inbox, 3, Err("first".into()));
-        deliver(&inbox, 4, Err("second".into()));
+        deliver(&*inbox, 3, Err("first".into()));
+        deliver(&*inbox, 4, Err("second".into()));
         assert_eq!(inbox.lock().take().map(|(no, _)| no), Some(4));
     }
 

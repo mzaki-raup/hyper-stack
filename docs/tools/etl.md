@@ -174,14 +174,17 @@ A project is added by path; there is no server and no credential (§5).
   transform or an action opens its file with that row selected.
 - **Both lists draw only the rows on screen**, so a project at the walk's
   limit of files costs a frame no more than a small one.
-- **What a pick shows until the canvas is built** (FEAT-0140): a file's
-  header (its picture and name; its kind, its count of transforms or
-  actions and of hops), its path, and its transforms or actions as a table
-  of name and type; a file that could not be read says why (too large for
-  the limit, unreadable, not valid XML - with the line) and is still
-  listed and found by its name. A metadata kind shows its folder and its
-  count of entries, and Variables their count; their tables come with
-  FEAT-0141, with the secret rules.
+- **What a pick shows:** a file's header (its picture and name; its
+  kind, its count of transforms or actions and of hops), its path, its
+  canvas (§4.3), and under the canvas its transforms or actions as a
+  table of name and type, the edge between the two dragged to give
+  either more room. A node selected on the canvas is the table's
+  selected row and the other way round; the node's own detail (§4.4)
+  takes the table's place with FEAT-0141. A file that could not be read
+  says why (too large for the limit, unreadable, not valid XML - with
+  the line) and is still listed and found by its name. A metadata kind
+  shows its folder and its count of entries, and Variables their count;
+  their tables come with FEAT-0141, with the secret rules.
 - **Recent** (§3.1) is the files picked in a tree or opened from a search
   result, newest first, at most 20, kept in `etl-recent.json` beside the
   project list. A card opens the file in its project's tab - the one that
@@ -193,12 +196,19 @@ A project is added by path; there is no server and no credential (§5).
 The centre of the activity. One model, `FlowGraph`, holds what both file
 kinds reduce to, and one renderer draws it:
 
-- a **node**: id, label, kind, position, and an optional status overlay
-  (phase 2);
-- an **edge**: from, to, `via` waypoints, a label, and a style.
+- a **node**: its name, its kind (the Hop type as written) and its
+  position. Hop names a node once, so the name is both its id - hops
+  point at it - and its label. A status overlay comes with phase 2;
+- an **edge**: from, to, `via` waypoints, a label, a style, whether it is
+  enabled, and a workflow hop's raw flags (§4.3.2). Hop's files carry
+  neither waypoints nor hop labels, so the two parsers leave both empty;
+  the drawing and the export honour them when they are set.
 
 Each file kind converts into it, so neither parser knows the renderer and
-the renderer knows neither parser.
+the renderer knows neither parser. The graph's geometry (`Drawing`: each
+node's square, each name's place, each hop's line, each notepad's box,
+the bounds and the reading order) is worked out from it once and is what
+both the canvas and Export SVG draw.
 
 #### 4.3.1 A pipeline (`.hpl`)
 
@@ -210,8 +220,15 @@ XML with a `<pipeline>` root:
   the position.
 - `<order>` holds the hops: `<hop>` with `<from>`, `<to>` and
   `<enabled>`.
-- `<transform_error_handling>` holds the error hops, drawn apart (§4.3.3).
-- `<notepads>` become labels on the canvas.
+- `<transform_error_handling>` holds the error handling: an enabled
+  `<error>` names a `<source_transform>` and a `<target_transform>`, and
+  the hop of `<order>` that joins those two is the error hop, drawn apart
+  (§4.3.3). An entry with no target, or one that is off, marks nothing.
+- `<notepads>` become boxed notes on the canvas, at their `<xloc>` and
+  `<yloc>` with their `<width>` and `<height>` (older files spell it
+  `<heigth>`), grown where the text needs more room in this font. A
+  note's lines are its designer's own: Hop does not wrap a note, and
+  neither does the canvas.
 
 #### 4.3.2 A workflow (`.hwf`)
 
@@ -234,30 +251,62 @@ The edge style follows those two flags:
 
 This mapping is read from Hop's sample workflows, not from a documented
 table; the parser keeps both raw flags on the edge so the drawing can be
-corrected without reparsing, and an unexpected combination draws as
-unconditional with the flags shown in the edge's tooltip.
+corrected without reparsing, and an unexpected combination - a flag that
+is missing, or one that is neither `Y` nor `N` while `unconditional` is
+not `Y` - draws as unconditional with the flags shown in the edge's
+tooltip. A missing `<enabled>` is Hop's default: on.
 
 #### 4.3.3 Drawing
 
+- **A node** is a 32 px square - the size of Hop's own icons, whose
+  top-left corner is what the file's coordinates give - with its picture
+  inside and its name on one line centred under it, as Hop GUI draws it.
 - Positions come from the file. A node with no coordinates (a
   hand-edited file) falls back to `hs_diagram::layout_approx` for the
-  whole graph, with a hint saying the layout is computed.
+  whole graph, with a hint saying the layout is computed. That layout
+  ranks downwards; a pipeline reads from left to right and its pane is
+  wide, so the two axes are swapped and a rank is a column.
+- **A hop** is a straight line from the side of one square that faces
+  the other to the facing side of that one, with an arrowhead where it
+  arrives (`hs_diagram::route`).
 - **Edge styles:** plain for a normal hop, **dashed** for `enabled=N`,
   the success and failure paths of §4.3.2 apart from each other, and
   error-handling hops apart again. Colours come from `hs_ui::theme` and
-  the shared palette; the success and failure paths use the shared
-  log-level colours (CR-0077), never a local palette.
+  the shared palette: a plain hop is the muted text colour, the success
+  path the theme's success colour, the failure path the shared
+  log-level colour of ERROR and an error-handling hop that of WARN
+  (CR-0077), never a local palette. A hop's tooltip names its two ends
+  and says how it is followed.
 - **Node kinds:** a picture per transform or action type where one is
-  known, else the generic node picture in the kind's colour. Hop ships
-  about 250 transform types; an unknown type is drawn, named and listed,
-  never dropped.
-- **Interaction:** pan and zoom, click to select (the detail below,
-  §4.4), arrow keys to move between nodes in reading order, Enter to
-  open the selected node's detail, `Home` to fit. Hover highlights a
-  node's fill or draws a border — it never grows it or scales its
-  picture (`ui.md`; `Theme::apply` zeroes widget expansion).
+  known, else the generic node picture in the kind's colour. A picture
+  is a Phosphor glyph in the colour of the node's class - input, output,
+  transform, flow, scripting, lookup, utility, another product - one
+  colour each from the shared palette of eight. About 130 transform
+  types and 60 action types are named, and what reads and what writes
+  the same thing wear different glyphs, so a node's meaning is never
+  carried by its colour alone; the families Hop names by a product's prefix (`Neo4j…`,
+  `Beam…`) or by a suffix (`…Input`, `…Output`, `…BulkLoader`,
+  `…Lookup`) are told by it. Hop ships about 250 transform types; an
+  unknown type is drawn, named and listed, never dropped.
+- **Interaction:** drag to pan, the wheel to pan, Ctrl+wheel or a pinch
+  to zoom about the pointer, click a node to select it (the detail
+  below, §4.4). The canvas is one Tab stop: with the keyboard in it the
+  arrow keys move between nodes in reading order (by row, then left to
+  right), Enter selects the node they are on - which is what opens its
+  detail - and `Home` fits. Fit shows the whole drawing and never
+  enlarges it past its own size; it holds as the pane is resized until
+  the user zooms or pans. The zoom runs from 5% to 400%. Hover highlights a node's fill or draws a
+  border — it never grows it or scales its picture (`ui.md`;
+  `Theme::apply` zeroes widget expansion). Each node on screen is a
+  widget with its name, so a screen reader finds it. A selection made
+  elsewhere - a search result, a row of the list under the canvas - is
+  brought into view.
 - **Export SVG** writes the canvas through `hs_diagram::export::svg`,
-  saved with the shared download dialog.
+  saved with the shared download dialog (`hs_core::download`). The file
+  is drawn for a white page whatever the app's theme, from the same
+  geometry as the screen; a node is its square in its class's colour
+  with its name, without the picture, which an `hs-diagram` scene cannot
+  carry.
 - The graph is converted and laid out **once per file change**, keyed on
   a hash of the file's bytes, and drawn from the cached geometry — never
   reparsed or re-laid-out inside `ui()` (`.claude/rules/rust.md`).
@@ -436,8 +485,14 @@ Connection, like every other connection form.
   refused above with the reason), the most nodes drawn (default 2,000,
   beyond which the canvas says so and offers the node list instead), and
   the search index capped at the project's files.
-- A file's graph is cached by a hash of its bytes and dropped when its
-  tab closes; Refresh re-walks the project and rebuilds the search index.
+- A tab keeps the graph of the file it shows, cached by a hash of its
+  bytes and dropped when another file is picked or the tab closes.
+  Picking a file and Refresh each read it in a Job; bytes that hash the
+  same, under the same node limit, keep the graph and the view on it
+  (zoom, pan, the keyboard's node), and changed bytes are built and
+  fitted again. Refresh re-walks the project and rebuilds the search
+  index. A read still running when another file is picked or the tab
+  closes is cancelled, and a late answer is dropped.
 - The canvas is drawn from cached geometry. Nothing is parsed, laid out
   or measured inside `ui()`.
 
@@ -453,12 +508,14 @@ project.rs              project-config.json, the folder walk, metadata, variable
 hopfile/mod.rs          the shared XML helpers, the file kind, a file's outline
 hopfile/pipeline.rs     .hpl → nodes, hops, notepads
 hopfile/workflow.rs     .hwf → actions, hops with their flags
-graph.rs                FlowGraph and the conversion from either file kind
+graph.rs                FlowGraph, the conversion from either file kind, and
+                        Drawing: the geometry the canvas and the export draw
 search.rs               the index over every file's outline, and Search
 tree.rs                 the tree's model: sections, folders first, the filter
 recent.rs               the files opened in this workspace
 secrets.rs              the whole-word mask and Hop's Encrypted redaction
-ui/{mod,tab,dashboard,sidebar,tree,page,canvas,detail,metadata,variables}.rs
+ui/{mod,tab,dashboard,sidebar,tree,page,canvas,picture,export,detail,
+    metadata,variables}.rs
 ```
 
 Depends on `hs-core`, `hs-ui`, `hs-diagram` and `roxmltree`; **no other
@@ -479,10 +536,14 @@ table::DataTable, form, toolbar, reorder, env_banner, fileicons,
 ai_assistant, varfield}`, the read-only editor engine (`hs-editor`) for
 SQL and long values, `hs_core::download` for Export SVG.
 
-From `hs-diagram`: `model` (`Node`, `Edge`, `Point` — `Edge::via` is
-already a waypoint list), `layout_approx` for the missing-coordinates
-fallback, `export::svg` for Export SVG, and
-`scene::default_fill`/`default_stroke` for kind colours.
+From `hs-diagram`: `model` (`Node`, `Edge`, `Point`) and `layout_approx`
+for the missing-coordinates fallback, `route` for a hop's line between
+two squares, and `Scene` with `export::svg` for Export SVG. A name's and
+a note's size are a deterministic measure of their own, as
+`hs-diagram`'s is, calibrated to the app's font: the geometry never
+depends on a window's fonts. A plain
+hop and a notepad keep the SVG writer's own default colours; a node's
+square is written in its class's colour.
 
 **`hs-diagram` has no egui painter.** `tool-db`'s ERD goes
 `model` → `layout_approx` → `export::svg`, and the interactive painter
@@ -693,9 +754,54 @@ category Data, on the rail after Analytics):
   under `crates/tools/tool-etl/tests/fixtures/`, unchanged, with their
   provenance in the `README.md` beside them (§8.4).
 
-**Not built yet**, each with its own item: the canvas, Export SVG and the
-`hs-diagram` dependency ADR-035 records, added where it is first used
-(FEAT-0140; `roxmltree` came with the outline above); node detail, the
-metadata tables, variables and the secret rules (FEAT-0141); Hop Server
+**FEAT-0140, the canvas (2026-12-01).**
+
+- **The parsers** (`hopfile::pipeline`, `hopfile::workflow`) read a whole
+  file with `roxmltree`, sharing the outline's helpers: the nodes with
+  their places, the hops, the notepads, and for a pipeline the hops its
+  error handling marks. A notepad with no place is read at the origin
+  rather than lost.
+- **`FlowGraph`** (`graph.rs`) is built from either; a hop that names a
+  node the file does not have, or that joins a node to itself, is left
+  out and counted, and the count is a row of the file's facts (**Hops Not
+  Drawn**). A file with a place missing is laid out whole by
+  `hs_diagram::layout_approx`, from left to right, each square centred
+  on the box the layout gave its node, with the hint. **`Drawing`** is the geometry, made once.
+- **The read** is a Job per pick and per Refresh (`ui/canvas.rs`): the
+  file's text under the largest-file limit, its fingerprint, the graph
+  under the most-nodes limit, the drawing and each node's picture. The
+  answer is taken at frame start; a newer request's answer is never
+  replaced by an older one's, and a tab that closes or picks another file
+  cancels the read.
+- **The canvas** is painted from the drawing: notes, then hops, then
+  nodes. Each node on screen is a click-only widget named for its node,
+  under one focusable canvas. Its states - reading, empty, too many nodes
+  (with the count and the limit the file was read under), could not be
+  read - go through the shared note. The status line under it gives the
+  zoom and the gestures. The list of transforms or actions sits under it
+  in a panel that never takes the canvas's least height; an empty file
+  has no list. For the list to stay inside a short panel the shared
+  `DataTable` had to stop insisting on a 200 px body (BUG-0078).
+- **Node pictures** (`ui/picture.rs`): what reads and what writes the
+  same thing wear different glyphs, so a node's meaning is never carried
+  by its colour alone; the generic pictures (a cube for a transform, a
+  puzzle piece for an action) are no known type's.
+- **Export SVG** (`ui/export.rs`, `etl.export`, the toolbar's button):
+  the drawing as an `hs-diagram` scene with a margin, written by
+  `export::svg` for a white page and saved through `hs_core::download`.
+  A notepad's text is centred in its box in the file, where the screen
+  starts it at the top left: the scene's shapes centre their labels.
+- **Keyboard:** `etl.export` and `etl.fit` in the palette; `Home`, the
+  arrows and Enter only while the canvas has the keyboard.
+- **Tests:** the parsers, the flag table with every combination, the
+  graph, the drawing and the export are unit-tested; the fixtures each
+  read into a graph at their file's coordinates; and the canvas is drawn
+  with `egui_kittest` at two widths (each node found by its name inside
+  the canvas, selected by a click and by the keys, not grown by a hover)
+  and in its four states. The repository has no image snapshots: the
+  widget tests assert through the accessibility tree.
+
+**Not built yet**, each with its own item: node detail, the metadata
+tables, variables and the secret rules (FEAT-0141); Hop Server
 (FEAT-0142). The Hop mark is a drawn placeholder, not Apache Hop's own
 logo.

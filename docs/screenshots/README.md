@@ -47,6 +47,20 @@ Noto Color (the default).
   and without U+FE0F, flags, keycaps, skin tones, joined emoji, and a
   Markdown table with emoji in its cells.
 
+## 2026-12-01: the ETL canvas (FEAT-0140)
+
+Taken from the `feat/etl-canvas` release build with `scripts/gui-smoke.ps1` on
+the scratch data folder at 1736 x 900, Material icons on. The project is the
+bench's copy of Apache Hop's own samples, as below; no server and no
+credential is in any capture.
+
+- `etl-project.png` - retaken: the tree with `transforms` open and a sample
+  pipeline's canvas, with the list of its transforms under it.
+- `etl-workflow.png` - a sample workflow's canvas: its success and failure
+  paths, its note, an action selected on the canvas and in the list.
+- `etl-search.png` - retaken: Search on, and the picked result's transform
+  selected on the canvas and in the list.
+
 ## 2026-12-01: the ETL tree, Search and Recent (FEAT-0139)
 
 Taken from the `feat/etl-tree` release build with `scripts/gui-smoke.ps1` on

@@ -5,8 +5,9 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use tool_etl::graph::{self, Drawing, FlowGraph, Read, Style};
 use tool_etl::hopfile::Kind;
-use tool_etl::project::walk;
+use tool_etl::project::{absolute, walk};
 use tool_etl::search::Index;
 use tool_etl::tree::{Labels, Pick, Row, Tree};
 
@@ -186,4 +187,94 @@ fn the_samples_tree_reveals_a_deep_file_and_a_filter_narrows_it() {
         ],
         "the folder named parallel is not a match; the file is"
     );
+}
+
+/// A sample's graph, read as the canvas reads it.
+fn graph_of(path: &str) -> FlowGraph {
+    let kind = Kind::of(path).expect("a pipeline or a workflow");
+    let text = std::fs::read_to_string(absolute(&samples(), path)).expect("reads");
+    match graph::read(kind, &text, 2000).expect("parses") {
+        Read::Graph(g) => g,
+        Read::TooMany(n) => panic!("{path}: {n} nodes"),
+    }
+}
+
+#[test]
+fn every_sample_reads_into_a_graph_drawn_where_its_designer_put_it() {
+    let root = samples();
+    let w = walk(&root, &|| false).expect("walks");
+    let index = Index::build(&root, &w, 16, &|| false, &|_, _| {}).expect("indexes");
+    for file in index.files() {
+        let g = graph_of(&file.path);
+        // The canvas and the list under it name the same nodes.
+        assert_eq!(
+            g.nodes.iter().map(|n| &n.name).collect::<Vec<_>>(),
+            file.outline
+                .nodes
+                .iter()
+                .map(|n| &n.name)
+                .collect::<Vec<_>>(),
+            "{}",
+            file.path
+        );
+        assert_eq!(g.edges.len(), file.outline.hops, "{}", file.path);
+        assert_eq!(g.dropped_hops, 0, "{}", file.path);
+        assert!(!g.computed, "{}: Hop's files carry their places", file.path);
+        let d = Drawing::of(&g);
+        assert!(d.edges.iter().all(|line| line.len() >= 2), "{}", file.path);
+        assert!(d.bounds.w > 0.0 && d.bounds.h > 0.0, "{}", file.path);
+    }
+}
+
+#[test]
+fn the_abort_samples_are_drawn_as_hop_draws_them() {
+    // The pipeline: three transforms in a row at the file's coordinates.
+    let p = graph_of("transforms/abort-basic.hpl");
+    let places: Vec<(&str, f32, f32)> = p
+        .nodes
+        .iter()
+        .map(|n| (n.name.as_str(), n.x, n.y))
+        .collect();
+    assert_eq!(
+        places,
+        [
+            ("Test Data", 160.0, 176.0),
+            ("id = 4?", 304.0, 176.0),
+            ("Abort", 432.0, 176.0)
+        ]
+    );
+    assert!(p.edges.iter().all(|e| e.style == Style::Plain && e.enabled));
+    assert_eq!(p.notes.len(), 1);
+    assert!(p.notes[0].text.starts_with("Aborts this pipeline"));
+    // The old spelling of the height is read.
+    assert_eq!((p.notes[0].w, p.notes[0].h), (388.0, 27.0));
+
+    // The workflow: Start goes on unconditionally, the check has a success
+    // path and a failure path.
+    let w = graph_of("actions/abort.hwf");
+    let hop = |from: &str, to: &str| {
+        w.edges
+            .iter()
+            .find(|e| w.nodes[e.from].name == from && w.nodes[e.to].name == to)
+            .expect("the hop")
+    };
+    assert_eq!(
+        hop("Start", "project-config.json exists?").style,
+        Style::Plain
+    );
+    assert_eq!(
+        hop("project-config.json exists?", "Continue").style,
+        Style::Success
+    );
+    assert_eq!(
+        hop("project-config.json exists?", "Abort").style,
+        Style::Failure
+    );
+    assert!(
+        w.edges
+            .iter()
+            .all(|e| e.flags.as_ref().is_some_and(|f| f.expected))
+    );
+    assert_eq!((w.nodes[3].x, w.nodes[3].y), (272.0, 400.0));
+    assert_eq!(w.notes.len(), 1);
 }

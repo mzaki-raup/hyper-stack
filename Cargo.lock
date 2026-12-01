@@ -9756,7 +9756,9 @@ name = "tool-etl"
 version = "0.156.0"
 dependencies = [
  "egui",
+ "egui_kittest",
  "hs-core",
+ "hs-diagram",
  "hs-ui",
  "parking_lot",
  "roxmltree",

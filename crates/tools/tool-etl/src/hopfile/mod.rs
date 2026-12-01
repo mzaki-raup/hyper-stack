@@ -1,8 +1,11 @@
 //! Hop's design files (docs/tools/etl.md §4.3): the file kind, and a file's
 //! outline - the names and types of its transforms or actions and how many
 //! hops join them - which is what the tree, the item page and Search read.
-//! The whole graph, with positions and hop styles, comes with the canvas
-//! (FEAT-0140).
+//! The whole file, with positions, hops and notes, is read by `pipeline`
+//! and `workflow` for the canvas (`crate::graph`).
+
+pub mod pipeline;
+pub mod workflow;
 
 use serde::{Deserialize, Serialize};
 
@@ -43,17 +46,153 @@ pub struct Outline {
     pub hops: usize,
 }
 
+/// A transform or an action as its file has it: its name, its Hop type,
+/// and where the designer put it - `None` when the file does not say.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Placed {
+    pub name: String,
+    pub kind: String,
+    pub at: Option<(f32, f32)>,
+}
+
+/// A notepad: its text and where it sits. A size the file does not give
+/// is zero, and the drawing works one out from the text.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Note {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// `parent`'s own child element `tag`.
+fn child<'a, 'i>(parent: roxmltree::Node<'a, 'i>, tag: &str) -> Option<roxmltree::Node<'a, 'i>> {
+    parent.children().find(|c| c.has_tag_name(tag))
+}
+
 /// The text of `parent`'s own child element `tag`, trimmed. Only a direct
 /// child counts: a transform's fields carry `<name>` and `<type>` of their
 /// own further down.
 fn child_text(parent: roxmltree::Node, tag: &str) -> String {
-    parent
-        .children()
-        .find(|c| c.has_tag_name(tag))
+    child(parent, tag)
         .and_then(|c| c.text())
         .unwrap_or_default()
         .trim()
         .to_string()
+}
+
+/// The text of `parent`'s child `tag` as it is written, or `None` when the
+/// element is missing or empty.
+fn child_raw(parent: roxmltree::Node, tag: &str) -> Option<String> {
+    let text = child_text(parent, tag);
+    (!text.is_empty()).then_some(text)
+}
+
+fn child_number(parent: roxmltree::Node, tag: &str) -> Option<f32> {
+    child_text(parent, tag)
+        .parse::<f32>()
+        .ok()
+        .filter(|n| n.is_finite())
+}
+
+/// `<xloc>` and `<yloc>` under `holder`, when both are there and numbers.
+fn location(holder: roxmltree::Node) -> Option<(f32, f32)> {
+    Some((child_number(holder, "xloc")?, child_number(holder, "yloc")?))
+}
+
+/// A hop or an error handler is on unless its flag says `N`: a missing
+/// flag is Hop's default, which is on.
+fn is_on(parent: roxmltree::Node, tag: &str) -> bool {
+    !child_text(parent, tag).eq_ignore_ascii_case("N")
+}
+
+/// The file's `<notepads>`. Older files spell the height `heigth`.
+fn notes(root: roxmltree::Node) -> Vec<Note> {
+    child(root, "notepads")
+        .into_iter()
+        .flat_map(|holder| holder.children())
+        .filter(|c| c.has_tag_name("notepad"))
+        .filter_map(|n| {
+            let text = child_text(n, "note");
+            // A note with no place of its own is still read: at the origin.
+            let (x, y) = location(n).unwrap_or((0.0, 0.0));
+            (!text.is_empty()).then(|| Note {
+                text,
+                x,
+                y,
+                w: child_number(n, "width").unwrap_or(0.0),
+                h: child_number(n, "height")
+                    .or_else(|| child_number(n, "heigth"))
+                    .unwrap_or(0.0),
+            })
+        })
+        .collect()
+}
+
+/// Parse `text` and hand its root element to `read`, after checking that
+/// the root is `<root_tag>`. A file that is not XML, or not of its kind,
+/// is an error that carries the line.
+fn with_root<T>(
+    text: &str,
+    root_tag: &str,
+    read: impl FnOnce(roxmltree::Node) -> T,
+) -> Result<T, String> {
+    let doc = roxmltree::Document::parse(text.trim_start_matches('\u{feff}'))
+        .map_err(|e| e.to_string())?;
+    let root = doc.root_element();
+    if !root.has_tag_name(root_tag) {
+        return Err(format!(
+            "the root element is <{}>, not <{root_tag}>",
+            root.tag_name().name()
+        ));
+    }
+    Ok(read(root))
+}
+
+/// The transforms of a pipeline (under its root) or the actions of a
+/// workflow (under its `<actions>`), in the file's order.
+fn node_elements<'a, 'i>(
+    kind: Kind,
+    root: roxmltree::Node<'a, 'i>,
+) -> impl Iterator<Item = roxmltree::Node<'a, 'i>> {
+    let (holder, tag) = match kind {
+        Kind::Pipeline => (Some(root), "transform"),
+        Kind::Workflow => (child(root, "actions"), "action"),
+    };
+    holder
+        .into_iter()
+        .flat_map(|h| h.children())
+        .filter(move |c| c.has_tag_name(tag))
+}
+
+/// The `<hop>` elements under `root`'s `<holder>`.
+fn hop_elements<'a, 'i>(
+    root: roxmltree::Node<'a, 'i>,
+    holder: &str,
+) -> impl Iterator<Item = roxmltree::Node<'a, 'i>> {
+    child(root, holder)
+        .into_iter()
+        .flat_map(|h| h.children())
+        .filter(|c| c.has_tag_name("hop"))
+}
+
+/// Every named transform or action of the file, in its order, each with
+/// its place: under `<GUI>` in a pipeline, on the action itself in a
+/// workflow. A node with no name is left out, as in the outline: nothing
+/// can point at it.
+fn placed_nodes(kind: Kind, root: roxmltree::Node) -> Vec<Placed> {
+    node_elements(kind, root)
+        .map(|n| Placed {
+            name: child_text(n, "name"),
+            kind: child_text(n, "type"),
+            at: match kind {
+                Kind::Pipeline => child(n, "GUI").and_then(location),
+                Kind::Workflow => location(n),
+            },
+        })
+        .filter(|n| !n.name.is_empty())
+        .collect()
 }
 
 /// Read a file's outline. An unknown element is ignored and an unknown
@@ -61,43 +200,20 @@ fn child_text(parent: roxmltree::Node, tag: &str) -> String {
 /// point at it. A file that is not XML, or not of its kind, is an error
 /// that carries the line.
 pub fn outline(kind: Kind, text: &str) -> Result<Outline, String> {
-    let doc = roxmltree::Document::parse(text.trim_start_matches('\u{feff}'))
-        .map_err(|e| e.to_string())?;
-    let root = doc.root_element();
-    let (root_tag, node_tag, hops_tag) = match kind {
-        Kind::Pipeline => ("pipeline", "transform", "order"),
-        Kind::Workflow => ("workflow", "action", "hops"),
+    let (root_tag, hops_tag) = match kind {
+        Kind::Pipeline => ("pipeline", "order"),
+        Kind::Workflow => ("workflow", "hops"),
     };
-    if !root.has_tag_name(root_tag) {
-        return Err(format!(
-            "the root element is <{}>, not <{root_tag}>",
-            root.tag_name().name()
-        ));
-    }
-    // A pipeline's transforms sit under the root; a workflow's actions
-    // under its <actions>.
-    let holder = match kind {
-        Kind::Pipeline => Some(root),
-        Kind::Workflow => root.children().find(|c| c.has_tag_name("actions")),
-    };
-    let nodes = holder
-        .map(|h| {
-            h.children()
-                .filter(|c| c.has_tag_name(node_tag))
-                .map(|c| Node {
-                    name: child_text(c, "name"),
-                    kind: child_text(c, "type"),
-                })
-                .filter(|n| !n.name.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-    let hops = root
-        .children()
-        .find(|c| c.has_tag_name(hops_tag))
-        .map(|h| h.children().filter(|c| c.has_tag_name("hop")).count())
-        .unwrap_or(0);
-    Ok(Outline { nodes, hops })
+    with_root(text, root_tag, |root| Outline {
+        nodes: node_elements(kind, root)
+            .map(|c| Node {
+                name: child_text(c, "name"),
+                kind: child_text(c, "type"),
+            })
+            .filter(|n| !n.name.is_empty())
+            .collect(),
+        hops: hop_elements(root, hops_tag).count(),
+    })
 }
 
 #[cfg(test)]

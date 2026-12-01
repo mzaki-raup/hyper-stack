@@ -1463,3 +1463,79 @@ place text is drawn.
   layout are egui's own, only the paint over each emoji changes.
 - If a later egui draws colour glyphs itself, the plugin is removed and
   the two fonts move into the ordinary font fallback list.
+
+## ADR-038 · An Email activity for SMTP catchers, five products behind one provider trait
+
+**Date** 2026-12-01 · **Status** accepted (owner: "plan to add Email
+activity where user can read email from mailpit, mailcatcher, etc.";
+then the scope: all five products, delete and mark read, a text preview
+with Open in Browser, the rail after Queue) · **Ledger** FEAT-0148 to
+FEAT-0152 · **Spec** `docs/tools/email.md`.
+
+**Context.** A developer's application "sends" mail to a local SMTP
+catcher, and reading it means leaving for the catcher's web page. Five
+catchers are in common use, each with its own HTTP API, read from their
+own documentation and source on 2026-12-01: Mailpit (`/api/v1`, OpenAPI,
+search syntax, read flag, tags, v1.34.1 of 2026-11-30), MailCatcher
+(unversioned, lists everything, no search, no read flag), MailHog (v1
+and v2, an undecoded MIME body, no release since 2020), smtp4dev
+(`/api`, mailboxes and folders, read flag) and Inbucket (`/api/v1`, per
+mailbox only, cannot list its mailboxes). All five list, read, give
+HTML, text and raw source, download attachments, delete one and all,
+and push new mail; nothing else is common.
+
+**Decision.**
+
+- **A new activity, `tool-email`** (id `email`, category Infra, the rail
+  after Queue, depth-programme phase S), one tab per server.
+- **A provider trait, `MailProvider`, from the first item.** ETL has
+  none because it has one product (ADR-035); five products with five
+  APIs is what a trait is for. The trait's required half is what all
+  five share; the rest is a capability table (`Caps`) - paging, search,
+  the read flag, parsed Cc and Bcc, tags, mailboxes, a version, a
+  rendered-HTML address - and a verb a server lacks is drawn disabled
+  with the reason. Mailpit is built first.
+- **It reads catchers, not mailboxes.** No IMAP, POP3 or hosted service;
+  no compose, reply, release or relay. What it may change is to delete
+  messages and to mark them read or unread (owner), each guarded, and
+  refused on a protected environment until Allow Writes.
+- **HTML is not rendered in the activity.** HyperStack has no HTML
+  renderer. The message's HTML is shown as sanitised text, its links and
+  its source; **Open in Browser** opens the server's own rendering in
+  the Browser activity through an `OpenRequest`. The preview therefore
+  never fetches a remote image or runs a script.
+- **Polling before push.** Live re-lists on a timer. The five push
+  channels are five wire formats - two websockets with their own event
+  shapes, an EventSource, a SignalR hub and one its vendor calls
+  unofficial - and one list call on a timer does the same job. Push is a
+  later item.
+- **Mail is treated as private.** A caught message can hold a reset
+  link or a one-time code: nothing of a message is logged or cached on
+  disk, and the AI context carries header facts only, a body only while
+  the user has turned Share Body with AI on for that message.
+- **Two additions to shared code.** The API Client's `strip_tags` moves
+  from `tool-api` to `hs-core`, since two tools now need it and a tool
+  may not depend on another. And a **MIME decoder** is needed - MailHog
+  returns an undecoded body, and every product's raw source is MIME -
+  for which a parsing crate is added with FEAT-0151, the first code that
+  uses it, after `cargo deny` has passed on its licence and advisories.
+  The crate is chosen then, not named here: a dependency nothing uses
+  fails the gate, and its advisories are a fact of the day it is added.
+
+**Consequences.**
+
+- Five connection kinds (`mailpit`, `mailcatcher`, `mailhog`,
+  `smtp4dev`, `inbucket`) and a Settings → Email page; credentials
+  through `hs_core::service_auth` (none by default, basic auth, and a
+  token or an API key for a catcher behind a gateway).
+- A new `mail` profile in the bench: five small containers and a seed
+  script, with `HS_MAILPIT`, `HS_MAILCATCHER`, `HS_MAILHOG`,
+  `HS_SMTP4DEV` and `HS_INBUCKET` for the live tests.
+- Reading a message in Mailpit marks it read on the server by Mailpit's
+  own design, so "read-only" on a protected Mailpit is not quite free of
+  effect; the tab says so once.
+- A server with basic auth is answered by the Browser's own sign-in
+  prompt on Open in Browser: the password is never put in a URL.
+- Release and Send Test Email, which Mailpit, MailHog and smtp4dev
+  offer, stay out until the owner asks: one wrong click on Release
+  delivers test mail to real people.

@@ -150,13 +150,93 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.11.0
-Features : FEAT-0147
-Bugs : BUG-0077
+Version : v0.12.0
+Features : FEAT-0152
+Bugs : BUG-0078
 Change Request : CR-0104
 ```
 
 ---
+
+## v0.12.0 — Planned
+
+> **Email**, the test mail a local SMTP catcher holds. Spec
+> `docs/tools/email.md`, decision ADR-038, depth-programme phase S.
+> Specified 2026-12-01 at the owner's request ("plan to add Email
+> activity where user can read email from mailpit, mailcatcher, etc.");
+> the owner's answers are the spec's §10: all five products, delete and
+> mark read and nothing more, HTML as a text preview with Open in
+> Browser, the rail after Queue.
+
+### FEAT-0148 · Email: the shell, the provider trait and Mailpit's list
+- **State:** Pending · **Spec:** docs/tools/email.md §3, §4.1, §4.2, §5, §7, §8 · **Phase:** S
+- **Source:** owner, 2026-12-01
+- **Scope:** `crates/tools/tool-email/` with `EmailFactory` (id `email`, category Infra, rail after Queue); `MailProvider` with its shared types and `Caps`; the Mailpit provider (`/api/v1`: info, messages with paging, search passed through); connection kind `mailpit` in `hs_core::connections` with `EMAIL_KINDS` and `is_email_kind`, its form in Settings → Email (Name, URL, Environment, Credential through `hs_core::service_auth` - None by default, Username and Password, Token, API Key - Use Saved Credential, Verify TLS, CA File), Test Connection with the product and version, and the page's three settings; the dashboard, the sidebar with the product's mark, a tab per server with the header band, the toolbar (List toggle first, Refresh, AI hard right; the write verbs arrive with FEAT-0150), the list as a `DataTable` with search, paging and the status line, and its empty, loading and error states; the `mail` bench profile with Mailpit and the seed script, `HS_MAILPIT`; the palette commands of §9 that this item has, and a free shortcut chosen for `email.search`
+- [ ] The crate, the trait, the shared types, the capability table
+- [ ] The Mailpit provider: version, list, paging, search
+- [ ] Connection kind, Settings → Email, Test Connection
+- [ ] Dashboard, sidebar, tab, list, states
+- [ ] Bench: `mail` profile, Mailpit, the seed script; `HS_MAILPIT`; bench/README
+- [ ] Test: Mailpit's recorded answers into the shared types; the capability table; a saved password greps clean from the data folder; `egui_kittest` over the list's states; a live test gated on `HS_MAILPIT`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench Mailpit: add the server, list, search, page; the *Checking a screen* list
+- [ ] Docs: spec · README (with a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS · bench/README
+
+### FEAT-0149 · Email: the message beside the list
+- **State:** Pending · **Spec:** docs/tools/email.md §3.3, §4.3, §4.6, §6 · **Phase:** S
+- **Source:** owner, 2026-12-01: HTML as a text preview, with Open in Browser for the real rendering
+- **Scope:** the picked message in a resizable column beside the list with its structured header and header facts (`form::detail_table`); the sub-tabs Text, HTML (sanitised text preview, the message's links each with Copy and Open in Browser, the source in the read-only editor), Headers (`DataTable`), Raw and Attachments (`DataTable`, Save through `hs_core::download`, image preview under the size limit); `strip_tags` moved from `tool-api` to `hs-core` and used by both; **Open in Browser** through an `OpenRequest` to the Browser activity with the server's rendered-HTML address, never a credential in the URL; Save .eml, Copy Link, Copy Message ID; the AI context as header facts only with **Share Body with AI** off for every message when opened; no body, subject, recipient or link in any log line; nothing of a message on disk
+- **Depends on:** FEAT-0148
+- [ ] The message column, header facts, the five sub-tabs
+- [ ] `strip_tags` shared; links extracted; the HTML source
+- [ ] Attachments: list, save, image preview
+- [ ] Open in Browser; Save .eml; the copy verbs
+- [ ] The AI context rule and Share Body with AI
+- [ ] Test: a message's parts from Mailpit's recorded answers; links extracted from HTML; the stripped preview holds no tag or script; **a message's subject, recipient, body and link reach no log line, and the AI context holds no body until the toggle is on**
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — each sample message of the seed: text, HTML, headers, raw, an attachment saved, an image previewed, Open in Browser
+- [ ] Docs: spec · README · CHANGELOG · GOTCHAS
+
+### FEAT-0150 · Email: delete, mark read and Live
+- **State:** Pending · **Spec:** docs/tools/email.md §4.5, §6, §7 · **Phase:** S
+- **Source:** owner, 2026-12-01: "Delete and mark read", nothing more
+- **Scope:** Delete for the picked or selected messages behind a confirmation that names the message or the count; **Delete All** behind a typed confirmation (the server's name); Mark Read and Mark Unread where the server keeps the flag, a message marked read when it is opened; each write a Job where it is long, with cancel; **the protected-environment guard** on every write verb until Allow Writes for the tab, with the reason, and the one note that Mailpit marks a message read on the read; a verb the server cannot do drawn disabled with the reason; **Live** re-listing on the timer of Settings → Email while the tab is in front, new mail added at the top without moving the selection; multi-selection in the list and its `Delete` key
+- **Depends on:** FEAT-0149
+- [ ] Delete, Delete All, the mark verbs, with their confirmations
+- [ ] The protected-environment guard and Allow Writes
+- [ ] Live by polling; the selection kept
+- [ ] Test: Delete All refused without its typed confirmation; every write refused on a protected server until Allow Writes; a disabled verb carries its reason; new mail merged without moving the selection; a live delete and mark gated on `HS_MAILPIT`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — delete one, delete several, Delete All with its typed confirmation, mark read and unread, Live while the seed sends; a protected environment refuses each write
+- [ ] Docs: spec · README · CHANGELOG · GOTCHAS
+
+### FEAT-0151 · Email: MailCatcher and MailHog
+- **State:** Pending · **Spec:** docs/tools/email.md §4.1, §4.2, §4.4, §8.2, §8.3 · **Phase:** S
+- **Source:** owner, 2026-12-01: "All five"
+- **Scope:** connection kinds `mailcatcher` and `mailhog` with their providers; MailCatcher's list of everything paged and searched in memory with the 5,000 cap and its note; MailHog's v2 list and search where the server has them and v1 otherwise; **the MIME decoder** (`mime.rs`) for MailHog's undecoded bodies and for every product's raw source, with a message that will not decode shown by its headers and source; the dependency it needs added here, after `cargo deny` (ADR-038); no read flag on either, so the unread column is left out and the mark verbs disabled with one reason; MailHog has no rendered-HTML address, so Open in Browser is disabled there with the reason; both products in the bench's `mail` profile, `HS_MAILCATCHER` and `HS_MAILHOG`
+- **Depends on:** FEAT-0150
+- [ ] The MIME decoder and its dependency; `cargo deny`
+- [ ] The MailCatcher provider; local paging and search
+- [ ] The MailHog provider; v2 with v1 as the fallback
+- [ ] Bench: both containers; the seed sends to them; bench/README
+- [ ] Test: each product's recorded answers into the shared types; the decoder over a plain message, an inline image, an attachment, an encoded subject and one that will not decode; local search and paging; the capability table; live tests gated on `HS_MAILCATCHER` and `HS_MAILHOG`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the same sample set on each of the two servers; the disabled verbs with their reasons
+- [ ] Docs: spec · README · CHANGELOG · GOTCHAS · bench/README
+
+### FEAT-0152 · Email: smtp4dev and Inbucket, the servers with mailboxes
+- **State:** Pending · **Spec:** docs/tools/email.md §4.1, §4.2, §5, §8.3 · **Phase:** S
+- **Source:** owner, 2026-12-01: "All five"
+- **Scope:** connection kinds `smtp4dev` and `inbucket` with their providers; the **mailbox** picker above the search field (`form::pick_field`) - smtp4dev's mailboxes listed by the server, Inbucket's named on the connection (the Mailboxes field) since the server cannot list them; smtp4dev's paging and search terms, its read flag (set only: Mark Unread disabled with the reason) and its version; Inbucket's per-mailbox list paged and searched in memory, its `seen` flag (set only), its version-dependent fields as capabilities; whether Inbucket has a rendered-HTML address confirmed against the bench server; both products in the bench's `mail` profile, `HS_SMTP4DEV` and `HS_INBUCKET`
+- **Depends on:** FEAT-0151
+- [ ] The mailbox picker and the Mailboxes field
+- [ ] The smtp4dev provider
+- [ ] The Inbucket provider
+- [ ] Bench: both containers; the seed sends to them; bench/README
+- [ ] Test: each product's recorded answers into the shared types; mailboxes listed and named; the capability table; live tests gated on `HS_SMTP4DEV` and `HS_INBUCKET`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the same sample set on each of the two servers, a mailbox picked on each
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS · bench/README
 
 ## v0.11.0 — Completed
 
@@ -228,19 +308,20 @@ Change Request : CR-0104
 - **Notes:** gate green 2026-12-01 (fmt, clippy, test --workspace, deny, self-test), run again after the review's fixes and after the last on-screen fix. 29 unit tests and 3 over the fixture project in `tool-etl`. **Scope as built:** picking a row needs something to show, so the item page of spec §4.2 came with this item - a file's header (kind, counts of transforms or actions and hops), its path and its transforms or actions as a table; a metadata kind's folder and count; the variables' count - and a tab restores what was picked; the metadata tables, the variables table, the canvas and the node detail stay with FEAT-0140 and FEAT-0141. `roxmltree` (ADR-035) arrived here, not with FEAT-0140: the search index is the first code to read a file, through `hopfile::outline`; `hs-diagram` stays with FEAT-0140. Open in Editor still opens the project's folder; the picked file's own is §4.7, FEAT-0141. `hs_ui::tree` gained `paint_row_start` and `paint_row_icon` (its own row painting, extracted, `show` unchanged on screen) so this tree keeps the shared measures while drawing only the rows on screen and answering the keyboard, and `hs_ui::fileicons::for_kind` gained the six ETL kinds. Fixtures: seven files of Apache Hop 2.20.0's samples project, unchanged, provenance in `crates/tools/tool-etl/tests/fixtures/README.md`. App, release build on a scratch data folder, 1736 x 900, the bench's Hop samples (354 pipelines, 78 workflows, 18 metadata kinds): the tree with folders first and files by name under Pipelines and Workflows, Metadata's kinds with counts and pictures, Variables; a folder opened and closed by click and by Left and Right, rows walked with Up, Down, Home and End, an item picked with Enter; the filter narrowing to matching files under their open folders and the tree scrolled back to the pick when it is cleared; Search by `Ctrl+Alt+H` and by the toolbar's toggle, a transform name found, the results walked with the arrows, Enter opening one with its transform selected and the arrows still walking afterwards; the file page, a metadata kind's page and the Variables page; Refresh keeping what was open and picked; a restart restoring the pick without adding to Recent; Recent on the dashboard - cards with their pictures, a card opening its file in the project's open tab, the card's menu (Open, Remove, Clear History), Remove and Clear History each behind its confirmation and reaching `etl-recent.json`, Clear History disabled on an empty list; Material icons off for ETL - coloured glyphs in the tree, the search results, the page title and the Recent cards. The *Checking a screen* list held; the window cannot go under 1720 wide (GOTCHAS), so the narrow pass was the column at its default. Found on screen and fixed: the file's path mixed `\` and `/` (`project::absolute`, test); the column's default width cut "Workflow Run Configurations" (330 now, and any cut name has its whole text on hover); clearing the filter left the pick out of view. Found in review (rust-reviewer, ui-auditor) and fixed before the commit: a save of the recent list held its lock through the disk write, stalling the next pick, and two saves could race on one temporary file (a copy under the lock, one save at a time); the dashboard pruned the stored list against the project list every frame, so a project list that failed to load would have emptied it (the view filters, the store changes only on Remove, Clear History and a project's deletion); a closed tab's Job ran on and now reads every file (cancelled in `Drop`, test); a cancelled walk finishing late could overwrite a newer walk's answer (`deliver`, test); with Material icons off the page title and the search rows lost their colour; Enter in Search took the keyboard from the field. Not done, by choice: Remove and Clear History have no palette command, as no other activity's history has one; Search runs on the UI thread, a scan of names lower-cased once that took no visible time on 432 files.
 
 ### FEAT-0140 · ETL: the pipeline and workflow canvas
-- **State:** Pending · **Spec:** docs/tools/etl.md §4.3, §7, §8.2, §8.3 · **Phase:** R
+- **State:** In-Progress · **Spec:** docs/tools/etl.md §4.3, §7, §8.2, §8.3 · **Phase:** R
 - **Source:** owner, 2026-11-26 (as FEAT-0138)
 - **Scope:** the `FlowGraph` model (nodes with kind, label, position; edges with `via`, label and style) and one renderer; `.hpl` parsed from `<pipeline>`/`<transform>`/`<GUI><xloc>`/`<order><hop>`; `.hwf` from `<workflow>`/`<actions><action>` with coordinates on the action and `<hops><hop>` with `enabled`, `evaluation` and `unconditional`, mapped to plain, success and failure styles with the raw flags kept on the edge and an unexpected combination drawn unconditional with a tooltip; dashed for a disabled hop; error-handling hops apart; `<notepads>` as labels; node pictures per known type and the generic picture named for an unknown one; pan, zoom, click to select, arrow keys, Enter, `Home` to fit; hover never grows a node; Export SVG through `hs_diagram::export::svg`; missing coordinates fall back to `layout_approx` with a hint; tolerant reading per §8.3; the graph converted and laid out once per file change, keyed on a hash of the bytes, never inside `ui()`; the largest-file and most-nodes limits with their states. **The egui painter is new code here** — `hs-diagram` has no painter (§8.2)
 - **Depends on:** FEAT-0139
-- [ ] ADR-035's `hs-diagram` dependency (moved here from FEAT-0138; `roxmltree` came with FEAT-0139, whose search index is the first code to read a file); `cargo deny`
-- [ ] `.hpl` and `.hwf` parsers, tolerant per §8.3
-- [ ] `FlowGraph`, the conversion, the cache keyed on the file's bytes
-- [ ] The canvas: painting, hit-testing, pan, zoom, selection, keyboard, fit
-- [ ] Edge styles, node pictures, notepads, Export SVG
-- [ ] Test: each sample parses; both kinds into `FlowGraph`; every `.hwf` flag combination including an unexpected one; a disabled and an error-handling hop; no coordinates falls back to `layout_approx`; an unknown type survives; a hop to a missing transform dropped and counted; `egui_kittest` snapshots at two widths plus the empty, too-many-nodes and parse-error states
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] ADR-035's `hs-diagram` dependency (moved here from FEAT-0138; `roxmltree` came with FEAT-0139, whose search index is the first code to read a file); `cargo deny`
+- [x] `.hpl` and `.hwf` parsers, tolerant per §8.3
+- [x] `FlowGraph`, the conversion, the cache keyed on the file's bytes
+- [x] The canvas: painting, hit-testing, pan, zoom, selection, keyboard, fit
+- [x] Edge styles, node pictures, notepads, Export SVG
+- [x] Test: each sample parses; both kinds into `FlowGraph`; every `.hwf` flag combination including an unexpected one; a disabled and an error-handling hop; no coordinates falls back to `layout_approx`; an unknown type survives; a hop to a missing transform dropped and counted; `egui_kittest` snapshots at two widths plus the empty, too-many-nodes and parse-error states
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a fixture pipeline and workflow beside Hop GUI's own canvas; zoom and pan; keyboard between nodes; Export SVG; a large file's limit
-- [ ] Docs: spec · README · CHANGELOG · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · GOTCHAS
+- **Notes:** gate green 2026-12-01 (fmt, clippy, test --workspace, deny, self-test), run again after the reviews' fixes and after the on-screen fixes. 68 unit tests and 5 over the fixture project in `tool-etl`. **The App box is open for one part only:** the canvas could not be put beside Hop GUI's own, because Hop is not installed on this machine (Java 21 is; the 700 MB client was not downloaded without the owner's word). What stands in for it: every fixture reads into a graph at its file's own coordinates (test), and the two abort samples are asserted node by node. The rest of the box ran, below. **Scope as built:** the list of transforms or actions stays under the canvas in a panel whose edge is dragged, and the canvas and the list follow each other's selection - the page needs something under the canvas until the node detail of FEAT-0141 takes that place; an empty file has no list. Hop's files carry no waypoints and no hop labels: the edge has `via` and `label` as the spec names them, the two parsers leave them empty, and the drawing and the export honour them (tests). A node is its `name` - Hop's id and label are one thing. Each node on screen is a click-only widget named for its node, so it is found by a screen reader and by a test; the canvas is one Tab stop. The widget tests assert through the accessibility tree at two window sizes and in the four states; the repository has no image snapshots. Export SVG is drawn for a white page, a node as its square in its class's colour with its name: an `hs-diagram` scene cannot carry the glyphs, and it centres a notepad's text where the screen starts it top left. `etl.export` and `etl.fit` have no shortcut id, as `etl.editor` and `etl.add` have none; `Home` is the canvas's own key (spec §9). App, release build on a scratch data folder, 1736 x 900, the bench's Hop samples and a scratch project of awkward files: a sample pipeline and workflow drawn at their coordinates with their notes; a node selected by a click and the row of the list following, a row clicked and the node following; the arrows walking the nodes with the focus ring, Enter selecting; Tab leaving the canvas in one step; a node's tooltip (name and Hop type) and a hop's (its ends and how it is followed); Ctrl and the wheel zooming about the pointer to 223%, the wheel and a drag panning, `Home` fitting; a workflow with a plain, a success, a failure, a disabled and an unexpected hop, each told apart, and an unknown action with the generic picture; a pipeline with an error-handling hop, a disabled hop, an unknown type and a hop to a transform it does not have (Hops Not Drawn: 1 hop); a file with no positions laid out left to right with its hint; 1,200 nodes fitted at 6% and zoomed into; 2,500 nodes listed and not drawn, with the count and the limit; an empty file and a file that is not XML, each saying so once; Export SVG through the save dialog, the file opened as a picture and the toast naming it. The canvas draws no Material picture, so it is the same with those off; the page title's art is FEAT-0139's, checked then. The *Checking a screen* list held; the window cannot go under 1720 wide (GOTCHAS), so the narrow pass was the window's least height, where the canvas keeps 220 px. Found on screen and fixed: the shared table ran past its panel and the canvas's status line had the list's rule through it (BUG-0078); the canvas had too little of the page (the list starts at its least height, the fit margin is 16); a note wrapped where Hop does not and its box was half empty (the lines are the designer's, the measure is calibrated); the computed layout was four ranks tall at 27% (left to right now); a hop leaving a square downwards ran through its name (the name has the canvas's fill behind it); fit stopped at 10% (5% now). Found in review (rust-reviewer, ui-auditor) and fixed before the commit: the canvas was given a least height and could be laid out over the list in a short window (laid out bottom-up, the list's most capped); the wheel reached the canvas through the palette (`contains_pointer`); a hovered hop was drawn thicker; the too-many note named the limit of the moment, not the one the file was read under; a notepad with no place was dropped (read at the origin); reading order broke rows on a few pixels (rows are a square's height); a selection revealed in the same frame as a drag undid the drag; what reads and what writes the same thing wore one glyph and were told apart by colour alone; the empty state was said twice; `etl.export` from the palette with nothing drawn did nothing (a toast now).
 
 ### FEAT-0141 · ETL: transform and action detail, metadata, variables, and the secret rules
 - **State:** Pending · **Spec:** docs/tools/etl.md §4.4, §4.5, §4.6, §4.7, §6 · **Phase:** R
@@ -268,6 +349,15 @@ Change Request : CR-0104
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the bench Hop Server: status, run a fixture pipeline, read its log, cancel one; a protected environment refuses the run
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS · bench/README
+
+### BUG-0078 · A table in a short pane runs past it
+- **State:** Completed · fixed 2026-12-01
+- **Source:** found on screen under FEAT-0140, 2026-12-01: the list of transforms under the ETL canvas ran 19 px past its panel, and the status line above it had the list's rule drawn through it
+- **Scope:** `hs_ui::table::DataTable` left `egui_extras`'s `min_scrolled_height` at its default of 200 px, so a table with more rows than its pane held claimed at least 234 px (header and body) whatever height it was given. In an `egui::Panel` the overflow is cut back from the wrong edge, which hands the panel's top to its neighbour. The table's least scrolling body is now three rows; above that it takes what its pane has. Shared code: every activity's `DataTable` in a pane shorter than 234 px now stays inside it instead of running past
+- [x] Test: `a_long_table_in_a_short_pane_stays_inside_it` - 40 rows in a 150 px area; it failed at 237 px before the fix
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — the ETL list under its canvas at 1736 x 900 with five and with 1,200 rows — 2026-12-01: the list stays in its panel and the status line above it is clear, with 3, 5, 6 and 1,200 rows
+- [x] Docs: CHANGELOG · GOTCHAS
 
 ## v0.9.0 — In-Progress
 

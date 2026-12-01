@@ -1,15 +1,17 @@
 //! A project's tab (§3.3): the toolbar, the browse column (`tree`) and the
-//! page beside it (`page`). The canvas and the node detail arrive with
-//! their own items (FEAT-0140, FEAT-0141).
+//! page beside it (`page`), with the picked file's canvas (`canvas`). The
+//! node detail arrives with its own item (FEAT-0141).
 
-use hs_core::tool::{Action, CommandDescriptor, OpenRequest, ToolContext};
+use hs_core::tool::{Action, CommandDescriptor, OpenRequest, ToastLevel, ToolContext};
 use hs_ui::form;
 use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
 use hs_ui::tip::TipExt;
 
 use super::{EtlTool, Loaded, page};
+use crate::hopfile::Kind;
 use crate::project::Walk;
+use crate::tree::Pick;
 
 /// The browse column's width: its default, and how far it can be dragged.
 /// The default shows the longest name the tree has of its own ("Workflow
@@ -19,7 +21,7 @@ const BROWSE_DEFAULT: f32 = 330.0;
 const BROWSE_RANGE: std::ops::RangeInclusive<f32> = 220.0..=520.0;
 
 /// The main toolbar (§3.3): the Browse toggle first (CR-0073), then
-/// Refresh, Search and Open in Editor. Export SVG comes with the canvas.
+/// Refresh, Search, Export SVG and Open in Editor.
 pub fn toolbar(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     let s = cx.services;
     let theme = Theme::from_settings(&s.settings.read().appearance);
@@ -61,6 +63,18 @@ pub fn toolbar(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     if hs_ui::toolbar::btn_enabled(
         ui,
         &theme,
+        tool.canvas.drawn(),
+        ph::EXPORT,
+        &s.t("etl-export"),
+    )
+    .tip(s.t("etl-export-tip"))
+    .clicked()
+    {
+        run_command(tool, "etl.export", cx);
+    }
+    if hs_ui::toolbar::btn_enabled(
+        ui,
+        &theme,
         !tool.missing && !tool.root.as_os_str().is_empty(),
         ph::PENCIL_SIMPLE_LINE,
         &s.t("etl-open-editor"),
@@ -83,6 +97,8 @@ pub fn commands() -> Vec<CommandDescriptor> {
         c("etl.search", "ETL: Search…", Some("etl.search")),
         c("etl.browse", "ETL: Show or Hide Browse", Some("etl.browse")),
         c("etl.editor", "ETL: Open in Editor", None),
+        c("etl.export", "ETL: Export Canvas as SVG…", None),
+        c("etl.fit", "ETL: Fit Canvas", None),
         c("etl.add", "ETL: Add Hop Project…", None),
         c("etl.ai", "ETL: AI Assistant", None),
     ]
@@ -116,6 +132,14 @@ pub fn run_command(tool: &mut EtlTool, id: &str, cx: &mut ToolContext) -> bool {
             }
             true
         }
+        "etl.export" => {
+            export_svg(tool, cx);
+            true
+        }
+        "etl.fit" => {
+            tool.canvas.fit();
+            true
+        }
         "etl.add" => {
             cx.actions.push(Action::RunCommand {
                 id: "settings:etl:new".into(),
@@ -127,6 +151,39 @@ pub fn run_command(tool: &mut EtlTool, id: &str, cx: &mut ToolContext) -> bool {
             true
         }
         _ => false,
+    }
+}
+
+/// Export SVG (§4.3.3): the canvas as it is drawn, for a white page,
+/// saved where the shared download dialog says.
+fn export_svg(tool: &EtlTool, cx: &mut ToolContext) {
+    let s = cx.services;
+    let drawn = match (&tool.state.picked, tool.canvas.built()) {
+        (Some(Pick::File(path)), Some(built)) if tool.canvas.drawn() => {
+            Kind::of(path).map(|kind| (path, kind, built))
+        }
+        _ => None,
+    };
+    // From the palette, with no canvas on screen: say so, not nothing.
+    let Some((path, kind, built)) = drawn else {
+        cx.toast(ToastLevel::Info, s.t("etl-export-nothing"));
+        return;
+    };
+    let material = s.settings.read().appearance.material_icons("etl");
+    // A node with no picture of its own wears its file kind's colour, as
+    // the light theme has it: the file is a white page.
+    let kind_colour = super::file_art(kind, material, &Theme::light()).colour;
+    let svg = super::export::svg(built, kind_colour);
+    let name = crate::search::file_name(path);
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    match hs_core::download::save_bytes(&format!("{stem}.svg"), svg.as_bytes()) {
+        Ok(Some(saved)) => cx.toast(
+            ToastLevel::Info,
+            s.i18n
+                .t_args("etl-exported", &[("path", &saved.display().to_string())]),
+        ),
+        Ok(None) => {}
+        Err(e) => cx.toast(ToastLevel::Error, e),
     }
 }
 
@@ -198,6 +255,7 @@ pub fn body(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
         Loaded::Ready(_) => {}
     }
     let mut chosen = None;
+    let mut node = None;
     {
         let Loaded::Ready(project) = &tool.loaded else {
             return;
@@ -221,18 +279,25 @@ pub fn body(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
                 });
         }
         form::pane(ui, |ui| match &tool.state.picked {
-            Some(pick) => page::show(
-                ui,
-                s,
-                &theme,
-                &mut tool.page,
-                project,
-                &tool.root,
-                pick,
-                tool.picked_node.as_deref(),
-            ),
+            Some(pick) => {
+                node = page::show(
+                    ui,
+                    s,
+                    &theme,
+                    &mut tool.page,
+                    &mut tool.canvas,
+                    project,
+                    &tool.root,
+                    pick,
+                    tool.picked_node.as_deref(),
+                );
+            }
             None => project_page(ui, s, &theme, &tool.name, &tool.root, &project.walk),
         });
+    }
+    // A transform or an action selected on the canvas or in its list.
+    if node.is_some() {
+        tool.picked_node = node;
     }
     if let Some(chosen) = chosen {
         tool.pick(s, chosen.pick, chosen.node);

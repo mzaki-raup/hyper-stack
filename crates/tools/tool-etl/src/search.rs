@@ -19,6 +19,16 @@ pub enum Problem {
     Malformed(String),
 }
 
+/// For a Job's own line; a page says it in the user's language.
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Problem::TooLarge(mb) => write!(f, "larger than {mb} MB"),
+            Problem::Unreadable(e) | Problem::Malformed(e) => f.write_str(e),
+        }
+    }
+}
+
 /// One file of the index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Indexed {
@@ -160,15 +170,19 @@ impl Index {
     }
 }
 
-fn read(path: &Path, kind: Kind, max_mb: u32) -> Result<Outline, Problem> {
+/// A file's text, unless it is larger than `max_mb` megabytes. Blocking.
+pub(crate) fn read_text(path: &Path, max_mb: u32) -> Result<String, Problem> {
     let size = std::fs::metadata(path)
         .map_err(|e| Problem::Unreadable(e.to_string()))?
         .len();
     if size > u64::from(max_mb) * 1024 * 1024 {
         return Err(Problem::TooLarge(max_mb));
     }
-    let text = std::fs::read_to_string(path).map_err(|e| Problem::Unreadable(e.to_string()))?;
-    hopfile::outline(kind, &text).map_err(Problem::Malformed)
+    std::fs::read_to_string(path).map_err(|e| Problem::Unreadable(e.to_string()))
+}
+
+fn read(path: &Path, kind: Kind, max_mb: u32) -> Result<Outline, Problem> {
+    hopfile::outline(kind, &read_text(path, max_mb)?).map_err(Problem::Malformed)
 }
 
 #[cfg(test)]

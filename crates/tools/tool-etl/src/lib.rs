@@ -3,6 +3,7 @@
 //! credential in phase 1. There is no provider trait (ADR-035): one product
 //! needs no abstraction.
 
+pub mod graph;
 pub mod hopfile;
 pub mod project;
 pub mod recent;

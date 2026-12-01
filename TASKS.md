@@ -150,13 +150,81 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.12.0
-Features : FEAT-0152
+Version : v0.13.0
+Features : FEAT-0157
 Bugs : BUG-0078
 Change Request : CR-0104
 ```
 
 ---
+
+## v0.13.0 — Done 2026-12-01
+
+> **Devtools: five more tools.** Owner, 2026-12-01: "In Devtools
+> activity, Add these tools where applicable ... JSON to YAML, Yaml to
+> json converter; QR Code generator for different type; Lorem Ipsum
+> generator with option of text length; Text Delimiter converter; Text
+> formatter/minifier/pretifier for JSON, SQL, XML". Spec
+> docs/tools/devtools.md (addendum 2026-12-01).
+
+### FEAT-0153 · Devtools: YAML to JSON and JSON to YAML
+- **State:** Completed · **Spec:** docs/tools/devtools.md (addendum 2026-12-01)
+- **Source:** owner, 2026-12-01
+- **Scope:** two modes in the YAML tab, each with its own buffer, through `serde_norway` (in the workspace) so all of YAML is read; key order kept both ways; several documents into a JSON array; a non-text key written as its text, a sequence or map key refused by name; errors with line and column; JSON indent 2, 4, Tab or Minified; the subset hint shown only on the modes that use the tab's own reader
+- [x] The two conversions and their options
+- [x] Test: order kept both ways; anchors and flow maps read; several documents; number and boolean keys; a map key refused; a parse error's line; a round trip
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — a Kubernetes manifest to JSON and back; a broken document's error; the indent options
+- [x] Docs: spec · README · CHANGELOG
+- **Notes:** gate green 2026-12-01 (fmt, clippy, test --workspace, deny, self-test), run again after the reviews' fixes and the on-screen fixes. App, release build on a scratch data folder, 1736 x 900: the YAML tab's five modes; a document with an anchor, a merge key, a flow map and two documents converted to a JSON array with the merge applied; the Options card with the four indents; the hint for each of the two modes. Found on screen and fixed: applying a merge key through the library moved the map's last key to where the `<<` was, so the converter has its own merge that keeps every key in place (test). Found in review (rust-reviewer) and fixed: merge keys were not applied at all; `.inf` and `.nan` came out as `null` without a word (refused now); nothing but a comment became `[]`; JSON to YAML left `yes`, `no`, `on` and `off` unquoted, which SnakeYAML, PyYAML and Ansible read as booleans (quoted now, values only, block scalars left alone - test); the cache was in egui's shared data under one id (it is the tab's own). A whole number wider than 64 bits loses digits in either direction: said in the spec, not fixed.
+
+### FEAT-0154 · Devtools: Lorem Ipsum in Generators
+- **State:** Completed · **Spec:** docs/tools/devtools.md (addendum 2026-12-01)
+- **Source:** owner, 2026-12-01: "with option of text length"
+- **Scope:** a fifth generator: a count of Paragraphs, Sentences, Words or Characters (exact), Start with "Lorem ipsum dolor sit amet", Generate for a new text; the same settings and seed give the same text; the classic passage's words, nothing fetched
+- [x] The generator and its mode in the tab
+- [x] Test: each unit gives exactly its count; the opening words; the same seed the same text, another seed another; sentences end with a full stop and start with a capital
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — each unit, the opening on and off, Generate, Copy
+- [x] Docs: spec · README · CHANGELOG
+- **Notes:** gate green 2026-12-01 (fmt, clippy, test --workspace, deny, self-test), run again after the reviews' fixes and the on-screen fixes. App, release build on a scratch data folder, 1736 x 900: Generators → Lorem Ipsum: the length as a count and a unit, the opening's checkbox, the seed, Generate, three paragraphs opening with the classic sentence, Copy and Download on the result. Each unit keeps a count of its own (review: 280 characters became 200 after a look at paragraphs). The Generators tab's state is still not saved with the tab, on purpose: it holds generated passwords.
+
+### FEAT-0155 · Devtools: QR Code
+- **State:** Completed · **Spec:** docs/tools/devtools.md (addendum 2026-12-01)
+- **Source:** owner, 2026-12-01: "QR Code generator for different type"
+- **Scope:** a new tab (Generators group) with its own picture: kinds Text, URL, Wi-Fi, Contact, Email, SMS, Phone and Location, each with its form and its payload; Error Correction, Module Size, Quiet Zone; drawn dark on white as it is typed, with the payload; Save PNG, Save SVG, Copy Payload; a payload too long for a code says so; the Wi-Fi password a secret field, saved only as a `{{reference}}`; a QR encoding crate with its renderers off, after `cargo deny`
+- [x] The dependency; `cargo deny`
+- [x] The payload builders
+- [x] The tab: form per kind, options, the drawn code, the three outputs
+- [x] Test: each kind's payload, with the escapes; a code's size for a known text; the PNG's signature and the SVG's module count; too long is an error; the typed Wi-Fi password is not saved
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — each kind drawn; a code scanned back (decoded from the saved PNG); Save PNG and SVG; the *Checking a screen* list
+- [x] Docs: spec · README (with a screenshot) · CHANGELOG · GOTCHAS
+- **Notes:** gate green 2026-12-01 (fmt, clippy, test --workspace, deny, self-test), run again after the reviews' fixes and the on-screen fixes. App, release build on a scratch data folder, 1736 x 900: the QR Code tab with its picture in the sidebar, on the dashboard and on its tab; a text code drawn on its white card with the status line; the Wi-Fi form with the masked password and Save to Environment; Save PNG and Save SVG through the save dialog, both files written. **A code scanned back** is a test, not a hand check: every kind's code, saved as a PNG, is read by `rqrr`, a decoder that shares nothing with the encoder, and gives back its payload (dev-dependency, `cargo deny` green). Dependencies: `qrcode` 0.14 with its renderers off, `rqrr` 0.11 for the test. Found in review and fixed: a `{{reference}}` that could not be resolved was encoded as its own text (an error now); only four fields were expanded (all are); the payload, a Wi-Fi password among them, was kept with the preview for the tab's life (not kept; nothing of a code is kept once the form is incomplete); a saved PNG could be 11,840 pixels a side (capped at 4,096); the preview had no frame and no cap on its width; the too-long message gave no limit (it gives the size and the limit); the spec's Wi-Fi field order differed from the code's (spec corrected).
+
+### FEAT-0156 · Devtools: Delimited Text
+- **State:** Completed · **Spec:** docs/tools/devtools.md (addendum 2026-12-01)
+- **Source:** owner, 2026-12-01: "csv to table/text, other text/char delimiter"
+- **Scope:** a new tab (Text group) with its own picture: input delimiter Detect, Comma, Tab, Semicolon, Pipe, Space or a custom character; First Row Is a Header; CSV quoting; outputs Table (`DataTable`), Delimited with another delimiter, Markdown and JSON; the status line with rows, columns, the delimiter detected and the rows of another length; the table capped at 5,000 rows with a note
+- [x] Parsing, detection and the four outputs
+- [x] The tab
+- [x] Test: detection of each candidate; quoted fields with delimiters, quotes and line breaks; ragged rows counted; each output, with quoting only where needed and Markdown's pipe escaped; JSON with and without a header
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — a CSV to a table, to tabs, to Markdown and to JSON; a semicolon file detected; the *Checking a screen* list
+- [x] Docs: spec · README (with a screenshot) · CHANGELOG
+- **Notes:** gate green 2026-12-01 (fmt, clippy, test --workspace, deny, self-test), run again after the reviews' fixes and the on-screen fixes. App, release build on a scratch data folder, 1736 x 900: the Delimited Text tab with its picture; a semicolon file with a quoted field holding a semicolon, a pipe in a field and a short row: detected as Semicolon, the status line with rows, columns and the one ragged row; the table, Markdown with the pipe escaped, JSON keyed by the header. Found on screen and fixed: three rows sat in a 360 px well (it is as tall as its rows, up to 360); the text output's card was wider than the two above it. Found in review and fixed: `Column N` and two output labels were not localised; Markdown's escape missed a backslash before a pipe; the rows of options did not wrap; the status said "split on Custom"; more than 4 MB is said to be too large, since the page works on the frame the text changes. Not done: the table output has no Copy or Download of its own (a row is copied from its menu; the three text outputs have both).
+
+### FEAT-0157 · Devtools: Format - prettify and minify JSON, XML and SQL
+- **State:** Completed · **Spec:** docs/tools/devtools.md (addendum 2026-12-01)
+- **Source:** owner, 2026-12-01
+- **Scope:** a new tab (Encoding group) with its own picture: language JSON, XML, SQL or Detect; Prettify and Minify; indent 2, 4 or Tab; SQL keywords Upper, Lower or As Written; `tool-db`'s SQL formatter moved to `hs_core::fmt::pretty_sql` so both use one; `minify_xml` and `minify_sql` in `hs_core::fmt`, neither ever changing what the text says; JSON's error with its position
+- [x] `pretty_sql` shared with the Database activity; `minify_xml`; `minify_sql`
+- [x] The tab
+- [x] Test: JSON order and numbers kept; XML's text, CDATA and comments untouched by minify; SQL strings, quoted names and comments untouched, a line comment made a block comment; keyword case; detection; the Database activity's formatting unchanged
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — each language prettified and minified; a broken JSON's error; the *Checking a screen* list
+- [x] Docs: spec · README (with a screenshot) · CHANGELOG
+- **Notes:** gate green 2026-12-01 (fmt, clippy, test --workspace, deny, self-test), run again after the reviews' fixes and the on-screen fixes. App, release build on a scratch data folder, 1736 x 900: the Format tab with the Prettier picture; an SQL statement read as SQL, prettified with upper-case keywords; the options that apply to the language on screen. The Database activity's formatter is `hs_core::fmt::pretty_sql` now, its output unchanged (its tests pass). **The two minifiers were rewritten after review** so that neither can change what the text says: SQL keeps as written whatever the dialects read differently (a `#` line, a comment holding a comment mark, `1--2`, a backslash before a quote, `$tag$` strings, `[names]`, `GO`, `\` and `DELIMITER` lines, nested block comments), with a test for each; XML drops only indentation, so mixed content, `xml:space="preserve"` and an attribute holding `>` survive. Also from review: the language was detected by parsing the whole input every frame (cached now). XML's error has no position: the reader keeps none.
 
 ## v0.12.0 — Planned
 

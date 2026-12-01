@@ -238,6 +238,27 @@ pub fn expand(s: &Services, text: &str) -> Result<String, String> {
     s.expand(text)
 }
 
+/// The most text a page converts on the frame it changes. A page works on
+/// the UI thread behind a cache, which is right for a document and wrong
+/// for an export of a database: past this it says so and converts nothing.
+pub const MOST_INPUT: usize = 4 * 1024 * 1024;
+
+/// Say that `text` is too large to convert here, when it is.
+pub fn too_large(ui: &mut egui::Ui, s: &Services, theme: &Theme, text: &str) -> bool {
+    if text.len() <= MOST_INPUT {
+        return false;
+    }
+    hs_ui::form::hint(
+        ui,
+        theme,
+        &s.i18n.t_args(
+            "dt-too-large",
+            &[("mb", &(MOST_INPUT / 1024 / 1024).to_string())],
+        ),
+    );
+    true
+}
+
 pub fn error(ui: &mut egui::Ui, theme: &Theme, text: &str) {
     ui.colored_label(theme.error, format!("{} {text}", hs_ui::icons::ERROR));
 }

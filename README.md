@@ -127,7 +127,7 @@ the fixtures behind them.
 | [Identity](#identity) | Keycloak: users, groups, realm and client roles, clients, sessions, login and admin events, realm settings, realm export; LDAP directories: users and groups; every write guarded and audited |
 | [Analytics](#analytics) | Business intelligence servers, read-only: **Metabase** (password or API key) signs in, browses its collections and searches it; questions with charts and dashboards follow in later steps |
 | [API client](#api-client) | Requests, scripts, assistant |
-| [Devtools](#devtools) | JWT, hashes, Jasypt, PKI, regex, diff, Base64, URL, YAML, generators, cron, units, network checks, listening ports, snippets, .env editor; the utility toolbar row |
+| [Devtools](#devtools) | JWT, hashes, Jasypt, PKI, regex, diff, Base64, URL, YAML and JSON, generators with Lorem Ipsum, QR codes, delimited text, Format (JSON, XML, SQL), cron, units, network checks, listening ports, snippets, .env editor; the utility toolbar row |
 | [Graphics](#graphics) | Activity dashboard, image and icon tabs, operations, crop |
 | [Scratchpad and assistant](#scratchpad-and-assistant) | Notes, pinning, dictation |
 | [Browser](#browser) | WebView2 pages, favourites, passwords |
@@ -553,11 +553,13 @@ any other activity's field - to see its value; a secret stays masked. A non-GET 
 | ![Base64](docs/screenshots/devtools-base64.png) | ![URL](docs/screenshots/devtools-url.png) |
 | **Base64** - auto-detected text, pictures and documents, data URIs and Basic auth headers; the decoded text with a hex dump | **URL** - Component, Full URL or Form encoding, a parts table and strict mode |
 | ![YAML](docs/screenshots/devtools-yaml.png) | ![Generators](docs/screenshots/devtools-generators.png) |
-| **YAML** - check with line-numbered problems and convert to and from Java `.properties` | **Generators** - UUID v4/v7/Nil, numbers, passwords and passphrases with a seed and entropy |
+| **YAML** - check with line-numbered problems, convert to and from Java `.properties`, and to and from JSON with the key order kept (all of YAML read: anchors, flow maps, several documents) | **Generators** - UUID v4/v7/Nil, numbers, passwords and passphrases with a seed and entropy, and Lorem Ipsum by paragraphs, sentences, words or exact characters |
 | ![Cron](docs/screenshots/devtools-cron.png) | ![Unit conversion](docs/screenshots/devtools-units.png) |
 | **Cron** - build a schedule and read it in Unix, Spring and Quartz dialects, with an expression checker | **Units** - time, epochs, number bases, data sizes, durations and bandwidth, with every unit listed |
-| ![Utility toolbar](docs/screenshots/devtools-toolbar.png) | |
-| **Utility tabs** (2026-10-29) - every utility opens in its own tab under a toolbar row that names it and keeps the hard-right corner for an AI Assistant control; the activity's dashboard lists all nineteen | |
+| ![QR Code](docs/screenshots/devtools-qr.png) | ![Delimited Text](docs/screenshots/devtools-delimited.png) |
+| **QR Code** - a code for a text, a link, a Wi-Fi network, a contact, an email, an SMS, a phone number or a place, with error correction, module size and quiet zone; saved as PNG or SVG | **Delimited Text** - CSV, tab-separated or any one-character delimiter (detected, or chosen) as a table, with another delimiter, as a Markdown table or as JSON |
+| ![Format](docs/screenshots/devtools-format.png) | ![Utility toolbar](docs/screenshots/devtools-toolbar.png) |
+| **Format** - prettify or minify JSON, XML and SQL: indent of 2, 4 or a tab, SQL keywords upper, lower or as written; only white space changes, so key order and numbers stay | **Utility tabs** (2026-10-29) - every utility opens in its own tab under a toolbar row that names it and keeps the hard-right corner for an AI Assistant control; the activity's dashboard lists all twenty-two |
 
 Also **TOML** and **XML** (check, format, convert) and **Firebase tokens**;
 keys typed into a utility are never saved. Each utility wears its own

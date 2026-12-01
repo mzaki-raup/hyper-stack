@@ -47,6 +47,22 @@ Noto Color (the default).
   and without U+FE0F, flags, keycaps, skin tones, joined emoji, and a
   Markdown table with emoji in its cells.
 
+## 2026-12-01: five more Devtools tools (FEAT-0153 to FEAT-0157)
+
+Taken from the `batch/v0.13.0` release build with `scripts/gui-smoke.ps1` on
+the scratch data folder at 1736 x 900. Every value on screen is made up:
+`example.test` addresses, a sample price list, a sample query.
+
+- `devtools-qr.png` - QR Code: a link's code on its white card, with the
+  options above it.
+- `devtools-delimited.png` - Delimited Text: a semicolon file detected and
+  shown as a table.
+- `devtools-format.png` - Format: an SQL statement prettified with
+  upper-case keywords.
+- `devtools-yaml.png` - retaken: YAML to JSON, with the two new modes in
+  the row.
+- `devtools-generators.png` - retaken: Lorem Ipsum, the fifth generator.
+
 ## 2026-12-01: the ETL canvas (FEAT-0140)
 
 Taken from the `feat/etl-canvas` release build with `scripts/gui-smoke.ps1` on

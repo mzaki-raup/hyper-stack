@@ -1,9 +1,13 @@
-//! YAML: check a document for the mistakes that break a deployment, and
+//! YAML: check a document for the mistakes that break a deployment,
 //! convert between YAML and Java `.properties` both ways (the
-//! `application.yml` ↔ `application.properties` round trip).
+//! `application.yml` ↔ `application.properties` round trip), and convert
+//! between YAML and JSON both ways.
 //!
-//! No YAML crate: the workspace carries none, and a configuration file
-//! needs only a well-defined subset. What is understood: comments,
+//! The check and the `.properties` converters use this file's own reader:
+//! a configuration file needs only a well-defined subset, and a reader
+//! that knows its subset can say what it does not understand instead of
+//! guessing. The JSON converters read all of YAML, through `serde_norway`
+//! (`yaml_to_json`, `json_to_yaml`). What the reader here understands: comments,
 //! `key: value`, nested blocks by indentation, sequences (`- item`,
 //! including `- key: value` maps), quoted and plain scalars, block
 //! scalars (`|` and `>`), simple flow sequences (`[a, b]`) and the `---`
@@ -25,6 +29,39 @@ pub enum Mode {
     Check,
     YamlToProperties,
     PropertiesToYaml,
+    YamlToJson,
+    JsonToYaml,
+}
+
+impl Mode {
+    /// The modes that use this file's own reader, with its subset.
+    fn own_reader(self) -> bool {
+        matches!(
+            self,
+            Mode::Check | Mode::YamlToProperties | Mode::PropertiesToYaml
+        )
+    }
+}
+
+/// How the JSON of YAML to JSON is laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum JsonIndent {
+    #[default]
+    Two,
+    Four,
+    Tab,
+    Minified,
+}
+
+impl JsonIndent {
+    fn step(self) -> Option<&'static str> {
+        match self {
+            JsonIndent::Two => Some("  "),
+            JsonIndent::Four => Some("    "),
+            JsonIndent::Tab => Some("\t"),
+            JsonIndent::Minified => None,
+        }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize, Clone)]
@@ -39,6 +76,12 @@ pub struct State {
     pub yaml_input: String,
     /// The properties of the properties to YAML tab.
     pub props_input: String,
+    /// The YAML of the YAML to JSON tab, and the JSON of the JSON to YAML one.
+    pub yaml_json_input: String,
+    pub json_input: String,
+    pub json_indent: JsonIndent,
+    #[serde(skip)]
+    json_cache: std::sync::Arc<parking_lot::Mutex<Converted>>,
 }
 
 impl State {
@@ -48,6 +91,8 @@ impl State {
             Mode::Check => &mut self.input,
             Mode::YamlToProperties => &mut self.yaml_input,
             Mode::PropertiesToYaml => &mut self.props_input,
+            Mode::YamlToJson => &mut self.yaml_json_input,
+            Mode::JsonToYaml => &mut self.json_input,
         }
     }
 
@@ -57,6 +102,8 @@ impl State {
             Mode::Check => &self.input,
             Mode::YamlToProperties => &self.yaml_input,
             Mode::PropertiesToYaml => &self.props_input,
+            Mode::YamlToJson => &self.yaml_json_input,
+            Mode::JsonToYaml => &self.json_input,
         }
     }
 
@@ -728,6 +775,192 @@ pub fn to_yaml(node: &Node) -> String {
     out
 }
 
+// ---- YAML and JSON ---------------------------------------------------------------
+
+/// Whether a value holds a number JSON cannot write: infinity or not-a-number.
+fn has_no_json_number(value: &serde_norway::Value) -> bool {
+    use serde_norway::Value;
+    match value {
+        Value::Number(n) => n.as_f64().is_some_and(|f| !f.is_finite()),
+        Value::Sequence(items) => items.iter().any(has_no_json_number),
+        Value::Mapping(map) => map
+            .iter()
+            .any(|(k, v)| has_no_json_number(k) || has_no_json_number(v)),
+        Value::Tagged(tagged) => has_no_json_number(&tagged.value),
+        _ => false,
+    }
+}
+
+/// Apply every merge key (`<<: *base`, or a list of them) in `value`: the
+/// merged keys take the place the `<<` had, a key of the map's own always
+/// wins, and of several sources the first wins. The library's own
+/// `apply_merge` does the same but moves the map's last key to where the
+/// `<<` was, and the order of the keys is what this converter keeps.
+fn merge_keys(value: &mut serde_norway::Value) -> Result<(), String> {
+    use serde_norway::Value;
+    match value {
+        Value::Mapping(map) => {
+            // The sources first: a merged map may hold a merge of its own.
+            for (_, v) in map.iter_mut() {
+                merge_keys(v)?;
+            }
+            if !map.contains_key("<<") {
+                return Ok(());
+            }
+            let own: Vec<Value> = map
+                .keys()
+                .filter(|k| k.as_str() != Some("<<"))
+                .cloned()
+                .collect();
+            let mut merged = serde_norway::Mapping::new();
+            for (key, v) in std::mem::take(map) {
+                if key.as_str() != Some("<<") {
+                    merged.insert(key, v);
+                    continue;
+                }
+                let sources = match v {
+                    Value::Sequence(sources) => sources,
+                    one => vec![one],
+                };
+                for source in sources {
+                    let Value::Mapping(source) = source else {
+                        return Err("a merge key (<<) takes a map or a list of maps".into());
+                    };
+                    for (k, v) in source {
+                        if !own.contains(&k) && !merged.contains_key(&k) {
+                            merged.insert(k, v);
+                        }
+                    }
+                }
+            }
+            *map = merged;
+        }
+        Value::Sequence(items) => {
+            for item in items {
+                merge_keys(item)?;
+            }
+        }
+        Value::Tagged(tagged) => merge_keys(&mut tagged.value)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+/// YAML as JSON, key order kept. A stream of several documents is a JSON
+/// array, one element for each. `step` is the indent of a level; `None`
+/// is one line. An error carries the line and the column.
+///
+/// What YAML has and JSON has not is carried over where it can be and
+/// refused where it cannot: `<<: *base` is applied (the keys are merged
+/// in), a tag becomes an object of one key, and `.inf` and `.nan` - which
+/// JSON would silently write as `null` - are an error.
+pub fn yaml_to_json(yaml: &str, step: Option<&str>) -> Result<String, String> {
+    use serde::Deserialize as _;
+    let mut docs = Vec::new();
+    for doc in serde_norway::Deserializer::from_str(yaml) {
+        let mut value = serde_norway::Value::deserialize(doc).map_err(|e| e.to_string())?;
+        merge_keys(&mut value)?;
+        if has_no_json_number(&value) {
+            return Err("infinity and not-a-number (.inf, .nan) have no JSON form".into());
+        }
+        docs.push(value);
+    }
+    let value = match docs.len() {
+        0 => serde_norway::Value::Null,
+        1 => docs.remove(0),
+        _ => serde_norway::Value::Sequence(docs),
+    };
+    // JSON has only text keys: a number or a boolean is written as its
+    // text, and a key that is a sequence, a map or null has no JSON form.
+    let json = serde_json::to_string(&value).map_err(|e| {
+        if e.to_string().contains("key must be a string") {
+            "a key that is a sequence, a map or null cannot be written as JSON".to_string()
+        } else {
+            e.to_string()
+        }
+    })?;
+    Ok(match step {
+        Some(step) => hs_core::fmt::pretty_json_with(&json, step).unwrap_or(json),
+        None => json,
+    })
+}
+
+/// Words that YAML 1.2 - and the writer used here - take for text, and
+/// that a YAML 1.1 reader (SnakeYAML under Spring Boot, PyYAML, Ansible)
+/// takes for a boolean or a null. Lower-case `true`, `false` and `null`
+/// are not here: the writer already quotes those when they are text.
+const YAML_1_1_WORDS: [&str; 22] = [
+    "y", "Y", "yes", "Yes", "YES", "n", "N", "no", "No", "NO", "on", "On", "ON", "off", "Off",
+    "OFF", "True", "TRUE", "False", "FALSE", "Null", "NULL",
+];
+
+/// Quote every plain value that is one of `YAML_1_1_WORDS`, so that
+/// `"country": "NO"` comes out as `country: 'NO'` and is still text to
+/// every reader. Only a value is touched: a key, and the lines of a block
+/// scalar, are left as written.
+fn quote_yaml_1_1(yaml: &str) -> String {
+    let mut out = String::with_capacity(yaml.len() + 32);
+    // Inside a block scalar: lines indented deeper than this are its text.
+    let mut block: Option<usize> = None;
+    for line in yaml.lines() {
+        let indent = line.len() - line.trim_start().len();
+        if let Some(opened) = block {
+            if line.trim().is_empty() || indent > opened {
+                out.push_str(line);
+                out.push('\n');
+                continue;
+            }
+            block = None;
+        }
+        // Past the dashes of a sequence item, then past a plain key.
+        let mut at = indent;
+        while line[at..].starts_with("- ") {
+            at += 2;
+        }
+        let rest = &line[at..];
+        // A line that starts with a quote is a quoted key or a quoted
+        // value: nothing here is plain.
+        let value_at = if rest.starts_with(['\'', '"']) {
+            None
+        } else {
+            match rest.find(": ") {
+                Some(colon) => Some((at + colon + 2, true)),
+                None => (!rest.ends_with(':')).then_some((at, false)),
+            }
+        };
+        match value_at {
+            Some((v, keyed)) => {
+                let value = &line[v..];
+                if value.starts_with(['|', '>']) {
+                    // The block's lines sit deeper than its key, or than
+                    // the dash of the item it is.
+                    block = Some(if keyed { at } else { at.saturating_sub(1) });
+                }
+                if YAML_1_1_WORDS.contains(&value) {
+                    out.push_str(&line[..v]);
+                    out.push('\'');
+                    out.push_str(value);
+                    out.push('\'');
+                } else {
+                    out.push_str(line);
+                }
+            }
+            None => out.push_str(line),
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// JSON as YAML, key order kept: the text is read straight into YAML's
+/// own ordered value, never through a sorted map. A text value that an
+/// older YAML reader would take for a boolean is quoted.
+pub fn json_to_yaml(json: &str) -> Result<String, String> {
+    let value: serde_norway::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let yaml = serde_norway::to_string(&value).map_err(|e| e.to_string())?;
+    Ok(quote_yaml_1_1(&yaml))
+}
+
 // ---- UI --------------------------------------------------------------------------
 
 pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
@@ -746,14 +979,26 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
             Mode::PropertiesToYaml,
             s.t("dt-yaml-to-yaml"),
         );
+        hs_ui::form::selectable_value(ui, &mut st.mode, Mode::YamlToJson, s.t("dt-yaml-to-json"));
+        hs_ui::form::selectable_value(ui, &mut st.mode, Mode::JsonToYaml, s.t("dt-yaml-from-json"));
     });
     ui.add_space(4.0);
-    form::hint(ui, theme, &s.t("dt-yaml-subset-hint"));
+    // The subset is this file's own reader's; the JSON converters read all
+    // of YAML.
+    form::hint(
+        ui,
+        theme,
+        &s.t(match st.mode {
+            Mode::YamlToJson => "dt-yaml-json-hint",
+            Mode::JsonToYaml => "dt-yaml-from-json-hint",
+            _ => "dt-yaml-subset-hint",
+        }),
+    );
     ui.add_space(8.0);
-    let hint = s.t(if st.mode == Mode::PropertiesToYaml {
-        "dt-yaml-properties-hint"
-    } else {
-        "dt-yaml-input-hint"
+    let hint = s.t(match st.mode {
+        Mode::PropertiesToYaml => "dt-yaml-properties-hint",
+        Mode::JsonToYaml => "dt-yaml-json-input-hint",
+        _ => "dt-yaml-input-hint",
     });
     form::section(ui, theme, &s.t("dt-input"), |ui| {
         util::input(ui, s, theme, st.buffer(), &hint, 10);
@@ -761,6 +1006,10 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
     let input = s
         .expand(st.text())
         .unwrap_or_else(|_| st.text().to_string());
+    if !st.mode.own_reader() {
+        json_modes(st, ui, s, theme, &input);
+        return;
+    }
     let (problems, output, label) = match st.mode {
         Mode::Check => {
             let (_, problems) = parse_yaml(&input);
@@ -774,6 +1023,8 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
             let (node, problems) = parse_properties(&input);
             (problems, to_yaml(&node), "YAML")
         }
+        // Drawn by `json_modes`, above.
+        Mode::YamlToJson | Mode::JsonToYaml => return,
     };
     ui.add_space(8.0);
     form::section(ui, theme, &s.t("dt-yaml-problems"), |ui| {
@@ -802,9 +1053,234 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
     }
 }
 
+/// The converted text of a JSON mode, worked out when the input or the
+/// indent changes and not per frame: a manifest of a few thousand lines
+/// is parsed once. Kept with the tab, so two tabs never share one.
+#[derive(Default)]
+struct Converted {
+    key: u64,
+    result: Option<Result<String, String>>,
+}
+
+/// YAML to JSON and JSON to YAML: the options, then the result or why not.
+fn json_modes(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme, input: &str) {
+    ui.add_space(8.0);
+    if st.mode == Mode::YamlToJson {
+        form::section(ui, theme, &s.t("dt-gen-options"), |ui| {
+            form::field_grid(ui, "dt-yaml-json-grid", |ui| {
+                form::label(ui, &s.t("dt-yaml-json-indent"));
+                form::centred_row_wrapped(ui, |ui| {
+                    for (indent, key) in [
+                        (JsonIndent::Two, "dt-indent-2"),
+                        (JsonIndent::Four, "dt-indent-4"),
+                        (JsonIndent::Tab, "dt-indent-tab"),
+                        (JsonIndent::Minified, "dt-indent-minified"),
+                    ] {
+                        form::selectable_value(ui, &mut st.json_indent, indent, s.t(key));
+                    }
+                });
+                ui.end_row();
+            });
+        });
+        ui.add_space(8.0);
+    }
+    form::section(ui, theme, &s.t("dt-output"), |ui| {
+        if input.trim().is_empty() {
+            form::hint(ui, theme, &s.t("dt-yaml-json-empty"));
+            return;
+        }
+        if util::too_large(ui, s, theme, input) {
+            return;
+        }
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (st.mode as u8, st.json_indent as u8, input).hash(&mut hasher);
+            hasher.finish()
+        };
+        let cache = st.json_cache.clone();
+        let mut cache = cache.lock();
+        if cache.key != key || cache.result.is_none() {
+            cache.key = key;
+            cache.result = Some(match st.mode {
+                Mode::JsonToYaml => json_to_yaml(input),
+                _ => yaml_to_json(input, st.json_indent.step()),
+            });
+        }
+        let label = if st.mode == Mode::YamlToJson {
+            "JSON"
+        } else {
+            "YAML"
+        };
+        match &cache.result {
+            Some(Ok(text)) => util::output(ui, s, theme, label, text, 12),
+            Some(Err(e)) => util::error(ui, theme, &hs_core::fmt::sentence(e)),
+            None => {}
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yaml_becomes_json_with_its_order_and_all_of_yaml_read() {
+        let yaml = "\
+zeta: 1
+alpha:
+  - name: a
+    on: true
+  - {name: b, ratio: 0.5}
+base: &base
+  image: nginx
+copy: *base
+text: |
+  two
+  lines
+";
+        let json = yaml_to_json(yaml, None).expect("converts");
+        assert_eq!(
+            json,
+            r#"{"zeta":1,"alpha":[{"name":"a","on":true},{"name":"b","ratio":0.5}],"base":{"image":"nginx"},"copy":{"image":"nginx"},"text":"two\nlines\n"}"#
+        );
+        // The indent is the one asked for.
+        let pretty = yaml_to_json("a:\n  b: 1\n", Some("    ")).expect("converts");
+        assert_eq!(pretty, "{\n    \"a\": {\n        \"b\": 1\n    }\n}");
+    }
+
+    #[test]
+    fn what_yaml_has_and_json_has_not_is_carried_over_or_refused() {
+        // A merge key means "these keys too": they are merged in where the
+        // `<<` stood, a key of the map's own wins, and no key moves.
+        let merged = yaml_to_json(
+            "base: &b {x: 1, y: 1}\nc:\n  a: 0\n  <<: *b\n  y: 2\n  z: 3\n",
+            None,
+        )
+        .expect("converts");
+        assert_eq!(
+            merged,
+            r#"{"base":{"x":1,"y":1},"c":{"a":0,"x":1,"y":2,"z":3}}"#
+        );
+        // Of several sources the first wins, and a merge inside a merged
+        // map is applied too.
+        let several = yaml_to_json(
+            "a: &a {k: 1}\nb: &b {k: 2, m: 2}\nc: &c {<<: *a, n: 3}\nd: {<<: [*c, *b]}\n",
+            None,
+        )
+        .expect("converts");
+        assert!(
+            several.ends_with(r#""d":{"k":1,"n":3,"m":2}}"#),
+            "{several}"
+        );
+        let e = yaml_to_json("a: {<<: 1}\n", None).expect_err("not a map");
+        assert!(e.contains("merge key"), "{e}");
+        // JSON would write infinity as null, silently: it is refused.
+        for bad in ["a: .inf\n", "a: [1, -.inf]\n", "a: {b: .nan}\n"] {
+            let e = yaml_to_json(bad, None).expect_err("no JSON form");
+            assert!(e.contains("no JSON form"), "{bad}: {e}");
+        }
+        // A tag becomes an object of one key.
+        assert_eq!(
+            yaml_to_json("a: !Ref foo\n", None).expect("converts"),
+            r#"{"a":{"!Ref":"foo"}}"#
+        );
+        // Nothing but a comment is nothing.
+        assert_eq!(
+            yaml_to_json("# only a comment\n", None).expect("converts"),
+            "null"
+        );
+        assert_eq!(yaml_to_json("", None).expect("converts"), "null");
+    }
+
+    #[test]
+    fn text_an_older_reader_takes_for_a_boolean_is_quoted() {
+        let json = r#"{"country":"NO","enabled":"yes","mode":"on","real":true,"none":null,"list":["no","maybe",false],"nested":[{"k":"Off"}],"text":"one\nyes\n","on":"x"}"#;
+        let yaml = json_to_yaml(json).expect("converts");
+        for line in [
+            "country: 'NO'",
+            "enabled: 'yes'",
+            "mode: 'on'",
+            "real: true",
+            "none: null",
+            "- 'no'",
+            "- maybe",
+            "- false",
+            "- k: 'Off'",
+        ] {
+            assert!(
+                yaml.lines().any(|l| l.trim() == line),
+                "{line:?} in:\n{yaml}"
+            );
+        }
+        // The line of a block scalar that says yes is text, and stays as it is.
+        assert!(yaml.lines().any(|l| l.trim() == "yes"), "{yaml}");
+        // A key is not touched.
+        assert!(yaml.lines().any(|l| l == "on: x"), "{yaml}");
+        // And it all comes back as it went in.
+        assert_eq!(yaml_to_json(&yaml, None).expect("back"), json);
+    }
+
+    #[test]
+    fn several_documents_are_a_json_array_and_one_is_itself() {
+        assert_eq!(
+            yaml_to_json("a: 1\n---\nb: 2\n", None).expect("converts"),
+            r#"[{"a":1},{"b":2}]"#
+        );
+        assert_eq!(yaml_to_json("- 1\n- 2\n", None).expect("converts"), "[1,2]");
+        assert_eq!(
+            yaml_to_json("just text", None).expect("converts"),
+            r#""just text""#
+        );
+    }
+
+    #[test]
+    fn a_key_that_is_not_text_is_written_as_text_or_refused() {
+        assert_eq!(
+            yaml_to_json("1: one\ntrue: yes\n", None).expect("converts"),
+            r#"{"1":"one","true":"yes"}"#
+        );
+        let e = yaml_to_json("? [a, b]\n: pair\n", None).expect_err("no JSON form");
+        assert!(e.contains("cannot be written as JSON"), "{e}");
+    }
+
+    #[test]
+    fn broken_yaml_and_broken_json_say_where() {
+        let e = yaml_to_json("a: [1, 2\nb: 3\n", None).expect_err("broken");
+        assert!(e.contains("line"), "{e}");
+        let e = json_to_yaml("{\"a\": }").expect_err("broken");
+        assert!(e.contains("line 1 column"), "{e}");
+    }
+
+    #[test]
+    fn json_becomes_yaml_with_its_order_and_comes_back_the_same() {
+        let json = r#"{"zeta":1,"alpha":[{"name":"a","on":true}],"text":"x: y","empty":null}"#;
+        let yaml = json_to_yaml(json).expect("converts");
+        assert!(yaml.starts_with("zeta: 1\nalpha:\n"), "{yaml}");
+        // A value that would read as a map is quoted.
+        assert!(
+            yaml.contains("text: 'x: y'") || yaml.contains("text: \"x: y\""),
+            "{yaml}"
+        );
+        assert_eq!(yaml_to_json(&yaml, None).expect("back"), json);
+    }
+
+    #[test]
+    fn the_json_modes_have_their_own_buffers_too() {
+        let mut st = State {
+            mode: Mode::YamlToJson,
+            ..Default::default()
+        };
+        st.buffer().push_str("a: 1");
+        st.mode = Mode::JsonToYaml;
+        assert!(st.buffer().is_empty());
+        st.set_text("{}".into());
+        st.mode = Mode::Check;
+        assert!(st.text().is_empty());
+        st.mode = Mode::YamlToJson;
+        assert_eq!(st.text(), "a: 1");
+        assert!(!Mode::YamlToJson.own_reader() && Mode::Check.own_reader());
+    }
 
     #[test]
     fn each_tab_keeps_its_own_text() {

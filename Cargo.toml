@@ -157,6 +157,11 @@ flate2 = "1"
 tar = { version = "0.4", default-features = false }
 # Laying a SQL statement out again (Database -> Prettify).
 sqlformat = "0.5"
+# QR codes in Devtools: the encoder alone, its image and SVG renderers off
+# (the tab draws the modules itself).
+qrcode = { version = "0.14", default-features = false }
+# Test only: an independent QR decoder, so the test of a code is that it scans.
+rqrr = { version = "0.11", default-features = false }
 notify = "8"
 tempfile = "3"
 ttf-parser = "0.25"

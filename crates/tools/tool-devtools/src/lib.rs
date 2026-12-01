@@ -8,17 +8,21 @@ pub mod base64_tool;
 mod convert;
 mod cron;
 pub mod crypto;
+pub mod delimited;
 mod diff_tool;
 pub mod envfile;
 pub mod firebase;
+pub mod format_tool;
 mod generate;
 pub mod hash;
 pub mod jasypt;
 pub mod jwt;
+pub mod lorem;
 mod markup;
 pub mod net;
 pub mod pki;
 pub mod ports;
+pub mod qr;
 mod regex_tool;
 pub mod snippets;
 pub mod url_tool;
@@ -67,11 +71,15 @@ pub enum Utility {
     Ports,
     Snippets,
     EnvFile,
+    // ---- 2026-12-01 (FEAT-0155 to FEAT-0157) ----
+    Format,
+    Qr,
+    Delimited,
 }
 
 impl Utility {
     /// (utility, category key, title key, icon), in sidebar order.
-    pub const ALL: [(Utility, &'static str, &'static str, &'static str); 19] = [
+    pub const ALL: [(Utility, &'static str, &'static str, &'static str); 22] = [
         (Utility::Base64, "dt-cat-encoding", "dt-base64", ph::BINARY),
         (Utility::Url, "dt-cat-encoding", "dt-url", ph::LINK_SIMPLE),
         (
@@ -88,6 +96,12 @@ impl Utility {
             ph::BRACKETS_SQUARE,
         ),
         (Utility::Xml, "dt-cat-encoding", "dt-xml", ph::CODE),
+        (
+            Utility::Format,
+            "dt-cat-encoding",
+            "dt-format",
+            ph::BRACKETS_CURLY,
+        ),
         (
             Utility::Jwt,
             "dt-cat-tokens",
@@ -110,8 +124,10 @@ impl Utility {
             "dt-convert",
             ph::ARROWS_LEFT_RIGHT,
         ),
+        (Utility::Qr, "dt-cat-generate", "dt-qr", ph::QR_CODE),
         (Utility::Regex, "dt-cat-text", "dt-regex", ph::ASTERISK),
         (Utility::Diff, "dt-cat-text", "dt-diff", ph::GIT_DIFF),
+        (Utility::Delimited, "dt-cat-text", "dt-delimited", ph::TABLE),
         (Utility::Net, "dt-cat-network", "dt-net", ph::GLOBE_SIMPLE),
         (Utility::Ports, "dt-cat-network", "dt-ports", ph::PLUGS),
         (
@@ -148,6 +164,9 @@ impl Utility {
             Utility::Ports => "ports",
             Utility::Snippets => "snippets",
             Utility::EnvFile => "env",
+            Utility::Format => "format",
+            Utility::Qr => "qr",
+            Utility::Delimited => "delimited",
         }
     }
     pub fn by_key(key: &str) -> Option<Utility> {
@@ -225,6 +244,9 @@ impl ToolFactory for DevtoolsFactory {
             ports: ports::State::default(),
             snippets: snippets::State::default(),
             envfile: envfile::State::default(),
+            format: part(&restore, "format"),
+            qr: part(&restore, "qr"),
+            delimited: part(&restore, "delimited"),
         })
     }
 }
@@ -253,6 +275,9 @@ pub struct DevtoolsTool {
     ports: ports::State,
     snippets: snippets::State,
     envfile: envfile::State,
+    format: format_tool::State,
+    qr: qr::State,
+    delimited: delimited::State,
 }
 
 impl DevtoolsTool {
@@ -531,7 +556,7 @@ impl Tool for DevtoolsTool {
                         // (`CARD_MAX_WIDTH`) rather than running to the
                         // window edge; Text Diff's two sides use the whole
                         // width (2026-11-07).
-                        let width = if matches!(self.utility, Utility::Diff) {
+                        let width = if matches!(self.utility, Utility::Diff | Utility::Delimited) {
                             ui.available_width()
                         } else {
                             ui.available_width().min(hs_ui::form::CARD_MAX_WIDTH)
@@ -561,6 +586,9 @@ impl Tool for DevtoolsTool {
                             Utility::EnvFile => envfile::ui(&mut self.envfile, ui, s, &theme),
                             Utility::Jasypt => jasypt::ui(&mut self.jasypt, ui, s, &theme),
                             Utility::Pki => pki::ui(&mut self.pki, ui, s, &theme),
+                            Utility::Format => format_tool::ui(&mut self.format, ui, s, &theme),
+                            Utility::Qr => qr::ui(&mut self.qr, ui, s, &theme),
+                            Utility::Delimited => delimited::ui(&mut self.delimited, ui, s, &theme),
                         }
                     });
             });
@@ -679,6 +707,10 @@ impl Tool for DevtoolsTool {
                     // editor read the machine and a file.
                     Utility::Net => self.net.host = body.trim().to_string(),
                     Utility::Ports | Utility::Snippets | Utility::EnvFile => {}
+                    Utility::Format => self.format.input = body,
+                    // Pasted text is what a text code carries.
+                    Utility::Qr => self.qr.set_text(body),
+                    Utility::Delimited => self.delimited.input = body,
                 }
                 true
             }
@@ -720,6 +752,9 @@ impl Tool for DevtoolsTool {
             "regex": self.regex,
             "diff": self.diff,
             "net": serde_json::to_value(&self.net).unwrap_or_default(),
+            "format": self.format,
+            "qr": self.qr.for_save(),
+            "delimited": self.delimited,
         })
     }
 }
@@ -748,6 +783,9 @@ fn picture_spec(u: Utility) -> (Option<&'static str>, u32) {
         Utility::Ports => (None, 0x6366f1),
         Utility::Snippets => (None, 0xec4899),
         Utility::EnvFile => (Some("tune"), 0xfacc15),
+        Utility::Format => (Some("prettier"), 0x56b3b4),
+        Utility::Qr => (None, 0xb45309),
+        Utility::Delimited => (Some("table"), 0x16a34a),
     }
 }
 
@@ -843,9 +881,11 @@ mod tests {
             ("convert.rs", include_str!("convert.rs")),
             ("cron.rs", include_str!("cron.rs")),
             ("crypto.rs", include_str!("crypto.rs")),
+            ("delimited.rs", include_str!("delimited.rs")),
             ("diff_tool.rs", include_str!("diff_tool.rs")),
             ("envfile.rs", include_str!("envfile.rs")),
             ("firebase.rs", include_str!("firebase.rs")),
+            ("format_tool.rs", include_str!("format_tool.rs")),
             ("generate.rs", include_str!("generate.rs")),
             ("hash.rs", include_str!("hash.rs")),
             ("jasypt.rs", include_str!("jasypt.rs")),
@@ -855,6 +895,7 @@ mod tests {
             ("net.rs", include_str!("net.rs")),
             ("pki.rs", include_str!("pki.rs")),
             ("ports.rs", include_str!("ports.rs")),
+            ("qr.rs", include_str!("qr.rs")),
             ("regex_tool.rs", include_str!("regex_tool.rs")),
             ("snippets.rs", include_str!("snippets.rs")),
             ("url_tool.rs", include_str!("url_tool.rs")),

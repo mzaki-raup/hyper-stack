@@ -3,22 +3,29 @@
 //! with its header band, toolbar, browse column and item page.
 
 mod dashboard;
+mod page;
 mod sidebar;
 mod tab;
+mod tree;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use hs_core::Services;
-use hs_core::jobs::JobId;
+use hs_core::jobs::{JobHandle, JobId, Progress};
 use hs_core::tool::{
     CommandDescriptor, OpenRequest, Tool, ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
 };
 use hs_ui::icons::ph;
+use hs_ui::theme::Theme;
+use hs_ui::tree::TreeIcon;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
+use crate::hopfile::Kind;
 use crate::project::{self, Walk};
+use crate::search::Index;
+use crate::tree::{Item, Labels, Node, Pick, Tree};
 
 pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
     id: "etl",
@@ -40,6 +47,154 @@ pub fn project_uri(id: &str) -> String {
     format!("etl://project/{id}")
 }
 
+/// What a request to open one file of the project `id` carries: the
+/// project's own address, then the file's path from its folder. The
+/// project's tab answers to it (`uri_affinity`), so a recent file opens in
+/// the tab its project already has.
+pub fn file_uri(id: &str, path: &str) -> String {
+    format!("etl://project/{id}/file/{path}")
+}
+
+/// A request's address taken apart: the project's id, and the file's path
+/// when it names one.
+fn parse_uri(uri: &str) -> Option<(&str, Option<&str>)> {
+    let rest = uri.strip_prefix("etl://project/")?;
+    Some(match rest.split_once("/file/") {
+        Some((id, path)) => (id, Some(path)),
+        None => (rest, None),
+    })
+}
+
+/// A row's, a result's or a page's picture: a Material picture when those
+/// are on for this activity, else a glyph in that picture's colour
+/// (CR-0065, CR-0068).
+pub(crate) struct Art {
+    pub icon: TreeIcon,
+    /// The glyph the picture stands in for, and the colour it is drawn in.
+    pub glyph: &'static str,
+    pub colour: egui::Color32,
+}
+
+impl Art {
+    /// The mark a page title wears: the picture, or the glyph in the
+    /// picture's colour - never a glyph in the control's own colour.
+    pub fn mark(self) -> hs_ui::form::Mark {
+        match self.icon {
+            TreeIcon::Image(_) => hs_ui::form::Mark::tree(self.icon),
+            TreeIcon::Glyph(_) => hs_ui::form::Mark::glyph(self.glyph, Some(self.colour)),
+        }
+    }
+
+    /// The glyph in the picture's colour, for a row or a card that takes a
+    /// product's icon.
+    pub fn tinted(&self) -> hs_ui::icons::ConnIcon {
+        hs_ui::icons::ConnIcon {
+            glyph: self.glyph,
+            image: None,
+            tint: hs_ui::icons::ConnTint::Brand(self.colour),
+        }
+    }
+}
+
+fn art(
+    picture: Option<egui::ImageSource<'static>>,
+    glyph: &'static str,
+    material: bool,
+    theme: &Theme,
+) -> Art {
+    let colour = picture
+        .as_ref()
+        .and_then(hs_ui::fileicons::picture_colour)
+        .unwrap_or(theme.accent);
+    Art {
+        icon: match picture {
+            Some(src) if material => TreeIcon::Image(src),
+            _ => TreeIcon::Glyph(glyph.to_string()),
+        },
+        glyph,
+        colour,
+    }
+}
+
+fn kind_art(kind: &str, glyph: &'static str, material: bool, theme: &Theme) -> Art {
+    art(hs_ui::fileicons::for_kind(kind), glyph, material, theme)
+}
+
+fn folder_art(name: &str, material: bool, theme: &Theme) -> Art {
+    art(
+        Some(hs_ui::fileicons::for_folder(name)),
+        ph::FOLDER,
+        material,
+        theme,
+    )
+}
+
+/// A pipeline's or a workflow's picture, the two told apart, the same in
+/// the tree, in a search result, on the page and on the dashboard.
+pub(crate) fn file_art(kind: Kind, material: bool, theme: &Theme) -> Art {
+    match kind {
+        Kind::Pipeline => kind_art("pipeline", ph::SHUFFLE, material, theme),
+        Kind::Workflow => kind_art("workflow", ph::GEAR_SIX, material, theme),
+    }
+}
+
+/// A metadata kind's picture, by its folder's name.
+pub(crate) fn metadata_art(folder: &str, material: bool, theme: &Theme) -> Art {
+    let (kind, glyph) = match folder {
+        "rdbms" => ("database", ph::DATABASE),
+        "pipeline-run-configuration" | "workflow-run-configuration" => {
+            ("run-configuration", ph::GEAR)
+        }
+        "dataset" => ("dataset", ph::TABLE),
+        "unit-test" => ("unit-test", ph::FLASK),
+        _ => ("metadata", ph::TAG),
+    };
+    kind_art(kind, glyph, material, theme)
+}
+
+pub(crate) fn variables_art(material: bool, theme: &Theme) -> Art {
+    kind_art("variable", ph::SLIDERS_HORIZONTAL, material, theme)
+}
+
+/// The picture of one row of the tree.
+pub(crate) fn row_art(node: &Node, material: bool, theme: &Theme) -> Art {
+    match (node.item, &node.pick) {
+        (Item::Pipelines, _) => folder_art("pipelines", material, theme),
+        (Item::Workflows, _) => folder_art("workflows", material, theme),
+        (Item::Folder, _) => folder_art(&node.label, material, theme),
+        (Item::File(kind), _) => file_art(kind, material, theme),
+        (Item::MetadataKind, Some(Pick::Metadata(folder))) => metadata_art(folder, material, theme),
+        (Item::Metadata | Item::MetadataKind, _) => {
+            kind_art("metadata", ph::DATABASE, material, theme)
+        }
+        (Item::Variables, _) => variables_art(material, theme),
+    }
+}
+
+/// What a metadata folder is called: Hop's five known kinds by their names
+/// here, any other by its folder's own name in Title Case
+/// (`neo4j-connection` is "Neo4j Connection").
+pub(crate) fn kind_label(s: &Services, folder: &str) -> String {
+    match folder {
+        "rdbms"
+        | "pipeline-run-configuration"
+        | "workflow-run-configuration"
+        | "dataset"
+        | "unit-test" => s.t(&format!("etl-kind-{folder}")),
+        other => other
+            .split('-')
+            .map(|word| {
+                let mut letters = word.chars();
+                match letters.next() {
+                    Some(first) => first.to_uppercase().chain(letters).collect::<String>(),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
 pub struct EtlFactory;
 
 impl ToolFactory for EtlFactory {
@@ -50,10 +205,8 @@ impl ToolFactory for EtlFactory {
         let state: State = restore
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
-        let mut tool = EtlTool {
-            state,
-            ..Default::default()
-        };
+        let mut tool = EtlTool::default();
+        tool.state = state;
         if tool.state.project_id.is_some() {
             tool.load(services);
         }
@@ -61,13 +214,15 @@ impl ToolFactory for EtlFactory {
     }
 }
 
-/// What the workspace restores: which project, and whether its browse
-/// column is shown. No credential exists to keep out of it.
+/// What the workspace restores: which project, whether its browse column
+/// is shown, and what was picked in it. No credential exists to keep out
+/// of it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
     pub project_id: Option<String>,
     pub browse: bool,
+    pub picked: Option<Pick>,
 }
 
 impl Default for State {
@@ -75,8 +230,17 @@ impl Default for State {
         State {
             project_id: None,
             browse: true,
+            picked: None,
         }
     }
+}
+
+/// A project as read: what the walk found, the search index over its
+/// files, and the tree built from both. Made once per walk.
+pub(crate) struct Project {
+    pub walk: Walk,
+    pub index: Index,
+    pub tree: Tree,
 }
 
 /// Where the project's walk stands.
@@ -85,12 +249,23 @@ pub(crate) enum Loaded {
     #[default]
     Idle,
     Walking(JobId),
-    Ready(Box<Walk>),
+    Ready(Box<Project>),
     Failed(String),
 }
 
 /// A walk's answer, with the number of the walk it answers.
-type Inbox = Arc<Mutex<Option<(u64, Result<Walk, String>)>>>;
+type Inbox = Arc<Mutex<Option<(u64, Result<(Walk, Index), String>)>>>;
+
+/// Leave walk `no`'s answer for the UI. A cancelled walk still finishes -
+/// it may be inside one large file - and by then a newer walk's answer can
+/// be waiting: that one is kept, or the tab would wait for ever on an
+/// answer the older walk wrote over.
+fn deliver(inbox: &Inbox, no: u64, read: Result<(Walk, Index), String>) {
+    let mut slot = inbox.lock();
+    if slot.as_ref().is_none_or(|(held, _)| *held <= no) {
+        *slot = Some((no, read));
+    }
+}
 
 #[derive(Default)]
 pub struct EtlTool {
@@ -104,8 +279,21 @@ pub struct EtlTool {
     /// Bumped by every walk and cancel; an older walk's answer is dropped.
     walk_no: u64,
     inbox: Inbox,
+    /// The running walk's Job, so a tab that closes stops it (`Drop`).
+    job: Option<JobHandle>,
     /// The sidebar's Delete, waiting for its confirmation: the project's id.
     confirm_delete: Option<String>,
+    /// The browse column: the tree, its filter, Search and its results.
+    browse: tree::Browse,
+    /// The transform or action a search result pointed at, in the picked
+    /// file.
+    picked_node: Option<String>,
+    /// The page's table, built when the pick changes and not per frame.
+    page: page::Page,
+    /// A Recent change on the dashboard, waiting for its confirmation
+    /// (CR-0067): `Some(None)` clears the list, `Some(Some(..))` removes
+    /// that project's file.
+    confirm_recent: Option<Option<(String, String)>>,
     assistant: hs_ui::ai_assistant::AssistantPanel,
 }
 
@@ -129,22 +317,32 @@ impl EtlTool {
         self.env_id = entry.environment.clone();
         self.walk_no += 1;
         let (no, root, inbox) = (self.walk_no, entry.root, self.inbox.clone());
+        let max_mb = s.settings.read().etl.max_file_mb;
         let handle = s.jobs.spawn(
             format!("Reading {}", self.name),
             "etl",
             move |h| async move {
                 let token = h.cancel_token();
-                let walked = tokio::task::spawn_blocking(move || {
-                    project::walk(&root, &|| token.is_cancelled())
+                let job = h.clone();
+                // The walk, then every file's outline for the tree and
+                // Search: one Job, and a cancel stops it between files.
+                let read = tokio::task::spawn_blocking(move || {
+                    let cancelled = || token.is_cancelled();
+                    let walk = project::walk(&root, &cancelled)?;
+                    let index = Index::build(&root, &walk, max_mb, &cancelled, &|done, of| {
+                        job.set_progress(Progress::Fraction(done as f32 / of.max(1) as f32));
+                    })?;
+                    Ok((walk, index))
                 })
                 .await
                 .unwrap_or_else(|e| Err(format!("The walk stopped unexpectedly: {e}")));
-                let outcome = walked.as_ref().map(|_| ()).map_err(Clone::clone);
-                *inbox.lock() = Some((no, walked));
+                let outcome = read.as_ref().map(|_| ()).map_err(Clone::clone);
+                deliver(&inbox, no, read);
                 outcome
             },
         );
         self.loaded = Loaded::Walking(handle.id());
+        self.job = Some(handle);
     }
 
     /// Stop a running walk: the Job is cancelled and its answer dropped.
@@ -156,8 +354,9 @@ impl EtlTool {
         }
     }
 
-    /// Take what the walk delivered since the last frame.
-    fn drain(&mut self) {
+    /// Take what the walk delivered since the last frame, and build the
+    /// tree from it: once per walk, not per frame.
+    fn drain(&mut self, s: &Services) {
         let Some((no, result)) = self.inbox.lock().take() else {
             return;
         };
@@ -165,16 +364,62 @@ impl EtlTool {
             return;
         }
         self.loaded = match result {
-            Ok(walk) => {
+            Ok((walk, index)) => {
                 if let Some(id) = &self.state.project_id {
                     dashboard::FIGURES
                         .lock()
                         .insert(id.clone(), (walk.pipelines.len(), walk.workflows.len()));
                 }
-                Loaded::Ready(Box::new(walk))
+                let kind = |folder: &str| kind_label(s, folder);
+                let tree = Tree::build(
+                    &walk,
+                    &Labels {
+                        pipelines: s.t("etl-section-pipelines"),
+                        workflows: s.t("etl-section-workflows"),
+                        metadata: s.t("etl-section-metadata"),
+                        variables: s.t("etl-section-variables"),
+                        kind: &kind,
+                    },
+                );
+                self.browse.reset(&tree);
+                if let Some(pick) = &self.state.picked {
+                    self.browse.reveal(&tree, pick);
+                }
+                self.page.reset();
+                Loaded::Ready(Box::new(Project { walk, index, tree }))
             }
             Err(e) => Loaded::Failed(e),
         };
+    }
+
+    /// Show an item on the page. A file the user opened is remembered for
+    /// the dashboard's Recent; one restored with the tab is not opened
+    /// again.
+    fn pick(&mut self, s: &Services, pick: Pick, node: Option<String>) {
+        if let (Pick::File(path), Some(id)) = (&pick, &self.state.project_id)
+            && let Some(kind) = Kind::of(path)
+        {
+            let recents = crate::recent::shared(s);
+            if recents.write().touch(id, path, kind) {
+                crate::recent::save(s, &recents);
+            }
+        }
+        if let Loaded::Ready(project) = &self.loaded {
+            self.browse.reveal(&project.tree, &pick);
+        }
+        self.state.picked = Some(pick);
+        self.picked_node = node;
+        self.page.reset();
+    }
+}
+
+impl Drop for EtlTool {
+    /// A closed tab's walk stops with it: left running, it would go on to
+    /// read every file of a project nobody is looking at (§7).
+    fn drop(&mut self) {
+        if let Some(job) = self.job.take() {
+            job.cancel_token().cancel();
+        }
     }
 }
 
@@ -215,10 +460,10 @@ impl Tool for EtlTool {
             .header(self.name.clone())
             .plain("Apache Hop".to_string())
             .fact("Folder", self.root.display().to_string());
-        if let Loaded::Ready(w) = &self.loaded {
+        if let Loaded::Ready(p) = &self.loaded {
             h = h
-                .fact("Pipelines", w.pipelines.len().to_string())
-                .fact("Workflows", w.workflows.len().to_string());
+                .fact("Pipelines", p.walk.pipelines.len().to_string())
+                .fact("Workflows", p.walk.workflows.len().to_string());
         }
         Some(h)
     }
@@ -298,21 +543,35 @@ impl Tool for EtlTool {
         serde_json::to_value(&self.state).unwrap_or(serde_json::Value::Null)
     }
 
+    fn uri_affinity(&self, uri: &str) -> Option<u8> {
+        // A file of this tab's project opens here, not in a second tab.
+        let (id, file) = parse_uri(uri)?;
+        (file.is_some() && self.state.project_id.as_deref() == Some(id)).then_some(0)
+    }
+
     fn open(&mut self, item: OpenRequest, cx: &mut ToolContext) -> bool {
         let OpenRequest::File { uri, .. } = item else {
             return false;
         };
-        let Some(id) = uri.strip_prefix("etl://project/") else {
+        let Some((id, file)) = parse_uri(&uri) else {
             return false;
         };
-        if self.state.project_id.as_deref() == Some(id) {
-            return true;
+        if self.state.project_id.as_deref() != Some(id) {
+            self.state = State {
+                project_id: Some(id.to_string()),
+                ..Default::default()
+            };
+            self.picked_node = None;
+            // Another project's open folders, filter and results are not
+            // this one's.
+            self.browse = tree::Browse::default();
+            self.load(cx.services);
         }
-        self.state = State {
-            project_id: Some(id.to_string()),
-            ..Default::default()
-        };
-        self.load(cx.services);
+        if let Some(path) = file {
+            // Shown at once in a tab that is ready; in one still reading,
+            // when its walk arrives (`drain` reveals what is picked).
+            self.pick(cx.services, Pick::File(path.to_string()), None);
+        }
         true
     }
 
@@ -329,5 +588,72 @@ impl Tool for EtlTool {
             hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open);
         tab::body(self, &mut content, cx);
         tab::assistant_column(self, ui, assistant_rect, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hs_core::jobs::Jobs;
+    use hs_core::runtime::{AppRuntime, NoopWaker};
+
+    #[test]
+    fn an_address_is_a_project_and_perhaps_a_file() {
+        assert_eq!(parse_uri(&project_uri("p1")), Some(("p1", None)));
+        assert_eq!(
+            parse_uri(&file_uri("p1", "staging/load.hpl")),
+            Some(("p1", Some("staging/load.hpl")))
+        );
+        // A folder named `file` inside the project is part of the path.
+        assert_eq!(
+            parse_uri(&file_uri("p1", "staging/file/x.hpl")),
+            Some(("p1", Some("staging/file/x.hpl")))
+        );
+        assert_eq!(parse_uri("file:///work/load.hpl"), None);
+        assert_eq!(parse_uri("etl://other/p1"), None);
+    }
+
+    #[test]
+    fn a_file_of_the_tabs_project_opens_in_that_tab() {
+        let mut tool = EtlTool::default();
+        tool.state.project_id = Some("p1".into());
+        assert_eq!(tool.uri_affinity(&file_uri("p1", "a.hpl")), Some(0));
+        assert_eq!(tool.uri_affinity(&file_uri("p2", "a.hpl")), None);
+        // The project's own address is matched exactly by the shell.
+        assert_eq!(tool.uri_affinity(&project_uri("p1")), None);
+        assert_eq!(
+            EtlTool::default().uri_affinity(&file_uri("p1", "a.hpl")),
+            None
+        );
+    }
+
+    #[test]
+    fn an_older_walks_answer_does_not_replace_a_newer_ones() {
+        let inbox = Inbox::default();
+        deliver(&inbox, 2, Err("the newer walk".into()));
+        deliver(&inbox, 1, Err("Cancelled".into()));
+        let held = inbox.lock().take().expect("an answer");
+        assert_eq!(held.0, 2);
+        assert_eq!(held.1.err().as_deref(), Some("the newer walk"));
+        // In order, the later one wins.
+        deliver(&inbox, 3, Err("first".into()));
+        deliver(&inbox, 4, Err("second".into()));
+        assert_eq!(inbox.lock().take().map(|(no, _)| no), Some(4));
+    }
+
+    #[test]
+    fn a_closed_tabs_walk_is_stopped() {
+        let runtime = AppRuntime::new(Arc::new(NoopWaker)).expect("a runtime");
+        let jobs = Jobs::new(runtime);
+        let handle = jobs.spawn("Reading a project", "etl", |h| async move {
+            h.cancel_token().cancelled().await;
+            Err("Cancelled".into())
+        });
+        let token = handle.cancel_token();
+        let mut tool = EtlTool::default();
+        tool.job = Some(handle);
+        assert!(!token.is_cancelled());
+        drop(tool);
+        assert!(token.is_cancelled(), "closing the tab cancels its Job");
     }
 }

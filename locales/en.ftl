@@ -5174,6 +5174,18 @@ etl-refresh = Refresh
 etl-refresh-tip = Read the project's folder again
 etl-open-editor = Open in Editor
 etl-open-editor-tip = Open the project's folder in the Editor activity
+etl-search = Search
+etl-search-tip = Search file names and the transforms and actions inside them
+etl-search-hint = Search files, transforms and actions
+etl-search-idle = Type a file's name, or the name of a transform or an action.
+etl-search-none = Nothing in this project matches.
+etl-search-count = { $n ->
+    [one] 1 result
+   *[other] { $n } results
+}
+etl-search-first = The first { $n } results. Type more to narrow them.
+etl-filter = Filter by name
+etl-filter-none = Nothing in this project matches the filter.
 etl-protected = { $env } is a protected environment. This activity only reads, so nothing here can change the project.
 etl-pick-project = Pick a Hop project in the sidebar, or add one.
 etl-reading = Reading { $name }…
@@ -5208,6 +5220,49 @@ etl-count-variables = { $n ->
     [one] 1 variable
    *[other] { $n } variables
 }
+etl-count-transforms = { $n ->
+    [one] 1 transform
+   *[other] { $n } transforms
+}
+etl-count-actions = { $n ->
+    [one] 1 action
+   *[other] { $n } actions
+}
+etl-count-hops = { $n ->
+    [one] 1 hop
+   *[other] { $n } hops
+}
+etl-count-entries = { $n ->
+    [one] 1 entry
+   *[other] { $n } entries
+}
+etl-kind-pipeline = Pipeline
+etl-kind-workflow = Workflow
+etl-kind-rdbms = Connections
+etl-kind-pipeline-run-configuration = Pipeline Run Configurations
+etl-kind-workflow-run-configuration = Workflow Run Configurations
+etl-kind-dataset = Datasets
+etl-kind-unit-test = Unit Tests
+etl-kind-sub = A kind of metadata this project keeps, one file per entry.
+etl-variables-sub = The variables this project's project-config.json sets.
+etl-fact-path = Path
+etl-fact-entries = Entries
+etl-transforms = Transforms
+etl-actions = Actions
+etl-col-name = Name
+etl-col-type = Type
+etl-no-transforms = This pipeline has no transforms yet.
+etl-no-actions = This workflow has no actions yet.
+etl-file-gone = This file is no longer in the project. Refresh to read the folder again.
+etl-problem-large = This file is larger than { $mb } MB, so it was not read. The limit is in Settings → ETL.
+etl-problem-unreadable = This file could not be read: { $error }
+etl-problem-malformed = This file could not be parsed: { $error }
+etl-recent = Recent
+etl-recent-none = No files opened yet. Pick a pipeline or a workflow in a project's tab.
+etl-recent-clear = Clear History
+etl-recent-clear-body = Forget every recent file? The files themselves are not touched.
+etl-recent-remove-title = Remove from Recent
+etl-recent-remove-body = Forget { $name }? The file itself is not touched.
 settings-etl = ETL
 settings-etl-sub = Apache Hop projects, each a folder on this machine, and how their tabs read them.
 settings-etl-projects = Hop Projects

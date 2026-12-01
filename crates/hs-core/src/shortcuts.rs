@@ -253,6 +253,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("idm.realm", "Ctrl+Alt+Shift+R"),
     ("analytics.search", "Ctrl+Alt+B"),
     ("analytics.browse", "Ctrl+Alt+Shift+B"),
+    ("etl.search", "Ctrl+Alt+H"),
     ("etl.browse", "Ctrl+Alt+Shift+H"),
     ("queue.publish", "Ctrl+Alt+Shift+M"),
     ("vault.lock", "Ctrl+Shift+L"),

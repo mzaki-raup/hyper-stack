@@ -4940,6 +4940,7 @@ fn etl_detail(
                     Ok(()) => {
                         state.etl_draft = None;
                         state.etl_selected = None;
+                        tool_etl::recent::forget_project(s, &id);
                         tool_etl::project::notify_changed(s);
                     }
                     Err(e) => effects.push(SettingsEffect::Toast(

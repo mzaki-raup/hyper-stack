@@ -11,7 +11,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Added
+
+- Email activity specified: the test mail a local SMTP catcher holds (Mailpit, MailCatcher, MailHog,
+  smtp4dev, Inbucket) read in a tab per server behind one provider trait - list, search, the message
+  with its text, HTML source, headers, raw source and attachments, Open in Browser, delete and mark
+  read; phase S, spec `docs/tools/email.md`, decision ADR-038, ledger FEAT-0148 to FEAT-0152 (v0.12.0)
 
 ## 0.156.0 — 2026-12-01
 

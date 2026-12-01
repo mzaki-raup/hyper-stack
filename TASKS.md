@@ -150,13 +150,93 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.11.0
-Features : FEAT-0147
+Version : v0.12.0
+Features : FEAT-0152
 Bugs : BUG-0077
 Change Request : CR-0104
 ```
 
 ---
+
+## v0.12.0 — Planned
+
+> **Email**, the test mail a local SMTP catcher holds. Spec
+> `docs/tools/email.md`, decision ADR-038, depth-programme phase S.
+> Specified 2026-12-01 at the owner's request ("plan to add Email
+> activity where user can read email from mailpit, mailcatcher, etc.");
+> the owner's answers are the spec's §10: all five products, delete and
+> mark read and nothing more, HTML as a text preview with Open in
+> Browser, the rail after Queue.
+
+### FEAT-0148 · Email: the shell, the provider trait and Mailpit's list
+- **State:** Pending · **Spec:** docs/tools/email.md §3, §4.1, §4.2, §5, §7, §8 · **Phase:** S
+- **Source:** owner, 2026-12-01
+- **Scope:** `crates/tools/tool-email/` with `EmailFactory` (id `email`, category Infra, rail after Queue); `MailProvider` with its shared types and `Caps`; the Mailpit provider (`/api/v1`: info, messages with paging, search passed through); connection kind `mailpit` in `hs_core::connections` with `EMAIL_KINDS` and `is_email_kind`, its form in Settings → Email (Name, URL, Environment, Credential through `hs_core::service_auth` - None by default, Username and Password, Token, API Key - Use Saved Credential, Verify TLS, CA File), Test Connection with the product and version, and the page's three settings; the dashboard, the sidebar with the product's mark, a tab per server with the header band, the toolbar (List toggle first, Refresh, AI hard right; the write verbs arrive with FEAT-0150), the list as a `DataTable` with search, paging and the status line, and its empty, loading and error states; the `mail` bench profile with Mailpit and the seed script, `HS_MAILPIT`; the palette commands of §9 that this item has, and a free shortcut chosen for `email.search`
+- [ ] The crate, the trait, the shared types, the capability table
+- [ ] The Mailpit provider: version, list, paging, search
+- [ ] Connection kind, Settings → Email, Test Connection
+- [ ] Dashboard, sidebar, tab, list, states
+- [ ] Bench: `mail` profile, Mailpit, the seed script; `HS_MAILPIT`; bench/README
+- [ ] Test: Mailpit's recorded answers into the shared types; the capability table; a saved password greps clean from the data folder; `egui_kittest` over the list's states; a live test gated on `HS_MAILPIT`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench Mailpit: add the server, list, search, page; the *Checking a screen* list
+- [ ] Docs: spec · README (with a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS · bench/README
+
+### FEAT-0149 · Email: the message beside the list
+- **State:** Pending · **Spec:** docs/tools/email.md §3.3, §4.3, §4.6, §6 · **Phase:** S
+- **Source:** owner, 2026-12-01: HTML as a text preview, with Open in Browser for the real rendering
+- **Scope:** the picked message in a resizable column beside the list with its structured header and header facts (`form::detail_table`); the sub-tabs Text, HTML (sanitised text preview, the message's links each with Copy and Open in Browser, the source in the read-only editor), Headers (`DataTable`), Raw and Attachments (`DataTable`, Save through `hs_core::download`, image preview under the size limit); `strip_tags` moved from `tool-api` to `hs-core` and used by both; **Open in Browser** through an `OpenRequest` to the Browser activity with the server's rendered-HTML address, never a credential in the URL; Save .eml, Copy Link, Copy Message ID; the AI context as header facts only with **Share Body with AI** off for every message when opened; no body, subject, recipient or link in any log line; nothing of a message on disk
+- **Depends on:** FEAT-0148
+- [ ] The message column, header facts, the five sub-tabs
+- [ ] `strip_tags` shared; links extracted; the HTML source
+- [ ] Attachments: list, save, image preview
+- [ ] Open in Browser; Save .eml; the copy verbs
+- [ ] The AI context rule and Share Body with AI
+- [ ] Test: a message's parts from Mailpit's recorded answers; links extracted from HTML; the stripped preview holds no tag or script; **a message's subject, recipient, body and link reach no log line, and the AI context holds no body until the toggle is on**
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — each sample message of the seed: text, HTML, headers, raw, an attachment saved, an image previewed, Open in Browser
+- [ ] Docs: spec · README · CHANGELOG · GOTCHAS
+
+### FEAT-0150 · Email: delete, mark read and Live
+- **State:** Pending · **Spec:** docs/tools/email.md §4.5, §6, §7 · **Phase:** S
+- **Source:** owner, 2026-12-01: "Delete and mark read", nothing more
+- **Scope:** Delete for the picked or selected messages behind a confirmation that names the message or the count; **Delete All** behind a typed confirmation (the server's name); Mark Read and Mark Unread where the server keeps the flag, a message marked read when it is opened; each write a Job where it is long, with cancel; **the protected-environment guard** on every write verb until Allow Writes for the tab, with the reason, and the one note that Mailpit marks a message read on the read; a verb the server cannot do drawn disabled with the reason; **Live** re-listing on the timer of Settings → Email while the tab is in front, new mail added at the top without moving the selection; multi-selection in the list and its `Delete` key
+- **Depends on:** FEAT-0149
+- [ ] Delete, Delete All, the mark verbs, with their confirmations
+- [ ] The protected-environment guard and Allow Writes
+- [ ] Live by polling; the selection kept
+- [ ] Test: Delete All refused without its typed confirmation; every write refused on a protected server until Allow Writes; a disabled verb carries its reason; new mail merged without moving the selection; a live delete and mark gated on `HS_MAILPIT`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — delete one, delete several, Delete All with its typed confirmation, mark read and unread, Live while the seed sends; a protected environment refuses each write
+- [ ] Docs: spec · README · CHANGELOG · GOTCHAS
+
+### FEAT-0151 · Email: MailCatcher and MailHog
+- **State:** Pending · **Spec:** docs/tools/email.md §4.1, §4.2, §4.4, §8.2, §8.3 · **Phase:** S
+- **Source:** owner, 2026-12-01: "All five"
+- **Scope:** connection kinds `mailcatcher` and `mailhog` with their providers; MailCatcher's list of everything paged and searched in memory with the 5,000 cap and its note; MailHog's v2 list and search where the server has them and v1 otherwise; **the MIME decoder** (`mime.rs`) for MailHog's undecoded bodies and for every product's raw source, with a message that will not decode shown by its headers and source; the dependency it needs added here, after `cargo deny` (ADR-038); no read flag on either, so the unread column is left out and the mark verbs disabled with one reason; MailHog has no rendered-HTML address, so Open in Browser is disabled there with the reason; both products in the bench's `mail` profile, `HS_MAILCATCHER` and `HS_MAILHOG`
+- **Depends on:** FEAT-0150
+- [ ] The MIME decoder and its dependency; `cargo deny`
+- [ ] The MailCatcher provider; local paging and search
+- [ ] The MailHog provider; v2 with v1 as the fallback
+- [ ] Bench: both containers; the seed sends to them; bench/README
+- [ ] Test: each product's recorded answers into the shared types; the decoder over a plain message, an inline image, an attachment, an encoded subject and one that will not decode; local search and paging; the capability table; live tests gated on `HS_MAILCATCHER` and `HS_MAILHOG`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the same sample set on each of the two servers; the disabled verbs with their reasons
+- [ ] Docs: spec · README · CHANGELOG · GOTCHAS · bench/README
+
+### FEAT-0152 · Email: smtp4dev and Inbucket, the servers with mailboxes
+- **State:** Pending · **Spec:** docs/tools/email.md §4.1, §4.2, §5, §8.3 · **Phase:** S
+- **Source:** owner, 2026-12-01: "All five"
+- **Scope:** connection kinds `smtp4dev` and `inbucket` with their providers; the **mailbox** picker above the search field (`form::pick_field`) - smtp4dev's mailboxes listed by the server, Inbucket's named on the connection (the Mailboxes field) since the server cannot list them; smtp4dev's paging and search terms, its read flag (set only: Mark Unread disabled with the reason) and its version; Inbucket's per-mailbox list paged and searched in memory, its `seen` flag (set only), its version-dependent fields as capabilities; whether Inbucket has a rendered-HTML address confirmed against the bench server; both products in the bench's `mail` profile, `HS_SMTP4DEV` and `HS_INBUCKET`
+- **Depends on:** FEAT-0151
+- [ ] The mailbox picker and the Mailboxes field
+- [ ] The smtp4dev provider
+- [ ] The Inbucket provider
+- [ ] Bench: both containers; the seed sends to them; bench/README
+- [ ] Test: each product's recorded answers into the shared types; mailboxes listed and named; the capability table; live tests gated on `HS_SMTP4DEV` and `HS_INBUCKET`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the same sample set on each of the two servers, a mailbox picked on each
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS · bench/README
 
 ## v0.11.0 — Completed
 

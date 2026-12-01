@@ -1,0 +1,449 @@
+# Tool spec — Email
+
+**Status:** draft, decisions recorded (§10) · **Last updated:** 2026-12-01 · **Phase:** S
+(`docs/10-depth-programme.md`) · **Decisions:** ADR-038
+
+## 1. Purpose
+
+Read the test email a local **SMTP catcher** is holding - the sign-up
+confirmation, the password reset, the nightly report an application just
+"sent" in development - without leaving HyperStack: one tab per server,
+the messages listed and searched, the picked one read beside the list
+with its text, its HTML, its headers, its source and its attachments.
+
+Five products, behind one provider trait: **Mailpit**, **MailCatcher**,
+**MailHog**, **smtp4dev** and **Inbucket**. Each speaks its own HTTP API;
+what they share is small (§4.1), and what only some of them have is a
+capability the tab draws disabled, with the reason, where a server lacks
+it.
+
+It is **not** a mail client. It does not read a real mailbox (IMAP, POP3,
+Exchange, Gmail), it does not compose or send mail, and it never relays a
+caught message to a real SMTP server (§6). What it may change on a server
+is narrow: delete messages and mark them read or unread.
+
+## 2. User stories
+
+- As a developer, I want the email my app just sent to show up beside my
+  code, so that I can check its subject, its recipients and its link
+  without switching to the catcher's web page.
+- As a tester, I want to search the caught mail by recipient or subject,
+  so that I can find the one message a test run produced.
+- As a developer, I want a message's text, its HTML source and the links
+  in it, so that I can copy a confirmation link or see why a template
+  rendered wrongly.
+- As a developer, I want the real rendering one click away, so that I can
+  see the message as a mail client would.
+- As a tester, I want to clear the catcher before a run, so that the next
+  messages are the run's own.
+- As anyone, I want new mail to appear by itself while I watch a flow.
+
+## 3. Layout
+
+### 3.1 Dashboard (the permanent home tab)
+
+Through `hs_ui::dashboard`, like the other activities: the band; the
+summaries *Servers*, *Messages*, *Unread*, *Open Tabs* (the two middle
+figures from the servers open in tabs, and *Unread* only from servers
+that keep a read flag); **Start Here** with **Add Mail Server**; **Saved
+Servers** (a grid, each with its product's mark); **Open Here**.
+
+### 3.2 Sidebar
+
+The saved servers, one list, each row its product's real mark (CR-0079;
+a glyph in the product's colour for a product with no logo), its name
+and its address; the grip to reorder; right-click Open, Edit, Delete
+(confirmed, CR-0067).
+
+### 3.3 A tab per server
+
+```
+┌ header band: [Mailpit mark] Local Mail · Mailpit 1.34.1 · http://127.0.0.1:8025 · 42 messages ┐
+│ [⇤ List] [⟳ Refresh] [◉ Live] [🗑 Delete] [🧹 Delete All] [✓ Mark Read]            [✦ AI] │
+├───────────────────────────────────────────┬──────────────────────────────────────────────────┤
+│ [Search…                              ]   │ Message                                          │
+│ ● From           Subject        Received  │ ──────────────────────────────────────────────── │
+│ ● app@shop.test  Reset your pa… 10:42     │ ✉ Reset your password                            │
+│   app@shop.test  Welcome, Ana   10:40  📎 │ ──────────────────────────────────────────────── │
+│   cron@shop.test Nightly report 03:00  📎 │ From  app@shop.test     To  ana@example.test     │
+│                                           │ [Text] [HTML] [Headers] [Raw] [Attachments (1)]  │
+│ 42 messages · 1 unread                    │ Hello Ana, use the link below to …               │
+│                                           │ [↗ Open in Browser] [⤓ Save .eml] [⧉ Copy Link…] │
+└───────────────────────────────────────────┴──────────────────────────────────────────────────┘
+```
+
+- **Header band** (`hs_core::tool::ToolHeader`): the product's mark and
+  colour, the server's name, the product and its version where the server
+  tells it, its address and its message count. The same mark as the tab
+  and the sidebar row (owner, 2026-11-06).
+- **Toolbar** (main size): the **List** toggle first (CR-0073: it shows
+  and hides the list column), then **Refresh**, **Live**, **Delete**,
+  **Delete All**, **Mark Read** / **Mark Unread**; the AI assistant hard
+  right through `toolbar::hard_right`. A verb the server cannot do is
+  drawn disabled with the reason as its tooltip, never left out.
+- **The list** (left, resizable, hideable): a search field, then a
+  `DataTable` - the unread mark, From, To, Subject, Received, Size and an
+  attachment mark - newest first, with the status line under it (count
+  and unread). A server with **mailboxes** (smtp4dev, Inbucket) has a
+  `form::pick_field` for the mailbox above the search field (§4.2).
+- **The message** (right, beside the list, where long content has room -
+  owner, 2026-11-07): the structured header (the heading, a rule, the
+  subject led by a coloured envelope, a rule), the header facts in a
+  `form::detail_table` (From, To, Cc, Bcc, Reply-To, Date, Size, Tags
+  where the server has them), then the sub-tabs of §4.3 and the action
+  row. Nothing picked says so ("Pick a message to read it here.").
+- `hs_ui::env_banner` and the 2 px frame when the server's environment is
+  protected; every write verb is then refused until Allow Writes (§6).
+
+### 3.4 Settings → Email
+
+The saved servers listed left and the form right, like Settings →
+Tracker (§5). Below the list, the activity's settings: **Live Refresh
+Every** (seconds, default 5), **Messages per Page** (default 50), and
+**Largest Attachment Previewed** (default 5 MB).
+
+### 3.5 Every screen keeps the layout standard
+
+`.claude/rules/ui.md`'s *Layout and controls standard* applies to each
+screen here, with the *Checking a screen* list before a screen is
+reported done.
+
+## 4. The sections
+
+### 4.1 The provider trait
+
+`MailProvider` is what every product answers to. The common part - what
+all five can do, read from their own documentation and source on
+2026-12-01 - is the trait's required half:
+
+| All five can | Notes |
+|---|---|
+| list messages | sender, recipients, subject, received date, size |
+| read one | its text body, its HTML body, its attachments |
+| give the raw source | the `.eml` |
+| download an attachment | by part |
+| delete one, delete all | |
+| tell new mail has arrived | a push channel each; this activity polls first (§4.5) |
+
+The rest is a **capability** (`Caps`), asked of the provider and drawn
+from it:
+
+| Capability | Mailpit | MailCatcher | MailHog | smtp4dev | Inbucket |
+|---|---|---|---|---|---|
+| Server-side paging | yes | no (all, oldest first) | yes (v2) | yes | no |
+| Server-side search | yes, with a query syntax | no | from / to / containing | yes, terms | no |
+| Read flag | read and unread | no | no | read only | seen only |
+| Parsed Cc and Bcc | yes | no | no (from headers) | yes | no (from headers) |
+| Tags | yes | no | no | no | no |
+| Mailboxes | no | no | no | listed by the server | named by the user |
+| Version from the API | `/api/v1/info` | no | no | `/api/Version` | no |
+| A rendered-HTML address | `/view/{id}.html` | `/messages/{id}.html` | no | `/api/Messages/{id}/html` | to be confirmed |
+
+Where a server has no search or no paging, the tab searches and pages
+what it listed, in memory, and says the search is local. Where it has no
+read flag, the unread mark and its two verbs are not drawn disabled one
+by one: the column is left out and the verbs are disabled with one
+reason.
+
+A provider reads its product's version where there is one and gates on
+it; a missing or differently-shaped answer is a version fact, not an
+error, as in `analytics.md` §8.3.
+
+### 4.2 The list
+
+- **Paging:** *Messages per Page* at a time, with the shared paging row;
+  MailCatcher and Inbucket give everything at once and are paged here,
+  capped at 5,000 messages with a note saying so.
+- **Search:** the field's text goes to the server where it searches
+  (Mailpit's own syntax - `from:`, `to:`, `subject:`, `is:unread`,
+  `has:attachment`, `before:`, `after:` - passed through as typed, with
+  the syntax in the field's tooltip), and is a local match over sender,
+  recipients and subject elsewhere.
+- **Mailboxes:** smtp4dev's are listed by the server and picked; an
+  Inbucket server cannot list its mailboxes, so the connection carries
+  the mailbox names to watch (§5) and the picker offers those, typed or
+  chosen.
+- **Selection:** a click reads a message; Ctrl and Shift select several
+  for Delete and Mark Read. The list is keyboard-navigable; Delete is the
+  list's own key.
+- **States:** empty ("No mail caught yet."), loading and error through
+  the shared helpers; an empty table shows its header and the hint
+  (CR-0061).
+
+### 4.3 The message
+
+Sub-tabs, each keeping its own state:
+
+- **Text** - the message's text part, in a `form::well`, selectable.
+  With no text part, the HTML part with its tags stripped, and a note
+  saying the text is derived.
+- **HTML** - HyperStack draws no HTML itself, so this tab shows three
+  things: a **sanitised text preview** (tags stripped, no script, no
+  remote fetch), the **links** the message holds (each with Copy and
+  Open in Browser), and the **source** in the read-only editor with HTML
+  colours. With no HTML part the tab says so.
+- **Headers** - a `DataTable` of name and value, filterable.
+- **Raw** - the `.eml` source in the read-only editor.
+- **Attachments** - a `DataTable` (name, type, size, inline or attached)
+  with **Save** through the shared download dialog and a preview for
+  images under *Largest Attachment Previewed*; an empty one says "This
+  message has no attachments."
+
+The action row: **Open in Browser** - the server's own rendering of the
+message (§4.1's rendered-HTML address) in the Browser activity, through
+an `OpenRequest`; disabled with the reason on a server that has no such
+address. Its tooltip says the page loads the message's remote images,
+which the preview here never does. **Save .eml**, **Copy Link** (the
+picked link), **Copy Message ID**.
+
+Opening a message marks it read where the server keeps the flag. Mailpit
+does that itself on the read; for smtp4dev and Inbucket the tab sends it.
+
+### 4.4 Reading every product's mail the same way
+
+MailHog returns a message as headers and an undecoded MIME body, and
+every product's raw source is MIME: one decoder (§8.2) turns either into
+the same `Message` - headers, text, HTML, attachments with their content
+ids. A provider whose API already gives the parts uses them; MailHog's
+goes through the decoder. A message that will not decode is shown by its
+headers and its raw source, with the reason.
+
+### 4.5 Live
+
+**Live** re-lists the first page every *Live Refresh Every* seconds
+while the tab is in front, and adds what is new at the top without
+moving the selection. Polling is the first implementation on purpose:
+the five push channels are five wire formats (two websockets with their
+own event shapes, an EventSource, a SignalR hub, and one its vendor
+calls unofficial), and a poll of one list call does the same job. A push
+channel per provider is §4.7.
+
+### 4.6 What every screen has
+
+Refresh (`F5`), the loading and error states, and the AI assistant. The
+assistant's context is the server's product and counts and the picked
+message's **header facts only** - sender, recipients, subject, date,
+sizes. A body is shared only while the message's **Share Body with AI**
+toggle is on; it is off for every message when it is opened and is never
+remembered (§6).
+
+### 4.7 Later (not specified further now)
+
+Push updates per provider instead of the poll. Mailpit's extras: tags,
+the HTML compatibility check, the link check, the spam check, and its
+chaos settings. smtp4dev's sessions and its IMAP folders. **Release**
+(relay a caught message to a real SMTP server) and **Send Test Email**
+were considered and left out by the owner's choice of scope (§10); they
+would be their own items, behind typed confirmations.
+
+## 5. Connections and credentials
+
+Connection kinds `mailpit`, `mailcatcher`, `mailhog`, `smtp4dev` and
+`inbucket` in `hs_core::connections` (an `EMAIL_KINDS` list with
+`is_email_kind`, as the other activities have), each added with its
+provider's item. The form, in Settings → Email:
+
+- **Name**, **Kind**, **URL** (the server's HTTP address, with its web
+  root where it has one), **Environment** (optional).
+- **Credential** through `hs_core::service_auth`: **None** (the default:
+  a catcher on localhost usually has none), **Username and Password**
+  (basic auth - Mailpit, MailHog and smtp4dev have it), **Token** and
+  **API Key** with its header name (for a catcher behind a gateway). The
+  form shows only the chosen kind's fields; the secret is a
+  `secret:<ulid>` in the vault; **Use Saved Credential** (FEAT-0125).
+- **Verify TLS** and **CA File** (`hs_core::service_http::Tls`).
+- **Mailboxes** (Inbucket only): the mailbox names to watch, since the
+  server cannot list them.
+- **Test Connection**: the product and, where the server tells it, the
+  version; a server that answers as another product says which one it
+  looks like.
+
+## 6. Guards
+
+- **What it may change:** delete messages and mark them read or unread
+  (owner, 2026-12-01). Nothing else is offered.
+- **Delete** asks first, naming the message or the count. **Delete All**
+  takes a typed confirmation (the server's name) and says the mail
+  cannot be brought back. Mark Read and Mark Unread are not confirmed:
+  they are undone by the other.
+- **Protected environments:** a server whose environment is protected is
+  read-only until Allow Writes is set for the tab; Delete, Delete All
+  and the mark verbs are refused before that, with the reason. Reading a
+  message in Mailpit marks it read on the server by Mailpit's own
+  design; the tab says so once on a protected server rather than
+  pretending the read is free of effect.
+- **It never sends mail.** No release, no relay, no compose, no reply:
+  a catcher exists so that test mail goes nowhere, and one wrong click
+  on Release delivers it to real people.
+- **Mail is private, and often holds a secret.** A caught message can
+  carry a reset link, a one-time code or a token. So:
+  - a body, a subject, a recipient and a link are **never written to a
+    log** - a log line names a message by its id and a count;
+  - nothing of a message is cached on disk: the list and the picked
+    message live in memory and go when the tab closes; an attachment or
+    an `.eml` is written only where the user saves it;
+  - the AI context carries header facts only, and a body only while
+    **Share Body with AI** is on for that message (§4.6);
+  - the preview never fetches a remote image or runs a script, so
+    reading a message here tells no tracking server it was read.
+- **The server's password** is a `secret:<ulid>`; it is never put in a
+  URL, so **Open in Browser** on a server with basic auth is answered by
+  the Browser's own sign-in prompt.
+- **Portability:** the activity stores its connections and settings
+  under `HyperStackData/` and nothing else.
+
+## 7. Work and progress
+
+- Every call runs on the tokio runtime through `hs_core::service_http`;
+  results reach the UI through bounded channels drained at frame start;
+  nothing blocks the UI thread.
+- **Jobs** with progress and cancel: Delete All, a delete of many
+  selected messages, and an attachment or `.eml` download; cancel stops
+  the request.
+- A message is fetched when it is picked, and its raw source and each
+  attachment only when their tab or their Save asks.
+- Bounds, in Settings (§3.4): the page size, the live interval, the
+  largest attachment previewed; and 5,000 messages listed from a server
+  that cannot page.
+- The list's rows and a message's parsed parts are built when they
+  arrive, not per frame.
+
+## 8. Implementation notes
+
+### 8.1 Crate and files
+
+`crates/tools/tool-email/` (`EmailFactory`, descriptor id `email`,
+category Infra like Queue, rail after Queue):
+
+```
+provider.rs             MailProvider, Caps, ServerInfo, Summary, Message, Attachment
+provider/mailpit.rs     /api/v1
+provider/mailcatcher.rs the unversioned API
+provider/mailhog.rs     /api/v1 and /api/v2
+provider/smtp4dev.rs    /api
+provider/inbucket.rs    /api/v1, per mailbox
+mime.rs                 one decoder for raw source and MailHog's bodies
+profile.rs              the connection's fields into a provider's config
+runner.rs               the tab's session task
+ui/{mod,tab,dashboard,sidebar,list,message}.rs
+```
+
+Depends on `hs-core`, `hs-ui` and `hs-editor` (the read-only editor for
+the HTML source and the raw source); **no other tool crate**. **Open in
+Browser** goes through `Services` and `OpenRequest`.
+
+### 8.2 Shared pieces reused, and what is added
+
+`hs_core::connections`, `hs_core::service_auth`, `hs_core::service_http`
+(with its `Tls`), `hs_core::jobs`, `hs_core::runtime`,
+`hs_core::download`, `hs_ui::{dashboard, table::DataTable, form,
+toolbar, tabs, reorder, env_banner, ai_assistant, dialog}`.
+
+- **Stripping tags:** the API Client's response preview already turns
+  HTML into sanitised text (`strip_tags`, in `tool-api`). A tool may not
+  depend on another, so the function moves to `hs-core` and both use it.
+- **A MIME decoder:** the workspace has none. ADR-038 records the
+  choice of a parsing crate for it, to be confirmed against `cargo deny`
+  (licence and advisories) when FEAT-0151 adds it; nothing is added
+  before the code that uses it.
+- **The product marks:** each product's logo through `hs_ui::icons`
+  (CR-0079), a coloured glyph where a product has none.
+
+### 8.3 Version gating
+
+Each provider reads what its server says about itself and gates on it:
+Mailpit's `/api/v1/info`, smtp4dev's `/api/Version`; MailCatcher,
+MailHog and Inbucket give no version over their APIs, so those are
+recognised by the shape of their answers. Mailpit replaced its API
+document's generator in 1.34.1, so the provider relies on the endpoints,
+not on a document's address. MailHog's v2 list is used where the server
+has it and its v1 list otherwise. An Inbucket older than 3.0 has no
+`posix-millis` and one older than 2.0 no `seen`; each is a capability.
+
+### 8.4 Bench
+
+A new **`mail`** profile of the bench kit, started on demand: Mailpit
+(`axllent/mailpit`), MailCatcher (`sj26/mailcatcher`), MailHog
+(`mailhog/mailhog`), smtp4dev (`rnwood/smtp4dev`) and Inbucket
+(`inbucket/inbucket`), each memory-capped, each on its own HTTP and SMTP
+port so all five run together, and a seed script that sends the same
+sample set to each over SMTP: a plain message, an HTML one with an
+inline image, one with an attachment, a subject outside ASCII, one with
+Cc and Bcc, and a password reset with a link. `HS_MAILPIT`,
+`HS_MAILCATCHER`, `HS_MAILHOG`, `HS_SMTP4DEV` and `HS_INBUCKET` name
+them for the live tests; `bench/README.md` gains their rows. No real
+address and no real secret is in the seed.
+
+### 8.5 Tests
+
+Unit: each provider against recorded answers of its product (the list,
+one message, an attachment, the version) with the fields mapped into the
+shared types; the capability table of §4.1 per product; the decoder over
+a plain message, an HTML one with an inline image, an attachment, an
+encoded subject and a message that will not decode; local search and
+paging; the guards (a write refused on a protected server until Allow
+Writes; Delete All refused without its typed confirmation).
+
+Secrets: a connection saved with a password - the data folder is grepped
+afterwards (`.claude/rules/security.md`); and a test that a message's
+subject, recipient, body and link reach no log line and that the AI
+context holds no body until the toggle is on.
+
+Widgets: `egui_kittest` over the list and the message - the empty, the
+loading and the error state, a server with no read flag, and the
+disabled verbs with their reasons.
+
+Live: one test file per product, gated on its `HS_*` variable, against
+the bench's seeded sample set.
+
+## 9. Keyboard
+
+| Command | Default | Palette |
+|---|---|---|
+| `email.refresh` | `F5` (`run.alt`) | Email: Refresh |
+| `email.search` | to be chosen from the free combinations when FEAT-0148 is built | Email: Search… |
+| `email.list` | — | Email: Show or Hide the List |
+| `email.live` | — | Email: Live Refresh |
+| `email.delete` | `Delete` (in the list) | Email: Delete Message |
+| `email.delete-all` | — | Email: Delete All Messages… |
+| `email.mark-read` | — | Email: Mark Read |
+| `email.mark-unread` | — | Email: Mark Unread |
+| `email.browser` | — | Email: Open in Browser |
+| `email.save` | — | Email: Save Message as .eml… |
+| `email.add` | — | Email: Add Mail Server… |
+| `email.ai` | — | Email: AI Assistant |
+
+`Delete` is handled only while the list has the keyboard, as the other
+lists' own keys are. Nothing on Ctrl+C/V/X, Ctrl+Shift+V or
+Shift+Insert.
+
+## 10. Decisions (owner, 2026-12-01)
+
+The owner asked for "Email activity where user can read email from
+mailpit, mailcatcher, etc.". What the research and the owner's answers
+settled:
+
+1. **All five products** - Mailpit, MailCatcher, MailHog, smtp4dev and
+   Inbucket (owner: "All five"), behind one provider trait from the
+   start. Mailpit first: it has the richest API and is the most actively
+   released. MailHog has had no release since 2020 and is supported
+   because it is still widely installed.
+2. **It may delete and mark read, and nothing more** (owner). No release
+   and no sending (§6).
+3. **HTML is a text preview, with Open in Browser for the real
+   rendering** (owner). HyperStack has no HTML renderer; the Browser
+   activity's native web view does that job, from the server's own
+   rendered-message address.
+4. **The rail after Queue** (owner), category Infra.
+5. **Polling before push** (§4.5): one list call on a timer instead of
+   five wire formats. Push is a later item.
+6. **No real mailboxes.** IMAP, POP3 and hosted services (Mailtrap) are
+   out of scope: this activity reads catchers. Papercut-SMTP has no
+   general REST API and is not a provider.
+7. **A provider trait** (ADR-038), unlike ETL: five products is what a
+   trait is for.
+
+## What is implemented (2026-12-01)
+
+Nothing yet: this is the specification. Ledger FEAT-0148 to FEAT-0152
+under task version v0.12.0.

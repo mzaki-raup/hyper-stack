@@ -163,116 +163,129 @@ Change Request : CR-0104
 > **The holds on the UI thread that the audit of 2026-12-01 found and
 > v0.14.0 did not fix.** Three read-only passes over every activity and
 > the shell listed the work reachable from the frame loop; the stall
-> watch (FEAT-0160) names the ones that show in use. Each item here was
-> read in the code; none has been timed in the running app yet, so the
-> first box of each is to see it in the log. Owner, 2026-12-01: "Check
+> watch (FEAT-0160) names the ones that show in use. BUG-0091 and
+> BUG-0095 were timed in the running app on 2026-12-02; the rest were
+> read in the code, so the first box of each is to see it in the log.
+> Owner, 2026-12-01: "Check
 > all activities on this issue. Check also of other operation that
 > freeze temporary the apps when doing something."
 
 ### BUG-0084 · Vault: unlocking derives the key on the UI thread
-- **State:** Pending
+- **State:** Pending · **Spec:** docs/06-security.md
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** `Secrets::unlock`, `initialize` and `change_master` run Argon2id (64 MiB, three passes) and read or write the vault file inside the dialog's handler; the window stands still for as long as that takes. Derive on the blocking pool, with the dialog saying Unlocking
-- [ ] Seen in the stall log; test: the dialog's frame returns before the key is derived
+- [ ] Seen in the stall log
+- [ ] Test: the dialog's frame returns before the key is derived
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — unlock, create and change the master password: the dialog says what it is doing and the window keeps answering
 - [ ] Docs: docs/06-security.md · CHANGELOG · GOTCHAS
 
 ### BUG-0085 · Editor: files are read, written and deleted on the UI thread
-- **State:** Pending
+- **State:** Pending · **Spec:** docs/tools/editor.md
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** restoring an Editor tab reads every file it had open (up to 256 MiB each) in the constructor; opening a file, reloading one changed on disk, saving (the write and the language server's two copies of the text) and deleting a folder all run in the frame. Read and write on the blocking pool with the tab saying Loading or Saving
-- [ ] Seen in the stall log with a large file; test: a tab restored with a large file draws its first frame before the file is read
+- [ ] Seen in the stall log with a large file
+- [ ] Test: a tab restored with a large file draws its first frame before the file is read
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a 100 MB file opened, restored at startup, saved and reloaded; a large folder deleted
 - [ ] Docs: docs/tools/editor.md · CHANGELOG · GOTCHAS
 
 ### BUG-0086 · Graphics: an image is decoded and rendered again on the UI thread
-- **State:** Pending
+- **State:** Pending · **Spec:** docs/tools/graphics.md
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** opening an image reads and decodes it in the frame with no size limit; while an adjustment is dragged the whole picture is rendered again every 60 ms; the diagram editor autosaves, validates and (in Source view) serialises the document in the frame
-- [ ] Seen in the stall log with a large photograph; test: the frame that opens an image returns before it is decoded
+- [ ] Seen in the stall log with a large photograph
+- [ ] Test: the frame that opens an image returns before it is decoded
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a 4000 x 3000 photograph opened and adjusted; a large diagram edited with Source shown
 - [ ] Docs: docs/tools/graphics.md · CHANGELOG · GOTCHAS
 
 ### BUG-0087 · Logs and Devtools: stopping a process waits for it on the UI thread
-- **State:** Pending
+- **State:** Pending · **Spec:** docs/03-architecture.md (the UI thread)
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** dropping a running Logs source runs `taskkill` and waits for the child in `Drop` (reopen, a format change, closing the tab); Devtools → Listening Ports' End Process runs `taskkill` or `kill` and waits. Both on the blocking pool
-- [ ] Seen in the stall log; test: the frame that stops a source returns before the process is gone
+- [ ] Seen in the stall log
+- [ ] Test: the frame that stops a source returns before the process is gone
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a running Logs source reopened and its tab closed; a process ended from Listening Ports
 - [ ] Docs: CHANGELOG · GOTCHAS
 
 ### BUG-0088 · Database: the schema tree is built and the catalog copied on every frame
-- **State:** Pending
+- **State:** Pending · **Spec:** docs/03-architecture.md (the UI thread)
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** `schema_nodes` copies every loaded object and builds the tree under the shared lock on each frame the schema column shows; the catalog is copied per keystroke for completion and per frame until cached; connecting reads the cached catalog and every saved query file in the frame
-- [ ] Seen in the stall log on a database with thousands of tables; test: the tree is built once per change
+- [ ] Seen in the stall log on a database with thousands of tables
+- [ ] Test: the tree is built once per change
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a schema with several thousand tables browsed and typed against
 - [ ] Docs: CHANGELOG · GOTCHAS
 
 ### BUG-0089 · Git and Settings: the disk is asked on every frame
-- **State:** Pending
+- **State:** Pending · **Spec:** docs/03-architecture.md (the UI thread)
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** the Git dashboard checks `.git` for every saved repository without one, and a repository tab's toolbar checks its own, on each frame; Settings → Workspace, General and Appearance read `workspaces.toml`, and Settings → Environments reads every API collection, on each frame they are shown. Keep the answers and ask again on a change or a timer
-- [ ] Seen in the stall log with a repository on a network path; test: a second frame asks the disk nothing
+- [ ] Seen in the stall log with a repository on a network path
+- [ ] Test: a second frame asks the disk nothing
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the Git dashboard with a repository on a slow path; each of the Settings pages named
 - [ ] Docs: CHANGELOG · GOTCHAS
 
 ### BUG-0090 · Scratchpad: the notes folder is walked on the UI thread
-- **State:** Pending
+- **State:** Pending · **Spec:** docs/03-architecture.md (the UI thread)
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** `rescan` walks every folder and opens every note for its first 4 KB every ten seconds while the Scratchpad shows, after every save (autosave runs 1.5 s after typing stops) and after every folder action. Walk on the blocking pool
-- [ ] Seen in the stall log with a few thousand notes; test: the frame that saves returns before the walk
+- [ ] Seen in the stall log with a few thousand notes
+- [ ] Test: the frame that saves returns before the walk
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a Scratchpad of several thousand notes typed in
 - [ ] Docs: CHANGELOG · GOTCHAS
 
 ### BUG-0091 · Shell: the layout is written and thumbnails are encoded on the UI thread
-- **State:** Pending
+- **State:** Pending · **Spec:** docs/03-architecture.md (the UI thread)
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** `save_layout` asks every tab for its state, serialises it and writes it with an fsync one second after a change, and compares all of it every five seconds; the window's place and the settings are written the same way; every three seconds the tab in front is cropped, shrunk and encoded as a PNG for Home; switching workspace loads every connection, environment and project file and restores every tab in the frame
-- [ ] Seen in the stall log (`shell layout write`, a frame with no slow call in it; first seen 2026-12-02: a 188 ms first frame with a 32 ms layout write in it); test: the write is off the UI thread
+- [ ] Seen in the stall log (`shell layout write`, a frame with no slow call in it; first seen 2026-12-02: a 188 ms first frame with a 32 ms layout write in it)
+- [ ] Test: the write is off the UI thread
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — twenty tabs open on a slow disk: no stall line while working; a workspace switch shows Loading
 - [ ] Docs: CHANGELOG · GOTCHAS
 
 ### BUG-0093 · Shell: the command palette builds its whole list on every frame
-- **State:** Pending
+- **State:** Pending · **Spec:** docs/03-architecture.md (the UI thread)
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** while the palette is open `palette_items` is built each frame: every command, tab, environment, workspace and connection, and every tab's Quick Open items - the Editor copies up to 10,000 file entries per project each time
-- [ ] Seen in the stall log with a large project open; test: the list is built when the palette opens or its sources change
+- [ ] Seen in the stall log with a large project open
+- [ ] Test: the list is built when the palette opens or its sources change
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — Quick Open in a project of 10,000 files: typing keeps up
 - [ ] Docs: CHANGELOG · GOTCHAS
 
 ### BUG-0094 · S3 and SSH: the listing is copied on every frame
-- **State:** Pending
+- **State:** Pending · **Spec:** docs/03-architecture.md (the UI thread)
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** the S3 browser copies every object and prefix of the page (1,000 a page) and builds an icon list on each frame; the SSH file pane copies the remote folder's entries each frame. Share the listing instead of copying it
-- [ ] Seen in the stall log on a full page; test: a frame does not copy the listing
+- [ ] Seen in the stall log on a full page
+- [ ] Test: a frame does not copy the listing
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — an S3 prefix of 1,000 objects and a remote folder of a few thousand files scrolled
 - [ ] Docs: CHANGELOG · GOTCHAS
 
 ### BUG-0095 · Browser: making a web view holds the window
-- **State:** Pending
+- **State:** Pending · **Spec:** docs/tools/browser.md
 - **Source:** measured in the running app, 2026-12-02: `the UI thread was held 670 ms by browser host` when the Browser was first opened, and 100 to 130 ms for each page opened after
 - **Scope:** `browser_host::create` builds a WebView2 view with `build_as_child`, which has to run on the UI thread and waits for the web view's own start-up. The first one of a run is the long one. It cannot be moved to another thread; the pane can say Loading for a frame before the view is made, and the first view can be made while the app is idle after start rather than on the click that opens the Browser
-- [ ] Seen in the stall log (done, above); test: the frame that asks for a page draws its Loading line before the view is made
+- [ ] Seen in the stall log (done, above; ticked when the item is taken up)
+- [ ] Test: the frame that asks for a page draws its Loading line before the view is made
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the Browser opened first thing after a start: the pane says Loading and the log's line is shorter or gone
 - [ ] Docs: docs/tools/browser.md · CHANGELOG · GOTCHAS
 
 ### BUG-0096 · Editor and Settings: the terminal panel starts its shell, and both wait for the shells, on the UI thread
-- **State:** Pending
+- **State:** Pending · **Spec:** docs/tools/editor.md
 - **Source:** found while fixing BUG-0083 and BUG-0092, 2026-12-02 (read in the code)
 - **Scope:** the Editor's terminal panel (`tool-editor/src/terminal.rs`, `spawn_with_env`) asks `hs_term::shells::profiles()` - which waits for the detection thread - and then opens the pseudo-terminal and the process in the frame, the 0.5 to 1.2 s that BUG-0083 took out of the Terminal activity; Run and the debugger's build go through it. Settings → Terminal waits for the detection the same way. `shells::detect` also runs `wsl.exe` with a bare `std::process::Command`, not `hs_core::paths::background_command`
-- [ ] Seen in the stall log (`editor pane` on the first Ctrl+`); test: the panel's first frame draws a waiting line
+- [ ] Seen in the stall log (`editor pane` on the first Ctrl+`)
+- [ ] Test: the panel's first frame draws a waiting line
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the Editor's terminal opened, Run pressed, Settings → Terminal opened right after a start: no stall line
 - [ ] Docs: docs/tools/editor.md · CHANGELOG · GOTCHAS
@@ -292,6 +305,10 @@ Change Request : CR-0104
 > "Alt+PageDown / Alt+PageUp"; on the stalls: "check also in ETL Activity
 > when opening hop. it freezing the apps, but not for long ... All other
 > activities also need to avoid this".
+>
+> **Shipped in:** FEAT-0158, FEAT-0159, FEAT-0160, BUG-0080, BUG-0081,
+> BUG-0082, BUG-0083 and BUG-0092 in app v0.159.0, 2026-12-02. BUG-0079
+> has no fix in it: it was not reproduced.
 
 ### FEAT-0158 · Shell: keys that turn the tabs and the activities
 - **State:** Completed · **Spec:** docs/04-ui-design.md §7
@@ -358,7 +375,7 @@ Change Request : CR-0104
 - [x] Test: the answer comes from memory inside the five seconds and is asked again after them
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a file whose server is not installed: the status segment says so, typing is smooth, and a server installed meanwhile is found within five seconds
-- [ ] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: CHANGELOG · GOTCHAS
 - **Notes:** gate green 2026-12-02 on the final code: fmt, clippy -D warnings, test --workspace -j 4, deny, release build, --self-test. Test as run: `a_resolved_server_is_asked_for_once_in_five_seconds` - 240 frames inside four seconds are one search, the sixth second searches again, another language and "no server" are kept too, new overrides clear it. **App box open:** the Editor was not opened on a file whose server is missing in this pass.
 
 ### BUG-0082 · Devtools: Base64 encoded a picked file again on every frame
@@ -368,7 +385,7 @@ Change Request : CR-0104
 - [x] Test: `the_encode_outputs_follow_the_flavour`, `the_encode_key_changes_with_the_input_and_the_options_only`
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a file of some megabytes picked in Base64 → Encode: the page scrolls freely; the options change the output
-- [ ] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: CHANGELOG · GOTCHAS
 - **Notes:** gate green 2026-12-02 on the final code: fmt, clippy -D warnings, test --workspace -j 4, deny, release build, --self-test. **App box open:** a file was not picked in Base64 → Encode on screen in this pass (it goes through the native file dialog); the two tests cover the outputs and when they are made again.
 
 ### BUG-0083 · Terminal: opening a shell held the window while the shell started
@@ -399,6 +416,8 @@ Change Request : CR-0104
 > generator with option of text length; Text Delimiter converter; Text
 > formatter/minifier/pretifier for JSON, SQL, XML". Spec
 > docs/tools/devtools.md (addendum 2026-12-01).
+>
+> **Shipped in:** app v0.158.0, 2026-12-01
 
 ### FEAT-0153 · Devtools: YAML to JSON and JSON to YAML
 - **State:** Completed · **Spec:** docs/tools/devtools.md (addendum 2026-12-01)
@@ -539,13 +558,15 @@ Change Request : CR-0104
 - [ ] App: `--data-dir ./tmp-data` — the same sample set on each of the two servers, a mailbox picked on each
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS · bench/README
 
-## v0.11.0 — Completed
+## v0.11.0 — Done 2026-11-30
 
 > **Colour emoji everywhere.** Owner, 2026-11-30, while asking for the
 > Scratchpad's font setting (CR-0104): "allow also emoji icon can have
 > color", then "add both; twemoji and noto color. Those emoji will reflect
 > in editor, markdown, scratchpad, terminal, data field, etc". Decision
 > ADR-037; spec docs/04-ui-design.md (addendum 2026-11-30).
+>
+> **Shipped in:** app v0.155.0, 2026-11-30
 
 ### FEAT-0147 · Colour emoji in every text surface, Twemoji or Noto Color
 - **State:** Completed · **Spec:** docs/04-ui-design.md (addendum 2026-11-30), ADR-037
@@ -573,6 +594,10 @@ Change Request : CR-0104
 > metadata listed with secrets masked, phase R with the rail after
 > Analytics. Talend, Pentaho, Airbyte, NiFi and Airflow were each
 > assessed and dropped, with the reason recorded per product.
+>
+> **Shipped in:** FEAT-0138 in app v0.154.0, 2026-11-30; FEAT-0139 in
+> v0.156.0 and FEAT-0140 with BUG-0078 in v0.157.0, both 2026-12-01.
+> FEAT-0141 and FEAT-0142 are not built.
 >
 > This batch starts at **FEAT-0138**: while it was specified and waiting
 > for CI, `FEAT-0133` to `FEAT-0137` were allocated by Analytics' further
@@ -668,6 +693,9 @@ Change Request : CR-0104
 > spec's §10: Tableau Server, Metabase by password and API key, read-only,
 > Tableau's interactive views in the Browser activity, Open in Database on
 > the matching connection, the rail after Database.
+>
+> **Shipped in:** app v0.139.0 (2026-11-26) to v0.153.1 (2026-11-30), a
+> release for each provider and step as it merged.
 
 ### FEAT-0126 · Analytics activity: crate, provider trait, connections, Settings page, dashboard
 - **State:** Completed · **Spec:** docs/tools/analytics.md §3, §4.1, §5, §8 · **Phase:** Q

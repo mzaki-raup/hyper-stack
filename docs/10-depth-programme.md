@@ -65,9 +65,9 @@ is its summary.
 | M — ELK | Pending |
 | N — Tracker activity | In-Progress (Jira and Confluence need live servers) |
 | O — Scratchpad folders | Completed |
-| P — IDM activity | Pending (specified 2026-11-08; FEAT-0109 to FEAT-0116) |
-| Q — Analytics activity | Pending (specified 2026-11-20; FEAT-0126 to FEAT-0131) |
-| R — ETL activity | Pending (specified 2026-11-26; FEAT-0138 to FEAT-0142) |
+| P — IDM activity | In-Progress (Keycloak, FEAT-0109 to FEAT-0116, and the LDAP provider, FEAT-0117, shipped; the Active Directory mode, FEAT-0118, is open) |
+| Q — Analytics activity | In-Progress (all six providers shipped, app v0.139.0 to v0.153.1; open: the on-screen checks of Tableau, SAS Viya and Power BI against the owners' servers) |
+| R — ETL activity | In-Progress (the shell, the tree with Search and Recent, and the canvas with Export SVG shipped, FEAT-0138 to FEAT-0140; node detail and Hop Server, FEAT-0141 and FEAT-0142, are open) |
 | S — Email activity | Pending (specified 2026-12-01; FEAT-0148 to FEAT-0152) |
 
 ## Order and rationale

@@ -1539,3 +1539,42 @@ and push new mail; nothing else is common.
 - Release and Send Test Email, which Mailpit, MailHog and smtp4dev
   offer, stay out until the owner asks: one wrong click on Release
   delivers test mail to real people.
+
+## ADR-039 · QR codes in Devtools: the `qrcode` encoder with its renderers off, and `rqrr` as a test-only decoder
+
+**Date** 2026-12-01 (written up 2026-12-02) · **Status** accepted ·
+**Ledger** FEAT-0155 · **Spec** `docs/tools/devtools.md` (addendum
+2026-12-01).
+
+**Context.** The owner asked for a "QR Code generator for different
+type" in Devtools. Making a QR code is Reed-Solomon coding, masking and
+format bits: a standard, not something to write again here. Nothing in
+the workspace did it. A test that only compares a picture with itself
+proves nothing about whether a phone reads the code.
+
+**Decision.**
+
+- **`qrcode` 0.14 encodes, with `default-features = false`.** Its
+  `image` and `svg` renderers are off: the tab takes the matrix of
+  modules and draws it itself, on screen through egui and to PNG and SVG
+  through code that sets the quiet zone and the module size, black on
+  white. No second copy of an image crate comes in through it.
+- **`rqrr` 0.11 is a dev-dependency of `tool-devtools` only**, also with
+  default features off. It is an independent decoder: the tests render a
+  code, hand the pixels to `rqrr`, and assert that the text that comes
+  back is the text that went in, for every kind the tab makes (text,
+  URL, Wi-Fi, contact, email, SMS, phone, place). It is not in the
+  shipped exe.
+- Both passed `cargo deny check` (licences and advisories) on the day
+  they were added; the gate runs it on every batch since.
+- In the same batch `sqlformat`, already in the workspace for Database →
+  Prettify, became a dependency of `hs-core` (`hs_core::fmt`), so the
+  Database activity and Devtools → Format lay SQL out with the same code
+  and neither tool depends on the other. No new crate came with that.
+
+**Consequences.**
+
+- A QR code is made locally and nothing is sent anywhere; a typed Wi-Fi
+  password is never saved with the tab's state.
+- If `qrcode` is ever replaced, the round-trip tests through `rqrr` say
+  whether the replacement still makes codes that scan.

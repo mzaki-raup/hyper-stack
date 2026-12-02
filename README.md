@@ -138,11 +138,11 @@ the fixtures behind them.
 | | |
 |---|---|
 | ![Home tab](docs/screenshots/home.png) | ![Launcher](docs/screenshots/launcher.png) |
-| **Home** — the pinned first tab of every workspace: a toolbar of activity icons across the top, Get Started cards, the workspace switcher and the What do you want to do? tool grid; recent and pinned items live in the sidebar | **Launcher** (Ctrl+T) — tools by category plus pinned connections, filtered as you type |
+| **Home** — the pinned first tab of every workspace: a toolbar of activity icons across the top, Get Started cards, the workspace switcher and the What do you want to do? tool grid; recent and pinned items live in the sidebar | **Launcher** (Ctrl+T; a new page in the Browser) — tools by category plus pinned connections, filtered as you type |
 | ![Command palette](docs/screenshots/command-palette.png) | ![Multi-row tab strip](docs/screenshots/tabs-multi-row.png) |
-| **Command palette** (Ctrl+Shift+P) — every action, fuzzy-matched, with its shortcut | **Multi-row tab strip** — tabs wrap onto more rows instead of scrolling; here eighteen Devtools tabs on three rows |
-| ![Bottom dock](docs/screenshots/dock.png) | |
-| **Bottom dock** (Ctrl+J) — Output, Jobs and Problems | |
+| **Command palette** (Ctrl+Shift+P) — every action, fuzzy-matched, with its shortcut. **Ctrl+Tab** / **Ctrl+Shift+Tab** turn the tabs of the activity in front (the pages, in the Browser) and **Alt+PageDown** / **Alt+PageUp** walk the activities on the rail; all rebindable | **Multi-row tab strip** — tabs wrap onto more rows instead of scrolling; here eighteen Devtools tabs on three rows |
+| ![Bottom dock](docs/screenshots/dock.png) | ![Loading in the status bar](docs/screenshots/status-loading.png) |
+| **Bottom dock** (Ctrl+J) — Output, Jobs and Problems | **Loading in the status bar** — while a job runs the bar names it, with its percentage when the job reports one and how many more are running; here a Hop project of 20,000 files being read. A call that holds the window for 100 ms or more is written to the log by name (`stall`), so a freeze can be traced to the activity that caused it |
 | ![Workspace menu](docs/screenshots/workspace-menu.png) | ![New workspace](docs/screenshots/workspace-new.png) |
 | **Workspace switcher** in the title bar, with the selected workspace logo | **New workspace** — name, logo, and copy environments/connections from another |
 | ![Environment switcher](docs/screenshots/environment-switcher.png) | ![Production environment](docs/screenshots/environment-production.png) |
@@ -632,7 +632,7 @@ Properties toggle that hides the settings column.
 | | |
 |---|---|
 | ![Browser](docs/screenshots/browser.png) | |
-| **Browser** — WebView2 pages in multi-row tabs, with favourites and saved logins in the sidebar: address bar with search fallback, back/forward/reload/home, per-page ad and tracker blocking, JavaScript switch, forced dark rendering, zoom, Inspect, Print; pages restored per workspace; Shift+click a terminal link to open it here (Windows) | |
+| **Browser** — WebView2 pages in multi-row tabs, with favourites and saved logins in the sidebar: address bar with search fallback, back/forward/reload/home, per-page ad and tracker blocking, JavaScript switch, forced dark rendering, zoom, Inspect, Print; pages restored per workspace; Shift+click a terminal link to open it here (Windows). **Ctrl+T** and **Ctrl+N** open a new page and **Ctrl+Tab** / **Ctrl+Shift+Tab** turn the pages - also while a web page has the keyboard, as do the keys that turn the activities | |
 | ![Favourites](docs/screenshots/browser-favourites.png) | ![Passwords](docs/screenshots/browser-passwords.png) |
 | **Favourites** - a per-workspace tree with folders and a bar under the address bar, Chrome's click rules; the star adds the open page | **Passwords** - per-workspace logins; username, password, passkey and API key live in the vault, and Fill in Password is in the toolbar |
 

@@ -34,6 +34,58 @@ pub struct State {
     /// every frame.
     #[serde(skip)]
     decoded: Option<(u64, Result<Vec<u8>, String>)>,
+    /// The Encode page's two outputs and the key of the input they were
+    /// made from. A picked file used to be copied and encoded twice on
+    /// every frame it was shown (BUG-0082).
+    #[serde(skip)]
+    encoded: Option<(u64, std::sync::Arc<Encoded>)>,
+    /// Counts the files picked. It stands for the file in that key, so
+    /// the key costs nothing however large the file is.
+    #[serde(skip)]
+    file_no: u64,
+}
+
+/// What the Encode page shows for an input.
+#[derive(Debug, PartialEq, Eq)]
+struct Encoded {
+    base64: String,
+    data_uri: String,
+}
+
+/// Base64 of `data` in the chosen flavour, and its data URI (always the
+/// standard alphabet: that is what a data URI takes).
+fn encode_outputs(data: &[u8], url_safe: bool, no_padding: bool) -> Encoded {
+    let mut base64 = if url_safe {
+        b64url_encode(data)
+    } else {
+        b64_encode(data)
+    };
+    if url_safe && !no_padding {
+        while base64.len() % 4 != 0 {
+            base64.push('=');
+        }
+    } else if no_padding {
+        base64 = base64.trim_end_matches('=').to_string();
+    }
+    let data_uri = format!(
+        "data:{};base64,{}",
+        sniff::sniff(data).mime,
+        b64_encode(data)
+    );
+    Encoded { base64, data_uri }
+}
+
+/// What the Encode page's outputs depend on: the file (by its number) or
+/// the typed text, and the two options.
+fn encode_key(st: &State) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    match &st.file {
+        Some(_) => (true, st.file_no).hash(&mut h),
+        None => (false, &st.input).hash(&mut h),
+    }
+    (st.url_safe, st.no_padding).hash(&mut h);
+    h.finish()
 }
 
 impl State {
@@ -208,7 +260,10 @@ fn encode(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
                     && let Some(p) = rfd::FileDialog::new().pick_file()
                 {
                     match std::fs::read(&p) {
-                        Ok(bytes) => st.file = Some((p, bytes)),
+                        Ok(bytes) => {
+                            st.file = Some((p, bytes));
+                            st.file_no += 1;
+                        }
                         Err(e) => tracing::warn!("read file: {e}"),
                     }
                 }
@@ -221,30 +276,26 @@ fn encode(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
             ui.checkbox(&mut st.no_padding, s.t("dt-base64-no-padding"));
         });
     });
-    let data: Vec<u8> = match &st.file {
-        Some((_, b)) => b.clone(),
-        None => st.input.as_bytes().to_vec(),
+    let data: &[u8] = match &st.file {
+        Some((_, b)) => b,
+        None => st.input.as_bytes(),
     };
     if data.is_empty() {
         return;
     }
-    let mut encoded = if st.url_safe {
-        b64url_encode(&data)
-    } else {
-        b64_encode(&data)
-    };
-    if st.url_safe && !st.no_padding {
-        while encoded.len() % 4 != 0 {
-            encoded.push('=');
+    // Encoded when the input or an option changes, not on every frame.
+    let key = encode_key(st);
+    let made = match &st.encoded {
+        Some((k, made)) if *k == key => made.clone(),
+        _ => {
+            let made = std::sync::Arc::new(encode_outputs(data, st.url_safe, st.no_padding));
+            st.encoded = Some((key, made.clone()));
+            made
         }
-    } else if st.no_padding {
-        encoded = encoded.trim_end_matches('=').to_string();
-    }
+    };
     form::section(ui, theme, &s.t("dt-base64-encoded"), |ui| {
-        util::output(ui, s, theme, "Base64", &encoded, 6);
-        let sn = sniff::sniff(&data);
-        let data_uri = format!("data:{};base64,{}", sn.mime, b64_encode(&data));
-        util::output(ui, s, theme, &s.t("dt-base64-data-uri"), &data_uri, 3);
+        util::output(ui, s, theme, "Base64", &made.base64, 6);
+        util::output(ui, s, theme, &s.t("dt-base64-data-uri"), &made.data_uri, 3);
     });
 }
 
@@ -275,4 +326,53 @@ fn basic(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
         }
         form::hint(ui, theme, &s.t("dt-base64-basic-hint"));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_encode_outputs_follow_the_flavour() {
+        let made = encode_outputs(b"hi?>", false, false);
+        assert_eq!(made.base64, "aGk/Pg==");
+        assert!(
+            made.data_uri.ends_with(";base64,aGk/Pg=="),
+            "{}",
+            made.data_uri
+        );
+        assert!(made.data_uri.starts_with("data:"));
+        assert_eq!(encode_outputs(b"hi?>", false, true).base64, "aGk/Pg");
+        assert_eq!(encode_outputs(b"hi?>", true, false).base64, "aGk_Pg==");
+        assert_eq!(encode_outputs(b"hi?>", true, true).base64, "aGk_Pg");
+    }
+
+    /// BUG-0082: the outputs are made again only when what they depend on
+    /// changes - another file, other text, another option.
+    #[test]
+    fn the_encode_key_changes_with_the_input_and_the_options_only() {
+        let mut st = State {
+            input: "text".into(),
+            ..Default::default()
+        };
+        let typed = encode_key(&st);
+        assert_eq!(encode_key(&st), typed);
+        st.input.push('!');
+        assert_ne!(encode_key(&st), typed);
+        st.url_safe = true;
+        let safe = encode_key(&st);
+        st.no_padding = true;
+        assert_ne!(encode_key(&st), safe);
+
+        st.file = Some(("a.bin".into(), vec![1, 2, 3]));
+        st.file_no = 1;
+        let first = encode_key(&st);
+        // The typed text does not matter while a file is picked.
+        st.input.clear();
+        assert_eq!(encode_key(&st), first);
+        // Another file of the same name and size is another input.
+        st.file = Some(("a.bin".into(), vec![3, 2, 1]));
+        st.file_no = 2;
+        assert_ne!(encode_key(&st), first);
+    }
 }

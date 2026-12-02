@@ -238,3 +238,35 @@ puts the caret in that shell on the frame it becomes active
 (`became_active`), once - not on every frame it stays in front, and not
 while a dialog or another field (a tab being renamed, the find bar) has
 the keyboard (`hs_ui::form::focus_is_elsewhere`).
+
+## Addendum (2026-12-01): a shell starts off the UI thread (BUG-0083)
+
+Starting a local shell opens a pseudo-terminal and creates a process,
+which took between half a second and more than a second here - and it ran
+on the tab's first frame, before anything was drawn, so opening a shell
+held the whole window. `TerminalTool::start` now hands the work to the
+blocking pool and keeps a slot (`local_pending`) the worker fills, the
+way a pod's shell (`cluster_pending`) always did; `drain_local` takes the
+session at the start of a frame. Meanwhile the pane shows a spinner and
+**Starting <shell>…** (`terminal-starting`; the shell's name, or the pod's). Restart, a CLI opened from
+the sidebar and Open Terminal Here go the same way; a command waiting for
+the shell (`pending_command`) and the keyboard focus (`pending_focus`)
+are applied when the session arrives, as they were for a pod. A start
+overtaken by another one is dropped: its slot is no longer the tab's.
+
+## Addendum (2026-12-02): a tab does not wait for the shells to be found (BUG-0092)
+
+The installed shells are found once per run, on a thread started with the
+app, and finding them runs `wsl.exe -l -q`: 0.2 s here, seconds where WSL
+is slow to answer. `hs_term::shells::profiles()` waits for that thread,
+and a Terminal tab restored at startup called it in its constructor - the
+stall watch read `the UI thread was held 536 ms by terminal create`.
+
+A Terminal tab now takes the list with `hs_term::shells::ready()`, which
+gives the list when it is there and `None` when it is not, and never
+waits (it also starts the detection if nothing has). Until the list is
+there the tab's shell list is empty, its pane says **Looking for the
+shells on this machine…** (`terminal-finding-shells`), and no shell is
+started; it looks again ten times a second, and the first-frame rule
+starts the shell once the shells are known. A pod's shell does not need
+the list and is not held up by it.

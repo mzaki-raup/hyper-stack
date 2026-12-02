@@ -275,3 +275,45 @@ after the view is created (New Tab).
 ## Addendum (2026-11-05): sidebar tab icons (CR-0048)
 
 The sidebar's Favorites and Passwords tabs wear a star and a key beside their names.
+
+## Addendum (2026-12-01): the tab keys, and keys inside a page (FEAT-0159)
+
+The Browser is one window tab holding pages, so the shell's tab keys
+mean its pages here:
+
+- **Ctrl+T** (`tab.new`) and **Ctrl+N** (`file.new`) open a new page at
+  the home address with the address bar ready to type in - the + of the
+  page strip. (Ctrl+N used to open an Editor file from here.)
+- **Ctrl+Tab** and **Ctrl+Shift+Tab** (and Ctrl+PageDown / Ctrl+PageUp)
+  turn the pages, round the ends.
+
+**While a page has the keyboard** the web view swallows every key, so
+none of the app's shortcuts would work exactly where a browser's are
+expected. The page hands a short list of them back:
+
+- The list is `PAGE_ACTIONS`: New Tab, New, the four tab-turning actions
+  and the two activity ones (docs/04 §7) - as they are **bound now**, so
+  a rebound key follows. Nothing else: a page can post any message it
+  likes, and this list is all a message can make the app do. None of the
+  eight changes or sends anything; the most one does is open a tab.
+- A page's script could still post one of them with no key pressed, so
+  three more things stand in its way. The host takes a key only while
+  the keys it names are **held down on the keyboard** at that moment
+  (every modifier of the combination; a function key itself when it has
+  none - `keys_are_down`), which a script cannot arrange. A key counts
+  only from the page that is **showing** in a Browser that is drawn: one
+  sent from a page behind another, or while another activity is in front,
+  is dropped, not kept. And the tool acts on **one key a frame**.
+- `INIT_SCRIPT` listens for `keydown` in the capture phase, builds the
+  combination's name the way `KeyCombo::display` does, and for one on
+  the list stops the page from seeing it and posts `hs-key:<combo>`. The
+  host turns that into `HostEvent::Key`, the tool looks the combination
+  up in the keymap and asks the shell to run the action, as if the main
+  window had seen the key. A letter or a digit is named as the layout
+  types it, as the app's own window reads it.
+- Each new document asks which keys those are (`hs-keys?`), and the host
+  tells every page again when the list changes, so a key rebound in
+  Settings reaches a page that was already open.
+- A page with JavaScript switched off runs no script and keeps its keys;
+  so does a frame from another site while it has the keyboard. Click the
+  address bar or the strip first there.

@@ -150,13 +150,246 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.13.0
-Features : FEAT-0157
-Bugs : BUG-0078
+Version : v0.15.0
+Features : FEAT-0160
+Bugs : BUG-0096
 Change Request : CR-0104
 ```
 
 ---
+
+## v0.15.0 — Planned
+
+> **The holds on the UI thread that the audit of 2026-12-01 found and
+> v0.14.0 did not fix.** Three read-only passes over every activity and
+> the shell listed the work reachable from the frame loop; the stall
+> watch (FEAT-0160) names the ones that show in use. Each item here was
+> read in the code; none has been timed in the running app yet, so the
+> first box of each is to see it in the log. Owner, 2026-12-01: "Check
+> all activities on this issue. Check also of other operation that
+> freeze temporary the apps when doing something."
+
+### BUG-0084 · Vault: unlocking derives the key on the UI thread
+- **State:** Pending
+- **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
+- **Scope:** `Secrets::unlock`, `initialize` and `change_master` run Argon2id (64 MiB, three passes) and read or write the vault file inside the dialog's handler; the window stands still for as long as that takes. Derive on the blocking pool, with the dialog saying Unlocking
+- [ ] Seen in the stall log; test: the dialog's frame returns before the key is derived
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — unlock, create and change the master password: the dialog says what it is doing and the window keeps answering
+- [ ] Docs: docs/06-security.md · CHANGELOG · GOTCHAS
+
+### BUG-0085 · Editor: files are read, written and deleted on the UI thread
+- **State:** Pending
+- **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
+- **Scope:** restoring an Editor tab reads every file it had open (up to 256 MiB each) in the constructor; opening a file, reloading one changed on disk, saving (the write and the language server's two copies of the text) and deleting a folder all run in the frame. Read and write on the blocking pool with the tab saying Loading or Saving
+- [ ] Seen in the stall log with a large file; test: a tab restored with a large file draws its first frame before the file is read
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a 100 MB file opened, restored at startup, saved and reloaded; a large folder deleted
+- [ ] Docs: docs/tools/editor.md · CHANGELOG · GOTCHAS
+
+### BUG-0086 · Graphics: an image is decoded and rendered again on the UI thread
+- **State:** Pending
+- **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
+- **Scope:** opening an image reads and decodes it in the frame with no size limit; while an adjustment is dragged the whole picture is rendered again every 60 ms; the diagram editor autosaves, validates and (in Source view) serialises the document in the frame
+- [ ] Seen in the stall log with a large photograph; test: the frame that opens an image returns before it is decoded
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a 4000 x 3000 photograph opened and adjusted; a large diagram edited with Source shown
+- [ ] Docs: docs/tools/graphics.md · CHANGELOG · GOTCHAS
+
+### BUG-0087 · Logs and Devtools: stopping a process waits for it on the UI thread
+- **State:** Pending
+- **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
+- **Scope:** dropping a running Logs source runs `taskkill` and waits for the child in `Drop` (reopen, a format change, closing the tab); Devtools → Listening Ports' End Process runs `taskkill` or `kill` and waits. Both on the blocking pool
+- [ ] Seen in the stall log; test: the frame that stops a source returns before the process is gone
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a running Logs source reopened and its tab closed; a process ended from Listening Ports
+- [ ] Docs: CHANGELOG · GOTCHAS
+
+### BUG-0088 · Database: the schema tree is built and the catalog copied on every frame
+- **State:** Pending
+- **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
+- **Scope:** `schema_nodes` copies every loaded object and builds the tree under the shared lock on each frame the schema column shows; the catalog is copied per keystroke for completion and per frame until cached; connecting reads the cached catalog and every saved query file in the frame
+- [ ] Seen in the stall log on a database with thousands of tables; test: the tree is built once per change
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a schema with several thousand tables browsed and typed against
+- [ ] Docs: CHANGELOG · GOTCHAS
+
+### BUG-0089 · Git and Settings: the disk is asked on every frame
+- **State:** Pending
+- **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
+- **Scope:** the Git dashboard checks `.git` for every saved repository without one, and a repository tab's toolbar checks its own, on each frame; Settings → Workspace, General and Appearance read `workspaces.toml`, and Settings → Environments reads every API collection, on each frame they are shown. Keep the answers and ask again on a change or a timer
+- [ ] Seen in the stall log with a repository on a network path; test: a second frame asks the disk nothing
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the Git dashboard with a repository on a slow path; each of the Settings pages named
+- [ ] Docs: CHANGELOG · GOTCHAS
+
+### BUG-0090 · Scratchpad: the notes folder is walked on the UI thread
+- **State:** Pending
+- **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
+- **Scope:** `rescan` walks every folder and opens every note for its first 4 KB every ten seconds while the Scratchpad shows, after every save (autosave runs 1.5 s after typing stops) and after every folder action. Walk on the blocking pool
+- [ ] Seen in the stall log with a few thousand notes; test: the frame that saves returns before the walk
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a Scratchpad of several thousand notes typed in
+- [ ] Docs: CHANGELOG · GOTCHAS
+
+### BUG-0091 · Shell: the layout is written and thumbnails are encoded on the UI thread
+- **State:** Pending
+- **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
+- **Scope:** `save_layout` asks every tab for its state, serialises it and writes it with an fsync one second after a change, and compares all of it every five seconds; the window's place and the settings are written the same way; every three seconds the tab in front is cropped, shrunk and encoded as a PNG for Home; switching workspace loads every connection, environment and project file and restores every tab in the frame
+- [ ] Seen in the stall log (`shell layout write`, a frame with no slow call in it; first seen 2026-12-02: a 188 ms first frame with a 32 ms layout write in it); test: the write is off the UI thread
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — twenty tabs open on a slow disk: no stall line while working; a workspace switch shows Loading
+- [ ] Docs: CHANGELOG · GOTCHAS
+
+### BUG-0093 · Shell: the command palette builds its whole list on every frame
+- **State:** Pending
+- **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
+- **Scope:** while the palette is open `palette_items` is built each frame: every command, tab, environment, workspace and connection, and every tab's Quick Open items - the Editor copies up to 10,000 file entries per project each time
+- [ ] Seen in the stall log with a large project open; test: the list is built when the palette opens or its sources change
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — Quick Open in a project of 10,000 files: typing keeps up
+- [ ] Docs: CHANGELOG · GOTCHAS
+
+### BUG-0094 · S3 and SSH: the listing is copied on every frame
+- **State:** Pending
+- **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
+- **Scope:** the S3 browser copies every object and prefix of the page (1,000 a page) and builds an icon list on each frame; the SSH file pane copies the remote folder's entries each frame. Share the listing instead of copying it
+- [ ] Seen in the stall log on a full page; test: a frame does not copy the listing
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — an S3 prefix of 1,000 objects and a remote folder of a few thousand files scrolled
+- [ ] Docs: CHANGELOG · GOTCHAS
+
+### BUG-0095 · Browser: making a web view holds the window
+- **State:** Pending
+- **Source:** measured in the running app, 2026-12-02: `the UI thread was held 670 ms by browser host` when the Browser was first opened, and 100 to 130 ms for each page opened after
+- **Scope:** `browser_host::create` builds a WebView2 view with `build_as_child`, which has to run on the UI thread and waits for the web view's own start-up. The first one of a run is the long one. It cannot be moved to another thread; the pane can say Loading for a frame before the view is made, and the first view can be made while the app is idle after start rather than on the click that opens the Browser
+- [ ] Seen in the stall log (done, above); test: the frame that asks for a page draws its Loading line before the view is made
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the Browser opened first thing after a start: the pane says Loading and the log's line is shorter or gone
+- [ ] Docs: docs/tools/browser.md · CHANGELOG · GOTCHAS
+
+### BUG-0096 · Editor and Settings: the terminal panel starts its shell, and both wait for the shells, on the UI thread
+- **State:** Pending
+- **Source:** found while fixing BUG-0083 and BUG-0092, 2026-12-02 (read in the code)
+- **Scope:** the Editor's terminal panel (`tool-editor/src/terminal.rs`, `spawn_with_env`) asks `hs_term::shells::profiles()` - which waits for the detection thread - and then opens the pseudo-terminal and the process in the frame, the 0.5 to 1.2 s that BUG-0083 took out of the Terminal activity; Run and the debugger's build go through it. Settings → Terminal waits for the detection the same way. `shells::detect` also runs `wsl.exe` with a bare `std::process::Command`, not `hs_core::paths::background_command`
+- [ ] Seen in the stall log (`editor pane` on the first Ctrl+`); test: the panel's first frame draws a waiting line
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the Editor's terminal opened, Run pressed, Settings → Terminal opened right after a start: no stall line
+- [ ] Docs: docs/tools/editor.md · CHANGELOG · GOTCHAS
+
+## v0.14.0 — In-Progress
+
+> **Keys for tabs and activities, and a window that never stalls.**
+> Owner, 2026-12-01: "Ctrl+Tab - Rotate view between main tab inside
+> current active opened activity. For browser, rotate between inner
+> opened tab. Alt+Tab - Rotate view between visible activities. In
+> Browser activity, Ctrl+T, Ctrl+N, open new browser inner tab. Avoid
+> apps freezing temporary when opening some activity host. Display
+> loading in work pane and in status bar (Status bar can display Loading
+> with percentage, if possible). Check all activities on this issue.
+> Check also of other operation that freeze temporary the apps when doing
+> something." And, asked which keys since Alt+Tab is Windows' own:
+> "Alt+PageDown / Alt+PageUp"; on the stalls: "check also in ETL Activity
+> when opening hop. it freezing the apps, but not for long ... All other
+> activities also need to avoid this".
+
+### FEAT-0158 · Shell: keys that turn the tabs and the activities
+- **State:** Completed · **Spec:** docs/04-ui-design.md §7
+- **Source:** owner, 2026-12-01
+- **Scope:** Ctrl+Tab / Ctrl+Shift+Tab (`tab.cycle`, `tab.cycle_back`) turn the tabs of the activity in front, the tool asked first; Alt+PageDown / Alt+PageUp (`activity.next`, `activity.prev`) walk the rail - Home, the workspace's visible activities in its order, Settings - round the ends; the four keys consumed once they act; rebindable; Next Activity and Previous Activity in the palette
+- [x] The four bindings, `cycle_activity`, the tool-first `cycle_tab` and New Tab, the keys consumed
+- [x] Test: the rail walked round both ends and from an activity it does not show; the defaults parse and do not collide
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — Ctrl+Tab and Ctrl+Shift+Tab over an activity's tabs; Alt+PageDown and Alt+PageUp over the rail with one activity hidden; Ctrl+Tab in a multi-line field and in a shell leaves no tab behind
+- [x] Docs: spec · README · CHANGELOG
+- **Notes:** gate green 2026-12-02 on the final code: fmt, clippy -D warnings, test --workspace -j 4, deny, release build, --self-test. App, release build on a scratch data folder, 1736 x 900, 2026-12-02: in Devtools with six tabs, Ctrl+Tab went QR Code → Delimited Text → Format → YAML and Ctrl+Shift+Tab back to Format; Alt+PageDown from Devtools went Scratchpad → Settings → Home (round the end) and Alt+PageUp back; with Editor hidden in Settings → Appearance the walk went Settings → Home → Git, and Editor was shown again afterwards; in a PowerShell tab with the shell focused, Ctrl+Tab went to the Terminal dashboard and back and Alt+PageDown / Alt+PageUp to SSH and back, and the prompt had no tab, no completion and no escape sequence in it. With the caret in Devtools' Delimited Text input (a multi-line field), Ctrl+Tab went to Format and Ctrl+Shift+Tab back, and the text was as it had been. Tests: `the_activity_keys_walk_the_rail_round_both_ends`, `the_defaults_parse_and_do_not_collide`. Review (rust-reviewer): every `run_command` read - only the Browser answers `tab.new` and `tab.cycle`.
+
+### FEAT-0159 · Browser: Ctrl+T and Ctrl+N open a page, Ctrl+Tab turns the pages - also while a page has the keyboard
+- **State:** Completed · **Spec:** docs/tools/browser.md (addendum 2026-12-01)
+- **Source:** owner, 2026-12-01
+- **Depends on:** FEAT-0158
+- **Scope:** `tab.new` and `file.new` are a new page in the Browser; `tab.cycle` / `tab.cycle_back` turn its pages; a page with the keyboard hands back the keys of a short list of actions (`PAGE_ACTIONS`, as bound now) through the page script and the host, and nothing else a page posts does anything
+- [x] The tool's commands; the page script's key listener; the host's handler and the key list told to the pages
+- [x] Test: the pages turn round both ends; a page is handed only the listed actions' keys, a rebound key follows, anything else is dropped
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — Ctrl+T, Ctrl+N, Ctrl+Tab, Ctrl+Shift+Tab and Alt+PageDown with the address bar focused and with a page focused (after a click inside the page)
+- [x] Docs: spec · README · CHANGELOG
+- **Notes:** gate green 2026-12-02 on the final code: fmt, clippy -D warnings, test --workspace -j 4, deny, release build, --self-test. App, release build on a scratch data folder, 1736 x 900, 2026-12-02: in the Browser with the address bar or the sidebar focused, Ctrl+T and Ctrl+N each added one page with the address bar ready, Ctrl+Tab went from the third page round to the first and Ctrl+Shift+Tab back. After a click inside the page (duckduckgo.com), with keys held as a hand holds them: Ctrl+Tab six times turned the four pages one step each time, round the end; Ctrl+T added exactly one page and so did Ctrl+N (no second page from the web view's own handling); Ctrl+Shift+Tab went back one; Alt+PageDown left for Graphics. **Found in review and fixed before the screen check:** a page's script could post the key messages with no key pressed, any number in one frame, and they were kept while the Browser was not in front - so the host takes a key only while the keys it names are held down (`keys_are_down`), only from the page showing, and the tool acts on one a frame; a letter was named by the key's position, not by what the layout types. **Seen on screen:** a key injected and released within microseconds (SendKeys) is refused by that check about one time in three, because Ctrl is up again before the page's message arrives; a hand holds Ctrl far longer than that, and the six held presses all landed. A page with JavaScript off, and a frame from another site with the keyboard, keep their keys: said in the spec, not tried.
+
+### FEAT-0160 · Shell: no activity holds the window - a stall watch, and Loading in the work pane and the status bar
+- **State:** In-Progress · **Spec:** docs/03-architecture.md (the UI thread), docs/04-ui-design.md (status bar)
+- **Source:** owner, 2026-12-01
+- **Scope:** measure first: the shell times each call it makes into a tool on the UI thread (create, the pane, the sidebar, the toolbar, open, a command) and logs one that holds the frame; every activity opened and worked on a scratch data folder with the log read; each hold found is moved off the UI thread (a bug item each); while an activity's first load runs its work pane says Loading, and the status bar shows the running job's title with its percentage where the job reports one
+- [x] The stall watch and its log line
+- [x] Every activity opened and its first actions run with the watch on; the holds listed in Notes
+- [x] Loading in the work pane for a load that is under way; the status bar's job title and percentage
+- [x] Test: the watch reports a slow call and not a fast one; the status bar's text for a job with a fraction, with bytes and with neither
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — each activity opened with the log clean; a long job's percentage in the status bar
+- [x] Docs: spec · README · CHANGELOG · GOTCHAS
+- **Notes:** gate green 2026-12-02 on the final code: fmt, clippy -D warnings, test --workspace -j 4, deny, release build, --self-test. **Timed without a screen** (`stall_tests`, a debug build): every activity created and drawn, from the rail and as a tab - all under 10 ms a call except a shell tab's first pane, 570 to 1,170 ms (BUG-0083), Containers' first create on a new data folder, 27 to 272 ms (it writes its two sample files), and the Editor's first pane once at 93 ms. **In the running app** (the log's `stall` lines): the first frame of a start 188 ms with a 32 ms layout write in it (BUG-0091); opening the Browser 670 ms in `browser host`, and 100 to 130 ms for each further page (BUG-0095); a restored Terminal tab 536 ms in `terminal create` at startup (BUG-0092, fixed: the next start's log was clean); nothing for a shell opened after BUG-0083, for Devtools, Scratchpad, Settings, Home, Git, Graphics, or for the ETL projects. **Loading:** a project of 20,000 files showed "Reading Twenty Thousand Files… Cancel" in its pane and "Loading: Reading Twenty Thousand Files · 3%" in the status bar, rising through 5, 10, 33 and 45%, with "1 job" beside it; a shell tab says Starting or Looking for the shells (too brief to catch in a screenshot here). **The App box stays open:** nine of the twenty-three activities were opened on screen, the Browser's log is not clean, and the others were timed in the harness only. Found in review and fixed: the status bar's spinner asked for a repaint on every frame, so a running job ran every pane at the display's rate (a still mark now); a pane noted often used up the quiet time of its own warning (the two are counted apart); two tests depended on a clock (they do not now).
+
+### BUG-0079 · ETL: opening a Hop project holds the window for a moment
+- **State:** In-Progress · **Spec:** docs/tools/etl.md
+- **Source:** owner, 2026-12-01: "when opening hop. it freezing the apps, but not for long"
+- **Depends on:** FEAT-0160 (the watch that names the call)
+- [ ] Reproduced: the watch names the call and its time on the Hop samples project
+- [ ] The work moved off the UI thread, Loading shown meanwhile
+- [ ] Test that reproduces it
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the project opened with the log clean
+- [ ] Docs: CHANGELOG · GOTCHAS
+- **Notes:** **Not reproduced, 2026-12-02.** Timed in the harness (`an_etl_project_opens_without_holding_the_window`, `HS_HOP_PROJECT`): the Hop samples (538 files) read by frame 9 with no call over 5 ms, also with a 40 KB pipeline picked so the canvas is drawn; a made-up project of 20,000 pipelines, one frame of 32 ms when the tree is built, in a debug build. In the running app both projects were opened from the sidebar, the 20,000-file one read to the end and a pipeline shown on the canvas: the log has no `stall` line for ETL, for a frame or for the shell around it. What the walk itself takes (about 50 s for 20,000 files here) is a job with its percentage, not a hold. The watch ships with this batch, so the owner's own log names the call if it happens there: `HyperStackData/logs/`, lines with `stall`. The fixes that could have been it - a shell started on the UI thread (BUG-0083), the logo read per frame (BUG-0080), the first web view (BUG-0095, open) - are not ETL's.
+
+### BUG-0080 · Shell: the workspace logo was read from disk on every frame
+- **State:** Completed
+- **Source:** found under FEAT-0160, 2026-12-01
+- **Scope:** `app::logo_image` read the logo file, hashed every byte of it and asked its time on each call, and the title bar, Home's cards and Settings → Workspace call it on every frame they draw; `ws_logo_image` also tried eight `icon.<ext>` names each time. The picture is kept in memory now: the file is looked at once a second (one `metadata` call) and read again only when its time or size changed
+- [x] Test: `a_logo_is_read_once_and_again_only_when_it_changes` - the file can be deleted inside the second and the logo is still drawn; a replaced file gets a new uri
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — a workspace with a logo: the title bar, Home and Settings → Workspace show it; replace it and the new one shows within a second
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** gate green 2026-12-02 on the final code: fmt, clippy -D warnings, test --workspace -j 4, deny, release build, --self-test. App, release build on a scratch data folder, 1736 x 900, 2026-12-02: an `icon.png` in the workspace folder shows in the title bar; the file replaced while the app ran, the new picture was there within the next second. Home's cards and Settings → Workspace go through the same `logo_image` and were not opened.
+
+### BUG-0081 · Editor: a language server that is not running was looked for on PATH on every frame
+- **State:** In-Progress
+- **Source:** found under FEAT-0160, 2026-12-01
+- **Scope:** the status segment (`Lsp::status`) called `hs_lsp::registry::resolve` every frame for a file whose language has a server but no session - not installed, or no project - and resolving tries the command in every `PATH` folder under every `PATHEXT` name, several hundred file checks a frame. The answer is kept five seconds per language (`resolve_cached`), as the Terminal's CLI check already was, and dropped when the overrides change
+- [x] Test: the answer comes from memory inside the five seconds and is asked again after them
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a file whose server is not installed: the status segment says so, typing is smooth, and a server installed meanwhile is found within five seconds
+- [ ] Docs: CHANGELOG · GOTCHAS
+- **Notes:** gate green 2026-12-02 on the final code: fmt, clippy -D warnings, test --workspace -j 4, deny, release build, --self-test. Test as run: `a_resolved_server_is_asked_for_once_in_five_seconds` - 240 frames inside four seconds are one search, the sixth second searches again, another language and "no server" are kept too, new overrides clear it. **App box open:** the Editor was not opened on a file whose server is missing in this pass.
+
+### BUG-0082 · Devtools: Base64 encoded a picked file again on every frame
+- **State:** In-Progress
+- **Source:** found under FEAT-0160, 2026-12-01
+- **Scope:** the Encode page copied the whole file, encoded it, and encoded it again for the data URI on every frame it was shown, with no limit on the file's size. The two outputs are made when the file, the text or an option changes (`encode_key`, with a count of picked files standing for the file) and kept (`encode_outputs`)
+- [x] Test: `the_encode_outputs_follow_the_flavour`, `the_encode_key_changes_with_the_input_and_the_options_only`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a file of some megabytes picked in Base64 → Encode: the page scrolls freely; the options change the output
+- [ ] Docs: CHANGELOG · GOTCHAS
+- **Notes:** gate green 2026-12-02 on the final code: fmt, clippy -D warnings, test --workspace -j 4, deny, release build, --self-test. **App box open:** a file was not picked in Base64 → Encode on screen in this pass (it goes through the native file dialog); the two tests cover the outputs and when they are made again.
+
+### BUG-0083 · Terminal: opening a shell held the window while the shell started
+- **State:** Completed
+- **Source:** measured under FEAT-0160, 2026-12-01: the first frame of a shell tab took 0.57 s, 1.09 s and 1.17 s in three runs
+- **Scope:** a shell tab started its shell on its first frame: a pseudo-terminal opened and a process created, on the UI thread, before anything was drawn (`TerminalTool::start` → `Session::spawn`). Restart, a CLI opened from the sidebar and Open Terminal Here took the same road. The shell is started on the blocking pool and handed over through a slot, as a pod's shell already was; the pane says "Starting <shell>…" meanwhile; a start that is overtaken by another is dropped
+- [x] Test: `a_shell_tab_draws_before_its_shell_has_started` - it failed at 1.17 s before the fix
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — a shell opened from the Terminal dashboard, a CLI from the sidebar, Restart: the pane says Starting, then the shell is there and takes the keyboard; the log has no stall line
+- [x] Docs: docs/tools/terminal.md · CHANGELOG · GOTCHAS
+- **Notes:** gate green 2026-12-02 on the final code: fmt, clippy -D warnings, test --workspace -j 4, deny, release build, --self-test. The test first asserted the frame's time and failed at 1.17 s on the old code; as committed it asserts what the pane says on its first frame - a waiting line, which the old code never drew - so it does not depend on a clock (review). App, release build on a scratch data folder, 1736 x 900, 2026-12-02: PowerShell 7 opened from the sidebar: the shell came up, took the keyboard (`echo hold-check` typed and answered), and the log has no `terminal` line; the same for the shell restored at the next start. The Starting line itself was gone before a screenshot could be taken. Restart and a CLI from the sidebar take the same road and were not clicked. The Editor's own terminal panel still starts its shell in the frame: BUG-0096.
+
+### BUG-0092 · Terminal: finding the shells can hold the first Terminal tab
+- **State:** Completed
+- **Source:** the audit of 2026-12-01; measured in the running app 2026-12-02: `the UI thread was held 536 ms by terminal create` at a start with a Terminal tab restored
+- **Scope:** the installed shells are found once per run on a thread started with the app (`hs_term::shells::prefetch`), and `wsl.exe -l -q` is part of it: 0.2 s here, seconds where WSL is cold. A Terminal tab restored at startup, the Editor's terminal panel and Settings → Terminal wait for that thread on the UI thread. Fixed for the Terminal tab: it takes the list with `hs_term::shells::ready`, which never waits, shows "Looking for the shells on this machine…" until the list is there, and starts its shell then. The Editor's terminal panel and Settings → Terminal still wait: BUG-0096.
+- [x] Seen in the stall log at startup with a restored Terminal tab; test: `ready` gives the detected list once it is known, and a shell tab's first frame draws a waiting line
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — the app started with a Terminal tab restored: the window answers at once
+- [x] Docs: docs/tools/terminal.md · CHANGELOG · GOTCHAS
+- **Notes:** gate green 2026-12-02 on the final code: fmt, clippy -D warnings, test --workspace -j 4, deny, release build, --self-test. App, release build on a scratch data folder, 1736 x 900, 2026-12-02: started with a PowerShell tab restored: the log of that start has no `stall` line at all (it had `terminal create 536 ms` on the build before), and the restored shell came up and took keys. The detection itself cannot be made slow on demand here (WSL answers in 0.2 s), so the waiting line was not seen on screen; `a_shell_tab_draws_before_its_shell_has_started` sees it in a process where the shells are not known yet.
 
 ## v0.13.0 — Done 2026-12-01
 

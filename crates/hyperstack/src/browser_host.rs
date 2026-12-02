@@ -58,6 +58,11 @@ mod imp {
         found: Arc<Mutex<HashMap<u64, String>>>,
         /// Pages whose lookup is in flight, so it is asked once.
         looking: HashSet<u64>,
+        /// The shortcut keys the pages hand back (`TabDesire::keys`), as
+        /// last told to them.
+        keys: Arc<Vec<String>>,
+        /// Pages whose new document asked which keys those are.
+        asked: Arc<Mutex<HashSet<u64>>>,
     }
 
     impl Default for BrowserHost {
@@ -74,6 +79,8 @@ mod imp {
                 inspectors: HashMap::new(),
                 found: Arc::new(Mutex::new(HashMap::new())),
                 looking: HashSet::new(),
+                keys: Arc::default(),
+                asked: Arc::new(Mutex::new(HashSet::new())),
             }
         }
     }
@@ -87,6 +94,7 @@ mod imp {
         fn create(
             &mut self,
             frame: &eframe::Frame,
+            ctx: &egui::Context,
             page: &PageDesire,
             bounds: egui::Rect,
             ppp: f32,
@@ -147,6 +155,29 @@ mod imp {
                         move |url, _features| {
                             events.lock().push(HostEvent::NewWindow(id, url));
                             wry::NewWindowResponse::Deny
+                        }
+                    })
+                    // The page's two messages (`INIT_SCRIPT`): which keys
+                    // to hand back, and one of them pressed. Anything else
+                    // a page posts is dropped; what a key may do is the
+                    // tool's short list, not the page's say.
+                    .with_ipc_handler({
+                        let events = events.clone();
+                        let asked = self.asked.clone();
+                        let ctx = ctx.clone();
+                        move |request| {
+                            let body = request.body();
+                            if body == "hs-keys?" {
+                                asked.lock().insert(id);
+                            } else if let Some(combo) = body.strip_prefix("hs-key:")
+                                && combo.len() <= 40
+                                && keys_are_down(combo)
+                            {
+                                events.lock().push(HostEvent::Key(id, combo.to_string()));
+                            } else {
+                                return;
+                            }
+                            ctx.request_repaint();
                         }
                     });
             }
@@ -270,7 +301,11 @@ mod imp {
             // (page, where its inspector goes) for this frame.
             let mut inspector_wanted: Vec<(u64, Option<egui::Rect>)> = Vec::new();
             let mut shown: HashSet<u64> = HashSet::new();
+            let mut keys: Option<Arc<Vec<String>>> = None;
             for tab in hub.tabs.values_mut() {
+                if tab.rect.is_some() {
+                    keys = Some(tab.keys.clone());
+                }
                 for cmd in tab.commands.drain(..) {
                     let (id, js) = match &cmd {
                         Cmd::Navigate(id, url) => {
@@ -413,7 +448,7 @@ mod imp {
                 tab.rect = None;
             }
             for (page, rect) in creations {
-                match self.create(frame, &page, rect, ppp, false) {
+                match self.create(frame, ctx, &page, rect, ppp, false) {
                     Ok(v) => {
                         shown.insert(page.id);
                         self.views.insert(page.id, v);
@@ -463,7 +498,7 @@ mod imp {
                                 zoom: 1.0,
                                 devtools: false,
                             };
-                            match self.create(frame, &page, r, ppp, true) {
+                            match self.create(frame, ctx, &page, r, ppp, true) {
                                 Ok(v) => {
                                     self.inspectors.insert(page_id, v);
                                 }
@@ -484,6 +519,27 @@ mod imp {
                 self.inspectors.remove(&id);
                 self.looking.remove(&id);
                 self.found.lock().remove(&id);
+            }
+            // Tell the pages which keys to hand back: every page when the
+            // list changes, and a page whose new document asked.
+            let asked: HashSet<u64> = std::mem::take(&mut *self.asked.lock());
+            let mut changed = false;
+            if let Some(k) = keys
+                && !Arc::ptr_eq(&k, &self.keys)
+            {
+                changed = *k != *self.keys;
+                self.keys = k;
+            }
+            if changed || !asked.is_empty() {
+                let script = format!(
+                    "window.__hs && window.__hs.keys({})",
+                    serde_json::to_string(&*self.keys).unwrap_or_else(|_| "[]".into())
+                );
+                for (id, v) in &self.views {
+                    if changed || asked.contains(id) {
+                        let _ = v.webview.evaluate_script(&script);
+                    }
+                }
             }
             let mut hid_any = false;
             for (id, v) in self.views.iter_mut() {
@@ -535,7 +591,13 @@ mod imp {
                     self.settle_until = None;
                 }
             }
-            hub.events.append(&mut self.events.lock());
+            // A key counts only from a page that is showing now. One sent
+            // while the Browser is not drawn, or by a page behind another,
+            // is dropped here rather than kept for when it is next looked
+            // at.
+            let mut news = std::mem::take(&mut *self.events.lock());
+            news.retain(|e| !matches!(e, HostEvent::Key(id, _) if !shown.contains(id)));
+            hub.events.append(&mut news);
             if !hub.events.is_empty() {
                 ctx.request_repaint();
             }
@@ -575,6 +637,39 @@ mod imp {
                 refocus_parent(frame);
             }
         }
+    }
+
+    /// Whether the keys a page says were pressed are held down on the
+    /// keyboard right now. A page's script can post `hs-key:` without any
+    /// key being pressed; it cannot press the user's Ctrl or Alt. Every
+    /// modifier the combination names has to be down; one with no
+    /// modifier is a function key, which has to be down itself; anything
+    /// else is refused.
+    fn keys_are_down(combo: &str) -> bool {
+        unsafe extern "system" {
+            fn GetAsyncKeyState(key: i32) -> i16;
+        }
+        // SAFETY: a plain user32 call that reads the keyboard's state.
+        let down = |key: i32| unsafe { GetAsyncKeyState(key) } < 0;
+        let mut named = false;
+        for part in combo.split('+') {
+            let key = match part {
+                "Shift" => 0x10,
+                "Ctrl" => 0x11,
+                "Alt" => 0x12,
+                _ => continue,
+            };
+            named = true;
+            if !down(key) {
+                return false;
+            }
+        }
+        named
+            || combo
+                .strip_prefix('F')
+                .and_then(|n| n.parse::<i32>().ok())
+                .filter(|n| (1..=12).contains(n))
+                .is_some_and(|n| down(0x6F + n))
     }
 
     /// Let the web view take the keyboard, or hold it off. Disabling the

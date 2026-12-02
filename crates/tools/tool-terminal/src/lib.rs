@@ -115,6 +115,10 @@ impl ClusterExec {
     }
 }
 
+/// A slot the worker that starts a local shell fills: the session, or
+/// why the shell could not be started.
+type LocalPending = std::sync::Arc<parking_lot::Mutex<Option<Result<Session, String>>>>;
+
 /// A slot the cluster exec worker fills: the transport and reader for
 /// a pod's shell, or why it could not be opened.
 type ClusterPending = std::sync::Arc<
@@ -144,7 +148,13 @@ pub struct TerminalTool {
     /// cluster and opening the stream are async, and the UI thread
     /// never waits (ADR-013).
     cluster_pending: Option<ClusterPending>,
+    /// A local shell being started off the UI thread (BUG-0083).
+    local_pending: Option<LocalPending>,
     profiles: Arc<Vec<ShellProfile>>,
+    /// Whether `profiles` is the detected list yet. Detection runs on its
+    /// own thread from the start of the app; a tab made before it has
+    /// finished does not wait for it (BUG-0092).
+    profiles_known: bool,
     session: Option<Session>,
     view: TerminalView,
     error: Option<String>,
@@ -183,14 +193,20 @@ struct Find {
 
 impl TerminalTool {
     fn new(services: &Services, state: State) -> Self {
-        let profiles = hs_term::shells::profiles();
+        // Not `profiles()`, which waits for the detection thread: a tab
+        // restored at startup held the UI thread half a second there.
+        let known = hs_term::shells::ready();
+        let profiles_known = known.is_some();
+        let profiles = known.unwrap_or_default();
         let font_size = services.settings.read().terminal.font_size;
         let mut t = Self {
             state,
             home_title: None,
             pending_command: None,
             cluster_pending: None,
+            local_pending: None,
             profiles,
+            profiles_known,
             session: None,
             view: TerminalView::new(egui::Id::new(("hs-terminal", hs_core::new_id())), font_size),
             error: None,
@@ -713,9 +729,32 @@ impl TerminalTool {
         }
     }
 
+    /// Take the detected shells when they are there; until then come back
+    /// in a moment to look again.
+    fn sync_profiles(&mut self, ctx: &egui::Context) {
+        if self.profiles_known {
+            return;
+        }
+        match hs_term::shells::ready() {
+            Some(found) => {
+                self.profiles = found;
+                self.profiles_known = true;
+            }
+            None => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+        }
+    }
+
     fn start(&mut self, services: &Services) {
         self.error = None;
         self.exit_code = None;
+        // A start still under way is not this one's: its answer is dropped.
+        self.local_pending = None;
+        // A local shell cannot be chosen before the shells are known. The
+        // pane's first-frame rule starts it once they are; nothing is
+        // lost, a command and the focus wait for the session as ever.
+        if !self.profiles_known && self.state.cluster.is_none() {
+            return;
+        }
         // A tab opened against a pod runs that pod's shell, not a local
         // one: `profile` would otherwise start a PowerShell beside it.
         if let Some(target) = self.state.cluster.clone() {
@@ -736,8 +775,29 @@ impl TerminalTool {
             .clone()
             .filter(|p| p.is_dir())
             .or_else(|| Some(services.workspace.read().root().to_path_buf()));
-        match Session::spawn(profile, cwd.as_deref(), 100, 30, scrollback, waker) {
-            Ok(s) => self.session = Some(s),
+        // Starting a shell opens a pseudo-terminal and a process, which
+        // takes half a second and more on Windows: on the blocking pool,
+        // with the pane's spinner meanwhile, never on the UI thread
+        // (BUG-0083).
+        let slot: LocalPending = Arc::new(parking_lot::Mutex::new(None));
+        let out = slot.clone();
+        self.local_pending = Some(slot);
+        let wake = waker.clone();
+        services.runtime.spawn_blocking(move || {
+            let started = Session::spawn(profile, cwd.as_deref(), 100, 30, scrollback, waker);
+            *out.lock() = Some(started);
+            wake();
+        });
+    }
+
+    /// Take the shell the worker started, or why it could not.
+    fn drain_local(&mut self) {
+        let Some(started) = self.local_pending.as_ref().and_then(|s| s.lock().take()) else {
+            return;
+        };
+        self.local_pending = None;
+        match started {
+            Ok(session) => self.session = Some(session),
             Err(e) => self.error = Some(e),
         }
     }
@@ -969,6 +1029,7 @@ impl Tool for TerminalTool {
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) -> bool {
+        self.sync_profiles(ui.ctx());
         let s = cx.services;
         let theme = hs_ui::theme::Theme::from_settings(&s.settings.read().appearance);
         hs_ui::form::header_bar(ui, &theme, |ui| {
@@ -1112,6 +1173,7 @@ impl Tool for TerminalTool {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        self.sync_profiles(ui.ctx());
         if cx.is_home {
             self.dashboard(ui, cx);
             return;
@@ -1142,10 +1204,16 @@ impl Tool for TerminalTool {
         // A cluster shell is opened on the runtime; take the answer at
         // frame start, as every background result arrives (ADR-013).
         self.drain_cluster(cx.services);
-        // First draw of a real terminal tab: this is where the shell comes
-        // up, since the tool is created before anyone knows which tab it
-        // is.
-        if self.session.is_none() && self.error.is_none() && self.cluster_pending.is_none() {
+        self.drain_local();
+        // First draw of a real terminal tab: this is where the shell is
+        // asked for, since the tool is created before anyone knows which
+        // tab it is.
+        if self.session.is_none()
+            && self.error.is_none()
+            && self.cluster_pending.is_none()
+            && self.local_pending.is_none()
+            && (self.profiles_known || self.state.cluster.is_some())
+        {
             self.start(cx.services);
         }
         // The assistant takes its column first, so the terminal is narrower
@@ -1242,7 +1310,32 @@ impl Tool for TerminalTool {
                 }
             }
             (None, None) => {
-                ui.spinner();
+                // The shell is being started off the UI thread: say which,
+                // rather than a bare spinner in an empty pane.
+                let shell = self
+                    .state
+                    .cluster
+                    .as_ref()
+                    .map(|c| c.pod.clone())
+                    .or_else(|| {
+                        let id = self.state.profile.as_ref()?;
+                        self.profiles
+                            .iter()
+                            .find(|p| p.id == *id)
+                            .map(|p| p.name.clone())
+                    })
+                    .unwrap_or_default();
+                let line = if self.profiles_known || self.state.cluster.is_some() {
+                    s.i18n.t_args("terminal-starting", &[("shell", &shell)])
+                } else {
+                    s.t("terminal-finding-shells")
+                };
+                hs_ui::form::pane(ui, |ui| {
+                    hs_ui::form::centred_row(ui, |ui| {
+                        ui.spinner();
+                        ui.label(line);
+                    });
+                });
             }
         }
         if find_requested {

@@ -26,6 +26,9 @@ mod settings_ai;
 #[cfg(test)]
 mod settings_tests;
 mod settings_ui;
+mod stall;
+#[cfg(test)]
+mod stall_tests;
 mod tabspace;
 #[cfg(test)]
 mod tabspace_tests;

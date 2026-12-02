@@ -54,29 +54,102 @@ enum WorkspaceDialog {
 /// PNG/SVG loaders. The cache key carries the file's size and mtime so replacing the
 /// logo shows the new image instead of the cached old one.
 /// Returns `None` when the file is missing or unreadable.
+///
+/// The title bar, Home and Settings ask for it on every frame they draw,
+/// so the file is not read on every frame (BUG-0080): see [`logo_bytes`].
 pub(crate) fn logo_image(path: &std::path::Path) -> Option<egui::Image<'static>> {
-    let bytes = std::fs::read(path).ok()?;
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    let content_hash = hasher.finish();
-    let stamp = std::fs::metadata(path)
-        .ok()
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let uri = format!(
-        "{}?v={stamp}-{}-{content_hash:x}",
-        path.display().to_string().replace('\\', "/"),
-        bytes.len()
-    );
+    let (uri, bytes) = logo_bytes(path, Instant::now())?;
     Some(egui::Image::from_bytes(uri, bytes))
 }
 
-/// The workspace logo image for a workspace folder, if it has one.
+/// How long a logo is drawn from memory before its file is looked at
+/// again. A replaced logo shows within this; nothing else waits on it.
+const LOGO_RECHECK: Duration = Duration::from_secs(1);
+
+/// A logo file as it was when last looked at.
+struct LogoEntry {
+    checked: Instant,
+    /// The file's time and size; `None` when it was not there.
+    stamp: Option<(Option<std::time::SystemTime>, u64)>,
+    image: Option<(String, egui::load::Bytes)>,
+}
+
+thread_local! {
+    /// Logos by file. Only the UI thread draws them.
+    static LOGOS: std::cell::RefCell<HashMap<std::path::PathBuf, LogoEntry>> =
+        std::cell::RefCell::new(HashMap::new());
+    /// Which file is each workspace folder's logo, and when that was asked.
+    static WS_LOGO_FILES: std::cell::RefCell<HashMap<std::path::PathBuf, (Instant, Option<std::path::PathBuf>)>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+/// A logo's uri and bytes, from memory. The file is looked at (one
+/// `metadata` call) at most once in [`LOGO_RECHECK`], and read again only
+/// when its time or size changed; `now` is a parameter for the test.
+fn logo_bytes(path: &std::path::Path, now: Instant) -> Option<(String, egui::load::Bytes)> {
+    LOGOS.with(|logos| {
+        let mut logos = logos.borrow_mut();
+        if let Some(entry) = logos.get(path)
+            && now.saturating_duration_since(entry.checked) < LOGO_RECHECK
+        {
+            return entry.image.clone();
+        }
+        let stamp = std::fs::metadata(path)
+            .ok()
+            .map(|m| (m.modified().ok(), m.len()));
+        if let Some(entry) = logos.get_mut(path)
+            && stamp.is_some()
+            && entry.stamp == stamp
+        {
+            entry.checked = now;
+            return entry.image.clone();
+        }
+        let image = stamp.and_then(|(modified, _)| {
+            let bytes = std::fs::read(path).ok()?;
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            bytes.hash(&mut hasher);
+            let content_hash = hasher.finish();
+            let modified = modified
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let uri = format!(
+                "{}?v={modified}-{}-{content_hash:x}",
+                path.display().to_string().replace('\\', "/"),
+                bytes.len()
+            );
+            Some((uri, egui::load::Bytes::from(bytes)))
+        });
+        logos.insert(
+            path.to_path_buf(),
+            LogoEntry {
+                checked: now,
+                stamp,
+                image: image.clone(),
+            },
+        );
+        image
+    })
+}
+
+/// The workspace logo image for a workspace folder, if it has one. Which
+/// file that is (up to eight `icon.<ext>` names tried) is asked of the
+/// disk at most once in [`LOGO_RECHECK`] too.
 pub(crate) fn ws_logo_image(root: &std::path::Path) -> Option<egui::Image<'static>> {
-    logo_image(&hs_core::workspace::workspace_icon_file(root)?)
+    let now = Instant::now();
+    let file = WS_LOGO_FILES.with(|files| {
+        let mut files = files.borrow_mut();
+        if let Some((checked, file)) = files.get(root)
+            && now.saturating_duration_since(*checked) < LOGO_RECHECK
+        {
+            return file.clone();
+        }
+        let file = hs_core::workspace::workspace_icon_file(root);
+        files.insert(root.to_path_buf(), (now, file.clone()));
+        file
+    })?;
+    logo_image(&file)
 }
 
 // How big a workspace mark is drawn beside its name. The logo is what
@@ -717,8 +790,69 @@ impl HyperStackApp {
         }
     }
 
-    /// Ctrl+PageUp/PageDown cycle within the group.
+    /// Let the active tab's tool run `cmd`; whether it took it.
+    fn active_tool_runs(&mut self, cmd: &str) -> bool {
+        let Some(a) = self.tabs.active else {
+            return false;
+        };
+        let env = self.services.environments.read().active.clone();
+        let mut actions = Vec::new();
+        let mut ran = false;
+        if let Some(t) = self.tabs.get_mut(a) {
+            let mut cx = ToolContext {
+                services: &self.services,
+                tab_id: a,
+                env_id: env.as_deref(),
+                actions: &mut actions,
+                is_home: false,
+            };
+            ran = crate::stall::timed(&t.factory_id, "command", || {
+                t.tool.run_command(cmd, &mut cx)
+            });
+        }
+        self.pending_actions.extend(actions);
+        ran
+    }
+
+    /// The activities this workspace shows on its rail, in its order,
+    /// without the two fixed entries (Home above them, Settings below).
+    fn rail_tools(&self) -> Vec<&'static str> {
+        let s = &self.services;
+        let prefs = {
+            let st = s.settings.read();
+            s.workspace.read().meta.rail_prefs(&st.appearance)
+        };
+        let ids: Vec<&'static str> = self.factories.iter().map(|f| f.descriptor().id).collect();
+        rail_order(&ids, &prefs.order)
+            .into_iter()
+            .filter(|id| !prefs.hidden.iter().any(|h| h == id))
+            .collect()
+    }
+
+    /// Alt+PageDown / Alt+PageUp: the next or the previous activity on the
+    /// rail, top to bottom and round again - Home, the activities this
+    /// workspace shows, Settings. It is the rail's own click, so an
+    /// activity with no tab yet opens its first one.
+    fn cycle_activity(&mut self, step: i32) {
+        let mut rail = vec!["home"];
+        rail.extend(self.rail_tools());
+        rail.push("settings");
+        if let Some(id) = next_on_rail(&rail, self.group.as_deref(), step) {
+            self.select_group(id);
+        }
+    }
+
+    /// Ctrl+Tab and Ctrl+PageDown, and their reverses, cycle within the
+    /// group. The active tool is asked first: an activity that is one tab
+    /// holding pages of its own (the Browser) turns those instead.
     fn cycle_tab(&mut self, step: i32) {
+        if self.active_tool_runs(if step < 0 {
+            "tab.cycle_back"
+        } else {
+            "tab.cycle"
+        }) {
+            return;
+        }
         let ids = self.group_tab_ids();
         if ids.is_empty() {
             return;
@@ -793,7 +927,10 @@ impl HyperStackApp {
         layout.sidebar_open = self.sidebar_open;
         layout.dock_open = self.dock_open;
         self.layout_fingerprint = layout_fingerprint(&layout);
-        if let Err(e) = self.services.workspace.read().save_layout(&layout) {
+        let written = crate::stall::timed("shell", "layout write", || {
+            self.services.workspace.read().save_layout(&layout)
+        });
+        if let Err(e) = written {
             tracing::warn!("layout not saved: {e}");
         }
         if self.meta_dirty {
@@ -1132,7 +1269,7 @@ impl HyperStackApp {
                     actions: &mut actions,
                     is_home: false,
                 };
-                t.tool.open(req, &mut cx);
+                crate::stall::timed(&t.factory_id, "open", || t.tool.open(req, &mut cx));
             }
             self.pending_actions.extend(actions);
         }
@@ -1182,7 +1319,7 @@ impl HyperStackApp {
                 actions: &mut actions,
                 is_home: false,
             };
-            t.tool.open(req, &mut cx);
+            crate::stall::timed(&t.factory_id, "open", || t.tool.open(req, &mut cx));
         }
         self.pending_actions.extend(actions);
     }
@@ -1361,15 +1498,23 @@ impl HyperStackApp {
 
     fn run_action(&mut self, action: &str) {
         match action {
-            "tab.new" => self.open_launcher_tab(),
+            // The active tool first: in the Browser a new tab is a new
+            // page of its own strip.
+            "tab.new" => {
+                if !self.active_tool_runs(action) {
+                    self.open_launcher_tab();
+                }
+            }
             "tab.close" => {
                 if let Some(a) = self.tabs.active {
                     self.close_tab(a, false);
                 }
             }
             "tab.reopen" => self.reopen_closed(None),
-            "tab.next" => self.cycle_tab(1),
-            "tab.prev" => self.cycle_tab(-1),
+            "tab.next" | "tab.cycle" => self.cycle_tab(1),
+            "tab.prev" | "tab.cycle_back" => self.cycle_tab(-1),
+            "activity.next" => self.cycle_activity(1),
+            "activity.prev" => self.cycle_activity(-1),
             "palette.commands" => self.palette.toggle(PaletteMode::Commands),
             "palette.quick_open" => self.palette.toggle(PaletteMode::QuickOpen),
             "view.sidebar" => self.sidebar_open = !self.sidebar_open,
@@ -1647,13 +1792,15 @@ impl HyperStackApp {
                             actions: &mut actions,
                             is_home: false,
                         };
-                        t.tool.open(
-                            OpenRequest::File {
-                                uri: item.to_string(),
-                                line: None,
-                            },
-                            &mut cx,
-                        );
+                        crate::stall::timed(&t.factory_id, "open", || {
+                            t.tool.open(
+                                OpenRequest::File {
+                                    uri: item.to_string(),
+                                    line: None,
+                                },
+                                &mut cx,
+                            )
+                        });
                         self.tabs.activate(tab);
                     }
                     self.pending_actions.extend(actions);
@@ -1671,7 +1818,10 @@ impl HyperStackApp {
                             actions: &mut actions,
                             is_home: false,
                         };
-                        if !t.tool.run_command(cmd, &mut cx) && cmd == "file.new" {
+                        if !crate::stall::timed(&t.factory_id, "command", || {
+                            t.tool.run_command(cmd, &mut cx)
+                        }) && cmd == "file.new"
+                        {
                             cx.open("editor", None);
                         }
                     }
@@ -1712,6 +1862,16 @@ impl HyperStackApp {
                     ),
                     ("tab.next", "cmd-next-tab", hs_ui::icons::ph::ARROW_RIGHT),
                     ("tab.prev", "cmd-prev-tab", hs_ui::icons::ph::ARROW_LEFT),
+                    (
+                        "activity.next",
+                        "cmd-next-activity",
+                        hs_ui::icons::ph::ARROW_DOWN,
+                    ),
+                    (
+                        "activity.prev",
+                        "cmd-prev-activity",
+                        hs_ui::icons::ph::ARROW_UP,
+                    ),
                     (
                         "view.sidebar",
                         "cmd-toggle-sidebar",
@@ -3453,7 +3613,9 @@ impl HyperStackApp {
                                 actions: &mut actions,
                                 is_home,
                             };
-                            t.tool.toolbar(ui, &mut cx);
+                            crate::stall::timed(&t.factory_id, "toolbar", || {
+                                t.tool.toolbar(ui, &mut cx)
+                            });
                         });
                         hs_ui::toolbar::clear_outer(ui);
                     });
@@ -3469,15 +3631,12 @@ impl HyperStackApp {
         let s = self.services.clone();
         // Order and visibility belong to the open workspace (seeded from
         // the global settings the first time); labels and colour are global.
-        let (labels, coloured, outlined, order, hidden) = {
+        let (labels, coloured, outlined) = {
             let st = s.settings.read();
-            let prefs = s.workspace.read().meta.rail_prefs(&st.appearance);
             (
                 st.appearance.rail_labels,
                 st.appearance.rail_coloured,
                 st.appearance.rail_icon_outline,
-                prefs.order,
-                prefs.hidden,
             )
         };
         let theme = self.theme.clone();
@@ -3492,11 +3651,7 @@ impl HyperStackApp {
                 )
             })
             .collect();
-        let ids: Vec<&'static str> = descs.iter().map(|d| d.0).collect();
-        let ordered: Vec<&'static str> = rail_order(&ids, &order)
-            .into_iter()
-            .filter(|id| !hidden.iter().any(|h| h == id))
-            .collect();
+        let ordered = self.rail_tools();
         // Home stays at the top and the sidebar toggle and Settings at the
         // bottom; only the tools between them scroll, so a window too short
         // for every tool hides none of the three fixed entries. Labelled
@@ -3608,7 +3763,7 @@ impl HyperStackApp {
                 actions: &mut actions,
                 is_home,
             };
-            drew = t.tool.sidebar(ui, &mut cx);
+            drew = crate::stall::timed(&t.factory_id, "sidebar", || t.tool.sidebar(ui, &mut cx));
         }
         if !drew {
             ui.colored_label(self.theme.text_muted, self.services.t("app-tagline"));
@@ -3678,7 +3833,7 @@ impl HyperStackApp {
                 actions: &mut actions,
                 is_home,
             };
-            t.tool.ui(ui, &mut cx);
+            crate::stall::timed(&t.factory_id, "pane", || t.tool.ui(ui, &mut cx));
         }
         if let Some(col) = protected {
             hs_ui::env_banner::protected_frame(ui, rect, col);
@@ -3709,6 +3864,21 @@ impl HyperStackApp {
                         self.dock_open = !self.dock_open;
                     }
                     ui.label(text(self.status.clone()));
+                    // What is under way: the newest running job, with its
+                    // percentage when it reports one. A glyph, not a
+                    // spinner: egui's spinner asks for a repaint on every
+                    // frame it is drawn, which would run every tab's pane
+                    // at the display's rate for as long as a job runs. The
+                    // frame loop already comes back four times a second
+                    // while one does, and that moves the figure.
+                    if let Some(running) = s.jobs.front() {
+                        ui.separator();
+                        ui.label(text(format!(
+                            "{} {}",
+                            hs_ui::icons::ph::CIRCLE_NOTCH,
+                            loading_text(&s.i18n, &running)
+                        )));
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 12.0;
                         ui.label(muted(format!("v{}", s.version.version)));
@@ -4444,6 +4614,8 @@ impl eframe::App for HyperStackApp {
     }
 
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // Reported when it goes out of scope, if the frame held the window.
+        let _watch = crate::stall::Frame::start();
         let ctx = root.ctx().clone();
         let ctx = &ctx;
         // What background commands said, into toasts on the UI thread.
@@ -4517,7 +4689,7 @@ impl eframe::App for HyperStackApp {
                     is_home: false,
                 };
                 for e in &events {
-                    t.tool.on_event(e, &mut cx);
+                    crate::stall::timed(&t.factory_id, "event", || t.tool.on_event(e, &mut cx));
                 }
             }
             self.pending_actions.extend(actions);
@@ -4537,6 +4709,27 @@ impl eframe::App for HyperStackApp {
                     .map(str::to_string)
             });
             if let Some(a) = triggered {
+                // The keys that turn tabs and activities are taken out of
+                // the frame's input: left in, Ctrl+Tab also puts a tab
+                // character into a focused multi-line field, and a tab or
+                // a page key into a shell.
+                if matches!(
+                    a.as_str(),
+                    "tab.cycle" | "tab.cycle_back" | "activity.next" | "activity.prev"
+                ) && let Some(c) = self.services.shortcuts.read().get(&a)
+                {
+                    let mut mods = egui::Modifiers::NONE;
+                    if c.ctrl {
+                        mods |= egui::Modifiers::COMMAND;
+                    }
+                    if c.shift {
+                        mods |= egui::Modifiers::SHIFT;
+                    }
+                    if c.alt {
+                        mods |= egui::Modifiers::ALT;
+                    }
+                    ctx.input_mut(|i| i.consume_key(mods, c.key));
+                }
                 self.run_action(&a);
             }
         }
@@ -4718,8 +4911,10 @@ impl eframe::App for HyperStackApp {
             (st.browser.blocklist.clone(), st.browser.devtools_panel)
         };
         self.browser_host.set_devtools_panel(devtools_panel);
-        self.browser_host
-            .sync(frame, ctx, &self.browser_hub, overlay, &blocklist);
+        crate::stall::timed("browser", "host", || {
+            self.browser_host
+                .sync(frame, ctx, &self.browser_hub, overlay, &blocklist)
+        });
 
         // Overlays.
         let labels = PaletteLabels {
@@ -5334,6 +5529,26 @@ pub(crate) fn tabs_per_connection(factory_id: &str) -> usize {
     }
 }
 
+/// The rail entry `step` places after `current`, round the ends. With no
+/// current entry, or one the rail does not show (a hidden activity opened
+/// from the palette), forward starts at the top and back at the bottom.
+pub(crate) fn next_on_rail<'a>(
+    rail: &[&'a str],
+    current: Option<&str>,
+    step: i32,
+) -> Option<&'a str> {
+    let n = rail.len() as i32;
+    if n == 0 {
+        return None;
+    }
+    let idx = match current.and_then(|c| rail.iter().position(|id| *id == c)) {
+        Some(at) => (at as i32 + step).rem_euclid(n),
+        None if step < 0 => n - 1,
+        None => 0,
+    };
+    Some(rail[idx as usize])
+}
+
 pub(crate) fn rail_order<'a>(defaults: &[&'a str], saved: &[String]) -> Vec<&'a str> {
     let mut out: Vec<&str> = saved
         .iter()
@@ -5344,6 +5559,30 @@ pub(crate) fn rail_order<'a>(defaults: &[&'a str], saved: &[String]) -> Vec<&'a 
         if !is_mandatory(d) && !out.contains(d) {
             out.push(d);
         }
+    }
+    out
+}
+
+/// The status bar's line for the work under way: "Loading: <job>", with
+/// its percentage when the job reports one and the count of the others
+/// running beside it. A title is a user's data and can be any length; the
+/// bar is one line, so it is cut at 60 characters.
+fn loading_text(i18n: &hs_core::i18n::I18n, running: &hs_core::jobs::Running) -> String {
+    const MOST: usize = 60;
+    let mut title: String = running.title.chars().take(MOST).collect();
+    if running.title.chars().count() > MOST {
+        title.push('…');
+    }
+    let mut out = match running.percent {
+        Some(percent) => i18n.t_args(
+            "status-loading-percent",
+            &[("title", &title), ("percent", &percent.to_string())],
+        ),
+        None => i18n.t_args("status-loading", &[("title", &title)]),
+    };
+    if running.others > 0 {
+        out.push_str("  ");
+        out.push_str(&i18n.t_args("status-loading-more", &[("n", &running.others.to_string())]));
     }
     out
 }
@@ -5520,7 +5759,10 @@ fn rail_item(
 
 #[cfg(test)]
 mod tests {
-    use super::{notification_popup_should_close, rail_order};
+    use super::{
+        loading_text, logo_bytes, next_on_rail, notification_popup_should_close, rail_order,
+    };
+    use std::time::{Duration, Instant};
 
     #[test]
     fn the_add_tab_button_is_hidden_only_where_a_tab_is_not_a_document() {
@@ -5558,6 +5800,71 @@ mod tests {
         for g in ["editor", "api", "graphics", "scratchpad"] {
             assert!(shows_new_tab(Some(g)), "{g} should keep the add-tab button");
         }
+    }
+
+    /// BUG-0080: the title bar asked for the workspace logo on every
+    /// frame, and every frame read the file. It is read once, looked at
+    /// again a second later, and read again only when it changed.
+    #[test]
+    fn a_logo_is_read_once_and_again_only_when_it_changes() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let file = dir.path().join("icon.png");
+        std::fs::write(&file, b"first picture").expect("write");
+        let start = Instant::now();
+        let (uri, bytes) = logo_bytes(&file, start).expect("a logo");
+        assert_eq!(&*bytes, b"first picture");
+        // Within the second nothing on disk is consulted: the file can
+        // even be gone and the logo is still drawn.
+        std::fs::remove_file(&file).expect("remove");
+        let again = logo_bytes(&file, start + Duration::from_millis(500)).expect("still drawn");
+        assert_eq!(again.0, uri);
+        // After it, the disk is asked: gone means no logo.
+        assert!(logo_bytes(&file, start + Duration::from_secs(2)).is_none());
+        // A new picture gets a new uri, so egui does not show the old one.
+        std::fs::write(&file, b"a second, longer picture").expect("write");
+        let (new_uri, new_bytes) =
+            logo_bytes(&file, start + Duration::from_secs(4)).expect("the new logo");
+        assert_ne!(new_uri, uri);
+        assert_eq!(&*new_bytes, b"a second, longer picture");
+    }
+
+    #[test]
+    fn the_status_bar_says_what_is_loading_and_how_far() {
+        let i18n = hs_core::i18n::I18n::load("en");
+        let job = |title: &str, percent, others| hs_core::jobs::Running {
+            title: title.into(),
+            percent,
+            others,
+        };
+        assert_eq!(
+            loading_text(&i18n, &job("Reading the project", Some(42), 0)),
+            "Loading: Reading the project · 42%"
+        );
+        assert_eq!(
+            loading_text(&i18n, &job("Reading the project", None, 0)),
+            "Loading: Reading the project"
+        );
+        assert_eq!(
+            loading_text(&i18n, &job("Listing", Some(100), 2)),
+            "Loading: Listing · 100%  +2 more"
+        );
+        // A long title is cut, not left to push the bar's right side out.
+        let long = loading_text(&i18n, &job(&"x".repeat(200), None, 0));
+        assert!(long.ends_with('…') && long.chars().count() < 80, "{long}");
+    }
+
+    #[test]
+    fn the_activity_keys_walk_the_rail_round_both_ends() {
+        let rail = ["home", "editor", "ssh", "settings"];
+        assert_eq!(next_on_rail(&rail, Some("home"), 1), Some("editor"));
+        assert_eq!(next_on_rail(&rail, Some("settings"), 1), Some("home"));
+        assert_eq!(next_on_rail(&rail, Some("home"), -1), Some("settings"));
+        assert_eq!(next_on_rail(&rail, Some("ssh"), -1), Some("editor"));
+        // An activity the rail does not show, or none: start at an end.
+        assert_eq!(next_on_rail(&rail, Some("hidden"), 1), Some("home"));
+        assert_eq!(next_on_rail(&rail, Some("hidden"), -1), Some("settings"));
+        assert_eq!(next_on_rail(&rail, None, 1), Some("home"));
+        assert_eq!(next_on_rail(&[], Some("home"), 1), None);
     }
 
     #[test]

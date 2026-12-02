@@ -20,6 +20,33 @@ pub enum Progress {
     Bytes { done: u64, total: Option<u64> },
 }
 
+impl Progress {
+    /// How far along, 0 to 100, when the job says: a fraction, or bytes of
+    /// a known total. `None` for a job that cannot tell.
+    pub fn percent(&self) -> Option<u8> {
+        let part = match *self {
+            Self::Indeterminate => return None,
+            Self::Fraction(f) if f.is_finite() => f64::from(f),
+            Self::Fraction(_) => return None,
+            Self::Bytes { total: None, .. } | Self::Bytes { total: Some(0), .. } => return None,
+            Self::Bytes {
+                done,
+                total: Some(total),
+            } => done as f64 / total as f64,
+        };
+        Some((part.clamp(0.0, 1.0) * 100.0).round() as u8)
+    }
+}
+
+/// What is under way, for the status bar: the job started last, how far
+/// along it says it is, and how many more are running beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Running {
+    pub title: String,
+    pub percent: Option<u8>,
+    pub others: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobStatus {
     Running,
@@ -165,6 +192,35 @@ impl Jobs {
             .count()
     }
 
+    /// The running job started last, with the count of the others; `None`
+    /// when nothing runs. Read every frame by the status bar, so it clones
+    /// one title and nothing else.
+    pub fn front(&self) -> Option<Running> {
+        let jobs = self.jobs.lock();
+        let mut front: Option<Running> = None;
+        let mut running = 0;
+        // Jobs are kept in the order they started: the last running one
+        // is the newest.
+        for job in jobs.iter().rev() {
+            let info = job.info.lock();
+            if info.status != JobStatus::Running {
+                continue;
+            }
+            running += 1;
+            if front.is_none() {
+                front = Some(Running {
+                    title: info.title.clone(),
+                    percent: info.progress.percent(),
+                    others: 0,
+                });
+            }
+        }
+        front.map(|f| Running {
+            others: running - 1,
+            ..f
+        })
+    }
+
     /// Drop finished jobs older than `keep` entries.
     pub fn prune(&self, keep: usize) {
         let mut jobs = self.jobs.lock();
@@ -205,6 +261,55 @@ mod tests {
         assert_eq!(info.id, h.id());
         assert_eq!(info.status, JobStatus::Succeeded);
         assert_eq!(info.log, vec!["half way".to_string()]);
+    }
+
+    #[test]
+    fn a_percentage_only_where_the_job_can_tell() {
+        assert_eq!(Progress::Indeterminate.percent(), None);
+        assert_eq!(Progress::Fraction(0.0).percent(), Some(0));
+        assert_eq!(Progress::Fraction(0.424).percent(), Some(42));
+        assert_eq!(Progress::Fraction(1.7).percent(), Some(100));
+        assert_eq!(Progress::Fraction(-1.0).percent(), Some(0));
+        assert_eq!(Progress::Fraction(f32::NAN).percent(), None);
+        let bytes = |done, total| Progress::Bytes { done, total };
+        assert_eq!(bytes(512, Some(2048)).percent(), Some(25));
+        assert_eq!(bytes(512, None).percent(), None);
+        assert_eq!(bytes(0, Some(0)).percent(), None);
+        assert_eq!(bytes(9, Some(3)).percent(), Some(100));
+    }
+
+    #[test]
+    fn the_status_bar_is_told_the_newest_running_job_and_the_rest() {
+        let rt = AppRuntime::new(Arc::new(NoopWaker)).unwrap();
+        let jobs = Jobs::new(rt.clone());
+        assert_eq!(jobs.front(), None);
+        let wait = |h: JobHandle| async move {
+            h.cancel_token().cancelled().await;
+            Err("stopped".to_string())
+        };
+        let first = jobs.spawn("Reading the project", "test", wait);
+        first.set_progress(Progress::Fraction(0.5));
+        assert_eq!(
+            jobs.front(),
+            Some(Running {
+                title: "Reading the project".into(),
+                percent: Some(50),
+                others: 0,
+            })
+        );
+        let second = jobs.spawn("Listing the bucket", "test", wait);
+        let front = jobs.front().expect("two run");
+        assert_eq!(front.title, "Listing the bucket");
+        assert_eq!((front.percent, front.others), (None, 1));
+        // A finished job is not what is under way.
+        jobs.cancel(second.id());
+        let start = Instant::now();
+        while jobs.running_count() > 1 {
+            assert!(start.elapsed().as_secs() < 5);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(jobs.front().expect("one runs").title, "Reading the project");
+        jobs.cancel(first.id());
     }
 
     #[test]

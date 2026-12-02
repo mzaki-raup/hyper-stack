@@ -216,11 +216,17 @@ impl VaultStore {
 
     /// Re-encrypt with a new master password (vault must be unlocked).
     pub fn change_master(&self, new_master: &SecretString) -> Result<()> {
-        let mut guard = self.state.lock();
-        let u = guard.as_mut().ok_or(SecretError::Locked)?;
+        if self.state.lock().is_none() {
+            return Err(SecretError::Locked);
+        }
         let mut salt = [0u8; 16];
         rand::rng().fill_bytes(&mut salt);
+        // The key is derived before the vault is taken: Argon2 runs for
+        // most of a second, and every `get` and `is_locked` on the UI
+        // thread would wait for it behind this lock (BUG-0084).
         let key = Self::derive(self.params, new_master, &salt)?;
+        let mut guard = self.state.lock();
+        let u = guard.as_mut().ok_or(SecretError::Locked)?;
         // Force a new salt by removing the header first.
         let _ = std::fs::remove_file(&self.path);
         let mut seed = Vec::new();

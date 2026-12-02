@@ -170,7 +170,20 @@ pub fn refresh(state: &mut State, services: &Services) {
     });
 }
 
-fn kill(pid: u32, services: &Services) -> Result<(), String> {
+/// End `pid` and read the listeners again, off the UI thread: `taskkill`
+/// (or `kill`) is run and waited for on the blocking pool, and its
+/// answer comes back through the list's own slot - the new list, or why
+/// the process could not be ended (BUG-0087).
+fn end_process(state: &mut State, pid: u32, services: &Services) {
+    let slot: Slot = Arc::new(Mutex::new(None));
+    state.slot = Some(slot.clone());
+    state.busy = true;
+    services.runtime.spawn_blocking(move || {
+        *slot.lock() = Some(kill(pid).and_then(|()| read_listeners()));
+    });
+}
+
+fn kill(pid: u32) -> Result<(), String> {
     let mut cmd = if cfg!(windows) {
         let mut c = hs_core::paths::background_command("taskkill");
         c.args(["/PID", &pid.to_string(), "/F"]);
@@ -180,7 +193,6 @@ fn kill(pid: u32, services: &Services) -> Result<(), String> {
         c.args(["-9", &pid.to_string()]);
         c
     };
-    let _ = services;
     let out = cmd.output().map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(())
@@ -344,10 +356,7 @@ pub fn ui(state: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
         ) {
             hs_ui::dialog::DialogResult::Ok => {
                 state.confirm = None;
-                match kill(target.pid, s) {
-                    Ok(()) => refresh(state, s),
-                    Err(e) => state.error = Some(e),
-                }
+                end_process(state, target.pid, s);
             }
             hs_ui::dialog::DialogResult::Cancel => state.confirm = None,
             hs_ui::dialog::DialogResult::Open => {}
@@ -358,6 +367,31 @@ pub fn ui(state: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// End Process ends the process it is given.
+    #[test]
+    fn kill_ends_the_process_it_is_given() {
+        // The program itself, not a shell around it: End Process ends
+        // one process, and a shell's child would be left running.
+        let mut cmd = if cfg!(windows) {
+            let mut c = hs_core::paths::background_command("ping");
+            c.args(["-n", "60", "127.0.0.1"]);
+            c
+        } else {
+            let mut c = hs_core::paths::background_command("sleep");
+            c.arg("60");
+            c
+        };
+        let mut child = cmd
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn");
+        kill(child.id()).expect("the process is ended");
+        let status = child.wait().expect("waited");
+        assert!(!status.success(), "it was ended, it did not finish");
+    }
 
     #[test]
     fn netstat_listening_lines_parse() {

@@ -400,8 +400,40 @@ impl Drop for Runner {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(c) = self.child.lock().take() {
-            kill_tree(c);
+            end_child(c, hs_core::runtime::shutting_down());
         }
+    }
+}
+
+/// End a followed command: on a thread of its own while the app runs,
+/// in place (`wait`) when it is closing.
+///
+/// A runner is dropped on the UI thread - a tab closed, a source
+/// reopened, a format changed - and `kill_tree` runs `taskkill` and waits
+/// for the child, which held the window for as long as that took
+/// (BUG-0087). At exit there is no later: the process leaves through
+/// `exit`, a thread would be cut off, and the child would outlive the
+/// app, so the kill is made before `drop` returns.
+fn end_child(child: std::process::Child, wait: bool) {
+    if wait {
+        kill_tree(child);
+        return;
+    }
+    // The child is handed over through a slot, so it is still here to be
+    // ended in place if the thread cannot be started.
+    let handed = Arc::new(Mutex::new(Some(child)));
+    let theirs = handed.clone();
+    let started = std::thread::Builder::new()
+        .name("hs-logs-end".into())
+        .spawn(move || {
+            if let Some(c) = theirs.lock().take() {
+                kill_tree(c);
+            }
+        });
+    if started.is_err()
+        && let Some(c) = handed.lock().take()
+    {
+        kill_tree(c);
     }
 }
 
@@ -1464,6 +1496,47 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("the read never ended: the follower would hold the process open");
         assert_eq!(n, 0, "the pipe should be at end of file");
+    }
+
+    /// At exit the kill is made in place: when `end_child(.., true)`
+    /// returns the child has been waited for, so nothing is left for a
+    /// thread the exit would cut off (BUG-0087).
+    #[test]
+    fn at_exit_the_child_is_gone_when_the_call_returns() {
+        let mut cmd = if cfg!(windows) {
+            let mut c = hs_core::paths::background_command("cmd");
+            c.args(["/C", "ping -n 60 127.0.0.1 >nul"]);
+            c
+        } else {
+            let mut c = hs_core::paths::background_command("sh");
+            c.args(["-c", "sleep 60"]);
+            c
+        };
+        let child = cmd
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn");
+        let pid = child.id();
+        end_child(child, true);
+        assert!(!alive(pid), "process {pid} outlived the call");
+    }
+
+    /// Whether a process with this id is running.
+    fn alive(pid: u32) -> bool {
+        if cfg!(windows) {
+            let out = hs_core::paths::background_command("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+                .output()
+                .expect("tasklist");
+            String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+        } else {
+            hs_core::paths::background_command("kill")
+                .args(["-0", &pid.to_string()])
+                .status()
+                .is_ok_and(|s| s.success())
+        }
     }
 
     use std::io::Write;

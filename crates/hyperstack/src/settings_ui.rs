@@ -301,6 +301,8 @@ pub struct SettingsState {
     pub cli_confirm: Option<String>,
     /// Terminal page: commands found on PATH that are not in the list yet.
     pub cli_suggestions: Option<Vec<String>>,
+    /// The search of PATH for them, under way on the blocking pool.
+    pub cli_suggesting: Option<hs_core::runtime::Offload<Vec<String>>>,
     /// Set by an activity's Add jump (FEAT-0093): the next form drawn on
     /// the page scrolls into view and takes the keyboard, or, on a page
     /// whose form waits for a kind, its list section scrolls into view.
@@ -389,6 +391,8 @@ pub struct Ask {
     pub edit: bool,
     pub typed: String,
     pub error: Option<String>,
+    /// The typed password being checked, off the UI thread (BUG-0084).
+    pub work: Option<crate::vault_work::VaultWork>,
 }
 
 /// The password and key of one row, being edited.
@@ -644,7 +648,7 @@ fn workspace(
     let root = s.workspace.read().root().to_path_buf();
     // Every workspace, not only the one that is open: this page is where
     // someone comes to see what there is. Owner's requirement, 2026-10-17.
-    let registry = hs_core::workspace::Registry::load(&s.paths);
+    let registry = hs_core::workspace::Registry::load_kept(&s.paths);
     form::section(ui, theme, &s.t("settings-workspace-section-list"), |ui| {
         for w in &registry.workspaces {
             let open = w.name == current;
@@ -827,7 +831,7 @@ fn workspace(
                 form::row_hint(ui, theme, &s.t("workspace-logo-hint"));
                 form::label(ui, &s.t("settings-workspace-delete-label"));
                 ui.vertical(|ui| {
-                    let others = hs_core::workspace::Registry::load(&s.paths)
+                    let others = hs_core::workspace::Registry::load_kept(&s.paths)
                         .names()
                         .into_iter()
                         .filter(|n| n != &current)
@@ -858,7 +862,7 @@ fn workspace(
 
     form::section(ui, theme, &s.t("settings-workspace-section-envs"), |ui| {
         form::hint(ui, theme, &s.t("settings-workspace-envs-hint"));
-        let registry = hs_core::workspace::Registry::load(&s.paths);
+        let registry = hs_core::workspace::Registry::load_kept(&s.paths);
         let others: Vec<String> = registry
             .names()
             .into_iter()
@@ -1140,7 +1144,7 @@ fn general(ui: &mut egui::Ui, theme: &Theme, s: &Services, effects: &mut Vec<Set
     form::section(ui, theme, &s.t("settings-section-startup"), |ui| {
         form::field_grid(ui, "general-grid", |ui| {
             form::label(ui, &s.t("settings-startup-workspace"));
-            let registry = hs_core::workspace::Registry::load(&s.paths);
+            let registry = hs_core::workspace::Registry::load_kept(&s.paths);
             let names: Vec<String> = registry.workspaces.iter().map(|w| w.name.clone()).collect();
             form::mark_combo(
                 ui,
@@ -2084,7 +2088,7 @@ fn appearance(
         // Which workspace's rail is being edited: the open one unless the
         // picker says otherwise. Order and visibility are per workspace
         // (owner's requirement, 2026-10-23); labels above stay global.
-        let registry = hs_core::workspace::Registry::load(&s.paths);
+        let registry = hs_core::workspace::Registry::load_kept(&s.paths);
         let open_name = s.workspace.read().meta.name.clone();
         let selected = state
             .rail_ws
@@ -2481,10 +2485,11 @@ fn environments(
             ui.add_space(8.0);
             form::section(ui, theme, &s.t("settings-collection-vars"), |ui| {
                 let dir = s.workspace.read().root().join("api").join("collections");
+                // Kept for a second: this list is drawn on every frame.
                 let mut cols: Vec<(String, String, usize)> =
-                    tool_api::model::Collection::load_all(&dir)
-                        .into_iter()
-                        .map(|c| (c.id, c.name, c.variables.len()))
+                    tool_api::model::Collection::load_all_kept(&dir)
+                        .iter()
+                        .map(|c| (c.id.clone(), c.name.clone(), c.variables.len()))
                         .collect();
                 cols.sort_by(|a, b| a.1.cmp(&b.1));
                 if cols.is_empty() {
@@ -2935,7 +2940,7 @@ fn collections_of(s: &Services, ws_name: &str) -> Vec<SourceEnv> {
     let root = if ws_name == current {
         Some(s.workspace.read().root().to_path_buf())
     } else {
-        let registry = hs_core::workspace::Registry::load(&s.paths);
+        let registry = hs_core::workspace::Registry::load_kept(&s.paths);
         registry
             .workspaces
             .iter()
@@ -2946,8 +2951,8 @@ fn collections_of(s: &Services, ws_name: &str) -> Vec<SourceEnv> {
         return Vec::new();
     };
     let mut out: Vec<SourceEnv> =
-        tool_api::model::Collection::load_all(&root.join("api").join("collections"))
-            .into_iter()
+        tool_api::model::Collection::load_all_kept(&root.join("api").join("collections"))
+            .iter()
             .map(|c| {
                 let mut v: Vec<(String, String)> = c
                     .variables
@@ -2956,7 +2961,7 @@ fn collections_of(s: &Services, ws_name: &str) -> Vec<SourceEnv> {
                     .map(|k| (k.key.clone(), k.value.clone()))
                     .collect();
                 v.sort();
-                (c.id, c.name, v)
+                (c.id.clone(), c.name.clone(), v)
             })
             .collect();
     out.sort_by(|a, b| a.1.cmp(&b.1));
@@ -2991,7 +2996,7 @@ fn collection_copy_dialog(
         .map(|r| (r.key.trim().to_string(), r.value.clone()))
         .collect();
 
-    let registry = hs_core::workspace::Registry::load(&s.paths);
+    let registry = hs_core::workspace::Registry::load_kept(&s.paths);
     let ws_names = registry.names();
     let current_ws = s.workspace.read().meta.name.clone();
     let cp = state.col_copy.as_mut().unwrap();
@@ -3259,7 +3264,7 @@ fn env_copy_dialog(
         .map(|(e, _)| e.name.clone())
         .unwrap_or_default();
 
-    let registry = hs_core::workspace::Registry::load(&s.paths);
+    let registry = hs_core::workspace::Registry::load_kept(&s.paths);
     let ws_names = registry.names();
     let current_ws = s.workspace.read().meta.name.clone();
 
@@ -6118,6 +6123,7 @@ fn secret_cell(
                         edit: false,
                         typed: String::new(),
                         error: None,
+                        work: None,
                     });
                 }
                 Some(Ok(v)) => effects.push(SettingsEffect::CopySecret(v.clone())),
@@ -6165,6 +6171,7 @@ fn actions_cell(
                     edit: false,
                     typed: String::new(),
                     error: None,
+                    work: None,
                 });
             }
         }
@@ -6177,6 +6184,7 @@ fn actions_cell(
                 edit: true,
                 typed: String::new(),
                 error: None,
+                work: None,
             });
         }
     });
@@ -6214,6 +6222,19 @@ fn reveal_dialog(
         };
         let mut close = false;
         let mut accept = false;
+        // The answer to a password typed on an earlier frame.
+        let mut unlocked = false;
+        if let Some(done) = ask.work.as_ref().and_then(|w| w.finished()) {
+            ask.work = None;
+            match done {
+                Ok(()) => {
+                    unlocked = true;
+                    close = true;
+                }
+                Err(_) => ask.error = Some(s.t("settings-cred-wrong-password")),
+            }
+        }
+        let checking = ask.work.is_some();
         let modal = egui::Modal::new(egui::Id::new("hs-cred-reveal")).show(ui.ctx(), |ui| {
             ui.set_width(380.0);
             ui.heading(s.t(if ask.edit {
@@ -6229,16 +6250,20 @@ fn reveal_dialog(
             };
             form::hint(ui, theme, &s.t(hint));
             ui.add_space(6.0);
-            let field = form::secret_field(
-                ui,
-                &mut ask.typed,
-                &s.t("settings-cred-master-password"),
-                340.0,
-            );
+            let field = ui
+                .add_enabled_ui(!checking, |ui| {
+                    form::secret_field(
+                        ui,
+                        &mut ask.typed,
+                        &s.t("settings-cred-master-password"),
+                        340.0,
+                    )
+                })
+                .inner;
             if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 accept = true;
             }
-            if ui.memory(|m| m.focused().is_none()) {
+            if !checking && ui.memory(|m| m.focused().is_none()) {
                 field.request_focus();
             }
             if let Some(e) = &ask.error {
@@ -6246,6 +6271,14 @@ fn reveal_dialog(
                 ui.colored_label(theme.error, e);
             }
             ui.add_space(10.0);
+            if checking {
+                // The key is being derived: say so where the buttons were.
+                form::centred_row(ui, |ui| {
+                    ui.spinner();
+                    ui.label(s.t("vault-unlocking"));
+                });
+                return;
+            }
             // Right-aligned with the action outermost, as every other dialog
             // in the app lays its buttons out.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -6268,19 +6301,18 @@ fn reveal_dialog(
                 }
             });
         });
-        if modal.should_close() {
+        // Neither Escape nor a click outside ends a check under way.
+        if modal.should_close() && !checking {
             close = true;
         }
-        let mut unlocked = false;
-        if accept {
-            let master = secrecy::SecretString::from(ask.typed.clone());
-            match s.secrets.unlock(&master) {
-                Ok(()) => {
-                    unlocked = true;
-                    close = true;
-                }
-                Err(_) => ask.error = Some(s.t("settings-cred-wrong-password")),
-            }
+        if accept && !checking && !unlocked {
+            ask.error = None;
+            ask.work = Some(crate::vault_work::VaultWork::start(
+                &s.runtime,
+                s.secrets.clone(),
+                crate::vault_work::Step::Unlock,
+                secrecy::SecretString::from(ask.typed.clone()),
+            ));
         }
         (ask.row.clone(), ask.edit, unlocked, close)
     };
@@ -6727,19 +6759,85 @@ fn ordered_shell_ids(profiles: &[hs_term::shells::ShellProfile], saved: &[String
 }
 
 /// Candidate commands found on PATH and not already in the list.
-fn cli_suggestions(settings: &hs_core::settings::Settings) -> Vec<String> {
+/// The known command-line tools that are on PATH and not among `have`,
+/// the commands already in the list. Looking one up tries its name in
+/// every PATH folder under every `PATHEXT` ending - a few hundred file
+/// checks a tool - so this runs on the blocking pool: in the frame that
+/// first drew Settings → Terminal it held the window 323 ms (BUG-0096,
+/// seen on screen 2026-12-02).
+fn cli_suggestions(have: &[String]) -> Vec<String> {
     CLI_CANDIDATES
         .iter()
-        .filter(|(command, _, _)| {
-            !settings
-                .terminal
-                .cli
-                .iter()
-                .any(|c| c.command.eq_ignore_ascii_case(command))
-        })
+        .filter(|(command, _, _)| !have.iter().any(|c| c.eq_ignore_ascii_case(command)))
         .filter(|(command, _, _)| hs_core::env_path::find(command).is_some())
         .map(|(command, _, _)| (*command).to_string())
         .collect()
+}
+
+/// Whether commands are on PATH, each asked for once and off the UI
+/// thread.
+///
+/// Settings → Editor lists every language server and debug adapter with
+/// "Found" or "Not found" beside it. Finding one tries its name in every
+/// PATH folder under every `PATHEXT` ending, and the page asked for all
+/// of them in its first frame - some thirty commands, 300 ms of a window
+/// that did not answer, and again on every key typed into a Command field
+/// (BUG-0096, measured on screen 2026-12-02: `settings pane` 305 to 323
+/// ms). A row says "Looking on PATH…" until its answer is there.
+#[derive(Default)]
+struct OnPath {
+    known: std::collections::HashMap<String, bool>,
+    asking: Vec<(String, hs_core::runtime::Offload<bool>)>,
+}
+
+impl OnPath {
+    /// Whether `command` is on PATH: `None` while it is being looked up,
+    /// which this starts if nobody has.
+    fn found(
+        &mut self,
+        command: &str,
+        runtime: &hs_core::runtime::AppRuntime,
+        find: fn(&str) -> bool,
+    ) -> Option<bool> {
+        let Self { known, asking } = self;
+        asking.retain(|(asked, work)| match work.take() {
+            Some(found) => {
+                known.insert(asked.clone(), found);
+                false
+            }
+            None => true,
+        });
+        if let Some(found) = known.get(command) {
+            return Some(*found);
+        }
+        if !asking.iter().any(|(asked, _)| asked == command) {
+            let wanted = command.to_string();
+            asking.push((command.to_string(), runtime.offload(move || find(&wanted))));
+        }
+        None
+    }
+}
+
+thread_local! {
+    /// What Settings → Editor knows about the language servers' commands
+    /// and the debug adapters'. Forgotten by Refresh, after PATH has been
+    /// read again.
+    static LSP_ON_PATH: std::cell::RefCell<OnPath> = std::cell::RefCell::default();
+    static DAP_ON_PATH: std::cell::RefCell<OnPath> = std::cell::RefCell::default();
+}
+
+/// The Status cell of a row whose command is still being looked up.
+fn looking_on_path(ui: &mut egui::Ui, theme: &Theme, s: &Services) {
+    ui.label(egui::RichText::new(s.t("settings-editor-lsp-looking")).color(theme.text_muted));
+}
+
+/// The detected shells without waiting for them: `None` while detection
+/// is still running. Waiting (`shells::profiles`) held the window when
+/// Settings was opened right after a start (BUG-0096). The page is drawn
+/// again when they are found: the app is woken then
+/// (`hs_term::shells::wake_when_found`).
+fn shells_now() -> Option<std::sync::Arc<Vec<hs_term::shells::ShellProfile>>> {
+    hs_term::shells::ready()
 }
 
 fn terminal(
@@ -6755,7 +6853,9 @@ fn terminal(
         &s.t("settings-terminal"),
         Some(&s.t("settings-terminal-sub")),
     );
-    let profiles = hs_term::shells::profiles();
+    let known = shells_now();
+    let finding = known.is_none();
+    let profiles = known.unwrap_or_default();
     let mut settings = s.settings.write();
     let mut changed = false;
     form::section(ui, theme, &s.t("settings-section-shell"), |ui| {
@@ -6796,6 +6896,9 @@ fn terminal(
                 },
             );
             ui.end_row();
+            if finding {
+                form::row_hint(ui, theme, &s.t("terminal-finding-shells"));
+            }
             form::label(ui, &s.t("settings-terminal-scrollback"));
             changed |= ui
                 .add(
@@ -7113,11 +7216,24 @@ fn terminal(
     });
     form::section(ui, theme, &s.t("settings-terminal-suggestions"), |ui| {
         form::hint(ui, theme, &s.t("settings-terminal-suggestions-hint"));
-        if state.cli_suggestions.is_none() {
-            state.cli_suggestions = Some(cli_suggestions(&settings));
+        if let Some(found) = state.cli_suggesting.as_ref().and_then(|w| w.take()) {
+            state.cli_suggestions = Some(found);
+            state.cli_suggesting = None;
         }
+        if state.cli_suggestions.is_none() && state.cli_suggesting.is_none() {
+            let have: Vec<String> = settings
+                .terminal
+                .cli
+                .iter()
+                .map(|c| c.command.clone())
+                .collect();
+            state.cli_suggesting = Some(s.runtime.offload(move || cli_suggestions(&have)));
+        }
+        let looking = state.cli_suggestions.is_none();
         let suggestions = state.cli_suggestions.clone().unwrap_or_default();
-        if suggestions.is_empty() {
+        if looking {
+            form::hint(ui, theme, &s.t("settings-terminal-suggestions-looking"));
+        } else if suggestions.is_empty() {
             form::hint(ui, theme, &s.t("settings-terminal-suggestions-none"));
         }
         let mut add: Option<String> = None;
@@ -7171,6 +7287,7 @@ fn terminal(
                 ..Default::default()
             });
             state.cli_suggestions = None;
+            state.cli_suggesting = None;
             changed = true;
         }
         if form::button(
@@ -7185,6 +7302,7 @@ fn terminal(
             // PATH; re-read the system value before scanning again.
             hs_core::env_path::refresh();
             state.cli_suggestions = None;
+            state.cli_suggesting = None;
         }
     });
     if changed {
@@ -9023,7 +9141,9 @@ fn editor(
     form::section(ui, theme, &s.t("settings-section-editor-terminal"), |ui| {
         form::field_grid(ui, "editor-terminal-shell", |ui| {
             form::label(ui, &s.t("settings-editor-terminal-shell"));
-            let profiles = hs_term::shells::profiles();
+            let known = shells_now();
+            let finding = known.is_none();
+            let profiles = known.unwrap_or_default();
             let current = profiles
                 .iter()
                 .find(|p| p.id == settings.editor.terminal_profile)
@@ -9064,6 +9184,9 @@ fn editor(
                 },
             );
             ui.end_row();
+            if finding {
+                form::row_hint(ui, theme, &s.t("terminal-finding-shells"));
+            }
             form::row_hint(ui, theme, &s.t("settings-editor-terminal-hint"));
         });
     });
@@ -9156,10 +9279,8 @@ fn extension_field_widths(ui: &egui::Ui) -> (f32, f32) {
 /// on saying "Not found" until the next start.
 fn refresh_extension_status(ui: &mut egui::Ui) {
     let changed = hs_core::env_path::refresh();
-    for id in ["settings-lsp-path-cache", "settings-dap-path-cache"] {
-        ui.ctx()
-            .data_mut(|d| d.remove::<std::collections::HashMap<String, bool>>(egui::Id::new(id)));
-    }
+    LSP_ON_PATH.with(|c| *c.borrow_mut() = OnPath::default());
+    DAP_ON_PATH.with(|c| *c.borrow_mut() = OnPath::default());
     let now = ui.input(|i| i.time);
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new(REFRESH_RESULT), (now, changed)));
@@ -9258,11 +9379,6 @@ fn debug_adapter_table(
     effects: &mut Vec<SettingsEffect>,
 ) -> bool {
     use hs_core::settings::DebugAdapter;
-    let cache_id = egui::Id::new("settings-dap-path-cache");
-    let mut cache: std::collections::HashMap<String, bool> = ui
-        .ctx()
-        .data_mut(|d| d.get_temp(cache_id))
-        .unwrap_or_default();
     let mut changed = false;
     let (command_w, args_w) = extension_field_widths(ui);
     egui::Grid::new("settings-dap-table")
@@ -9329,10 +9445,14 @@ fn debug_adapter_table(
                         egui::RichText::new(s.t("settings-editor-lsp-off")).color(theme.text_muted),
                     );
                 } else {
-                    let found = *cache
-                        .entry(command.clone())
-                        .or_insert_with(|| hs_dap::adapters::on_path(&command).is_some());
-                    if found {
+                    let found = DAP_ON_PATH.with(|c| {
+                        c.borrow_mut().found(&command, &s.runtime, |c| {
+                            hs_dap::adapters::on_path(c).is_some()
+                        })
+                    });
+                    if found.is_none() {
+                        looking_on_path(ui, theme, s);
+                    } else if found == Some(true) {
                         ui.colored_label(
                             theme.success,
                             format!(
@@ -9369,7 +9489,6 @@ fn debug_adapter_table(
                 ui.end_row();
                 if r1.changed() || r2.changed() || r3.changed() {
                     changed = true;
-                    cache.clear();
                     let is_default =
                         row.command.trim().is_empty() && row.args.trim().is_empty() && row.enabled;
                     match (idx, is_default) {
@@ -9383,7 +9502,6 @@ fn debug_adapter_table(
                 }
             }
         });
-    ui.ctx().data_mut(|d| d.insert_temp(cache_id, cache));
     changed
 }
 
@@ -9398,12 +9516,6 @@ fn language_server_table(
     effects: &mut Vec<SettingsEffect>,
 ) -> bool {
     use hs_core::settings::LanguageServer;
-    // PATH lookups are not free: remember them per command for the page.
-    let cache_id = egui::Id::new("settings-lsp-path-cache");
-    let mut cache: std::collections::HashMap<String, bool> = ui
-        .ctx()
-        .data_mut(|d| d.get_temp(cache_id))
-        .unwrap_or_default();
     let mut changed = false;
     let mut seen: Vec<&str> = Vec::new();
     let (command_w, args_w) = extension_field_widths(ui);
@@ -9475,10 +9587,14 @@ fn language_server_table(
                         egui::RichText::new(s.t("settings-editor-lsp-off")).color(theme.text_muted),
                     );
                 } else {
-                    let found = *cache
-                        .entry(command.clone())
-                        .or_insert_with(|| hs_lsp::registry::on_path(&command).is_some());
-                    if found {
+                    let found = LSP_ON_PATH.with(|c| {
+                        c.borrow_mut().found(&command, &s.runtime, |c| {
+                            hs_lsp::registry::on_path(c).is_some()
+                        })
+                    });
+                    if found.is_none() {
+                        looking_on_path(ui, theme, s);
+                    } else if found == Some(true) {
                         ui.colored_label(
                             theme.success,
                             format!(
@@ -9515,7 +9631,6 @@ fn language_server_table(
                 ui.end_row();
                 if r1.changed() || r2.changed() || r3.changed() {
                     changed = true;
-                    cache.clear();
                     let is_default =
                         row.command.trim().is_empty() && row.args.trim().is_empty() && row.enabled;
                     match (idx, is_default) {
@@ -9529,7 +9644,6 @@ fn language_server_table(
                 }
             }
         });
-    ui.ctx().data_mut(|d| d.insert_temp(cache_id, cache));
     changed
 }
 
@@ -12067,6 +12181,59 @@ fn sub_block<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 
 #[cfg(test)]
 mod tests {
+    /// BUG-0096: a command is asked about once, and the frame that asks
+    /// does not wait for the answer - it gets "not known yet", and a
+    /// later frame gets what the search found.
+    #[test]
+    fn whether_a_command_is_on_path_is_asked_once_and_answered_later() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        fn find(command: &str) -> bool {
+            ASKED.fetch_add(1, Ordering::SeqCst);
+            command == "there"
+        }
+        let rt =
+            hs_core::runtime::AppRuntime::new(std::sync::Arc::new(hs_core::runtime::NoopWaker))
+                .expect("runtime");
+        let mut on_path = super::OnPath::default();
+        assert_eq!(
+            on_path.found("there", &rt, find),
+            None,
+            "asked, not waited for"
+        );
+        assert_eq!(on_path.found("missing", &rt, find), None);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let (there, missing) = loop {
+            let answers = (
+                on_path.found("there", &rt, find),
+                on_path.found("missing", &rt, find),
+            );
+            if let (Some(a), Some(b)) = answers {
+                break (a, b);
+            }
+            assert!(std::time::Instant::now() < deadline, "no answer");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert!(there);
+        assert!(!missing);
+        for _ in 0..50 {
+            assert_eq!(on_path.found("there", &rt, find), Some(true));
+        }
+        assert_eq!(ASKED.load(Ordering::SeqCst), 2, "each command once");
+    }
+
+    /// A tool already in the list is never suggested, whatever its case
+    /// and whatever is installed: with every known tool listed there is
+    /// nothing left to suggest, and PATH is not even the question.
+    #[test]
+    fn a_listed_tool_is_not_suggested_again() {
+        let have: Vec<String> = super::CLI_CANDIDATES
+            .iter()
+            .map(|(command, _, _)| command.to_uppercase())
+            .collect();
+        assert!(super::cli_suggestions(&have).is_empty());
+    }
+
     #[test]
     fn third_party_notices_name_archify_and_mit() {
         let text = super::THIRD_PARTY_NOTICES;

@@ -654,3 +654,47 @@ root, language, order and the repository identity).
 ## 17. List rows and project cards (CR-0067, CR-0068, 2026-11-06)
 
 Project cards on the dashboard have a right-click **Remove From List**, as the sidebar row does. Project and branch rows wear their Material pictures when Material icons are on.
+
+## Addendum (2026-12-02): large files and the terminal panel leave the UI thread (BUG-0085, BUG-0096)
+
+- **A file of 1 MiB or more is read on the blocking pool** - opened,
+  restored at startup, or reloaded after a change on disk. Its tab is
+  there at once and the pane says **Loading <name>…**; the cursor, the
+  line asked for and the Markdown preview are placed when the text
+  arrives. The document is read-only until then, and Save does nothing:
+  a document whose text is not its file's yet must never be written. A
+  read that fails closes the tab with the usual "Could not open" toast;
+  a reload that fails leaves the text as it was.
+- **A smaller file is read where it is asked for.** That is a bounded
+  read of under a megabyte; handing it over would cost every ordinary
+  source file a frame of "Loading" for nothing. (Restoring many small
+  files from a slow network folder still reads them one after another in
+  the frame the tab is made.)
+- **A buffer of 1 MiB or more is saved on the blocking pool** from
+  Ctrl+S, the toolbar and the palette, with **Saving <name>…** in the
+  status bar. The document is marked saved only if nothing was typed
+  while the write ran. One write of a file at a time, whichever tab or
+  project the file is open in: a second Save while one is under way does
+  nothing, and the saves that must finish before going on - Save As,
+  saving before a close - wait for it and write in place. Reload and
+  Reopen with Encoding wait until a save has ended, and Save As is
+  refused while the document is still Loading.
+- **Deleting a file or folder** from the tree runs on the blocking pool
+  with **Deleting <name>…** in the status bar; the tree is read again
+  when it is gone.
+- **The terminal panel** asks for its shell and starts it off the UI
+  thread, as the Terminal activity does (BUG-0083): the panel says
+  **Starting <shell>…**, or **Looking for the shells on this machine…**
+  while the installed shells are still being found. Run and the
+  debugger's build go the same road; the command is typed when the shell
+  is up.
+- **Settings → Terminal and Settings → Editor** take the installed
+  shells without waiting for them (a hint says they are being looked
+  for), and Settings → Terminal's Suggestions looks the known
+  command-line tools up on PATH on the blocking pool, saying **Looking
+  on PATH…** meanwhile. Settings → Editor's Language Servers and Debug
+  Adapters tables do the same for each row's command, once per command:
+  looking all of them up in the page's first frame held it for a third
+  of a second, and typing in a Command field did it again on every key.
+- Not changed: laying out a minified JSON file on open, and the text
+  sent to a language server on save, still run in the frame.

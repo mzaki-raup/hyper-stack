@@ -150,15 +150,41 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.15.0
+Version : v0.16.0
 Features : FEAT-0160
-Bugs : BUG-0096
+Bugs : BUG-0098
 Change Request : CR-0104
 ```
 
 ---
 
-## v0.15.0 — Planned
+## v0.16.0 — Planned
+
+> **What v0.15.0 found and left.** Two holds that came out of that
+> batch's review and its on-screen check, each a piece of work of its
+> own.
+
+### BUG-0097 · Graphics: the diagram editor hashes, validates and serialises its document on every frame
+- **State:** Pending · **Spec:** docs/tools/graphics.md
+- **Source:** the audit of 2026-12-01, first listed under BUG-0086; split off 2026-12-02 when that item's review showed the caching tried there saved nothing
+- **Scope:** `fingerprint` serialises the whole document into a hasher on every frame for the scene cache; the properties panel validates it and the Source view serialises it to a string each frame; the draft is written in the frame, at most once a second while the diagram is dirty. A revision counter moved by every edit would let all three be made once per change - the document is changed in many places, which is why a hash was used
+- [ ] Seen in the stall log with a large diagram and Source shown
+- [ ] Test: a frame with no edit hashes, validates and serialises nothing
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a diagram of a few hundred nodes edited with the properties panel and with Source shown
+- [ ] Docs: docs/tools/graphics.md · CHANGELOG · GOTCHAS
+
+### BUG-0098 · Shell: a native file dialog holds the window for as long as it is open
+- **State:** Pending · **Spec:** docs/03-architecture.md (the UI thread)
+- **Source:** seen on screen 2026-12-02 while checking BUG-0085: `the UI thread was held 60326 ms by editor command` - the Editor's Open dialog, open for a minute
+- **Scope:** Open, Save As and Choose Folder call `rfd::FileDialog` and wait for the answer inside the frame, in the Editor and in every other activity that has one. The window is not painted while the dialog is up - a job's percentage stands still, a toast does not appear - and the stall watch logs the whole time as a hold. Ask through `rfd::AsyncFileDialog` (or from the blocking pool) and take the answer on a later frame; the watch must not count a dialog the user has open as a stall
+- [x] Seen in the stall log (above)
+- [ ] Test: the frame that asks for a file returns before one is picked
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — Open in the Editor with a job running: the job's percentage goes on counting behind the dialog, and the log has no stall line
+- [ ] Docs: docs/03-architecture.md · CHANGELOG · GOTCHAS
+
+## v0.15.0 — In-Progress
 
 > **The holds on the UI thread that the audit of 2026-12-01 found and
 > v0.14.0 did not fix.** Three read-only passes over every activity and
@@ -169,126 +195,149 @@ Change Request : CR-0104
 > Owner, 2026-12-01: "Check
 > all activities on this issue. Check also of other operation that
 > freeze temporary the apps when doing something."
+>
+> **Built 2026-12-02**, all twelve, on three shared pieces
+> (docs/03-architecture.md: `Offload`, `Kept`, the shell's `Saver`). Each
+> item's Gate box is the same run: the whole gate green on the final
+> code, 2026-12-02. A review (rust-reviewer) of the first draft found no
+> blocker and nine things fixed before the gate - each is in its item's
+> Notes. **Why most items stay In-Progress:** their first box asks for
+> the hold to be seen in the log before the fix, and most need a large
+> database, a slow disk or a server that is not on this machine; and
+> their App box names more than was walked on screen. What was walked is
+> written out per item; nothing is ticked on reading the code.
 
 ### BUG-0084 · Vault: unlocking derives the key on the UI thread
-- **State:** Pending · **Spec:** docs/06-security.md
+- **State:** In-Progress · **Spec:** docs/06-security.md
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** `Secrets::unlock`, `initialize` and `change_master` run Argon2id (64 MiB, three passes) and read or write the vault file inside the dialog's handler; the window stands still for as long as that takes. Derive on the blocking pool, with the dialog saying Unlocking
 - [ ] Seen in the stall log
-- [ ] Test: the dialog's frame returns before the key is derived
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: the dialog's frame returns before the key is derived (`a_step_is_started_and_answered_without_waiting_for_the_key`)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — unlock, create and change the master password: the dialog says what it is doing and the window keeps answering
-- [ ] Docs: docs/06-security.md · CHANGELOG · GOTCHAS
+- [x] Docs: docs/06-security.md · CHANGELOG · GOTCHAS
+- **Notes:** `hyperstack::vault_work` runs the step on the blocking pool; `dialog::password` has a busy state (fields disabled, a spinner and the line where the buttons were, Escape and click-outside ignored); the same for Settings → Credentials' Reveal and Edit and for settings export and import. `VaultStore::change_master` derived the key under the vault's lock: it derives first now. The test uses a store whose steps wait for the test, so "not answered yet" is certain and not a matter of timing. **On screen** (release build on a scratch data folder, 1736 x 900, 2026-12-02): a vault created with a throwaway password (the toast, the lock turned green); locked; a wrong password left the dialog up with "Wrong master password." and the field ready again; the right one unlocked. A background job's percentage went on counting all the while (5, 18, 41, 46%) and the log has no `stall` line for any of it. **The App box stays open:** the busy line was gone before a screenshot could be taken, Change Master Password was not run, and neither were the Credentials prompt or export and import. **Not seen before the fix** either: no `stall` line was captured for the old code.
 
 ### BUG-0085 · Editor: files are read, written and deleted on the UI thread
-- **State:** Pending · **Spec:** docs/tools/editor.md
+- **State:** In-Progress · **Spec:** docs/tools/editor.md
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** restoring an Editor tab reads every file it had open (up to 256 MiB each) in the constructor; opening a file, reloading one changed on disk, saving (the write and the language server's two copies of the text) and deleting a folder all run in the frame. Read and write on the blocking pool with the tab saying Loading or Saving
 - [ ] Seen in the stall log with a large file
-- [ ] Test: a tab restored with a large file draws its first frame before the file is read
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: a large file opened in the Editor is not read in the call that opens it (`a_large_file_opened_in_the_editor_is_read_off_the_ui_thread`); the read as the pool runs it; one writer of a file at a time
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a 100 MB file opened, restored at startup, saved and reloaded; a large folder deleted
-- [ ] Docs: docs/tools/editor.md · CHANGELOG · GOTCHAS
+- [x] Docs: docs/tools/editor.md · CHANGELOG · GOTCHAS
+- **Notes:** **A file of 1 MiB or more** (`OFF_THREAD_BYTES`) is read, decoded and built into a buffer on the blocking pool - opened, restored, reloaded - with the pane saying Loading; a buffer that size is saved on the pool from Ctrl+S, the toolbar and the palette, marked saved only if nothing was typed meanwhile; deleting a file or folder runs on the pool. **A smaller file is read and saved in place, on purpose**: a bounded read, and a frame of Loading for every source file would be noise - so restoring many small files from a slow network folder still reads them in the frame. **Not changed:** laying out a minified JSON on open, and the text handed to a language server on save. **Found in review and fixed:** Save As while a file was still Loading could let the read land on the new name over typed text (refused now); a reload could overtake a save in flight and bring the old text back (waits now); one file open in two tabs could be written twice at once into one temporary file (a process-wide list of files being written, `WriteMark`); the wait for a save in flight ran the whole poll and could close a document under the loop that was saving (it waits for the write only). **On screen** (release build on a scratch data folder, 1736 x 900, 2026-12-02): a 3 MiB file restored at startup with its text and its cursor where the layout had it (Ln 18, Col 21), edited and saved with Ctrl+S ("Saved big.log", the file on disk two bytes longer with the typed text, no temporary file left), no `stall` line. **The App box stays open:** the Loading and Saving lines were gone before a screenshot, and a 100 MB file, a reload and a folder delete were not run. Opening through the native Open dialog was not possible from the harness; that dialog itself holds the window while it is up (BUG-0098).
 
 ### BUG-0086 · Graphics: an image is decoded and rendered again on the UI thread
-- **State:** Pending · **Spec:** docs/tools/graphics.md
+- **State:** In-Progress · **Spec:** docs/tools/graphics.md
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
-- **Scope:** opening an image reads and decodes it in the frame with no size limit; while an adjustment is dragged the whole picture is rendered again every 60 ms; the diagram editor autosaves, validates and (in Source view) serialises the document in the frame
+- **Scope:** opening an image reads and decodes it in the frame with no size limit; while an adjustment is dragged the whole picture is rendered again every 60 ms. (The diagram editor's per-frame work, first listed here, is BUG-0097.)
 - [ ] Seen in the stall log with a large photograph
-- [ ] Test: the frame that opens an image returns before it is decoded
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — a 4000 x 3000 photograph opened and adjusted; a large diagram edited with Source shown
-- [ ] Docs: docs/tools/graphics.md · CHANGELOG · GOTCHAS
+- [x] Test: the decode and the render as the pool runs them; what is saved is the picture as it is now (`a_picture_file_is_read_and_decoded`, `a_render_is_the_committed_operations_then_the_sliders`, `what_is_saved_is_the_picture_as_it_is_now_not_the_last_render`)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a 4000 x 3000 photograph opened and adjusted
+- [x] Docs: docs/tools/graphics.md · CHANGELOG · GOTCHAS
+- **Notes:** A picture file of 256 KiB or more is read and decoded on the blocking pool, also when its tab is restored, with the tab saying Loading; a smaller one (an icon, a screenshot) is decoded in place as before, which also keeps "this is not a picture" a toast with no tab. The render - committed operations over the original, the sliders over that, the texture's pixels - runs on the pool, one at a time, the next one picking up whatever changed meanwhile. Save As, Make ICO and Convert to Icon render in place when a render is due or running (`current_now`), so a file is never a step behind the screen. **No test drives the tab's own frame**; the three tests cover the pool's two functions and `current_now`. **Found by the gate:** with every picture decoded off the UI thread an existing layout test had no picture on its first frames - which is what led to the size rule above, not to a change of the test. **Found in review:** the diagram caching of the first draft saved nothing measurable (three hashes of the document a frame instead of one hash and a validation) and was taken out; the diagram editor is BUG-0097. A picture being decoded had no path yet, so a layout saved in that moment lost it (the path is set when the load is asked for). **On screen** (release build on a scratch data folder, 1736 x 900, 2026-12-02): a 4000 x 3000 JPEG (8.4 MB, 34.3 MB decoded) restored at startup and shown; Flip, Rotate (3000 x 4000 after it) and Invert each rendered with no `stall` line. **The App box stays open:** a slider could not be dragged from the harness (it clicks, it does not drag), the Loading line was not seen, and Save As was not run.
 
 ### BUG-0087 · Logs and Devtools: stopping a process waits for it on the UI thread
-- **State:** Pending · **Spec:** docs/03-architecture.md (the UI thread)
+- **State:** In-Progress · **Spec:** docs/03-architecture.md (the UI thread)
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** dropping a running Logs source runs `taskkill` and waits for the child in `Drop` (reopen, a format change, closing the tab); Devtools → Listening Ports' End Process runs `taskkill` or `kill` and waits. Both on the blocking pool
 - [ ] Seen in the stall log
-- [ ] Test: the frame that stops a source returns before the process is gone
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: a dropped runner's child still ends; at exit it is gone when the call returns; End Process ends the process it is given (`at_exit_the_child_is_gone_when_the_call_returns`, `kill_ends_the_process_it_is_given`, and the existing drop test)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a running Logs source reopened and its tab closed; a process ended from Listening Ports
-- [ ] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** A dropped Logs runner hands its child to a thread that runs `taskkill /T` and waits; **at exit it kills in place** (`hs_core::runtime::shutting_down`, set by the shell before it drops the tools), because the process leaves through `exit` and a thread started then would leave the child running - the bug of 2026-10-25. End Process runs on the blocking pool and answers through the list's own slot. The tests assert that the processes end; that the frame does not wait is by construction and is what the App box is for. **Not looked at on screen.**
 
 ### BUG-0088 · Database: the schema tree is built and the catalog copied on every frame
-- **State:** Pending · **Spec:** docs/03-architecture.md (the UI thread)
+- **State:** In-Progress · **Spec:** docs/03-architecture.md (the UI thread)
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** `schema_nodes` copies every loaded object and builds the tree under the shared lock on each frame the schema column shows; the catalog is copied per keystroke for completion and per frame until cached; connecting reads the cached catalog and every saved query file in the frame
 - [ ] Seen in the stall log on a database with thousands of tables
-- [ ] Test: the tree is built once per change
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: the tree is built once per change (`the_schema_tree_is_built_once_per_change`, `a_change_to_the_nodes_takes_a_number_never_used_before`, `saved_queries_are_read_for_their_connection_by_name`)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a schema with several thousand tables browsed and typed against
-- [ ] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** The tree is kept and built again only when the loaded nodes, the filter or the icon setting changed (`nodes_rev`, a number taken from one counter for the whole app so a reconnect can never repeat one); the catalogue is an `Arc` shared with completion and the table designer; the cached catalogue file and the saved queries are read on the blocking pool. The tests cover the rule that decides a rebuild and the two functions; none draws the tab. **Not looked at on screen:** the scratch data folder has no database connection.
 
 ### BUG-0089 · Git and Settings: the disk is asked on every frame
-- **State:** Pending · **Spec:** docs/03-architecture.md (the UI thread)
+- **State:** In-Progress · **Spec:** docs/03-architecture.md (the UI thread)
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** the Git dashboard checks `.git` for every saved repository without one, and a repository tab's toolbar checks its own, on each frame; Settings → Workspace, General and Appearance read `workspaces.toml`, and Settings → Environments reads every API collection, on each frame they are shown. Keep the answers and ask again on a change or a timer
 - [ ] Seen in the stall log with a repository on a network path
-- [ ] Test: a second frame asks the disk nothing
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: a second frame asks the disk nothing (`an_answer_is_asked_for_once_in_its_time_and_again_after_it`, `whether_a_folder_is_a_repository_is_asked_once_a_second`, `the_kept_registry_is_read_once_and_again_after_a_save`)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the Git dashboard with a repository on a slow path; each of the Settings pages named
-- [ ] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** `hs_core::kept::Kept` holds an answer for a second: whether a folder is a repository, `workspaces.toml` (forgotten at once by `Registry::save`), a folder's API collections (forgotten by a save or a delete). After a clone made by the app the tab can say "not a repository" for up to a second. **On screen** (release build on a scratch data folder, 1736 x 900, 2026-12-02): Settings → General, Workspace, Appearance and Environments opened with no `stall` line. **The App box stays open:** the Git dashboard was not opened and there is no slow path here.
 
 ### BUG-0090 · Scratchpad: the notes folder is walked on the UI thread
-- **State:** Pending · **Spec:** docs/03-architecture.md (the UI thread)
+- **State:** In-Progress · **Spec:** docs/03-architecture.md (the UI thread)
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** `rescan` walks every folder and opens every note for its first 4 KB every ten seconds while the Scratchpad shows, after every save (autosave runs 1.5 s after typing stops) and after every folder action. Walk on the blocking pool
 - [ ] Seen in the stall log with a few thousand notes
-- [ ] Test: the frame that saves returns before the walk
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: the call that asks for a rescan applies nothing; a later frame does (`a_rescan_is_asked_for_and_applied_by_a_later_frame`, `a_note_file_is_its_own_while_it_is_named_for_it_and_there`)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a Scratchpad of several thousand notes typed in
-- [ ] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** The walk runs on the blocking pool for what happens unasked and often: the ten-second timer, the rescan after every save, a pin changed in another tab, a folder collapsed. A save no longer searches every folder for a note that is still where it was. **A folder action still reads the folder back in the frame** (a row dropped elsewhere, a folder made, renamed or deleted, a note deleted, a pin): the next such action builds the order it writes from those lists, and **the review showed the first draft could lose a move** - a second drag made before the walk had come back wrote an order without the first one in it. An empty list before the first walk says "Reading the notes…", not "No notes yet". **On screen** (release build on a scratch data folder, 1736 x 900, 2026-12-02): a note added, typed, saved by itself and listed in the sidebar; there again after a restart; no `stall` line. **The App box stays open:** several thousand notes were not made.
 
 ### BUG-0091 · Shell: the layout is written and thumbnails are encoded on the UI thread
-- **State:** Pending · **Spec:** docs/03-architecture.md (the UI thread)
-- **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
+- **State:** In-Progress · **Spec:** docs/03-architecture.md (the UI thread)
+- **Source:** the audit of 2026-12-01; first seen 2026-12-02: a 188 ms first frame with a 32 ms layout write in it
 - **Scope:** `save_layout` asks every tab for its state, serialises it and writes it with an fsync one second after a change, and compares all of it every five seconds; the window's place and the settings are written the same way; every three seconds the tab in front is cropped, shrunk and encoded as a PNG for Home; switching workspace loads every connection, environment and project file and restores every tab in the frame
-- [ ] Seen in the stall log (`shell layout write`, a frame with no slow call in it; first seen 2026-12-02: a 188 ms first frame with a 32 ms layout write in it)
-- [ ] Test: the write is off the UI thread
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Seen in the stall log (`shell layout write`, a frame with no slow call in it; first seen 2026-12-02: a 188 ms first frame with a 32 ms layout write in it)
+- [x] Test: the write is off the UI thread, in order, and waited for where it must be (`writes_are_queued_made_in_order_and_waited_for_by_flush`)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — twenty tabs open on a slow disk: no stall line while working; a workspace switch shows Loading
-- [ ] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** `hyperstack::saver::Saver` writes the layout, `window.toml` and the settings one at a time, in the order asked, off the UI thread; closing, leaving a workspace and an update wait for the queue (4 s, under the shutdown watchdog's 5). Thumbnails are cropped, shrunk and encoded on the pool. A workspace picked from the palette says "Opening <name>…" on the frame before it loads. **Still in the frame:** asking every tab for its state and the five-second comparison (they call into the tools), and the load of a workspace itself - it is announced, not moved. **Found in review:** the once-a-second window poll still wrote `window.toml` in place beside the queue's write of the same file (it goes through the queue now); the queue was bounded with an in-place fallback that could write out of order (it is not bounded now, with the reason in the code). **On screen** (release build on a scratch data folder, 1736 x 900, 2026-12-02): eight starts with 20 and 21 tabs and no `stall` line at any of them (the build before logged 188 ms at a start); `layout.json` written while working and again at the moment the window was closed the normal way, and everything back at the next start; a second workspace made and switched to, and back, with no `stall` line. **The App box stays open:** this disk is not slow, and the Opening line was not caught - switching back to a workspace that is still in memory is instant.
 
 ### BUG-0093 · Shell: the command palette builds its whole list on every frame
-- **State:** Pending · **Spec:** docs/03-architecture.md (the UI thread)
+- **State:** In-Progress · **Spec:** docs/03-architecture.md (the UI thread)
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** while the palette is open `palette_items` is built each frame: every command, tab, environment, workspace and connection, and every tab's Quick Open items - the Editor copies up to 10,000 file entries per project each time
 - [ ] Seen in the stall log with a large project open
-- [ ] Test: the list is built when the palette opens or its sources change
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: the list is built when the palette opens or its mode changes, and once a second while it stays open (`the_palette_list_is_built_on_opening_and_once_a_second`)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — Quick Open in a project of 10,000 files: typing keeps up
-- [ ] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** The list is kept while the palette is open and built again once a second, which is how soon a file index that finishes meanwhile shows; the box asked for "when its sources change", and a second's timer is what was built instead of tracking each source. **On screen** (release build on a scratch data folder, 1736 x 900, 2026-12-02): the palette opened three times, filtered by typing and its command run each time. **The App box stays open:** no large project was open.
 
 ### BUG-0094 · S3 and SSH: the listing is copied on every frame
-- **State:** Pending · **Spec:** docs/03-architecture.md (the UI thread)
+- **State:** In-Progress · **Spec:** docs/03-architecture.md (the UI thread)
 - **Source:** the audit of 2026-12-01 (read in the code, not yet timed in the app)
 - **Scope:** the S3 browser copies every object and prefix of the page (1,000 a page) and builds an icon list on each frame; the SSH file pane copies the remote folder's entries each frame. Share the listing instead of copying it
 - [ ] Seen in the stall log on a full page
-- [ ] Test: a frame does not copy the listing
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: a frame does not build the listing again (`the_listing_is_built_once_per_change`, `a_listing_is_folders_then_objects_named_without_the_prefix`)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — an S3 prefix of 1,000 objects and a remote folder of a few thousand files scrolled
-- [ ] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** S3: the rows, each row's five cells and its icon are built when the listing, the prefix or the icon setting changed (`objects_rev`, moved by every write to the listing) and shared as an `Arc`. SSH: the remote entries are an `Arc<Vec<Entry>>`, so the pane takes them without a copy - by its type, there is no test of it; the pane's cells are still formatted each frame. **Not looked at on screen:** no S3 server or SSH host is saved in the scratch data folder.
 
 ### BUG-0095 · Browser: making a web view holds the window
-- **State:** Pending · **Spec:** docs/tools/browser.md
+- **State:** In-Progress · **Spec:** docs/tools/browser.md
 - **Source:** measured in the running app, 2026-12-02: `the UI thread was held 670 ms by browser host` when the Browser was first opened, and 100 to 130 ms for each page opened after
-- **Scope:** `browser_host::create` builds a WebView2 view with `build_as_child`, which has to run on the UI thread and waits for the web view's own start-up. The first one of a run is the long one. It cannot be moved to another thread; the pane can say Loading for a frame before the view is made, and the first view can be made while the app is idle after start rather than on the click that opens the Browser
-- [ ] Seen in the stall log (done, above; ticked when the item is taken up)
-- [ ] Test: the frame that asks for a page draws its Loading line before the view is made
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- **Scope:** `browser_host::create` builds a WebView2 view with `build_as_child`, which has to run on the UI thread and waits for the web view's own start-up. The first one of a run is the long one. It cannot be moved to another thread; the pane can say Loading before the view is made
+- [x] Seen in the stall log (670 ms on 2026-12-02 before the fix; 718 ms after it - the hold is as long as it was)
+- [x] Test: the view is made only once the frame that says Loading has been shown; the pane draws Loading for a page about to be made (`a_web_view_is_made_once_loading_has_been_shown`, `the_browser_pane_says_loading_for_a_page_about_to_be_made`)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the Browser opened first thing after a start: the pane says Loading and the log's line is shorter or gone
-- [ ] Docs: docs/tools/browser.md · CHANGELOG · GOTCHAS
+- [x] Docs: docs/tools/browser.md · CHANGELOG · GOTCHAS
+- **Notes:** The host says which page it is about to make, the pane's next frame draws Loading where the page will be, and the view is made on the frame after that. **Found in review:** the first draft made the view in the very frame that drew Loading - a frame is not on screen until it ends, so the window would have shown the frame before, without the line, for the whole hold. **On screen** (release build on a scratch data folder, 1736 x 900, 2026-12-02): the Browser opened from the palette; a screenshot taken during the hold shows "Loading…" in the page area, and the page was there in the next one; the log says `a frame took 718 ms; its slowest call was browser host`. **The App box stays open, and may be the wrong box:** the line in the log is not shorter and cannot be - the hold is WebView2's own start-up on the UI thread. A view is not made ahead of time while the app is idle: one kept warm costs on the order of a hundred megabytes for a Browser that may never be opened; that is the owner's call.
 
 ### BUG-0096 · Editor and Settings: the terminal panel starts its shell, and both wait for the shells, on the UI thread
-- **State:** Pending · **Spec:** docs/tools/editor.md
-- **Source:** found while fixing BUG-0083 and BUG-0092, 2026-12-02 (read in the code)
+- **State:** In-Progress · **Spec:** docs/tools/editor.md
+- **Source:** found while fixing BUG-0083 and BUG-0092, 2026-12-02 (read in the code); Settings → Terminal's 323 ms seen on screen the same day
 - **Scope:** the Editor's terminal panel (`tool-editor/src/terminal.rs`, `spawn_with_env`) asks `hs_term::shells::profiles()` - which waits for the detection thread - and then opens the pseudo-terminal and the process in the frame, the 0.5 to 1.2 s that BUG-0083 took out of the Terminal activity; Run and the debugger's build go through it. Settings → Terminal waits for the detection the same way. `shells::detect` also runs `wsl.exe` with a bare `std::process::Command`, not `hs_core::paths::background_command`
-- [ ] Seen in the stall log (`editor pane` on the first Ctrl+`)
-- [ ] Test: the panel's first frame draws a waiting line
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Seen in the stall log: `settings pane` 305 to 323 ms on opening Settings → Editor (2026-12-02, on the build with the first half of this fix)
+- [x] Test: the panel's first frame draws a waiting line (`the_editors_terminal_panel_draws_before_its_shell_has_started`); a command is asked about once and answered on a later frame (`whether_a_command_is_on_path_is_asked_once_and_answered_later`); a listed tool is not suggested again
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the Editor's terminal opened, Run pressed, Settings → Terminal opened right after a start: no stall line
-- [ ] Docs: docs/tools/editor.md · CHANGELOG · GOTCHAS
+- [x] Docs: docs/tools/editor.md · CHANGELOG · GOTCHAS
+- **Notes:** The panel keeps what was asked for (`Ask`: the folder, the command to type, the tab's name) and starts the shell on the blocking pool once the shells are known, saying Starting or Looking for the shells meanwhile; Run and the build go the same road. Settings → Terminal and Settings → Editor take the shells with `shells::ready`, which never waits. `wsl.exe -l -q` runs through `background_command`. **Found on screen, by the watch:** with all that in, walking the Settings pages still logged `settings pane` 305 to 323 ms. It was first put down to Settings → Terminal's Suggestions, which looked every known command-line tool up on PATH in the frame; that search was moved to the pool ("Looking on PATH…") and the line was still there. Opening the pages one at a time with five seconds between them named the page: **Settings → Editor**, whose two tables looked some thirty language-server and debug-adapter commands up on PATH in their first frame, and all of them again on every key typed into a Command field. Each command is asked about once, on the pool, and its row says "Looking on PATH…" until the answer is there (`OnPath`). **On screen** (release build on a scratch data folder, 1736 x 900, 2026-12-02): the Editor's terminal panel opened from the toolbar, PowerShell 7 came up with its prompt, no `stall` line; Settings → Terminal opened with no `stall` line. On the build with the last fix, Settings → Terminal, Settings → Editor and five more pages (General, Appearance, Workspace, Environments, Security) were opened one after another: no `stall` line. **Found by the gate:** the three places that waited for the shell list asked for a repaint every 100 ms, and an existing Settings test (`a_manage_jump_lands_on_its_section`, which lets its frames settle) failed on the one run where the detection was slower than the test. Nothing polls now: the detection wakes the app once when it is done (`hs_term::shells::wake_when_found`). **The App box stays open:** Run was not pressed, and the Status column of the two tables was not read row by row.
 
 ## v0.14.0 — In-Progress
 

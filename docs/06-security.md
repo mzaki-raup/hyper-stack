@@ -292,3 +292,21 @@ without decrypting it: a reference to a vault secret is shown as a fixed
 mask and a note that it is a secret, a locked vault says so, and the
 secret's plaintext is never loaded on hover - unlike the explicit peek
 popup, which needs the user's click. Test: `a_secret_never_appears_in_the_tooltip`.
+
+## Addendum (2026-12-02): the key is derived off the UI thread (BUG-0084)
+
+Creating, unlocking and re-keying the vault derive a key with Argon2id
+(64 MiB, three passes) and read or write the vault file. That ran inside
+the dialog's own frame and held the window for as long as it took. The
+step runs on the blocking pool now (`hyperstack::vault_work`): the
+dialog stays up with its fields disabled and says **Unlocking the
+vault…**, **Creating the vault…** or **Changing the master password…**,
+and neither Escape nor a click outside ends a step that is under way.
+The master-password prompt of Settings → Credentials (Reveal, Edit) and
+of settings export and import go the same road.
+
+Nothing about what is stored or how changes. The password is moved into
+the task as a `SecretString` and dropped with it; the result that comes
+back is only success or the error. `change_master` derives the new key
+before it takes the vault's lock, so a `get` on the UI thread never
+waits behind Argon2.

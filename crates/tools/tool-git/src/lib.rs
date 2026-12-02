@@ -366,7 +366,7 @@ impl GitTool {
                 .figures
                 .get(&id)
                 .is_some_and(|(at, _)| now - at < FRESH);
-            if fresh || self.probing.contains(&id) || !path.join(".git").exists() {
+            if fresh || self.probing.contains(&id) || !is_repo(&path) {
                 continue;
             }
             self.probing.insert(id.clone());
@@ -838,7 +838,7 @@ impl Tool for GitTool {
 
     fn draws_toolbar(&self) -> bool {
         if let Some(h) = &self.host {
-            return h.active_tab().is_some_and(|t| t.path.join(".git").exists());
+            return h.active_tab().is_some_and(|t| is_repo(&t.path));
         }
         !self.is_home() && self.root().is_some()
     }
@@ -1119,9 +1119,46 @@ impl Tool for GitTool {
     }
 }
 
+/// Whether `path` is a Git repository (it has a `.git`), from memory.
+///
+/// The dashboard asked for every saved repository without one, and a
+/// repository tab's toolbar and pane for their own, on every frame: a
+/// system call each time, and a frame that waits when the folder is on a
+/// network path or a disk that has gone to sleep (BUG-0089). The answer is
+/// kept a second, which is how soon a clone or an `init` made elsewhere
+/// shows.
+pub(crate) fn is_repo(path: &Path) -> bool {
+    is_repo_at(path, std::time::Instant::now())
+}
+
+fn is_repo_at(path: &Path, now: std::time::Instant) -> bool {
+    thread_local! {
+        static KEPT: std::cell::RefCell<hs_core::kept::Kept<PathBuf, bool>> =
+            std::cell::RefCell::new(hs_core::kept::Kept::new(std::time::Duration::from_secs(1)));
+    }
+    KEPT.with(|kept| {
+        kept.borrow_mut()
+            .get(&path.to_path_buf(), now, || path.join(".git").exists())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0089: the second frame does not ask the disk - a `.git` made
+    /// inside the second is not seen until the second is over.
+    #[test]
+    fn whether_a_folder_is_a_repository_is_asked_once_a_second() {
+        let dir = tempfile::tempdir().unwrap();
+        let t0 = std::time::Instant::now();
+        assert!(!is_repo_at(dir.path(), t0));
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let soon = t0 + std::time::Duration::from_millis(900);
+        assert!(!is_repo_at(dir.path(), soon), "kept, the disk is not asked");
+        let later = t0 + std::time::Duration::from_millis(1100);
+        assert!(is_repo_at(dir.path(), later), "asked again after a second");
+    }
 
     /// A restored tab that was never drawn has no registered URI yet, but
     /// names its picture from the saved file, the same URI the sidebar

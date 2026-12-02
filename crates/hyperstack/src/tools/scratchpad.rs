@@ -90,6 +90,8 @@ impl Scratchpad {
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
             insert_pending: None,
             scanned: None,
+            scanning: None,
+            scan_seen: false,
             filter: String::new(),
             last_edit: None,
             confirm_delete: None,
@@ -177,6 +179,13 @@ pub struct Scratchpad {
     /// Text to put into the note at the cursor on the next frame.
     insert_pending: Option<String>,
     scanned: Option<Instant>,
+    /// The walk under way. A new one replaces it, so the answer that is
+    /// applied is always the one asked for last - after every write this
+    /// tab made before asking.
+    scanning: Option<hs_core::runtime::Offload<Scan>>,
+    /// Whether any walk has been applied yet: until one has, an empty
+    /// list means "not read yet", not "no notes".
+    scan_seen: bool,
     filter: String,
     last_edit: Option<Instant>,
     confirm_delete: Option<String>,
@@ -247,6 +256,44 @@ fn collect_notes(dir: &Path, folder: &str, out: &mut Vec<NoteMeta>) {
             pinned: false,
             folder: folder.to_string(),
         });
+    }
+}
+
+/// What a walk of the notes folder finds: everything the sidebar and the
+/// dashboard are drawn from.
+struct Scan {
+    pins: Vec<String>,
+    order: Vec<String>,
+    folders: Vec<String>,
+    orders: std::collections::HashMap<String, Vec<String>>,
+    collapsed: std::collections::HashSet<String>,
+    notes: Vec<NoteMeta>,
+}
+
+/// Walk `dir`: every folder, every note's first 4 KB for its title, and
+/// the small files that hold the pins, the orders and the collapsed
+/// folders. This is the disk work of a rescan and runs on the blocking
+/// pool (BUG-0090).
+fn scan(dir: &Path) -> Scan {
+    let pins = load_pins(dir);
+    let order = load_order(dir);
+    let folders = list_folders(dir);
+    let orders = std::iter::once(String::new())
+        .chain(folders.iter().cloned())
+        .map(|f| {
+            let order = load_order(&folder_dir(dir, &f));
+            (f, order)
+        })
+        .collect();
+    let collapsed = load_collapsed(dir);
+    let notes = order_notes(list_notes(dir), &pins, &order);
+    Scan {
+        pins,
+        order,
+        folders,
+        orders,
+        collapsed,
+        notes,
     }
 }
 
@@ -325,6 +372,14 @@ fn find_note(root: &Path, id: &str) -> Option<PathBuf> {
         .iter()
         .map(|f| note_path(&folder_dir(root, f), id))
         .find(|p| p.is_file())
+}
+
+/// Whether `path` is still note `id`'s file: named for it and there. A
+/// note moved by another tab is renamed away from the remembered path, so
+/// this is false and the folders are searched; otherwise a save needs one
+/// look at the disk, not a walk of every folder (BUG-0090).
+fn is_note_file(path: &Path, id: &str) -> bool {
+    path.file_stem().and_then(|s| s.to_str()) == Some(id) && path.is_file()
 }
 
 /// A name a folder can have on every platform: no separators or other
@@ -939,10 +994,13 @@ impl Scratchpad {
         let theme = hs_ui::theme::Theme::from_settings(&s.settings.read().appearance);
         // The dashboard is the one surface that shows the whole list, so
         // it has to be looking at a current one.
+        self.apply_scan();
         if self.scanned.is_none_or(|t| t.elapsed() > RESCAN_EVERY) {
             self.rescan(s);
         }
         let notes = self.notes.clone();
+        // An empty list before the first walk is "not read yet".
+        let read_yet = self.scan_seen;
         let tabs = s.open_tabs.of("scratchpad");
         let labels = hs_ui::dashboard::DashboardLabels {
             open_heading: &s.t("dash-open"),
@@ -1019,7 +1077,12 @@ impl Scratchpad {
                 if notes.is_empty() {
                     ui.horizontal(|ui| {
                         ui.add_space(8.0);
-                        form::hint(ui, &theme, &s.t("scratchpad-empty"));
+                        let key = if read_yet {
+                            "scratchpad-empty"
+                        } else {
+                            "scratchpad-reading"
+                        };
+                        form::hint(ui, &theme, &s.t(key));
                     });
                 } else {
                     // A grid of equal buttons rather than a column of
@@ -1112,23 +1175,58 @@ impl Scratchpad {
         }
     }
 
+    /// Ask for the notes folder to be read again. The walk - every
+    /// folder, and every note opened for its title - runs on the blocking
+    /// pool; it ran here, on the UI thread, every ten seconds while the
+    /// Scratchpad showed and after every save (autosave is 1.5 s after
+    /// typing stops) (BUG-0090). What is on screen stays until the answer
+    /// is applied by [`Scratchpad::apply_scan`]. An action that changes
+    /// the folder's structure uses [`Scratchpad::rescan_now`] instead.
     fn rescan(&mut self, s: &Services) {
         let dir = notes_dir(s);
-        self.pins = load_pins(&dir);
-        self.order = load_order(&dir);
-        self.folders = list_folders(&dir);
-        self.orders = std::iter::once(String::new())
-            .chain(self.folders.iter().cloned())
-            .map(|f| {
-                let order = load_order(&folder_dir(&dir, &f));
-                (f, order)
-            })
-            .collect();
-        self.collapsed = load_collapsed(&dir);
-        self.notes = order_notes(list_notes(&dir), &self.pins, &self.order);
         self.untitled = s.t("scratchpad-untitled");
         self.tool_name = s.t("tool-scratchpad");
         self.scanned = Some(Instant::now());
+        self.scanning = Some(s.runtime.offload(move || scan(&dir)));
+    }
+
+    /// Read the notes folder again here and now, for an action that
+    /// changed its structure - a row dropped somewhere else, a folder
+    /// made, renamed or deleted, a note deleted. The next such action
+    /// builds what it writes from the lists this fills (`level_keys`, the
+    /// saved orders), so it must not find them a walk behind: a second
+    /// drag made before a walk on the blocking pool had come back would
+    /// write an order without the first one in it. These are single
+    /// clicks; what ran unasked and often - the timer and the rescan
+    /// after every save - is what `rescan` takes off the UI thread.
+    fn rescan_now(&mut self, s: &Services) {
+        let dir = notes_dir(s);
+        self.untitled = s.t("scratchpad-untitled");
+        self.tool_name = s.t("tool-scratchpad");
+        self.scanned = Some(Instant::now());
+        // A walk under way read the folder as it was before this.
+        self.scanning = None;
+        self.apply_found(scan(&dir));
+    }
+
+    /// Take the walk's answer if it has arrived. Called at the top of
+    /// every frame's sidebar, dashboard and pane.
+    fn apply_scan(&mut self) {
+        let Some(found) = self.scanning.as_ref().and_then(|w| w.take()) else {
+            return;
+        };
+        self.scanning = None;
+        self.apply_found(found);
+    }
+
+    fn apply_found(&mut self, found: Scan) {
+        self.scan_seen = true;
+        self.pins = found.pins;
+        self.order = found.order;
+        self.folders = found.folders;
+        self.orders = found.orders;
+        self.collapsed = found.collapsed;
+        self.notes = found.notes;
     }
 
     /// The keys of level `folder` in the order it is drawn.
@@ -1197,7 +1295,7 @@ impl Scratchpad {
         if let Err(e) = result {
             cx.toast(ToastLevel::Error, e.to_string());
         }
-        self.rescan(cx.services);
+        self.rescan_now(cx.services);
     }
 
     /// Take `key` out of level `folder`'s saved order, after its row left.
@@ -1217,7 +1315,7 @@ impl Scratchpad {
     fn create_named_folder(&mut self, name: &str, cx: &mut ToolContext) {
         let root = notes_dir(cx.services);
         match create_folder(&root, "", name) {
-            Ok(_) => self.rescan(cx.services),
+            Ok(_) => self.rescan_now(cx.services),
             Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
         }
     }
@@ -1232,7 +1330,7 @@ impl Scratchpad {
                 }
                 self.renaming = Some((path.clone(), leaf_of(&path).to_string()));
                 self.rename_focus = true;
-                self.rescan(cx.services);
+                self.rescan_now(cx.services);
             }
             Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
         }
@@ -1257,7 +1355,7 @@ impl Scratchpad {
                         let _ = save_order(&folder_dir(&root, &parent), &order);
                     }
                 }
-                self.rescan(cx.services);
+                self.rescan_now(cx.services);
             }
             Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
         }
@@ -1283,6 +1381,9 @@ impl Scratchpad {
                 if let Err(e) = save_collapsed(&notes_dir(cx.services), &self.collapsed) {
                     cx.toast(ToastLevel::Warning, e.to_string());
                 }
+                // A walk already under way may have read the file before
+                // this write; a new one replaces it.
+                self.rescan(cx.services);
             }
             SideAct::NewFolder(parent) => self.new_folder(&parent, cx),
             SideAct::Rename(folder) => {
@@ -1326,7 +1427,7 @@ impl Scratchpad {
             self.saved.clear();
             self.path = None;
         }
-        self.rescan(cx.services);
+        self.rescan_now(cx.services);
         cx.toast(ToastLevel::Info, cx.services.t("scratchpad-folder-deleted"));
     }
 
@@ -1376,7 +1477,7 @@ impl Scratchpad {
             topic: PINS_TOPIC.into(),
             payload: String::new(),
         });
-        self.rescan(s);
+        self.rescan_now(s);
         out
     }
 
@@ -1391,7 +1492,12 @@ impl Scratchpad {
         // Wherever the note now is - another tab may have moved it into a
         // folder - and at the top level for one that was never written.
         // Writing to a remembered path would leave a stale copy behind.
-        let path = find_note(&dir, &id).unwrap_or_else(|| note_path(&dir, &id));
+        let path = self
+            .path
+            .clone()
+            .filter(|p| is_note_file(p, &id))
+            .or_else(|| find_note(&dir, &id))
+            .unwrap_or_else(|| note_path(&dir, &id));
         match std::fs::write(&path, &self.state.text) {
             Ok(()) => {
                 self.path = Some(path);
@@ -1423,7 +1529,7 @@ impl Scratchpad {
             self.pins.retain(|p| p != id);
             let _ = save_pins(&notes_dir(cx.services), &self.pins);
         }
-        self.rescan(cx.services);
+        self.rescan_now(cx.services);
         cx.toast(ToastLevel::Info, cx.services.t("scratchpad-deleted"));
     }
 
@@ -1667,6 +1773,7 @@ impl Tool for Scratchpad {
     fn sidebar(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) -> bool {
         let s = cx.services;
         let theme = Theme::from_settings(&s.settings.read().appearance);
+        self.apply_scan();
         if self.scanned.is_none_or(|t| t.elapsed() > RESCAN_EVERY) {
             self.rescan(s);
         }
@@ -1855,7 +1962,12 @@ impl Tool for Scratchpad {
         }
         let filter = self.filter.trim().to_lowercase();
         if self.notes.is_empty() && self.folders.is_empty() {
-            form::hint(ui, &theme, &s.t("scratchpad-empty"));
+            let key = if self.scan_seen {
+                "scratchpad-empty"
+            } else {
+                "scratchpad-reading"
+            };
+            form::hint(ui, &theme, &s.t(key));
         }
         let mut acts: Vec<SideAct> = Vec::new();
         egui::ScrollArea::vertical()
@@ -1994,6 +2106,7 @@ impl Tool for Scratchpad {
             self.dashboard(ui, cx);
             return;
         }
+        self.apply_scan();
         self.refresh_stamps(cx.services);
         self.material = cx
             .services
@@ -2325,6 +2438,59 @@ mod tests {
         assert!(!pad.pins.iter().any(|p| p == "n1"));
         assert!(!opened(&actions), "unpinning opens nothing");
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// BUG-0090: asking for a rescan does not read the folder on the UI
+    /// thread. The call comes back with the list as it was - nothing of
+    /// the walk is applied by it - and the notes are there once the walk's
+    /// answer has been taken by a later frame.
+    #[test]
+    fn a_rescan_is_asked_for_and_applied_by_a_later_frame() {
+        use std::sync::Arc;
+
+        use hs_core::paths::DataDir;
+        use hs_core::runtime::NoopWaker;
+        use hs_core::secrets::KdfParams;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+        let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+        let s = &boot.services;
+        let dir = notes_dir(s);
+        std::fs::create_dir_all(dir.join("Work")).unwrap();
+        std::fs::write(dir.join("top.md"), "# Top").unwrap();
+        std::fs::write(dir.join("Work").join("inner.md"), "# Inner").unwrap();
+
+        let mut pad = Scratchpad::new(s, State::default(), None);
+        pad.rescan(s);
+        assert!(pad.notes.is_empty(), "the call applied nothing");
+        assert!(!pad.scan_seen);
+        assert!(pad.scanning.is_some(), "the walk was asked for");
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !pad.scan_seen {
+            assert!(Instant::now() < deadline, "the walk never answered");
+            std::thread::sleep(Duration::from_millis(5));
+            pad.apply_scan();
+        }
+        let mut ids: Vec<&str> = pad.notes.iter().map(|n| n.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, ["inner", "top"]);
+        assert_eq!(pad.folders, ["Work"]);
+        assert!(pad.scanning.is_none());
+    }
+
+    /// A save looks for the note only when it is no longer where it was.
+    #[test]
+    fn a_note_file_is_its_own_while_it_is_named_for_it_and_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("abc.md");
+        assert!(!is_note_file(&file, "abc"), "not written yet");
+        std::fs::write(&file, "x").unwrap();
+        assert!(is_note_file(&file, "abc"));
+        assert!(!is_note_file(&file, "other"), "another note's id");
+        std::fs::remove_file(&file).unwrap();
+        assert!(!is_note_file(&file, "abc"), "moved away by another tab");
     }
 
     /// A folder row draws its header and body inside the horizontal layout

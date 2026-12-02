@@ -335,3 +335,25 @@ and the shared **Open Here** grid, each section ruled apart.
 ## Addendum (2026-11-06): clearing Recent (CR-0067)
 
 Recent has **Clear Recent** and a per-entry remove, each confirmed; the stored list changes and the files themselves are never deleted.
+
+## Addendum (2026-12-02): decoding and rendering leave the UI thread (BUG-0086)
+
+- **Opening a picture of 256 KiB or more** reads and decodes it on the
+  blocking pool, also when its tab is restored at startup or on a
+  workspace switch; the tab says **Loading <name>…** until it is there,
+  and one that cannot be decoded leaves its tab open with the reason in
+  the pane. A smaller file - an icon, a screenshot - is decoded where it
+  is asked for, as before: quick, and a file that is not a picture is
+  still a toast with no tab.
+- **The render** - the committed operations over the original, the
+  Adjust sliders over that, and the copy to the texture's pixels - runs
+  on the blocking pool, one at a time. A change made while one is
+  running is rendered next, so the picture follows a dragged slider as
+  fast as renders finish instead of holding the window for each.
+- **What leaves the tab is the picture as it is now.** Save As, Make ICO
+  and Convert to Icon render in place when a render is due or running,
+  so a file is never saved one step behind the sliders.
+- Not changed: the diagram editor still hashes, validates and (in the
+  Source view) serialises its document on every frame, and writes its
+  draft in the frame at most once a second while the diagram is dirty
+  (BUG-0097).

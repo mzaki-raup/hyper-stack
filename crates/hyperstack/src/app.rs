@@ -323,6 +323,10 @@ pub struct HyperStackApp {
     window_poll: Instant,
     launcher: LauncherState,
     palette: PaletteState,
+    /// The palette's list as it was last built, with its mode and when:
+    /// built when the palette opens and once a second while it stays
+    /// open, not on every frame (BUG-0093).
+    palette_list: Option<(PaletteMode, Instant, Vec<PaletteItem>)>,
     toasts: Toasts,
     /// What a background command (a registry sign-in, a `helm repo
     /// add`) said. Filled on a worker and drained into `toasts` at
@@ -337,6 +341,11 @@ pub struct HyperStackApp {
     logging: Logging,
     vault_dialog: VaultDialog,
     password: PasswordDialogState,
+    /// A master password being worked on off the UI thread: the vault
+    /// created, unlocked or re-keyed (BUG-0084).
+    vault_work: Option<crate::vault_work::VaultWork>,
+    /// The same for the unlock that an export or import asks for.
+    portable_work: Option<crate::vault_work::VaultWork>,
     confirm_close: Option<u64>,
     /// Settings -> Editor -> Project List -> Remove From List: the
     /// project waiting on a yes, as (id, name). The folder is never
@@ -387,6 +396,17 @@ pub struct HyperStackApp {
     /// time the active tab could have changed. Owner's requirement,
     /// 2026-10-17.
     thumb_wanted: Option<u64>,
+    /// A thumbnail being cropped, shrunk and encoded off the UI thread.
+    thumb_work: Option<ThumbWork>,
+    /// The layout, the window's place and the settings, written in order
+    /// off the UI thread (BUG-0091).
+    saver: crate::saver::Saver,
+    /// A workspace picked to open, and whether the frame that says so has
+    /// been drawn. Opening one loads its files and builds every tab it
+    /// had, in one frame; that frame comes after the one that says
+    /// "Opening <name>…", so the window explains the wait it is about to
+    /// have (BUG-0091).
+    switching: Option<(String, bool)>,
     /// The last picture of each tab, as an egui image URI.
     thumbs: std::collections::HashMap<u64, String>,
     /// When the last thumbnail was taken, so this costs a screenshot every
@@ -408,6 +428,12 @@ impl HyperStackApp {
         hs_ui::icons::install_fonts(&cc.egui_ctx);
         hs_ui::icons::install_image_loaders(&cc.egui_ctx);
         let waker = Arc::new(EguiWaker(cc.egui_ctx.clone()));
+        {
+            // A pane waiting for the shells is drawn again when they are
+            // found, not on a timer.
+            let ctx = cc.egui_ctx.clone();
+            hs_term::shells::wake_when_found(move || ctx.request_repaint());
+        }
         let boot = match bootstrap::services(paths, waker, KdfParams::DEFAULT) {
             Ok(b) => b,
             Err(e) => {
@@ -463,6 +489,9 @@ impl HyperStackApp {
             .collect();
         let mut app = Self {
             thumb_wanted: None,
+            thumb_work: None,
+            saver: crate::saver::Saver::new(&services.runtime),
+            switching: None,
             thumb_at: None,
             thumbs: std::collections::HashMap::new(),
             fallback_notice_open: services.paths.fallback_reason.is_some()
@@ -480,6 +509,7 @@ impl HyperStackApp {
             window_poll: Instant::now(),
             launcher: LauncherState::default(),
             palette: PaletteState::default(),
+            palette_list: None,
             toasts: Toasts::default(),
             background_said: Default::default(),
             settings_ui: settings_hub,
@@ -488,6 +518,8 @@ impl HyperStackApp {
             logging,
             vault_dialog: VaultDialog::None,
             password: PasswordDialogState::default(),
+            vault_work: None,
+            portable_work: None,
             confirm_close: None,
             confirm_remove_project: None,
             confirm_remove_repo: None,
@@ -638,7 +670,7 @@ impl HyperStackApp {
     fn install_update(&mut self, ctx: &egui::Context) {
         use hs_core::updater::UpdateStatus;
         if let UpdateStatus::Ready { version, path } = self.services.updater.status() {
-            self.save_layout();
+            self.save_layout_now();
             match self.services.updater.install(&path, &version) {
                 // The new version is already up and waiting for this pid:
                 // a slow exit here is what made it give up and open
@@ -903,10 +935,15 @@ impl HyperStackApp {
             ctx.input(|i| crate::window_state::WindowState::from_viewport(i.viewport()))
             && st != self.window_state
         {
-            st.save(&self.services.paths.root().join("window.toml"));
+            let file = self.services.paths.root().join("window.toml");
+            let place = st.clone();
+            self.saver.soon(move || place.save(&file));
             self.window_state = st;
         }
-        let _ = self.services.save_settings();
+        let services = self.services.clone();
+        self.saver.soon(move || {
+            let _ = services.save_settings();
+        });
     }
 
     fn save_layout(&mut self) {
@@ -927,12 +964,15 @@ impl HyperStackApp {
         layout.sidebar_open = self.sidebar_open;
         layout.dock_open = self.dock_open;
         self.layout_fingerprint = layout_fingerprint(&layout);
-        let written = crate::stall::timed("shell", "layout write", || {
-            self.services.workspace.read().save_layout(&layout)
+        // Written by the saver, off the UI thread and behind the writes
+        // already asked for; the job owns the file's path, so it is this
+        // workspace's layout whatever is open by the time it runs.
+        let write = self.services.workspace.read().layout_write(&layout);
+        self.saver.soon(move || {
+            if let Err(e) = write() {
+                tracing::warn!("layout not saved: {e}");
+            }
         });
-        if let Err(e) = written {
-            tracing::warn!("layout not saved: {e}");
-        }
         if self.meta_dirty {
             if let Err(e) = self.services.workspace.read().save_meta() {
                 tracing::warn!("workspace.toml not saved: {e}");
@@ -942,6 +982,16 @@ impl HyperStackApp {
         self.tabs.dirty = false;
         self.layout_dirty_since = None;
         self.last_layout_save = Instant::now();
+    }
+
+    /// `save_layout`, and wait until it and everything asked for before
+    /// it is on disk: for the moments that cannot go on without it - the
+    /// app closing, an update taking over, a workspace being left.
+    fn save_layout_now(&mut self) {
+        self.save_layout();
+        if !self.saver.flush(SAVE_WAIT) {
+            tracing::warn!("the layout was still being written after {SAVE_WAIT:?}");
+        }
     }
 
     /// Bring `name` in front, keeping the workspace being left alive.
@@ -956,7 +1006,7 @@ impl HyperStackApp {
         if leaving == name {
             return;
         }
-        self.save_layout();
+        self.save_layout_now();
         match bootstrap::switch_workspace(&self.services, &mut self.registry, name) {
             Ok(()) => {
                 let parked = ParkedWorkspace {
@@ -1774,7 +1824,10 @@ impl HyperStackApp {
                         delete_files: false,
                     };
                 } else if let Some(ws) = other.strip_prefix("ws:") {
-                    self.switch_to_workspace(ws);
+                    // Said on this frame, done on the next.
+                    if ws != self.services.workspace.read().meta.name {
+                        self.switching = Some((ws.to_string(), false));
+                    }
                 } else if let Some(tool) = other.strip_prefix("open:") {
                     self.open_tool(tool, None);
                 } else if let Some(rest) = other.strip_prefix("qo:")
@@ -2954,96 +3007,110 @@ impl HyperStackApp {
     }
 
     fn vault_dialogs(&mut self, ctx: &egui::Context) {
+        use crate::vault_work::{Step, VaultWork};
         let s = self.services.clone();
-        match self.vault_dialog {
-            VaultDialog::None => {}
-            VaultDialog::Create => {
-                let labels = PasswordLabels {
-                    title: &s.t("vault-create-title"),
-                    body: &s.t("vault-create-body"),
-                    password: &s.t("vault-password"),
-                    confirm: Some(&s.t("vault-password-confirm")),
-                    ok: &s.t("vault-create"),
-                    cancel: &s.t("vault-later"),
-                    mismatch: &s.t("vault-mismatch"),
-                };
-                match dialog::password(ctx, &self.theme, &mut self.password, &labels) {
-                    Some(Ok(pw)) => {
-                        match s.secrets.initialize(&SecretString::from(pw)) {
-                            Ok(()) => {
-                                self.services.events.publish(Event::VaultUnlocked);
-                                self.toasts
-                                    .push(ToastLevel::Success, s.t("vault-unlocked-toast"));
-                            }
-                            Err(e) => self.toasts.push(ToastLevel::Error, e.to_string()),
-                        }
-                        self.password = PasswordDialogState::default();
-                        self.vault_dialog = VaultDialog::None;
-                    }
-                    Some(Err(())) => {
-                        self.password = PasswordDialogState::default();
-                        self.vault_dialog = VaultDialog::None;
-                    }
-                    None => {}
+        // The answer to a password given on an earlier frame.
+        if let Some(work) = &self.vault_work
+            && let Some(done) = work.finished()
+        {
+            let step = work.step;
+            self.vault_work = None;
+            self.password.busy = None;
+            match (step, done) {
+                (Step::Unlock, Err(_)) => {
+                    // The dialog stays for another try.
+                    self.password.error = Some(s.t("vault-wrong"));
+                    self.password.password.clear();
+                    self.password.just_opened = true;
                 }
-            }
-            VaultDialog::Unlock => {
-                let labels = PasswordLabels {
-                    title: &s.t("vault-unlock-title"),
-                    body: "",
-                    password: &s.t("vault-password"),
-                    confirm: None,
-                    ok: &s.t("vault-unlock"),
-                    cancel: &s.t("vault-later"),
-                    mismatch: &s.t("vault-wrong"),
-                };
-                match dialog::password(ctx, &self.theme, &mut self.password, &labels) {
-                    Some(Ok(pw)) => match s.secrets.unlock(&SecretString::from(pw)) {
-                        Ok(()) => {
+                (step, done) => {
+                    match (step, done) {
+                        (Step::Create | Step::Unlock, Ok(())) => {
                             self.services.events.publish(Event::VaultUnlocked);
                             self.toasts
                                 .push(ToastLevel::Success, s.t("vault-unlocked-toast"));
-                            self.password = PasswordDialogState::default();
-                            self.vault_dialog = VaultDialog::None;
                         }
-                        Err(_) => {
-                            self.password.error = Some(s.t("vault-wrong"));
-                            self.password.password.clear();
+                        (Step::ChangeMaster, Ok(())) => {
+                            self.toasts.push(ToastLevel::Success, s.t("toast-saved"))
                         }
-                    },
-                    Some(Err(())) => {
-                        self.password = PasswordDialogState::default();
-                        self.vault_dialog = VaultDialog::None;
+                        (_, Err(e)) => self.toasts.push(ToastLevel::Error, e.to_string()),
                     }
-                    None => {}
+                    self.password = PasswordDialogState::default();
+                    self.vault_dialog = VaultDialog::None;
                 }
             }
-            VaultDialog::ChangeMaster => {
-                let labels = PasswordLabels {
-                    title: &s.t("settings-vault-change"),
-                    body: &s.t("vault-create-body"),
-                    password: &s.t("vault-password"),
-                    confirm: Some(&s.t("vault-password-confirm")),
-                    ok: &s.t("save"),
-                    cancel: &s.t("cancel"),
-                    mismatch: &s.t("vault-mismatch"),
-                };
-                match dialog::password(ctx, &self.theme, &mut self.password, &labels) {
-                    Some(Ok(pw)) => {
-                        match s.secrets.change_master(&SecretString::from(pw)) {
-                            Ok(()) => self.toasts.push(ToastLevel::Success, s.t("toast-saved")),
-                            Err(e) => self.toasts.push(ToastLevel::Error, e.to_string()),
-                        }
-                        self.password = PasswordDialogState::default();
-                        self.vault_dialog = VaultDialog::None;
-                    }
-                    Some(Err(())) => {
-                        self.password = PasswordDialogState::default();
-                        self.vault_dialog = VaultDialog::None;
-                    }
-                    None => {}
-                }
+        }
+        // (title, body, confirm, ok, cancel, mismatch) keys, the step, and
+        // what the dialog says while the step runs.
+        let (keys, step, doing) = match self.vault_dialog {
+            VaultDialog::None => return,
+            VaultDialog::Create => (
+                [
+                    "vault-create-title",
+                    "vault-create-body",
+                    "vault-password-confirm",
+                    "vault-create",
+                    "vault-later",
+                    "vault-mismatch",
+                ],
+                Step::Create,
+                "vault-creating",
+            ),
+            VaultDialog::Unlock => (
+                [
+                    "vault-unlock-title",
+                    "",
+                    "",
+                    "vault-unlock",
+                    "vault-later",
+                    "vault-wrong",
+                ],
+                Step::Unlock,
+                "vault-unlocking",
+            ),
+            VaultDialog::ChangeMaster => (
+                [
+                    "settings-vault-change",
+                    "vault-create-body",
+                    "vault-password-confirm",
+                    "save",
+                    "cancel",
+                    "vault-mismatch",
+                ],
+                Step::ChangeMaster,
+                "vault-changing",
+            ),
+        };
+        let said = keys.map(|k| if k.is_empty() { String::new() } else { s.t(k) });
+        let [title, body, confirm, ok, cancel, mismatch] = &said;
+        let password = s.t("vault-password");
+        let labels = PasswordLabels {
+            title,
+            body,
+            password: &password,
+            confirm: (!confirm.is_empty()).then_some(confirm.as_str()),
+            ok,
+            cancel,
+            mismatch,
+        };
+        match dialog::password(ctx, &self.theme, &mut self.password, &labels) {
+            Some(Ok(pw)) => {
+                // Deriving the key takes most of a second: off the UI
+                // thread, with the dialog saying what it is doing.
+                self.password.error = None;
+                self.password.busy = Some(s.t(doing));
+                self.vault_work = Some(VaultWork::start(
+                    &s.runtime,
+                    s.secrets.clone(),
+                    step,
+                    SecretString::from(pw),
+                ));
             }
+            Some(Err(())) => {
+                self.password = PasswordDialogState::default();
+                self.vault_dialog = VaultDialog::None;
+            }
+            None => {}
         }
     }
 
@@ -4042,8 +4109,31 @@ impl HyperStackApp {
         if self.portable == PortableDialog::None {
             return;
         }
+        use crate::vault_work::{Step, VaultWork};
         let s = self.services.clone();
         let exporting = self.portable == PortableDialog::Export;
+        // The answer to a password given on an earlier frame.
+        if let Some(work) = &self.portable_work
+            && let Some(done) = work.finished()
+        {
+            self.portable_work = None;
+            self.password.busy = None;
+            if done.is_err() {
+                self.password.error = Some(s.t("vault-wrong"));
+                self.password.password.clear();
+                self.password.just_opened = true;
+            } else {
+                self.services.events.publish(Event::VaultUnlocked);
+                self.password = PasswordDialogState::default();
+                self.portable = PortableDialog::None;
+                if exporting {
+                    self.export_settings();
+                } else {
+                    self.import_settings(ctx);
+                }
+                return;
+            }
+        }
         let labels = PasswordLabels {
             title: &s.t(if exporting {
                 "settings-export-title"
@@ -4066,19 +4156,14 @@ impl HyperStackApp {
                     self.portable = PortableDialog::None;
                     return;
                 }
-                if s.secrets.unlock(&SecretString::from(pw)).is_err() {
-                    self.password.error = Some(s.t("vault-wrong"));
-                    self.password.password.clear();
-                    return;
-                }
-                self.services.events.publish(Event::VaultUnlocked);
-                self.password = PasswordDialogState::default();
-                self.portable = PortableDialog::None;
-                if exporting {
-                    self.export_settings();
-                } else {
-                    self.import_settings(ctx);
-                }
+                self.password.error = None;
+                self.password.busy = Some(s.t("vault-unlocking"));
+                self.portable_work = Some(VaultWork::start(
+                    &s.runtime,
+                    s.secrets.clone(),
+                    Step::Unlock,
+                    SecretString::from(pw),
+                ));
             }
             Some(Err(())) => {
                 self.password = PasswordDialogState::default();
@@ -4228,6 +4313,22 @@ impl HyperStackApp {
     /// Take the picture asked for by `publish_tabs` out of the frame's
     /// events, shrink it and keep it for that tab.
     fn finish_thumb(&mut self, ctx: &egui::Context) {
+        // A picture that was being made on an earlier frame.
+        if let Some((id, uri, work)) = &self.thumb_work
+            && let Some(made) = work.take()
+        {
+            let (id, uri) = (*id, uri.clone());
+            self.thumb_work = None;
+            if let Some(png) = made {
+                // A fresh URI each time, so egui shows the new picture
+                // rather than the cached old one. The previous bytes are
+                // dropped with the key.
+                if let Some(old) = self.thumbs.insert(id, uri.clone()) {
+                    ctx.forget_image(&old);
+                }
+                ctx.include_bytes(uri, png);
+            }
+        }
         let Some(id) = self.thumb_wanted else {
             return;
         };
@@ -4248,31 +4349,16 @@ impl HyperStackApp {
         if self.main_rect == egui::Rect::NOTHING {
             return;
         }
-        let Some(cropped) = crop_pixels(&image, self.main_rect, ctx.pixels_per_point()) else {
-            return;
-        };
-        let Some(small) = shrink(&cropped, THUMB_WIDTH) else {
-            return;
-        };
+        // Cropping, shrinking and PNG encoding a window's worth of pixels
+        // took the frame every three seconds (BUG-0091); the screenshot
+        // is shared, so handing it over copies nothing.
+        let (rect, ppp) = (self.main_rect, ctx.pixels_per_point());
         let uri = format!("bytes://hs-thumb/{id}-{}.png", self.thumb_at.unwrap_or(0.0));
-        let mut png = Vec::new();
-        let [w, h] = small.size;
-        let Some(buf) = image::RgbaImage::from_raw(w as u32, h as u32, small.as_raw().to_vec())
-        else {
-            return;
-        };
-        if image::DynamicImage::ImageRgba8(buf)
-            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-            .is_err()
-        {
-            return;
-        }
-        // A fresh URI each time, so egui shows the new picture rather than
-        // the cached old one. The previous bytes are dropped with the key.
-        if let Some(old) = self.thumbs.insert(id, uri.clone()) {
-            ctx.forget_image(&old);
-        }
-        ctx.include_bytes(uri, png);
+        let work = self
+            .services
+            .runtime
+            .offload(move || thumbnail_png(&image, rect, ppp));
+        self.thumb_work = Some((id, uri, work));
     }
 
     /// Snip: ask for a screenshot; `finish_snip` crops and delivers it on
@@ -4606,6 +4692,9 @@ impl eframe::App for HyperStackApp {
     /// open and the servers counting a connection each until they timed
     /// out.
     fn on_exit(&mut self) {
+        // From here a tool's `Drop` ends its child processes in place
+        // rather than on a thread that would not outlive the exit.
+        hs_core::runtime::begin_shutdown();
         self.tabs.tabs.clear();
         self.parked.clear();
         // The process leaves through `std::process::exit`, which runs no
@@ -4621,6 +4710,12 @@ impl eframe::App for HyperStackApp {
         // What background commands said, into toasts on the UI thread.
         for (level, text) in std::mem::take(&mut *self.background_said.lock()) {
             self.toasts.push(level, text);
+        }
+        // A workspace picked on an earlier frame, now that the frame
+        // saying so has been shown.
+        if let Some((name, true)) = self.switching.clone() {
+            self.switching = None;
+            self.switch_to_workspace(&name);
         }
         if !self.first_frame_done {
             self.first_frame_done = true;
@@ -4922,10 +5017,21 @@ impl eframe::App for HyperStackApp {
             placeholder_quick_open: self.services.t("quick-open-placeholder"),
             no_results: self.services.t("palette-no-results"),
         };
-        if self.palette.open {
-            let items = self.palette_items();
-            if let Some(chosen) =
-                palette::show(ctx, &self.theme, &mut self.palette, &items, &labels)
+        if !self.palette.open {
+            self.palette_list = None;
+        } else {
+            let now = Instant::now();
+            let built = self.palette_list.as_ref().map(|(mode, at, _)| (*mode, *at));
+            if palette_list_is_stale(built, self.palette.mode, now) {
+                let items = self.palette_items();
+                self.palette_list = Some((self.palette.mode, now, items));
+            }
+            let items: &[PaletteItem] = self
+                .palette_list
+                .as_ref()
+                .map(|(_, _, items)| items.as_slice())
+                .unwrap_or_default();
+            if let Some(chosen) = palette::show(ctx, &self.theme, &mut self.palette, items, &labels)
             {
                 if let Some(c) = chosen.strip_prefix("conn:") {
                     let kind = self
@@ -5219,7 +5325,7 @@ impl eframe::App for HyperStackApp {
             ) {
                 DialogResult::Ok => {
                     self.confirm_revert = false;
-                    self.save_layout();
+                    self.save_layout_now();
                     match s.updater.revert() {
                         Ok(_) => {
                             arm_shutdown_watchdog();
@@ -5256,6 +5362,25 @@ impl eframe::App for HyperStackApp {
         }
         self.vault_dialogs(ctx);
         self.workspace_dialogs(ctx);
+        if let Some((name, shown)) = &mut self.switching {
+            let text = self
+                .services
+                .i18n
+                .t_args("workspace-opening", &[("name", name)]);
+            egui::Area::new(egui::Id::new("hs-workspace-opening"))
+                .order(egui::Order::Foreground)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        hs_ui::form::centred_row(ui, |ui| {
+                            ui.spinner();
+                            ui.label(text);
+                        });
+                    });
+                });
+            *shown = true;
+            ctx.request_repaint();
+        }
         self.handle_pending_actions();
         self.notification_popup(ctx);
         self.toasts.show(ctx, &self.theme);
@@ -5275,6 +5400,10 @@ impl eframe::App for HyperStackApp {
             self.save_window_state(ctx);
         }
         if close_requested {
+            // Everything asked for is on disk before the window goes.
+            if !self.saver.flush(SAVE_WAIT) {
+                tracing::warn!("still saving after {SAVE_WAIT:?}; closing anyway");
+            }
             arm_shutdown_watchdog();
         }
         // Tool inputs change without touching the strip (a devtools field,
@@ -5299,7 +5428,11 @@ impl eframe::App for HyperStackApp {
                 ctx.input(|i| crate::window_state::WindowState::from_viewport(i.viewport()))
                 && st != self.window_state
             {
-                st.save(&self.services.paths.root().join("window.toml"));
+                // Through the saver, as `save_window_state` writes it: the
+                // two would otherwise write one file at the same time.
+                let file = self.services.paths.root().join("window.toml");
+                let place = st.clone();
+                self.saver.soon(move || place.save(&file));
                 self.window_state = st;
             }
             ctx.request_repaint_after(Duration::from_secs(1));
@@ -5415,6 +5548,20 @@ const THUMB_EVERY: f64 = 3.0;
 /// that a dozen of them cost nothing.
 const THUMB_WIDTH: usize = 320;
 
+/// A tab's thumbnail for Home: the work pane cut out of a screenshot of
+/// the window, shrunk to [`THUMB_WIDTH`] and encoded as a PNG.
+fn thumbnail_png(shot: &egui::ColorImage, rect: egui::Rect, ppp: f32) -> Option<Vec<u8>> {
+    let cropped = crop_pixels(shot, rect, ppp)?;
+    let small = shrink(&cropped, THUMB_WIDTH)?;
+    let [w, h] = small.size;
+    let buf = image::RgbaImage::from_raw(w as u32, h as u32, small.as_raw().to_vec())?;
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(buf)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(png)
+}
+
 /// Cut a rectangle of points out of a captured image, clamped to what the
 /// image actually holds.
 ///
@@ -5520,6 +5667,38 @@ fn arm_shutdown_watchdog() {
             std::process::exit(0);
         })
         .ok();
+}
+
+/// A thumbnail on its way: the tab it is of, its picture's address, and
+/// the PNG to come.
+type ThumbWork = (u64, String, hs_core::runtime::Offload<Option<Vec<u8>>>);
+
+/// How long the app waits for its own files to be written where it must
+/// have them on disk before going on. Under the shutdown watchdog's five
+/// seconds, so a disk that never answers still cannot keep the app open.
+const SAVE_WAIT: Duration = Duration::from_secs(4);
+
+/// How long a built palette list is shown before it is built again.
+const PALETTE_REBUILD: Duration = Duration::from_secs(1);
+
+/// Whether the palette's list has to be built on this frame: it has not
+/// been, the palette changed mode, or the list is a second old.
+///
+/// It was built on every frame the palette was open - every command, tab,
+/// environment, workspace and connection, and each tab's Quick Open items,
+/// for which the Editor copies up to 10,000 file entries a project
+/// (BUG-0093). Nothing in it changes between two frames of typing; what
+/// does change while the palette is open (a file index that finishes)
+/// shows within the second.
+pub(crate) fn palette_list_is_stale(
+    built: Option<(PaletteMode, Instant)>,
+    mode: PaletteMode,
+    now: Instant,
+) -> bool {
+    match built {
+        None => true,
+        Some((was, at)) => was != mode || now.saturating_duration_since(at) >= PALETTE_REBUILD,
+    }
 }
 
 pub(crate) fn tabs_per_connection(factory_id: &str) -> usize {
@@ -5826,6 +6005,23 @@ mod tests {
             logo_bytes(&file, start + Duration::from_secs(4)).expect("the new logo");
         assert_ne!(new_uri, uri);
         assert_eq!(&*new_bytes, b"a second, longer picture");
+    }
+
+    /// BUG-0093: the palette's list is built when it opens, when its mode
+    /// changes and once a second while it stays open - not on a frame in
+    /// between.
+    #[test]
+    fn the_palette_list_is_built_on_opening_and_once_a_second() {
+        use super::palette_list_is_stale as stale;
+        use hs_ui::palette::PaletteMode::{Commands, QuickOpen};
+        let t0 = Instant::now();
+        assert!(stale(None, QuickOpen, t0), "nothing built yet");
+        let built = Some((QuickOpen, t0));
+        for ms in [0, 16, 400, 999] {
+            assert!(!stale(built, QuickOpen, t0 + Duration::from_millis(ms)));
+        }
+        assert!(stale(built, QuickOpen, t0 + Duration::from_millis(1000)));
+        assert!(stale(built, Commands, t0), "the other mode is another list");
     }
 
     #[test]

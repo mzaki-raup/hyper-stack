@@ -128,9 +128,29 @@ pub struct BrowserHub {
     /// or on this machine, with the reason in `host_error`.
     pub available: Option<bool>,
     pub host_error: Option<String>,
+    /// Pages whose web view the host is about to make, with how many
+    /// frames ago it said so. Making one has to happen on the UI thread
+    /// and holds it - 670 ms for the first of a run, 100 to 130 ms for
+    /// each after (BUG-0095) - so the host says so here first, the pane
+    /// draws Loading where the page will be, and only when that frame has
+    /// been shown is the view made ([`make_now`]).
+    pub making: HashMap<u64, u8>,
 }
 
 pub type SharedBrowser = Arc<Mutex<BrowserHub>>;
+
+/// Whether the host makes `page`'s web view on this frame. It is asked
+/// once a frame, after the pane has drawn, and says yes the third time:
+///
+/// 1. the page is noted - the pane of this frame drew without knowing;
+/// 2. the pane of this frame drew Loading, but the frame is not on screen
+///    until it ends, and making the view now would hold it back;
+/// 3. the frame that says Loading is what the window shows: make it.
+pub fn make_now(announced: &mut HashMap<u64, u8>, page: u64) -> bool {
+    let asked = announced.entry(page).or_insert(0);
+    *asked = asked.saturating_add(1);
+    *asked >= 3
+}
 
 /// Hosts that serve ads and trackers; a navigation to one is refused and
 /// counted. Subresources inside a page are hidden cosmetically instead
@@ -862,9 +882,13 @@ impl Tool for BrowserTool {
             .then(|| favicons.get(&self.page().url).cloned().flatten())
             .flatten();
         let theme = Theme::from_settings(&s.settings.read().appearance);
-        let (available, host_error) = {
+        let (available, host_error, making) = {
             let hub = self.hub.lock();
-            (hub.available, hub.host_error.clone())
+            (
+                hub.available,
+                hub.host_error.clone(),
+                hub.making.contains_key(&self.page().id),
+            )
         };
         // Page tabs.
         let tabs: Vec<PageTab> = self
@@ -1249,6 +1273,16 @@ impl Tool for BrowserTool {
                             ui.colored_label(theme.text_muted, e);
                         }
                     });
+                } else if making {
+                    // The web view is made after this frame, and making
+                    // it holds the window for a moment: say what the
+                    // wait is before it starts.
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(40.0);
+                        ui.spinner();
+                        ui.add_space(hs_ui::form::ROW_GAP);
+                        ui.colored_label(theme.text_muted, s.t("browser-loading"));
+                    });
                 } else if self.page().url.is_empty() {
                     ui.vertical_centered(|ui| {
                         ui.add_space(40.0);
@@ -1445,6 +1479,25 @@ mod tests {
                 assert!(!src.contains(bad), "found {bad}");
             }
         }
+    }
+
+    /// BUG-0095: a web view is said on one frame, Loading is drawn on the
+    /// next, and the view is made on the one after - when the frame that
+    /// says Loading is the one on screen. Each page for itself.
+    #[test]
+    fn a_web_view_is_made_once_loading_has_been_shown() {
+        let mut announced = HashMap::new();
+        assert!(!make_now(&mut announced, 7), "the first frame only says so");
+        assert!(announced.contains_key(&7), "which is what the pane reads");
+        assert!(
+            !make_now(&mut announced, 7),
+            "the frame that draws Loading is not on screen until it ends"
+        );
+        assert!(make_now(&mut announced, 7), "now it is: the view is made");
+        assert!(
+            !make_now(&mut announced, 8),
+            "another page waits its own frames"
+        );
     }
 
     #[test]

@@ -15,6 +15,7 @@ pub mod ops;
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub use activity::{Function, GraphicsHub, Kind, SharedGraphics};
 use hs_core::Services;
@@ -80,7 +81,10 @@ impl ToolFactory for GraphicsFactory {
             {
                 t.kind = Kind::Icon;
             }
-            let _ = t.load(path);
+            // A large picture is decoded off the UI thread, also when its
+            // tab is restored: a photograph was decoded in the frame at
+            // every start and every workspace switch.
+            let _ = t.open_picture(path, services);
         }
         if t.kind == Kind::Diagram && t.diagram.is_none() {
             if let Some(doc) = restore
@@ -172,8 +176,15 @@ pub struct GraphicsTool {
     show_settings: bool,
     kind: Kind,
     path: Option<PathBuf>,
-    original: Option<DynamicImage>,
+    /// Shared with the render on the blocking pool, never copied for it.
+    original: Option<Arc<DynamicImage>>,
     original_bytes: Vec<u8>,
+    /// A picture being read and decoded off the UI thread; the pane says
+    /// Loading (BUG-0086).
+    opening: Option<(PathBuf, hs_core::runtime::Offload<Result<Decoded, String>>)>,
+    /// The picture being rendered off the UI thread. One at a time: a
+    /// change made meanwhile leaves its flag set and is rendered next.
+    rendering: Option<hs_core::runtime::Offload<Rendered>>,
     ops: Vec<Op>,
     /// Snapshots before each edit, capped by Settings → General → Behaviour.
     undo_stack: Vec<Vec<Op>>,
@@ -184,7 +195,7 @@ pub struct GraphicsTool {
     dirty: bool,
     /// The picture after the committed operations; the Adjust sliders are
     /// previewed on top of it without re-running the whole list.
-    base: Option<DynamicImage>,
+    base: Option<Arc<DynamicImage>>,
     /// A slider moved: re-render the preview layer (debounced a little so
     /// a blur does not run on every pointer event).
     preview_dirty: bool,
@@ -386,6 +397,8 @@ impl Default for GraphicsTool {
             path: None,
             original: None,
             original_bytes: Vec::new(),
+            opening: None,
+            rendering: None,
             ops: Vec::new(),
             undo_stack: Vec::new(),
             show_settings: true,
@@ -446,6 +459,56 @@ When the answer changes the diagram, include the complete .hdiag document as a
 Keep ids unique and endpoint ids valid.
 "##;
 
+/// From this size a picture file is read and decoded on the blocking
+/// pool, with its tab saying Loading (BUG-0086). A smaller one - an icon,
+/// a screenshot - is decoded where it is asked for: that is quick, it
+/// keeps "this is not a picture" a toast with no tab left behind, and a
+/// frame of Loading for every icon would be noise. What held the window
+/// was the photograph: megabytes on disk, tens of megabytes once decoded.
+const OFF_THREAD_BYTES: u64 = 256 * 1024;
+
+/// A picture file read and decoded: its bytes, the picture, and the
+/// frames inside it when it is an icon.
+struct Decoded {
+    bytes: Vec<u8>,
+    img: DynamicImage,
+    frames: Vec<(u32, u32, DynamicImage)>,
+}
+
+/// Read and decode the picture at `path`. Disk and CPU only, so it runs
+/// on any thread.
+fn decode_image(path: &Path) -> Result<Decoded, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
+    let frames = ops::ico_frames(&bytes);
+    Ok(Decoded { bytes, img, frames })
+}
+
+/// A finished render: the picture after the committed operations (kept,
+/// so the next slider move starts from it), the picture as shown, and its
+/// pixels for the texture.
+struct Rendered {
+    base: Arc<DynamicImage>,
+    img: DynamicImage,
+    colour: egui::ColorImage,
+}
+
+/// Render `original`: the committed `ops` over it - or `base`, which is
+/// that already - then the sliders' `pending` operations.
+fn render(
+    original: &DynamicImage,
+    base: Option<Arc<DynamicImage>>,
+    ops: &[Op],
+    pending: &[Op],
+) -> Rendered {
+    let base = base.unwrap_or_else(|| Arc::new(ops::apply_all(original, ops)));
+    let img = ops::apply_all(&base, pending);
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    let colour = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
+    Rendered { base, img, colour }
+}
+
 /// `.hdiag` or the Release 2 alias `.diagram.json`.
 fn is_diagram_path(path: &Path) -> bool {
     path.extension()
@@ -466,9 +529,63 @@ impl GraphicsTool {
             self.path = Some(path.to_path_buf());
             return Ok(());
         }
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
-        self.frames = ops::ico_frames(&bytes);
+        let decoded = decode_image(path)?;
+        self.apply_decoded(path, decoded);
+        Ok(())
+    }
+
+    /// Open the file at `path`: here and now when it is a diagram or a
+    /// small picture, on the blocking pool when it is a picture of
+    /// [`OFF_THREAD_BYTES`] or more. An error is one found here; a large
+    /// picture that cannot be decoded says so in its pane.
+    fn open_picture(&mut self, path: &Path, services: &Services) -> Result<(), String> {
+        let large = !is_diagram_path(path)
+            && std::fs::metadata(path).is_ok_and(|m| m.len() >= OFF_THREAD_BYTES);
+        if large {
+            self.load_soon(path, services);
+            return Ok(());
+        }
+        self.load(path)
+    }
+
+    /// Open the picture at `path` without reading it here: the file is
+    /// read and decoded on the blocking pool - a photograph is tens of
+    /// megabytes of pixels once decoded, and that was done in the frame of
+    /// the click (BUG-0086). The pane says Loading until `poll_opening`
+    /// has the picture; a failure is said there too.
+    fn load_soon(&mut self, path: &Path, services: &Services) {
+        let file = path.to_path_buf();
+        self.error = None;
+        // The tab is this file's from now, not from when it is decoded:
+        // a layout saved meanwhile must still name it.
+        self.path = Some(path.to_path_buf());
+        self.opening = Some((
+            path.to_path_buf(),
+            services.runtime.offload(move || decode_image(&file)),
+        ));
+    }
+
+    /// Take the picture `load_soon` asked for, once it is decoded.
+    fn poll_opening(&mut self) {
+        let Some((_, work)) = &self.opening else {
+            return;
+        };
+        let Some(done) = work.take() else {
+            return;
+        };
+        let Some((path, _)) = self.opening.take() else {
+            return;
+        };
+        match done {
+            Ok(decoded) => self.apply_decoded(&path, decoded),
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Make a decoded picture the one this tab shows.
+    fn apply_decoded(&mut self, path: &Path, decoded: Decoded) {
+        let Decoded { bytes, img, frames } = decoded;
+        self.frames = frames;
         let (w, h) = img.dimensions();
         self.controls.width = w;
         self.controls.height = h;
@@ -479,7 +596,7 @@ impl GraphicsTool {
             .and_then(Format::from_ext)
             .unwrap_or(Format::Png);
         self.path = Some(path.to_path_buf());
-        self.original = Some(img);
+        self.original = Some(Arc::new(img));
         self.original_bytes = bytes;
         self.properties = None;
         self.ops.clear();
@@ -487,6 +604,9 @@ impl GraphicsTool {
         self.redo_stack.clear();
         self.current = None;
         self.texture = None;
+        // A render of the picture that was here is not this one's.
+        self.rendering = None;
+        self.base = None;
         self.dirty = true;
         self.error = None;
         let title = path
@@ -496,7 +616,6 @@ impl GraphicsTool {
         self.hub
             .lock()
             .touch(self.kind, &title, Some(path.to_string_lossy().to_string()));
-        Ok(())
     }
 
     fn remember(&mut self) {
@@ -586,11 +705,24 @@ impl GraphicsTool {
         self.preview_at = Some(std::time::Instant::now());
     }
 
-    fn refresh(&mut self, ctx: &egui::Context) {
+    /// Keep the picture on screen in step with the operations and the
+    /// sliders. The render itself - every committed operation over the
+    /// original when one changed, the sliders' over that, and the copy to
+    /// a texture's pixels - runs on the blocking pool: it ran here, on
+    /// the whole picture, every 60 ms while a slider was dragged
+    /// (BUG-0086). This only starts a render when one is due and none is
+    /// running, and shows the one that has finished.
+    fn refresh(&mut self, ctx: &egui::Context, services: &Services) {
         const SETTLE: std::time::Duration = std::time::Duration::from_millis(60);
+        if let Some(done) = self.rendering.as_ref().and_then(|w| w.take()) {
+            self.rendering = None;
+            self.show_rendered(ctx, done);
+        }
+        if self.rendering.is_some() {
+            // What changed meanwhile keeps its flag and is rendered next.
+            return;
+        }
         if self.dirty {
-            self.dirty = false;
-            self.base = self.original.as_ref().map(|o| ops::apply_all(o, &self.ops));
             self.preview_dirty = true;
             self.preview_at = None;
         }
@@ -604,17 +736,32 @@ impl GraphicsTool {
                 return;
             }
         }
+        // The committed operations changed, or there is no picture of
+        // them yet: the render starts from the original.
+        let rebuild = self.dirty || self.base.is_none();
+        self.dirty = false;
         self.preview_dirty = false;
-        let Some(base) = &self.base else {
+        let Some(original) = self.original.clone() else {
+            self.base = None;
             self.current = None;
             self.texture = None;
             return;
         };
-        let img = ops::apply_all(base, &self.pending_ops());
-        let rgba = img.to_rgba8();
-        let (w, h) = rgba.dimensions();
-        let colour =
-            egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
+        let base = self.base.clone().filter(|_| !rebuild);
+        let (ops, pending) = (self.ops.clone(), self.pending_ops());
+        self.rendering = Some(
+            services
+                .runtime
+                .offload(move || render(&original, base, &ops, &pending)),
+        );
+    }
+
+    /// Put a finished render on screen.
+    fn show_rendered(&mut self, ctx: &egui::Context, rendered: Rendered) {
+        let Rendered { base, img, colour } = rendered;
+        self.base = Some(base);
+        let [w, h] = colour.size;
+        let (w, h) = (w as u32, h as u32);
         self.texture = Some(ctx.load_texture(
             format!("hs-graphics-{}", hs_core::new_id()),
             colour,
@@ -633,6 +780,20 @@ impl GraphicsTool {
             [x, y, cw.min(w - x), ch.min(h - y)]
         };
         self.current = Some(img);
+    }
+
+    /// The picture as the operations and the sliders make it right now,
+    /// for what leaves the tab - a saved file, an icon. `current` is the
+    /// last finished render, and a render takes time; while one is due or
+    /// running this makes the picture here instead, so nothing is ever
+    /// saved one step behind the screen.
+    fn current_now(&self) -> Option<DynamicImage> {
+        if !(self.dirty || self.preview_dirty || self.rendering.is_some()) {
+            return self.current.clone();
+        }
+        let original = self.original.as_ref()?;
+        let base = ops::apply_all(original, &self.ops);
+        Some(ops::apply_all(&base, &self.pending_ops()))
     }
 
     /// The shown picture as a PNG for the assistant, at most 1024 px on a
@@ -1228,9 +1389,10 @@ impl GraphicsTool {
 
     fn save_as(&mut self, cx: &mut ToolContext) {
         self.commit_pending();
-        let Some(img) = &self.current else {
+        let Some(img) = self.current_now() else {
             return;
         };
+        let img = &img;
         let s = cx.services;
         let stem = self
             .path
@@ -1268,9 +1430,10 @@ impl GraphicsTool {
 
     fn save_ico(&mut self, cx: &mut ToolContext) {
         self.commit_pending();
-        let Some(img) = &self.current else {
+        let Some(img) = self.current_now() else {
             return;
         };
+        let img = &img;
         let sizes: Vec<u32> = ICO_SIZES
             .iter()
             .zip(self.controls.ico_sizes.iter())
@@ -1313,7 +1476,7 @@ impl GraphicsTool {
 
     /// Render the current picture and open it in a new Icon tab.
     fn convert_to_icon(&mut self, cx: &mut ToolContext) {
-        let Some(img) = self.current.clone() else {
+        let Some(img) = self.current_now() else {
             return;
         };
         self.hub.lock().set_pending_icon(img);
@@ -1331,10 +1494,12 @@ impl GraphicsTool {
         self.kind = Kind::Icon;
         self.path = None;
         self.original_bytes.clear();
-        self.original = Some(img.clone());
+        self.original = Some(Arc::new(img.clone()));
         self.properties = None;
         self.current = Some(img);
         self.texture = None;
+        self.rendering = None;
+        self.base = None;
         self.ops.clear();
         self.undo_stack.clear();
         self.redo_stack.clear();
@@ -1873,7 +2038,9 @@ impl GraphicsTool {
                             ));
                             if let Some(i) = pick {
                                 let img = self.frames[i].2.clone();
-                                self.original = Some(img);
+                                self.original = Some(Arc::new(img));
+                                self.rendering = None;
+                                self.base = None;
                                 self.properties = None;
                                 self.ops.clear();
                                 self.undo_stack.clear();
@@ -3562,9 +3729,24 @@ impl Tool for GraphicsTool {
                 self.redo_edit();
             }
         }
-        self.refresh(ui.ctx());
+        self.poll_opening();
+        self.refresh(ui.ctx(), cx.services);
         if self.kind == Kind::Home {
             self.dashboard(ui, cx);
+            return;
+        }
+        if let Some((path, _)) = &self.opening {
+            // A picture being read and decoded: nothing to show but that.
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            hs_ui::form::pane(ui, |ui| {
+                hs_ui::form::centred_row(ui, |ui| {
+                    ui.spinner();
+                    ui.label(cx.services.i18n.t_args("gfx-loading", &[("name", &name)]));
+                });
+            });
             return;
         }
         if self.kind == Kind::Diagram {
@@ -3919,7 +4101,7 @@ impl Tool for GraphicsTool {
                 } else if self.kind != Kind::Icon {
                     self.kind = Kind::Image;
                 }
-                match self.load(&p) {
+                match self.open_picture(&p, cx.services) {
                     Ok(()) => true,
                     Err(e) => {
                         cx.toast(ToastLevel::Error, e);
@@ -4215,6 +4397,75 @@ mod close_tests {
         let state = t.diagram.as_ref().unwrap();
         assert!(state.doc.nodes.len() > before);
         assert!(state.doc.nodes.iter().any(|n| n.id.starts_with("ai")));
+    }
+
+    fn stripes() -> DynamicImage {
+        DynamicImage::ImageRgba8(image::RgbaImage::from_fn(4, 2, |x, y| {
+            image::Rgba([x as u8 * 60, y as u8 * 100, 20, 255])
+        }))
+    }
+
+    /// BUG-0086: what the blocking pool renders is what the frame used to:
+    /// the committed operations over the original, then the sliders'. A
+    /// base handed in is that first step already and is not made again.
+    #[test]
+    fn a_render_is_the_committed_operations_then_the_sliders() {
+        let original = stripes();
+        let (ops, pending) = (vec![Op::FlipH], vec![Op::Grayscale]);
+        let r = render(&original, None, &ops, &pending);
+        let base = ops::apply_all(&original, &ops);
+        let shown = ops::apply_all(&base, &pending);
+        assert_eq!(r.base.to_rgba8(), base.to_rgba8());
+        assert_eq!(r.img.to_rgba8(), shown.to_rgba8());
+        assert_eq!(r.colour.size, [4, 2]);
+        let again = render(&original, Some(r.base.clone()), &[], &pending);
+        assert!(Arc::ptr_eq(&again.base, &r.base), "the base is reused");
+        assert_eq!(again.img.to_rgba8(), shown.to_rgba8());
+    }
+
+    /// What leaves the tab is the picture as it is now. With a change
+    /// that no render has caught up with, `current` is a step behind and
+    /// `current_now` is not.
+    #[test]
+    fn what_is_saved_is_the_picture_as_it_is_now_not_the_last_render() {
+        let original = stripes();
+        // The last finished render: no operation yet, nothing due.
+        let mut t = GraphicsTool {
+            original: Some(Arc::new(original.clone())),
+            current: Some(original.clone()),
+            dirty: false,
+            preview_dirty: false,
+            ..GraphicsTool::default()
+        };
+        let settled = t.current_now().expect("a picture");
+        assert_eq!(settled.to_rgba8(), original.to_rgba8());
+        t.push(Op::FlipH);
+        let now = t.current_now().expect("a picture");
+        let flipped = ops::apply_all(&original, &[Op::FlipH]);
+        assert_eq!(now.to_rgba8(), flipped.to_rgba8());
+        assert_ne!(now.to_rgba8(), original.to_rgba8());
+    }
+
+    /// What the blocking pool runs to open a picture: the file's bytes,
+    /// the picture decoded from them and its frames; a file that is not a picture
+    /// is an error for the pane, not a panic.
+    #[test]
+    fn a_picture_file_is_read_and_decoded() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("stripes.png");
+        let png = ops::encode(&stripes(), Format::Png, 100).expect("a png");
+        std::fs::write(&file, &png).unwrap();
+        let decoded = decode_image(&file).expect("decoded");
+        assert_eq!(decoded.bytes, png);
+        assert_eq!(decoded.img.dimensions(), (4, 2));
+        assert_eq!(
+            decoded.frames.len(),
+            1,
+            "a picture that is not an icon is its own one frame"
+        );
+        let not_a_picture = dir.path().join("notes.png");
+        std::fs::write(&not_a_picture, "plain text").unwrap();
+        assert!(decode_image(&not_a_picture).is_err());
     }
 
     #[test]

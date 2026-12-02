@@ -37,6 +37,7 @@ pub mod grafana;
 pub mod html;
 pub mod i18n;
 pub mod jobs;
+pub mod kept;
 pub mod langver;
 pub mod logging;
 pub mod loglevel;

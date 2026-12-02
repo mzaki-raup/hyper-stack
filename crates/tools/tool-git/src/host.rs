@@ -580,7 +580,7 @@ impl HostView {
         let Some(tab) = self.tabs.get_mut(index) else {
             return;
         };
-        if !tab.path.join(".git").exists() {
+        if !crate::is_repo(&tab.path) {
             ui.add_space(16.0);
             ui.horizontal(|ui| {
                 ui.add_space(16.0);

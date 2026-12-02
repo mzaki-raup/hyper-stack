@@ -447,7 +447,19 @@ mod imp {
                 }
                 tab.rect = None;
             }
+            // A page that is gone, or no longer the one in front, is not
+            // about to be made.
+            hub.making
+                .retain(|id, _| creations.iter().any(|(page, _)| page.id == *id));
             for (page, rect) in creations {
+                // Said, then drawn as Loading, then made: the view is
+                // made on the frame after the one that shows Loading, so
+                // that line is on screen for the hold that follows.
+                if !tool_browser::make_now(&mut hub.making, page.id) {
+                    ctx.request_repaint();
+                    continue;
+                }
+                hub.making.remove(&page.id);
                 match self.create(frame, ctx, &page, rect, ppp, false) {
                     Ok(v) => {
                         shown.insert(page.id);

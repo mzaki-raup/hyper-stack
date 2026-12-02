@@ -161,6 +161,11 @@ impl Services {
 
     /// Persist settings and announce the change.
     pub fn save_settings(&self) -> crate::storage::Result<()> {
+        // One write at a time, each of the settings as they are when its
+        // turn comes: the shell also saves from its writer queue, off the
+        // UI thread, and two writes of one file share a temporary name.
+        static SETTINGS_WRITE: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+        let _one = SETTINGS_WRITE.lock();
         let s = self.settings.read().clone();
         s.save(&self.paths.settings_file())?;
         self.events.publish(crate::events::Event::SettingsChanged);

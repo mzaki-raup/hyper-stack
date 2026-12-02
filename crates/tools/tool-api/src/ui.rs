@@ -1286,6 +1286,7 @@ fn delete_now(t: &mut ApiTool, c: &str, item: Option<&str>, cx: &mut ToolContext
         }
         None => {
             let _ = std::fs::remove_file(Collection::path(&t.collections_dir(), c));
+            Collection::forget_kept(&t.collections_dir());
             t.collections.retain(|x| x.id != c);
             if t.state_collection().as_deref() == Some(c) {
                 t.new_request();

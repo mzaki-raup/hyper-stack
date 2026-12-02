@@ -59,8 +59,35 @@ pub fn prefetch() {
         .name("hs-shell-detect".into())
         .spawn(|| {
             let _ = profiles();
+            let wake = WAKE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let Some(wake) = wake {
+                wake();
+            }
         })
         .ok();
+}
+
+/// What [`wake_when_found`] was given.
+static WAKE: std::sync::Mutex<Option<std::sync::Arc<dyn Fn() + Send + Sync>>> =
+    std::sync::Mutex::new(None);
+
+/// Have `wake` called when the shells have been found - at once if they
+/// already have. The app gives its repaint here, so a pane that says
+/// "Looking for the shells…" ([`ready`] gave `None`) is drawn again when
+/// there is something to draw, without asking for a frame on a timer
+/// while it waits. A pane that polled with `request_repaint_after` never
+/// let a frame settle: `Harness::run` in a test gave up on it, the first
+/// time the detection happened to be slower than the test (found by the
+/// gate, 2026-12-02).
+pub fn wake_when_found(wake: impl Fn() + Send + Sync + 'static) {
+    let wake: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(wake);
+    *WAKE.lock().unwrap_or_else(|e| e.into_inner()) = Some(wake.clone());
+    // Found before this was said: the detection thread had nobody to
+    // tell. (Found between the two lines: it is told twice, which is one
+    // frame too many and nothing worse.)
+    if CACHE.get().is_some() {
+        wake();
+    }
 }
 
 pub fn detect() -> Vec<ShellProfile> {
@@ -178,7 +205,9 @@ fn detect_windows(out: &mut Vec<ShellProfile>) {
     }
     // WSL distributions: `wsl.exe -l -q` prints UTF-16LE, one name per line.
     if let Some(wsl) = on_path("wsl.exe")
-        && let Ok(o) = std::process::Command::new(&wsl).args(["-l", "-q"]).output()
+        && let Ok(o) = hs_core::paths::background_command(&wsl)
+            .args(["-l", "-q"])
+            .output()
     {
         let text = decode_utf16le_or_utf8(&o.stdout);
         for name in text

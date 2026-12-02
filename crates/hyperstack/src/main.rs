@@ -21,6 +21,7 @@ mod graphics_tests;
 #[cfg(test)]
 mod idm_tests;
 mod launcher;
+mod saver;
 mod self_test;
 mod settings_ai;
 #[cfg(test)]
@@ -33,6 +34,7 @@ mod tabspace;
 #[cfg(test)]
 mod tabspace_tests;
 mod tools;
+mod vault_work;
 mod window_state;
 
 use std::path::PathBuf;

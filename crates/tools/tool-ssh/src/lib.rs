@@ -105,7 +105,10 @@ struct Entry {
 #[derive(Default)]
 struct Remote {
     path: String,
-    entries: Vec<Entry>,
+    /// Shared, not copied: the file pane takes the folder's entries on
+    /// every frame, and a folder of a few thousand files was copied each
+    /// time (BUG-0094).
+    entries: Arc<Vec<Entry>>,
     loading: bool,
     error: Option<String>,
     /// Bumped on every listing so stale results are ignored.
@@ -597,7 +600,7 @@ impl SshTool {
 
     fn refresh(&mut self, services: &Services) {
         let path = self.shared.lock().remote.path.clone();
-        self.shared.lock().remote.entries.clear();
+        self.shared.lock().remote.entries = Arc::default();
         if !path.is_empty() {
             self.navigate(services, path, true);
         }
@@ -3393,7 +3396,7 @@ async fn list_dir(
     match result {
         Ok((canonical, entries)) => {
             sh.remote.path = canonical;
-            sh.remote.entries = entries;
+            sh.remote.entries = Arc::new(entries);
         }
         Err(e) => sh.remote.error = Some(e),
     }

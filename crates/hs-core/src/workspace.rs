@@ -131,6 +131,13 @@ pub struct RegistryEntry {
     pub path: String,
 }
 
+/// What [`Registry::load_kept`] read, by registry file.
+static REGISTRY_KEPT: std::sync::LazyLock<
+    parking_lot::Mutex<crate::kept::Kept<PathBuf, std::sync::Arc<Registry>>>,
+> = std::sync::LazyLock::new(|| {
+    parking_lot::Mutex::new(crate::kept::Kept::new(std::time::Duration::from_secs(1)))
+});
+
 /// The persisted shape of the tab space (docs/04 §2.5).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
@@ -256,9 +263,20 @@ impl Workspace {
     }
 
     pub fn save_layout(&self, layout: &Layout) -> storage::Result<()> {
+        self.layout_write(layout)()
+    }
+
+    /// The write `save_layout` makes, as a job that owns what it needs: it
+    /// can be run later and on another thread, and still writes this
+    /// workspace's file even if another workspace is open by then.
+    pub fn layout_write(
+        &self,
+        layout: &Layout,
+    ) -> impl FnOnce() -> storage::Result<()> + Send + 'static {
         let mut l = layout.clone();
         l.schema = SCHEMA;
-        storage::write_json(&self.layout_file(), &l)
+        let file = self.layout_file();
+        move || storage::write_json(&file, &l)
     }
 }
 
@@ -272,10 +290,29 @@ impl Registry {
         }
     }
 
+    /// [`Registry::load`] for a screen that asks on every frame: the file
+    /// is read once a second at most, and at once after a
+    /// [`Registry::save`]. Settings read and parsed `workspaces.toml` on
+    /// every frame of three of its pages (BUG-0089).
+    pub fn load_kept(paths: &DataDir) -> std::sync::Arc<Self> {
+        Self::load_kept_at(paths, std::time::Instant::now())
+    }
+
+    fn load_kept_at(paths: &DataDir, now: std::time::Instant) -> std::sync::Arc<Self> {
+        let file = paths.workspaces_registry();
+        REGISTRY_KEPT
+            .lock()
+            .get(&file, now, || std::sync::Arc::new(Self::load(paths)))
+    }
+
     pub fn save(&self, paths: &DataDir) -> storage::Result<()> {
         let mut r = self.clone();
         r.schema = SCHEMA;
-        storage::write_toml(&paths.workspaces_registry(), &r)
+        let file = paths.workspaces_registry();
+        let written = storage::write_toml(&file, &r);
+        // What `load_kept` holds for this file is the file as it was.
+        REGISTRY_KEPT.lock().forget(&file);
+        written
     }
 
     /// Resolve a workspace by name; the built-in `default` is created on demand.
@@ -660,6 +697,32 @@ mod tests {
         assert_eq!(back.tabs[0].id, 7);
         assert_eq!(back.active, Some(7));
         assert!(back.sidebar_open);
+    }
+
+    /// BUG-0089: a screen that asks for the registry on every frame gets
+    /// the one that was read, not a new read, and a save shows at once.
+    #[test]
+    fn the_kept_registry_is_read_once_and_again_after_a_save() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+        let mut registry = Registry::load(&paths);
+        let default = registry.open(&paths, "default").unwrap();
+        registry.save(&paths).unwrap();
+        // The clock is the test's own: half a second apart, whatever the
+        // machine is doing.
+        let t0 = std::time::Instant::now();
+        let soon = t0 + std::time::Duration::from_millis(500);
+        let first = Registry::load_kept_at(&paths, t0);
+        // The file can change behind it: the next frame still has the
+        // one that was read.
+        std::fs::write(paths.workspaces_registry(), "schema = 1\n").unwrap();
+        let second = Registry::load_kept_at(&paths, soon);
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+        registry
+            .create(&paths, "Shop API", Some(&default), None)
+            .unwrap();
+        let third = Registry::load_kept_at(&paths, soon);
+        assert!(third.workspaces.iter().any(|w| w.name == "Shop API"));
     }
 
     #[test]

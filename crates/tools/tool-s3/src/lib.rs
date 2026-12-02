@@ -104,6 +104,10 @@ struct Shared {
     buckets: Load<Vec<Bucket>>,
     /// Objects and folders under the current prefix, and the next page token.
     objects: Load<(Vec<Object>, Vec<String>, Option<String>)>,
+    /// Counts the changes to `objects`, so what is drawn from it is built
+    /// once per change and not once per frame (BUG-0094). Every write to
+    /// `objects` moves it.
+    objects_rev: u64,
     /// Which (bucket, prefix) the listing belongs to, so stale pages are dropped.
     listing_for: (String, String),
     /// Folders a listing reported, for the folder column's tree
@@ -149,6 +153,119 @@ enum Row {
     Object(Object),
 }
 
+/// The object list as it is drawn: the rows, each row's cells and, with
+/// Material icons on, each row's picture.
+///
+/// All three were made again on every frame - the listing copied, five
+/// strings a row formatted, an icon a row looked up, for a page of 1,000
+/// (BUG-0094). They are a function of the listing, the prefix and the
+/// icon setting, so they are built when one of those changes.
+#[derive(Default)]
+struct Listing {
+    rows: Vec<Row>,
+    cells: Vec<Vec<String>>,
+    icons: Vec<egui::ImageSource<'static>>,
+}
+
+impl Listing {
+    fn build(objects: &[Object], prefixes: &[String], prefix: &str, material: bool) -> Self {
+        let rows: Vec<Row> = prefixes
+            .iter()
+            .cloned()
+            .map(Row::Folder)
+            .chain(
+                objects
+                    .iter()
+                    // The folder's own zero-byte marker.
+                    .filter(|o| o.key != prefix)
+                    .cloned()
+                    .map(Row::Object),
+            )
+            .collect();
+        // With Material icons on the table draws the picture in its own
+        // column, so the name cell drops the glyph it would otherwise
+        // carry inline (FEAT-0084).
+        let icons: Vec<egui::ImageSource<'static>> = if material {
+            rows.iter()
+                .map(|r| match r {
+                    Row::Folder(p) => {
+                        let name = p.strip_prefix(prefix).unwrap_or(p);
+                        hs_ui::fileicons::for_folder(name.trim_end_matches('/'))
+                    }
+                    Row::Object(o) => {
+                        let name = o.key.strip_prefix(prefix).unwrap_or(&o.key);
+                        hs_ui::fileicons::for_file(name)
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let named = |glyph: &str, name: &str| {
+            if material {
+                name.to_string()
+            } else {
+                format!("{glyph} {name}")
+            }
+        };
+        let cells: Vec<Vec<String>> = rows
+            .iter()
+            .map(|r| match r {
+                Row::Folder(p) => {
+                    let name = p.strip_prefix(prefix).unwrap_or(p).to_string();
+                    vec![
+                        named(ph::FOLDER_SIMPLE, &name),
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                    ]
+                }
+                Row::Object(o) => {
+                    let name = o.key.strip_prefix(prefix).unwrap_or(&o.key).to_string();
+                    vec![
+                        named(ph::FILE, &name),
+                        human_size(o.size),
+                        short_time(&o.modified),
+                        o.storage_class.clone(),
+                        o.etag.chars().take(12).collect(),
+                    ]
+                }
+            })
+            .collect();
+        Self { rows, cells, icons }
+    }
+}
+
+/// The [`Listing`] last built and what it was built from.
+#[derive(Default)]
+struct ListingKept {
+    /// The listing's revision, the prefix and whether Material icons were on.
+    from: Option<(u64, String, bool)>,
+    built: Arc<Listing>,
+}
+
+impl ListingKept {
+    /// The kept listing while it was built from these three, else `build`'s.
+    fn get(
+        &mut self,
+        rev: u64,
+        prefix: &str,
+        material: bool,
+        build: impl FnOnce() -> Listing,
+    ) -> Arc<Listing> {
+        let same = self
+            .from
+            .as_ref()
+            .is_some_and(|(r, p, m)| *r == rev && p == prefix && *m == material);
+        if !same {
+            self.built = Arc::new(build());
+            self.from = Some((rev, prefix.to_string(), material));
+        }
+        self.built.clone()
+    }
+}
+
 /// What a dialog button does once the dialog has closed.
 type DialogAction = Box<dyn FnOnce(&mut S3Tool, &Services)>;
 
@@ -189,6 +306,8 @@ pub struct S3Tool {
     client_error: Option<String>,
     waiting_for_vault: bool,
     table: TableState,
+    /// The object list as last built ([`Listing`]).
+    listing: ListingKept,
     dialog: Option<DialogState>,
     /// The profile's environment (drives the banner and the delete guard).
     env_id: Option<String>,
@@ -316,6 +435,7 @@ impl S3Tool {
             client_error: None,
             waiting_for_vault: false,
             table: TableState::default(),
+            listing: ListingKept::default(),
             dialog: None,
             env_id: None,
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
@@ -533,6 +653,7 @@ impl S3Tool {
             sh.listing_for = (bucket.clone(), prefix.clone());
             if !more {
                 sh.objects = Load::Loading;
+                sh.objects_rev += 1;
                 sh.versioning = None;
             }
         }
@@ -572,6 +693,7 @@ impl S3Tool {
                 }
                 Err(e) => sh.objects = Load::Failed(e.to_string()),
             }
+            sh.objects_rev += 1;
         });
     }
 
@@ -663,7 +785,9 @@ impl S3Tool {
     fn up(&mut self, services: &Services) {
         if self.state.prefix.is_empty() {
             if self.state.bucket.take().is_some() {
-                self.shared.lock().objects = Load::Idle;
+                let mut sh = self.shared.lock();
+                sh.objects = Load::Idle;
+                sh.objects_rev += 1;
             }
             return;
         }
@@ -675,21 +799,18 @@ impl S3Tool {
         self.navigate(services, parent);
     }
 
-    fn rows(&self) -> Vec<Row> {
+    /// What the object list draws, built when the listing, the prefix or
+    /// the icon setting changed and kept until the next change.
+    fn listing(&mut self, material: bool) -> Arc<Listing> {
         let sh = self.shared.lock();
-        let Load::Ready((objects, prefixes, _)) = &sh.objects else {
-            return Vec::new();
-        };
-        let mut rows: Vec<Row> = prefixes.iter().cloned().map(Row::Folder).collect();
-        rows.extend(
-            objects
-                .iter()
-                // The folder's own zero-byte marker.
-                .filter(|o| o.key != self.state.prefix)
-                .cloned()
-                .map(Row::Object),
-        );
-        rows
+        let prefix = &self.state.prefix;
+        self.listing
+            .get(sh.objects_rev, prefix, material, || match &sh.objects {
+                Load::Ready((objects, prefixes, _)) => {
+                    Listing::build(objects, prefixes, prefix, material)
+                }
+                _ => Listing::default(),
+            })
     }
 
     /// The selected row, looked up under the lock without cloning the
@@ -2504,66 +2625,11 @@ impl S3Tool {
             ui.label(egui::RichText::new(msg).color(theme.text_muted));
             return;
         }
-        let rows = self.rows();
-        if rows.is_empty() {
+        let material = s.settings.read().appearance.material_icons("s3");
+        let listing = self.listing(material);
+        if listing.rows.is_empty() {
             form::note(ui, theme, ph::INFO, &s.t("s3-empty-prefix"));
         }
-        // With Material icons on the table draws the picture in its own
-        // column, so the name cell drops the glyph it would otherwise
-        // carry inline (FEAT-0084).
-        let material = s.settings.read().appearance.material_icons("s3");
-        let icons: Vec<egui::ImageSource<'static>> = if material {
-            rows.iter()
-                .map(|r| match r {
-                    Row::Folder(p) => {
-                        let name = p.strip_prefix(&self.state.prefix).unwrap_or(p);
-                        hs_ui::fileicons::for_folder(name.trim_end_matches('/'))
-                    }
-                    Row::Object(o) => {
-                        let name = o.key.strip_prefix(&self.state.prefix).unwrap_or(&o.key);
-                        hs_ui::fileicons::for_file(name)
-                    }
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let named = |glyph: &str, name: &str| {
-            if material {
-                name.to_string()
-            } else {
-                format!("{glyph} {name}")
-            }
-        };
-        let cells: Vec<Vec<String>> = rows
-            .iter()
-            .map(|r| match r {
-                Row::Folder(p) => {
-                    let name = p.strip_prefix(&self.state.prefix).unwrap_or(p).to_string();
-                    vec![
-                        named(ph::FOLDER_SIMPLE, &name),
-                        String::new(),
-                        String::new(),
-                        String::new(),
-                        String::new(),
-                    ]
-                }
-                Row::Object(o) => {
-                    let name = o
-                        .key
-                        .strip_prefix(&self.state.prefix)
-                        .unwrap_or(&o.key)
-                        .to_string();
-                    vec![
-                        named(ph::FILE, &name),
-                        human_size(o.size),
-                        short_time(&o.modified),
-                        o.storage_class.clone(),
-                        o.etag.chars().take(12).collect(),
-                    ]
-                }
-            })
-            .collect();
         let columns = [
             ColumnSpec::new(s.t("s3-col-name"), 320.0),
             ColumnSpec::new(s.t("s3-col-size"), 90.0),
@@ -2579,19 +2645,19 @@ impl S3Tool {
                 DataTable {
                     theme,
                     columns: &columns,
-                    rows: &cells,
+                    rows: &listing.cells,
                     row_height: hs_ui::table::ROW_HEIGHT,
                     show_filter: true,
                     copy_row_label: &copy_label,
                     built_in_menu: true,
-                    row_icons: material.then_some(icons.as_slice()),
+                    row_icons: material.then_some(listing.icons.as_slice()),
                     empty_hint: None,
                 }
                 .show(ui, &mut self.table)
             })
             .inner;
         if let Some(i) = r.double_clicked {
-            match rows.get(i).cloned() {
+            match listing.rows.get(i).cloned() {
                 Some(Row::Folder(p)) => self.navigate(s, p),
                 Some(Row::Object(o)) => self.open_in_editor(s, o),
                 None => {}
@@ -3327,6 +3393,66 @@ fn fill_column(ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn object(key: &str, size: u64) -> Object {
+        Object {
+            key: key.to_string(),
+            size,
+            modified: "2026-12-02T03:04:05Z".to_string(),
+            etag: "0123456789abcdef".to_string(),
+            storage_class: "STANDARD".to_string(),
+        }
+    }
+
+    /// The rows are the folders, then the objects without the folder's own
+    /// marker, each named without the prefix; the cells follow the rows.
+    #[test]
+    fn a_listing_is_folders_then_objects_named_without_the_prefix() {
+        let objects = [object("logs/", 0), object("logs/app.log", 2048)];
+        let prefixes = ["logs/2026/".to_string()];
+        let l = Listing::build(&objects, &prefixes, "logs/", true);
+        assert_eq!(
+            l.rows,
+            [
+                Row::Folder("logs/2026/".into()),
+                Row::Object(object("logs/app.log", 2048))
+            ]
+        );
+        assert_eq!(l.cells[0][0], "2026/");
+        assert_eq!(l.cells[1][0], "app.log");
+        assert_eq!(l.cells[1][3], "STANDARD");
+        assert_eq!(l.cells[1][4], "0123456789ab");
+        assert_eq!(l.icons.len(), 2, "a picture a row with Material icons on");
+        // Without them the name carries its glyph and no picture is made.
+        let plain = Listing::build(&objects, &prefixes, "logs/", false);
+        assert!(plain.icons.is_empty());
+        assert!(plain.cells[1][0].ends_with(" app.log"));
+    }
+
+    /// BUG-0094: a frame does not build the listing again - only a new
+    /// revision, another prefix or the icon setting does.
+    #[test]
+    fn the_listing_is_built_once_per_change() {
+        let mut kept = ListingKept::default();
+        let mut builds = 0;
+        let mut get = |kept: &mut ListingKept, rev: u64, prefix: &str, material: bool| {
+            kept.get(rev, prefix, material, || {
+                builds += 1;
+                Listing::build(&[object("a.txt", 1)], &[], "", material)
+            })
+        };
+        let first = get(&mut kept, 1, "", false);
+        for _ in 0..60 {
+            let again = get(&mut kept, 1, "", false);
+            assert!(Arc::ptr_eq(&first, &again), "the same listing, not a copy");
+        }
+        let _ = get(&mut kept, 2, "", false);
+        let _ = get(&mut kept, 2, "logs/", false);
+        let _ = get(&mut kept, 2, "logs/", true);
+        let _ = get(&mut kept, 2, "logs/", true);
+        drop(get);
+        assert_eq!(builds, 4);
+    }
 
     /// A band shows where a server is. Every kind keeps its own fields,
     /// and reading the wrong ones is what made a WebDAV server on

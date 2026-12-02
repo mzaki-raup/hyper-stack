@@ -148,6 +148,11 @@ pub struct PasswordDialogState {
     pub confirm: String,
     pub error: Option<String>,
     pub just_opened: bool,
+    /// What the dialog is waiting for ("Unlocking the vault…"), while the
+    /// caller works on the password off the UI thread: the fields are
+    /// disabled, the line takes the buttons' place, and nothing is
+    /// returned until the caller clears it.
+    pub busy: Option<String>,
 }
 
 impl PasswordDialogState {
@@ -156,6 +161,7 @@ impl PasswordDialogState {
         self.confirm.clear();
         self.error = None;
         self.just_opened = true;
+        self.busy = None;
     }
 }
 
@@ -178,36 +184,48 @@ pub fn password(
     labels: &PasswordLabels,
 ) -> Option<Result<String, ()>> {
     let mut out = None;
+    let busy = state.busy.clone();
     let modal = egui::Modal::new(egui::Id::new(("hs-password", labels.title))).show(ctx, |ui| {
         ui.set_width(420.0);
         ui.heading(labels.title);
         ui.add_space(6.0);
         ui.label(labels.body);
         ui.add_space(10.0);
-        ui.label(labels.password);
-        let r = ui.add(
-            crate::form::line_edit(&mut state.password)
-                .password(true)
-                .desired_width(f32::INFINITY),
-        );
-        if state.just_opened {
-            r.request_focus();
-            state.just_opened = false;
-        }
-        let mut submit = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if let Some(c) = labels.confirm {
-            ui.label(c);
-            let r2 = ui.add(
-                crate::form::line_edit(&mut state.confirm)
+        let mut submit = false;
+        ui.add_enabled_ui(busy.is_none(), |ui| {
+            ui.label(labels.password);
+            let r = ui.add(
+                crate::form::line_edit(&mut state.password)
                     .password(true)
                     .desired_width(f32::INFINITY),
             );
-            submit = r2.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        }
+            if state.just_opened {
+                r.request_focus();
+                state.just_opened = false;
+            }
+            submit = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if let Some(c) = labels.confirm {
+                ui.label(c);
+                let r2 = ui.add(
+                    crate::form::line_edit(&mut state.confirm)
+                        .password(true)
+                        .desired_width(f32::INFINITY),
+                );
+                submit = r2.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            }
+        });
         if let Some(e) = &state.error {
             ui.colored_label(theme.error, e);
         }
         ui.add_space(12.0);
+        if let Some(doing) = &busy {
+            // The work is under way: say so where the buttons were.
+            crate::form::centred_row(ui, |ui| {
+                ui.spinner();
+                ui.label(doing);
+            });
+            return;
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let ok = egui::Button::new(egui::RichText::new(labels.ok).color(egui::Color32::WHITE))
                 .fill(theme.accent)
@@ -228,6 +246,10 @@ pub fn password(
             }
         }
     });
+    if busy.is_some() {
+        // Neither Escape nor a click outside ends work that is under way.
+        return None;
+    }
     if modal.should_close() && out.is_none() {
         out = Some(Err(()));
     }

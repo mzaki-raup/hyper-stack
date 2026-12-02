@@ -236,6 +236,33 @@ sequenceDiagram
   printed; `HS_HOP_PROJECT` adds a Hop project opened from its folder.
   Fix what the log names by moving the work to the runtime and drawing a
   Loading state meanwhile - never by raising the threshold.
+- **Three shapes for work that leaves the UI thread (v0.15.0,
+  2026-12-02).** The holds the watch and the audit named were fixed with
+  the same three pieces, and a new one should reach for them first:
+  - **`AppRuntime::offload`** (`hs_core::runtime::Offload<T>`): run a
+    closure on the blocking pool and keep its one answer for the UI
+    thread to `take` at the start of a frame; the UI is woken when it
+    arrives, and dropping the handle drops the answer, so work that was
+    overtaken is simply never read. A file read, a key derived, a shell
+    started, a picture decoded.
+  - **`hs_core::kept::Kept<K, V>`**: an answer from the disk held for a
+    short time and asked for again after it. For a question an
+    immediate-mode screen puts on every frame - is there a `.git` here,
+    what does `workspaces.toml` say - where a second's staleness is
+    right and a system call a frame is not. A cache the app itself can
+    invalidate is cleared by the write that changes the file.
+  - **`hyperstack::saver::Saver`**: the shell's own files (the layout,
+    the window's place, the settings) written one at a time, in the order
+    asked, off the UI thread; `flush` waits for the queue where the files
+    must be on disk first (closing, leaving a workspace, an update).
+  Two rules come with them. **Two writes of one file never run
+  together:** `storage::write_atomic` names its temporary file after the
+  target, so whatever moves a write off the UI thread must also keep
+  that file's writes in a line. And **a `Drop` that ends a child process
+  off the UI thread does it in place once the app is closing**
+  (`hs_core::runtime::shutting_down`): the process leaves through
+  `exit`, and a thread started then would be cut off with the child
+  still running.
 
 ## 4. The `Tool` trait
 

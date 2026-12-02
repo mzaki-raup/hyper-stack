@@ -192,6 +192,156 @@ fn a_shell_tab_draws_before_its_shell_has_started() {
     );
 }
 
+/// BUG-0096: the Editor's terminal panel did what a shell tab did before
+/// BUG-0083 - it waited for the shells to be found, then opened the
+/// pseudo-terminal and the process, all in the frame of the click. It
+/// asks for the shell now and starts it off the UI thread, so the frame
+/// after Ctrl+` draws a waiting line; started in the frame, the shell is
+/// there before anything is drawn and no waiting line is ever on screen.
+#[test]
+fn the_editors_terminal_panel_draws_before_its_shell_has_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let services = &boot.services;
+    let mut tool = tool_editor::EditorFactory.create(services, None);
+    let mut actions: Vec<Action> = Vec::new();
+    let mut cx = ToolContext {
+        services,
+        tab_id: 1,
+        env_id: None,
+        actions: &mut actions,
+        is_home: false,
+    };
+    assert!(tool.run_command("editor.terminal", &mut cx));
+    let mut h = harness(tool, false, services);
+    // The fonts, then the panel's first frame.
+    h.step();
+    h.step();
+    let starting = services
+        .i18n
+        .t_args("terminal-starting", &[("shell", "\u{1}")]);
+    let starting = starting.split('\u{1}').next().unwrap_or_default();
+    assert!(!starting.is_empty());
+    let finding = services.t("terminal-finding-shells");
+    assert!(
+        h.query_all_by_label_contains(starting).next().is_some()
+            || h.query_all_by_label_contains(&finding).next().is_some(),
+        "the panel says it is waiting for the shell on its first frame"
+    );
+}
+
+/// BUG-0085: a large file opened in the Editor is not read in the call
+/// that opens it. The call comes back with a document that has no text
+/// yet - the read is on the blocking pool, and only a frame applies what
+/// it read - and frames later the text is there. Whether a frame said
+/// Loading in between depends on how fast the disk is, so that is
+/// printed, not asserted.
+#[test]
+fn a_large_file_opened_in_the_editor_is_read_off_the_ui_thread() {
+    use hs_core::tool::OpenRequest;
+
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let services = &boot.services;
+    let file = dir.path().join("big.log");
+    let mut text = String::new();
+    let mut n = 0;
+    while text.len() < 2 * 1024 * 1024 {
+        text.push_str(&format!(
+            "line {n} of a large file
+"
+        ));
+        n += 1;
+    }
+    std::fs::write(&file, &text).unwrap();
+
+    let mut tool = tool_editor::EditorFactory.create(services, None);
+    let mut actions: Vec<Action> = Vec::new();
+    let mut cx = ToolContext {
+        services,
+        tab_id: 1,
+        env_id: None,
+        actions: &mut actions,
+        is_home: false,
+    };
+    assert!(tool.open(
+        OpenRequest::File {
+            uri: file.to_string_lossy().to_string(),
+            line: Some(5),
+        },
+        &mut cx,
+    ));
+    let has_text = |tool: &dyn Tool| {
+        tool.speakable()
+            .iter()
+            .any(|s| s.text.starts_with("line 0 of a large file"))
+    };
+    assert!(
+        !has_text(tool.as_ref()),
+        "the call that opens the file did not read it"
+    );
+
+    let mut h = harness(tool, false, services);
+    // The fonts, then frames until the read has been applied.
+    h.step();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut said_loading = false;
+    while !has_text(h.state().tool.as_ref()) {
+        assert!(Instant::now() < deadline, "the file never arrived");
+        h.step();
+        said_loading |= h.query_all_by_label_contains("big.log").next().is_some();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Not asserted: on a fast disk the read can finish before the first
+    // frame is drawn, and then there is no frame that says Loading.
+    eprintln!("the pane named the file while it was read: {said_loading}");
+}
+
+/// BUG-0095: a web view has to be made on the UI thread and holds it, so
+/// the host announces the page a frame ahead and the pane says Loading
+/// where the page will be. Here the announcement is made by hand - there
+/// is no host in a test - and the pane's next frame is read.
+#[test]
+fn the_browser_pane_says_loading_for_a_page_about_to_be_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let services = &boot.services;
+    let hub = crate::browser_host::new_hub();
+    let factories = crate::tools::factories(
+        Default::default(),
+        Default::default(),
+        hub.clone(),
+        tool_graphics::GraphicsHub::shared(services),
+    );
+    let factory = factories
+        .iter()
+        .find(|f| f.descriptor().id == "browser")
+        .expect("the Browser is an activity");
+    let tool = factory.create(services, None);
+    let mut h = harness(tool, false, services);
+    // The fonts, then a frame in which the pane says which page it shows.
+    h.step();
+    h.step();
+    let loading = services.t("browser-loading");
+    assert!(
+        h.query_all_by_label_contains(&loading).next().is_none(),
+        "nothing is being made yet"
+    );
+    let page = {
+        let hub = hub.lock();
+        hub.tabs
+            .values()
+            .find_map(|tab| tab.active_page)
+            .expect("the pane named its page")
+    };
+    hub.lock().making.insert(page, 1);
+    h.step();
+    assert!(
+        h.query_all_by_label_contains(&loading).next().is_some(),
+        "the pane says Loading where the page will be"
+    );
+}
+
 /// BUG-0079: opening a Hop project. Measured on a real project folder, so
 /// it runs only when `HS_HOP_PROJECT` names one (the bench's Hop samples),
 /// as the live tests do; `HS_HOP_FILE` picks a file of it, relative to the

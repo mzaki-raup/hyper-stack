@@ -141,6 +141,54 @@ struct SavedQuery {
     connection: String,
 }
 
+/// Whether the schema tree built from `built` still stands for these
+/// three: the loaded nodes' number, the filter and the icon setting.
+fn schema_tree_is_current(
+    built: &Option<(u64, String, bool)>,
+    rev: u64,
+    filter: &str,
+    material: bool,
+) -> bool {
+    built
+        .as_ref()
+        .is_some_and(|(r, f, m)| *r == rev && f == filter && *m == material)
+}
+
+/// The saved queries of `conn` (and those tied to no connection) under
+/// `dir`, by name.
+fn read_saved_queries(dir: &Path, conn: &str) -> Vec<SavedQuery> {
+    let mut out = Vec::new();
+    if let Ok(folders) = std::fs::read_dir(dir) {
+        for folder in folders.flatten().filter(|e| e.path().is_dir()) {
+            let Ok(files) = std::fs::read_dir(folder.path()) else {
+                continue;
+            };
+            for f in files.flatten() {
+                let p = f.path();
+                if p.extension().is_some_and(|e| e == "sql")
+                    && let Some((h, _)) = read_saved(&p)
+                    && (h.connection.is_empty() || h.connection == conn)
+                {
+                    let name = if h.name.is_empty() {
+                        p.file_stem()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default()
+                    } else {
+                        h.name
+                    };
+                    out.push(SavedQuery {
+                        path: p,
+                        name,
+                        connection: h.connection,
+                    });
+                }
+            }
+        }
+    }
+    out.sort_by_key(|q| q.name.to_lowercase());
+    out
+}
+
 /// A list action waiting for its confirmation (CR-0067).
 #[derive(Debug, Clone, PartialEq)]
 enum ListConfirm {
@@ -382,6 +430,11 @@ pub struct DbTool {
     export_cfg: Option<ConnectConfig>,
     tree: TreeState,
     tree_filter: String,
+    /// The schema tree as last built, and what it was built from: the
+    /// loaded nodes' number, the filter and the icon setting.
+    schema_tree: (Option<(u64, String, bool)>, Vec<TreeNode>),
+    /// The saved queries being read from disk, off the UI thread.
+    saved_reading: Option<hs_core::runtime::Offload<Vec<SavedQuery>>>,
     menu: Option<(String, egui::Pos2)>,
     active_result: usize,
     grids: Vec<GridState>,
@@ -658,6 +711,8 @@ impl DbTool {
             export_cfg: None,
             tree: TreeState::default(),
             tree_filter: String::new(),
+            schema_tree: (None, Vec::new()),
+            saved_reading: None,
             menu: None,
             active_result: 0,
             grids: Vec::new(),
@@ -817,11 +872,20 @@ impl DbTool {
         };
         let secrets: Vec<String> = cfg.password.iter().cloned().collect();
         // Cached catalog: completion works before the server answers.
-        if let Some(f) = self.catalog_cache_file(s)
-            && let Ok(text) = std::fs::read_to_string(&f)
-            && let Ok(c) = serde_json::from_str(&text)
-        {
-            self.shared.lock().catalog = Some(c);
+        // Read and parsed off the UI thread (a large schema's file is
+        // megabytes); the server's own answer wins if it comes first.
+        if let Some(f) = self.catalog_cache_file(s) {
+            let shared = self.shared.clone();
+            s.runtime.spawn_blocking(move || {
+                if let Ok(text) = std::fs::read_to_string(&f)
+                    && let Ok(c) = serde_json::from_str::<driver::Catalog>(&text)
+                {
+                    let mut sh = shared.lock();
+                    if sh.catalog.is_none() {
+                        sh.catalog = Some(Arc::new(c));
+                    }
+                }
+            });
         }
         self.catalog_cached = false;
         // SSH tunnel: ask the Tunnels service for a local port first.
@@ -909,39 +973,14 @@ impl DbTool {
         s.workspace.read().root().join("queries").join(slug)
     }
 
+    /// Read the saved queries again, off the UI thread: every `.sql`
+    /// under the workspace's `queries/` is opened for its header, which
+    /// was done in the frame of a connect, a save and a delete (BUG-0088).
+    /// The list on screen stays until the new one is there (`drain`).
     fn reload_saved(&mut self, s: &Services) {
-        let mut out = Vec::new();
         let dir = s.workspace.read().root().join("queries");
         let conn = self.state.conn_id.clone().unwrap_or_default();
-        if let Ok(folders) = std::fs::read_dir(&dir) {
-            for folder in folders.flatten().filter(|e| e.path().is_dir()) {
-                let Ok(files) = std::fs::read_dir(folder.path()) else {
-                    continue;
-                };
-                for f in files.flatten() {
-                    let p = f.path();
-                    if p.extension().is_some_and(|e| e == "sql")
-                        && let Some((h, _)) = read_saved(&p)
-                        && (h.connection.is_empty() || h.connection == conn)
-                    {
-                        let name = if h.name.is_empty() {
-                            p.file_stem()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_default()
-                        } else {
-                            h.name
-                        };
-                        out.push(SavedQuery {
-                            path: p,
-                            name,
-                            connection: h.connection,
-                        });
-                    }
-                }
-            }
-        }
-        out.sort_by_key(|q| q.name.to_lowercase());
-        self.saved = out;
+        self.saved_reading = Some(s.runtime.offload(move || read_saved_queries(&dir, &conn)));
     }
 
     fn open_saved(&mut self, s: &Services, path: &Path) -> bool {
@@ -1603,6 +1642,10 @@ impl DbTool {
     fn drain(&mut self, cx: &mut ToolContext) {
         let s = cx.services;
         self.follow_front_tab();
+        if let Some(saved) = self.saved_reading.as_ref().and_then(|r| r.take()) {
+            self.saved = saved;
+            self.saved_reading = None;
+        }
         let (messages, history_changed, run_id, catalog) = {
             let mut sh = self.shared.lock();
             (
@@ -1672,7 +1715,7 @@ impl DbTool {
                 if let Some(d) = f.parent() {
                     let _ = std::fs::create_dir_all(d);
                 }
-                let _ = std::fs::write(f, serde_json::to_string(&c).unwrap_or_default());
+                let _ = std::fs::write(f, serde_json::to_string(&*c).unwrap_or_default());
             });
         }
     }
@@ -3199,9 +3242,21 @@ impl DbTool {
 
     // ---- sidebar pieces -------------------------------------------------------
 
-    fn schema_nodes(&self, s: &Services) -> Vec<TreeNode> {
-        // Read once for the whole tree, not per node (FEAT-0084).
+    /// Bring `schema_tree` up to date: built again only when the loaded
+    /// nodes, the filter or the icon setting changed. It was built on
+    /// every frame the schema column showed - every loaded object copied
+    /// and the whole tree made under the shared lock (BUG-0088).
+    fn refresh_schema_tree(&mut self, s: &Services) {
         let material = s.settings.read().appearance.material_icons("db");
+        let rev = self.shared.lock().nodes_rev;
+        if schema_tree_is_current(&self.schema_tree.0, rev, &self.tree_filter, material) {
+            return;
+        }
+        let nodes = self.schema_nodes(s, material);
+        self.schema_tree = (Some((rev, self.tree_filter.clone(), material)), nodes);
+    }
+
+    fn schema_nodes(&self, s: &Services, material: bool) -> Vec<TreeNode> {
         let art = |kind: &str, glyph: &str| hs_ui::fileicons::item_icon(material, kind, glyph);
         let sh = self.shared.lock();
         let filter = self.tree_filter.to_lowercase();
@@ -3391,7 +3446,11 @@ impl DbTool {
 
     fn refresh_schema(&mut self, s: &Services) {
         let expanded: Vec<String> = self.tree.expanded.iter().cloned().collect();
-        self.shared.lock().nodes.clear();
+        {
+            let mut sh = self.shared.lock();
+            sh.nodes.clear();
+            sh.nodes_changed();
+        }
         self.send(
             Cmd::Introspect {
                 node: "root".into(),
@@ -3885,7 +3944,11 @@ impl DbTool {
         let state = self.shared.lock().nodes.get(&node).cloned();
         match state {
             None => {
-                self.shared.lock().nodes.insert(node.clone(), Load::Loading);
+                {
+                    let mut sh = self.shared.lock();
+                    sh.nodes.insert(node.clone(), Load::Loading);
+                    sh.nodes_changed();
+                }
                 self.send(
                     Cmd::Introspect {
                         node,
@@ -4157,7 +4220,11 @@ impl DbTool {
         };
         let preview = import::preview(&path, &opts, 5);
         let node = format!("cols:{schema}.{name}");
-        self.shared.lock().nodes.insert(node.clone(), Load::Loading);
+        {
+            let mut sh = self.shared.lock();
+            sh.nodes.insert(node.clone(), Load::Loading);
+            sh.nodes_changed();
+        }
         self.send(
             Cmd::Introspect {
                 node: node.clone(),
@@ -4947,8 +5014,8 @@ impl DbTool {
             .max_height(tree_h)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let nodes = self.schema_nodes(s);
-                let resp = tree::show(ui, theme, &mut self.tree, &nodes);
+                self.refresh_schema_tree(s);
+                let resp = tree::show(ui, theme, &mut self.tree, &self.schema_tree.1);
                 for id in resp.load {
                     self.load_node(&id, s);
                 }
@@ -5440,10 +5507,7 @@ impl DbTool {
         let (catalog, running, run_id) = {
             let sh = self.shared.lock();
             (
-                sh.catalog
-                    .as_ref()
-                    .map(|c| c.tables.clone())
-                    .unwrap_or_default(),
+                sh.catalog.clone().unwrap_or_default(),
                 sh.running,
                 sh.run_id,
             )
@@ -5457,7 +5521,9 @@ impl DbTool {
         let action = egui::ScrollArea::vertical()
             .id_salt(("db-designer-body", d.uid))
             .auto_shrink([false, false])
-            .show(ui, |ui| d.ui(ui, theme, s, engine, &catalog, read_only))
+            .show(ui, |ui| {
+                d.ui(ui, theme, s, engine, &catalog.tables, read_only)
+            })
             .inner;
         let (uid, schema) = (d.uid, d.schema.clone());
         match action {
@@ -6045,6 +6111,64 @@ fn human_bytes(n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0088: the schema tree is built once per change. A frame with
+    /// the same nodes, filter and icon setting keeps the tree it has;
+    /// any one of the three changing builds it again.
+    #[test]
+    fn the_schema_tree_is_built_once_per_change() {
+        let built = Some((7, "ord".to_string(), true));
+        assert!(schema_tree_is_current(&built, 7, "ord", true));
+        assert!(!schema_tree_is_current(&built, 8, "ord", true), "nodes");
+        assert!(!schema_tree_is_current(&built, 7, "orde", true), "filter");
+        assert!(!schema_tree_is_current(&built, 7, "ord", false), "icons");
+        assert!(!schema_tree_is_current(&None, 0, "", false), "never built");
+    }
+
+    /// Every change to the loaded nodes takes a number no `Shared` had
+    /// before, also one made new on a reconnect.
+    #[test]
+    fn a_change_to_the_nodes_takes_a_number_never_used_before() {
+        let mut first = Shared::default();
+        assert_eq!(first.nodes_rev, 0);
+        first.nodes_changed();
+        let a = first.nodes_rev;
+        first.nodes_changed();
+        let b = first.nodes_rev;
+        let mut second = Shared::default();
+        second.nodes_changed();
+        let c = second.nodes_rev;
+        assert!(a != 0 && a != b && b != c && a != c);
+    }
+
+    /// The saved queries of a connection are read from the folders under
+    /// `queries/`, by name, with those tied to no connection.
+    #[test]
+    fn saved_queries_are_read_for_their_connection_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("shop");
+        std::fs::create_dir_all(&folder).unwrap();
+        let write = |file: &str, name: &str, conn: &str| {
+            let header = QueryHeader {
+                name: name.to_string(),
+                connection: conn.to_string(),
+                ..Default::default()
+            };
+            let text = format!(
+                "{HEADER_PREFIX}{}
+select 1
+",
+                serde_json::to_string(&header).unwrap()
+            );
+            std::fs::write(folder.join(file), text).unwrap();
+        };
+        write("b.sql", "Zebra", "c1");
+        write("a.sql", "apple", "");
+        write("c.sql", "Other", "c2");
+        let got = read_saved_queries(dir.path(), "c1");
+        let names: Vec<&str> = got.iter().map(|q| q.name.as_str()).collect();
+        assert_eq!(names, ["apple", "Zebra"]);
+    }
 
     fn tabs(v: &[(bool, &str)]) -> Vec<(bool, String)> {
         v.iter().map(|(u, t)| (*u, (*t).to_string())).collect()

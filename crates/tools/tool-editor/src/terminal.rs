@@ -57,6 +57,28 @@ struct Shell {
     watch_web: bool,
 }
 
+/// A shell that was asked for and is not up yet.
+///
+/// Opening a pseudo-terminal and creating the process takes half a second
+/// to more than one, and finding the installed shells can take longer
+/// (WSL is asked); both ran on the UI thread when the panel was opened or
+/// Run was pressed (BUG-0096). An ask waits here instead: first for the
+/// shells to be known, then for its session from the blocking pool.
+struct Ask {
+    cwd: PathBuf,
+    env: Vec<(String, String)>,
+    /// Typed once the shell answers.
+    pending: Option<String>,
+    /// The tab's name when it is not the shell's own (a build, a run).
+    title: Option<String>,
+    watch_web: bool,
+    /// The shell being started and its session, once the shells are known.
+    starting: Option<(
+        ShellProfile,
+        hs_core::runtime::Offload<Result<Session, String>>,
+    )>,
+}
+
 /// What a frame of the panel produced for the editor to act on.
 #[derive(Default)]
 pub struct PanelOut {
@@ -76,13 +98,15 @@ pub struct TerminalPanel {
     /// Where the shells of this panel were started, so a project change
     /// does not silently move a running shell.
     cwd: Option<PathBuf>,
+    /// Shells asked for and not up yet, oldest first.
+    asks: Vec<Ask>,
 }
 
 impl TerminalPanel {
     /// Show the panel, starting the first shell if there is none yet.
     pub fn show(&mut self, s: &Services, root: Option<&Path>) {
         self.open = true;
-        if self.shells.is_empty() {
+        if self.shells.is_empty() && self.asks.is_empty() {
             self.spawn(s, root, None);
         }
     }
@@ -106,17 +130,14 @@ impl TerminalPanel {
         env: &[(String, String)],
     ) {
         self.open = true;
-        self.spawn_with_env(s, root, Some(command.to_string()), env);
-        if let Some(t) = self.shells.last_mut() {
-            // The command names the tab, so a build and a run are told
-            // apart at a glance.
-            t.title = command
-                .split_whitespace()
-                .next()
-                .unwrap_or("run")
-                .to_string();
-            t.watch_web = web;
-        }
+        // The command names the tab, so a build and a run are told apart
+        // at a glance.
+        let title = command
+            .split_whitespace()
+            .next()
+            .unwrap_or("run")
+            .to_string();
+        self.ask(s, root, Some(command.to_string()), env, Some(title), web);
     }
 
     /// Open the panel with a shell in `dir`, whatever the project's own
@@ -136,18 +157,45 @@ impl TerminalPanel {
 
     /// Start a shell. `pending` is typed once it answers.
     fn spawn(&mut self, s: &Services, root: Option<&Path>, pending: Option<String>) {
-        self.spawn_with_env(s, root, pending, &[]);
+        self.ask(s, root, pending, &[], None, false);
     }
 
-    fn spawn_with_env(
+    /// Ask for a shell. Nothing is started here: the panel's frame starts
+    /// it once the shells are known, off the UI thread ([`Ask`]).
+    fn ask(
         &mut self,
         s: &Services,
         root: Option<&Path>,
         pending: Option<String>,
         env: &[(String, String)],
+        title: Option<String>,
+        watch_web: bool,
     ) {
         self.error = None;
-        let profiles = hs_term::shells::profiles();
+        let cwd = root
+            .map(|r| r.to_path_buf())
+            .unwrap_or_else(|| s.workspace.read().root().to_path_buf());
+        self.asks.push(Ask {
+            cwd,
+            env: env.to_vec(),
+            pending,
+            title,
+            watch_web,
+            starting: None,
+        });
+    }
+
+    /// Move the asks along: start those whose shell can be chosen now,
+    /// and turn those whose session has arrived into shells. Never waits.
+    fn advance(&mut self, s: &Services) {
+        if self.asks.is_empty() {
+            return;
+        }
+        let Some(profiles) = hs_term::shells::ready() else {
+            // Still being found, on a thread of its own; the app is woken
+            // when they are (`hs_term::shells::wake_when_found`).
+            return;
+        };
         let (configured, fallback, scrollback, font, copy, right_click, links) = {
             let st = s.settings.read();
             (
@@ -160,35 +208,72 @@ impl TerminalPanel {
                 st.terminal.link_detection,
             )
         };
-        let Some(mut profile) = pick_profile(&profiles, &configured, &fallback).cloned() else {
-            self.error = Some(s.t("terminal-no-shell"));
-            return;
-        };
-        profile.env.extend(env.iter().cloned());
-        let cwd = root
-            .map(|r| r.to_path_buf())
-            .unwrap_or_else(|| s.workspace.read().root().to_path_buf());
-        let waker = s.runtime.waker();
-        let waker: Arc<dyn Fn() + Send + Sync> = Arc::new(move || waker.request_repaint());
-        match Session::spawn(profile.clone(), Some(&cwd), 100, 12, scrollback, waker) {
-            Ok(session) => {
-                let mut view =
-                    TerminalView::new(egui::Id::new(("hs-editor-term", hs_core::new_id())), font);
-                view.copy_on_select = copy;
-                view.right_click_copy_paste = right_click;
-                view.link_detection = links;
-                self.cwd = Some(cwd);
-                self.shells.push(Shell {
-                    session,
-                    view,
-                    title: profile.name.clone(),
-                    pending,
-                    watch_web: false,
-                });
-                self.active = self.shells.len() - 1;
+        let mut i = 0;
+        while i < self.asks.len() {
+            if self.asks[i].starting.is_none() {
+                let Some(mut profile) = pick_profile(&profiles, &configured, &fallback).cloned()
+                else {
+                    self.error = Some(s.t("terminal-no-shell"));
+                    self.asks.remove(i);
+                    continue;
+                };
+                let ask = &mut self.asks[i];
+                profile.env.extend(ask.env.iter().cloned());
+                let waker = s.runtime.waker();
+                let waker: Arc<dyn Fn() + Send + Sync> = Arc::new(move || waker.request_repaint());
+                let (shell, cwd) = (profile.clone(), ask.cwd.clone());
+                let work = s
+                    .runtime
+                    .offload(move || Session::spawn(shell, Some(&cwd), 100, 12, scrollback, waker));
+                ask.starting = Some((profile, work));
             }
-            Err(e) => self.error = Some(e),
+            let arrived = self.asks[i]
+                .starting
+                .as_ref()
+                .and_then(|(_, work)| work.take());
+            let Some(arrived) = arrived else {
+                i += 1;
+                continue;
+            };
+            let ask = self.asks.remove(i);
+            match arrived {
+                Ok(session) => {
+                    let mut view = TerminalView::new(
+                        egui::Id::new(("hs-editor-term", hs_core::new_id())),
+                        font,
+                    );
+                    view.copy_on_select = copy;
+                    view.right_click_copy_paste = right_click;
+                    view.link_detection = links;
+                    let name = ask
+                        .starting
+                        .map(|(profile, _)| profile.name)
+                        .unwrap_or_default();
+                    self.cwd = Some(ask.cwd);
+                    self.shells.push(Shell {
+                        session,
+                        view,
+                        title: ask.title.unwrap_or(name),
+                        pending: ask.pending,
+                        watch_web: ask.watch_web,
+                    });
+                    self.active = self.shells.len() - 1;
+                }
+                Err(e) => self.error = Some(e),
+            }
         }
+    }
+
+    /// What the panel says while a shell is on its way: which shell is
+    /// starting, or that the shells are still being found.
+    fn waiting_line(&self, s: &Services) -> Option<String> {
+        let ask = self.asks.first()?;
+        Some(match &ask.starting {
+            Some((profile, _)) => s
+                .i18n
+                .t_args("terminal-starting", &[("shell", &profile.name)]),
+            None => s.t("terminal-finding-shells"),
+        })
     }
 
     fn close(&mut self, i: usize) {
@@ -197,7 +282,7 @@ impl TerminalPanel {
             self.shells.remove(i);
             self.active = self.active.min(self.shells.len().saturating_sub(1));
         }
-        if self.shells.is_empty() {
+        if self.shells.is_empty() && self.asks.is_empty() {
             self.open = false;
         }
     }
@@ -210,6 +295,7 @@ impl TerminalPanel {
         theme: &Theme,
         root: Option<&Path>,
     ) -> PanelOut {
+        self.advance(s);
         let mut out = PanelOut::default();
         let mut link = None;
         let mut close_panel = false;
@@ -268,6 +354,12 @@ impl TerminalPanel {
         if let Some(err) = self.error.clone() {
             ui.colored_label(theme.error, err);
         }
+        if let Some(line) = self.waiting_line(s) {
+            hs_ui::form::centred_row(ui, |ui| {
+                ui.spinner();
+                ui.label(line);
+            });
+        }
         let tt = TermTheme::for_theme(&Theme::from_settings(&s.settings.read().appearance));
         // Every shell is drained, not only the one on screen: a background
         // shell's event queue otherwise grows until it is selected.
@@ -310,7 +402,7 @@ impl TerminalPanel {
                     link = r.link;
                 }
             }
-        } else if self.error.is_none() {
+        } else if self.error.is_none() && self.asks.is_empty() {
             hs_ui::form::hint(ui, theme, &s.t("editor-terminal-empty"));
         }
         if let Some(i) = close_shell {

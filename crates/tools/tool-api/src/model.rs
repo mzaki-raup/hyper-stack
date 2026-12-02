@@ -397,6 +397,13 @@ pub struct Location {
     pub folders: Vec<String>,
 }
 
+/// What [`Collection::load_all_kept`] read, by folder.
+static COLLECTIONS_KEPT: std::sync::LazyLock<
+    parking_lot::Mutex<hs_core::kept::Kept<PathBuf, std::sync::Arc<Vec<Collection>>>>,
+> = std::sync::LazyLock::new(|| {
+    parking_lot::Mutex::new(hs_core::kept::Kept::new(std::time::Duration::from_secs(1)))
+});
+
 impl Collection {
     pub fn path(dir: &Path, id: &str) -> PathBuf {
         dir.join(format!("{id}.json"))
@@ -424,12 +431,32 @@ impl Collection {
         out
     }
 
+    /// [`Collection::load_all`] for a screen that asks on every frame
+    /// (Settings → Environments lists the collections and their variable
+    /// counts): the folder is read once a second at most, and at once
+    /// after a [`Collection::save`] (BUG-0089).
+    pub fn load_all_kept(dir: &Path) -> std::sync::Arc<Vec<Collection>> {
+        COLLECTIONS_KEPT
+            .lock()
+            .get(&dir.to_path_buf(), std::time::Instant::now(), || {
+                std::sync::Arc::new(Self::load_all(dir))
+            })
+    }
+
     pub fn save(&self, dir: &Path) -> hs_core::storage::Result<()> {
         std::fs::create_dir_all(dir).map_err(|e| hs_core::storage::StorageError::Io {
             path: dir.display().to_string(),
             source: e,
         })?;
-        hs_core::storage::write_json(&Self::path(dir, &self.id), self)
+        let written = hs_core::storage::write_json(&Self::path(dir, &self.id), self);
+        Self::forget_kept(dir);
+        written
+    }
+
+    /// What [`Collection::load_all_kept`] holds for `dir` is the folder as
+    /// it was: said by whatever writes or removes a collection there.
+    pub fn forget_kept(dir: &Path) {
+        COLLECTIONS_KEPT.lock().forget(&dir.to_path_buf());
     }
 
     /// Walk to a request by id, returning it with the folders above it.

@@ -92,6 +92,58 @@ impl AppRuntime {
     }
 }
 
+/// One answer from the blocking pool, taken by the UI thread when it is
+/// there.
+///
+/// The shape every "do this off the UI thread" in a tool has: start the
+/// work, keep this, and look at it at the start of a frame. The UI is
+/// woken when the answer arrives. Dropping it drops the answer: work that
+/// was overtaken (a second click, a closed tab) is simply never read.
+pub struct Offload<T> {
+    slot: Arc<parking_lot::Mutex<Option<T>>>,
+}
+
+impl<T> Offload<T> {
+    /// The answer, once; `None` while the work is still running and ever
+    /// after it has been taken.
+    pub fn take(&self) -> Option<T> {
+        self.slot.lock().take()
+    }
+}
+
+impl AppRuntime {
+    /// Run `f` on the blocking pool and keep its answer for the UI thread
+    /// to [`Offload::take`].
+    pub fn offload<T, F>(&self, f: F) -> Offload<T>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        let slot = Arc::new(parking_lot::Mutex::new(None));
+        let out = slot.clone();
+        // The slot is filled before `spawn_blocking` wakes the UI.
+        self.spawn_blocking(move || {
+            *out.lock() = Some(f());
+        });
+        Offload { slot }
+    }
+}
+
+static LEAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The app is closing. Said once by the shell before it drops the tools,
+/// so a `Drop` that ends a child process off the UI thread while the app
+/// runs does it in place now: the process leaves through `exit` and a
+/// thread started here would not get to finish (docs/03, Shutting down).
+pub fn begin_shutdown() {
+    LEAVING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether [`begin_shutdown`] has been called.
+pub fn shutting_down() -> bool {
+    LEAVING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// The next command for a runner task, with repeated `coalesce` commands
 /// (polls that piled up behind a slow server) merged into one.
 ///
@@ -127,6 +179,30 @@ pub async fn next_coalesced<T: PartialEq>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The answer is not there while the work runs, is there once it has
+    /// finished, and is given once.
+    #[test]
+    fn an_offloaded_answer_arrives_once_and_only_when_the_work_is_done() {
+        let rt = AppRuntime::new(Arc::new(NoopWaker)).expect("runtime");
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let work = rt.offload(move || {
+            wait.recv().expect("released");
+            7
+        });
+        assert_eq!(work.take(), None, "the work has not been let go yet");
+        go.send(()).expect("the work is waiting");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let got = loop {
+            if let Some(n) = work.take() {
+                break n;
+            }
+            assert!(std::time::Instant::now() < deadline, "no answer");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!(got, 7);
+        assert_eq!(work.take(), None, "an answer is given once");
+    }
 
     #[test]
     fn repeated_polls_merge_and_the_command_behind_them_is_kept() {

@@ -11,7 +11,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Fixed
+
+- Vault: creating, unlocking and re-keying the vault no longer hold the window while the key is derived; the dialog says Unlocking, Creating or Changing, and the same for the master-password prompt of Settings → Credentials and of settings export and import (BUG-0084)
+- Editor: a file of 1 MiB or more is read off the UI thread with the tab saying Loading - opened, restored at startup or reloaded after a change on disk; a buffer that size is saved off the UI thread with Saving in the status bar; deleting a file or folder no longer waits in the frame (BUG-0085)
+- Graphics: a picture of 256 KiB or more is read and decoded off the UI thread with the tab saying Loading, also when its tab is restored, and rendered off it while an adjustment is dragged; what is saved is always the picture as it is now (BUG-0086)
+- Logs: closing or reopening a followed source no longer waits for its process to end; Devtools → Listening Ports' End Process runs off the UI thread (BUG-0087)
+- Database: the schema tree is built once per change instead of on every frame, the catalogue is shared with completion and the table designer instead of copied, and the cached catalogue and the saved queries are read off the UI thread (BUG-0088)
+- Git and Settings: whether a folder is a repository, `workspaces.toml` and the API collections are read at most once a second instead of on every frame (BUG-0089)
+- Scratchpad: the notes folder is walked off the UI thread on its ten-second timer and after every save, and a save no longer searches every folder for a note that is where it was; a folder action (drag, new, rename, delete, pin) still reads the folder back at once (BUG-0090)
+- Shell: the layout, the window's place and the settings are written off the UI thread, in order, and closing waits for them; Home's thumbnails are encoded off the UI thread; a workspace picked to open says Opening before it loads (BUG-0091)
+- Shell: the command palette's list is built when it opens and once a second while it stays open, not on every frame (BUG-0093)
+- S3: the object list's rows, cells and icons are built once per change; SSH: the remote folder's listing is shared with the file pane instead of copied on every frame (BUG-0094)
+- Browser: the pane says Loading before a web view is made, and the view is made only once that frame is on screen, so the hold that follows explains itself (BUG-0095)
+- Editor and Settings: the Editor's terminal panel starts its shell off the UI thread and says Starting; neither it nor Settings → Terminal waits for the installed shells to be found, and Settings → Terminal and Settings → Editor look for installed command-line tools, language servers and debug adapters off the UI thread; the WSL list is read without a console window (BUG-0096)
 
 ## 0.159.0 — 2026-12-02
 

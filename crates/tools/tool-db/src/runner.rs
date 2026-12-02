@@ -141,7 +141,14 @@ pub struct Shared {
     pub running: bool,
     pub in_tx: bool,
     pub nodes: HashMap<String, Load<Vec<SchemaObject>>>,
-    pub catalog: Option<Catalog>,
+    /// Which state of `nodes` this is: a new number, never used before in
+    /// this run of the app, after every change to it
+    /// ([`Shared::nodes_changed`]). The schema tree is built once per
+    /// number, not once per frame (BUG-0088).
+    pub nodes_rev: u64,
+    /// Shared, not copied: completion takes it on every keystroke and the
+    /// designer on every frame.
+    pub catalog: Option<Arc<Catalog>>,
     /// Phase-H reads, each drained by the dialog that asked for it.
     pub snapshot: Load<SnapshotOut>,
     pub compare: Load<CompareOut>,
@@ -150,6 +157,16 @@ pub struct Shared {
     pub messages: Vec<(bool, String)>,
     /// History changed; the UI reloads its list.
     pub history_changed: bool,
+}
+
+impl Shared {
+    /// Say that `nodes` changed. The number is taken from one counter for
+    /// the whole app, so a `Shared` made new on a reconnect can never show
+    /// a number an earlier one had.
+    pub fn nodes_changed(&mut self) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.nodes_rev = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// What the runner needs to record history.
@@ -354,18 +371,22 @@ pub fn spawn(
                 }
                 Cmd::Introspect { node, scope } => {
                     let r = session.introspect(&scope).await;
-                    shared.lock().nodes.insert(
-                        node,
-                        match r {
-                            Ok(v) => Load::Ready(v),
-                            Err(e) => Load::Failed(e.to_string()),
-                        },
-                    );
+                    {
+                        let mut sh = shared.lock();
+                        sh.nodes.insert(
+                            node,
+                            match r {
+                                Ok(v) => Load::Ready(v),
+                                Err(e) => Load::Failed(e.to_string()),
+                            },
+                        );
+                        sh.nodes_changed();
+                    }
                     waker.request_repaint();
                 }
                 Cmd::Catalog => {
                     if let Ok(c) = session.catalog().await {
-                        shared.lock().catalog = Some(c);
+                        shared.lock().catalog = Some(Arc::new(c));
                     }
                 }
                 Cmd::Snapshot { schema, cap } => {

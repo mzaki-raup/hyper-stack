@@ -317,3 +317,19 @@ expected. The page hands a short list of them back:
 - A page with JavaScript switched off runs no script and keeps its keys;
   so does a frame from another site while it has the keyboard. Click the
   address bar or the strip first there.
+
+## Addendum (2026-12-02): Loading before a web view is made (BUG-0095)
+
+Making a WebView2 view has to happen on the UI thread and waits for the
+web view's own start-up: 670 ms measured for the first of a run, 100 to
+130 ms for each after. It cannot be moved to another thread. The host
+therefore says first which page it is about to make
+(`BrowserHub::making`), the pane's next frame draws **Loading…** where
+the page will be, and the view is made on the frame after that one - a
+frame is not on screen until it ends, so making the view in the frame
+that draws Loading would hold that very frame back. The window explains
+the wait before it starts; the hold itself is as long as before.
+
+A web view is not made ahead of time while the app is idle: one kept
+warm costs on the order of a hundred megabytes for a Browser that may
+never be opened in that run.

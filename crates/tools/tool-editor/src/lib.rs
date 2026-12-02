@@ -177,6 +177,141 @@ enum DiskState {
     Deleted,
 }
 
+/// From this size a file is read, and a buffer written, on the blocking
+/// pool, with the tab saying Loading or Saving (BUG-0085). A smaller file
+/// is read where it is asked for: that is a bounded read of under a
+/// megabyte, and handing it over would cost every ordinary source file a
+/// frame of "Loading" for nothing. What held the window was the file that
+/// is not ordinary - a log, a dump, a minified bundle, up to
+/// [`MAX_BYTES`] - read, decoded and built into a buffer inside the frame.
+const OFF_THREAD_BYTES: u64 = 1024 * 1024;
+
+/// Whether a file or buffer of `len` bytes is handled off the UI thread.
+fn off_thread(len: u64) -> bool {
+    len >= OFF_THREAD_BYTES
+}
+
+/// A file as read from disk, ready to become a document's content.
+struct Loaded {
+    buf: Buffer,
+    len: u64,
+    modified: Option<SystemTime>,
+    writable: bool,
+}
+
+/// Why a file could not be read.
+#[derive(Debug)]
+enum LoadError {
+    /// Larger than [`MAX_BYTES`]: its size.
+    TooLarge(u64),
+    Io(String),
+}
+
+/// Read `path` and build its buffer. Everything here is disk and CPU and
+/// nothing is the UI's, so it can run on any thread.
+fn read_file(path: &Path) -> Result<Loaded, LoadError> {
+    let meta = std::fs::metadata(path).map_err(|e| LoadError::Io(e.to_string()))?;
+    if meta.len() > MAX_BYTES {
+        return Err(LoadError::TooLarge(meta.len()));
+    }
+    let bytes = std::fs::read(path).map_err(|e| LoadError::Io(e.to_string()))?;
+    Ok(Loaded {
+        buf: Buffer::from_bytes(&bytes),
+        len: meta.len(),
+        modified: meta.modified().ok(),
+        writable: is_writable(&meta),
+    })
+}
+
+/// A [`LoadError`] as the sentence the user reads.
+fn load_error_text(e: LoadError, path: &Path, services: &Services) -> String {
+    match e {
+        LoadError::TooLarge(size) => services.i18n.t_args(
+            "editor-too-large",
+            &[
+                (
+                    "name",
+                    &path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                ),
+                ("size", &human_size(size)),
+            ],
+        ),
+        LoadError::Io(e) => e,
+    }
+}
+
+/// A document whose file is being read off the UI thread.
+struct Loading {
+    work: hs_core::runtime::Offload<Result<Loaded, LoadError>>,
+    /// Where the cursor goes once the text is there (a restored tab, a
+    /// reload), the line to show (opened at a line), and whether the
+    /// Markdown preview was on.
+    cursor: Option<usize>,
+    line: Option<u32>,
+    preview: Option<bool>,
+    /// For a reload of a document that already has its text: whether it
+    /// was read-only and why, to put back if the read fails. `None` for a
+    /// document that has nothing yet - a failed read closes it.
+    reload: Option<(bool, Option<String>)>,
+}
+
+/// The files being written off the UI thread, by any Editor tab.
+///
+/// `write_atomic` has one temporary file per target, so two writes of one
+/// file must never run together. While every save was made on the UI
+/// thread they could not; a save on the blocking pool can meet another -
+/// the same file open in a second tab or a second project is a second
+/// document. A file is on this list from the moment its write is handed
+/// over until it has ended ([`WriteMark`]).
+static WRITING: StdMutex<Vec<PathBuf>> = StdMutex::new(Vec::new());
+
+/// `path` on the [`WRITING`] list for as long as this lives.
+struct WriteMark(PathBuf);
+
+impl WriteMark {
+    /// Put `path` on the list; `None` when a write of it is under way.
+    fn take(path: &Path) -> Option<Self> {
+        let mut writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        if writing.iter().any(|p| p == path) {
+            return None;
+        }
+        writing.push(path.to_path_buf());
+        Some(Self(path.to_path_buf()))
+    }
+}
+
+impl Drop for WriteMark {
+    fn drop(&mut self) {
+        WRITING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|p| p != &self.0);
+    }
+}
+
+/// Whether a write of `path` is under way off the UI thread.
+fn is_being_written(path: &Path) -> bool {
+    WRITING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|p| p == path)
+}
+
+/// A document whose buffer is being written off the UI thread.
+struct Saving {
+    /// The buffer's version that was handed to the write: if it is still
+    /// the buffer's when the write ends, the document is saved; if the
+    /// user typed meanwhile, it is not.
+    version: u64,
+    name: String,
+    path: PathBuf,
+    work: hs_core::runtime::Offload<Result<Option<SystemTime>, String>>,
+}
+
 struct Doc {
     path: Option<PathBuf>,
     buf: Buffer,
@@ -191,6 +326,10 @@ struct Doc {
     /// Stable id for the file tab strip.
     uid: u64,
     git: git_view::DocGit,
+    /// The file being read off the UI thread; the pane says Loading.
+    loading: Option<Loading>,
+    /// The buffer being written off the UI thread.
+    saving: Option<Saving>,
 }
 
 static NEXT_DOC: AtomicU64 = AtomicU64::new(1);
@@ -221,13 +360,72 @@ impl Doc {
             preview_cache: (u64::MAX, String::new()),
             uid: NEXT_DOC.fetch_add(1, Ordering::Relaxed),
             git: git_view::DocGit::default(),
+            loading: None,
+            saving: None,
         }
     }
 
+    /// A document on `path`. A large file's content arrives later
+    /// ([`Doc::start_load`]); `place` says where to go once it is there.
     fn open(path: &Path, s: &Services) -> Result<Self, String> {
         let mut d = Self::new(s);
-        d.load(path, s)?;
+        d.start_load(path, s)?;
         Ok(d)
+    }
+
+    /// Read `path` into this document: here and now when the file is
+    /// small, on the blocking pool when it is [`off_thread`] size, with
+    /// the document read-only and the pane saying Loading until
+    /// `EditorTool::poll_files` applies what was read.
+    fn start_load(&mut self, path: &Path, services: &Services) -> Result<(), String> {
+        let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+        if meta.len() > MAX_BYTES {
+            return Err(load_error_text(
+                LoadError::TooLarge(meta.len()),
+                path,
+                services,
+            ));
+        }
+        if !off_thread(meta.len()) {
+            return self.load(path, services);
+        }
+        let reload = (self.path.as_deref() == Some(path))
+            .then(|| (self.view.read_only, self.read_only_reason.clone()));
+        self.path = Some(path.to_path_buf());
+        // Nothing may be typed into, or saved from, a document whose text
+        // is not its file's yet.
+        self.view.read_only = true;
+        let file = path.to_path_buf();
+        self.loading = Some(Loading {
+            work: services.runtime.offload(move || read_file(&file)),
+            cursor: None,
+            line: None,
+            preview: None,
+            reload,
+        });
+        Ok(())
+    }
+
+    /// Put the cursor, the line and the preview where they belong: now if
+    /// the text is here, once it has arrived if it is still being read.
+    fn place(&mut self, cursor: Option<usize>, line: Option<u32>, preview: Option<bool>) {
+        if let Some(l) = &mut self.loading {
+            l.cursor = cursor.or(l.cursor);
+            l.line = line.or(l.line);
+            l.preview = preview.or(l.preview);
+            return;
+        }
+        if let Some(pos) = cursor {
+            self.cursors
+                .set_single(Cursor::at(pos.min(self.buf.len_chars())));
+            self.view.scroll_to_cursor();
+        }
+        if let Some(p) = preview {
+            self.preview = p && self.view.language.is_markdown;
+        }
+        if let Some(l) = line {
+            self.goto_line(l);
+        }
     }
 
     fn file_name(&self) -> String {
@@ -245,43 +443,33 @@ impl Doc {
     }
 
     fn load(&mut self, path: &Path, services: &Services) -> Result<(), String> {
-        let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
-        if meta.len() > MAX_BYTES {
-            return Err(services.i18n.t_args(
-                "editor-too-large",
-                &[
-                    (
-                        "name",
-                        &path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_default(),
-                    ),
-                    ("size", &human_size(meta.len())),
-                ],
-            ));
-        }
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        self.buf = Buffer::from_bytes(&bytes);
+        let loaded = read_file(path).map_err(|e| load_error_text(e, path, services))?;
+        self.apply_loaded(path, loaded, services);
+        Ok(())
+    }
+
+    /// Make `loaded` this document's content: the buffer, the language,
+    /// whether it can be written, and when the file was last changed.
+    fn apply_loaded(&mut self, path: &Path, loaded: Loaded, services: &Services) {
+        self.buf = loaded.buf;
         self.cursors = Cursors::default();
         let lang = languages::detect(&path.to_string_lossy());
-        if meta.len() > READ_ONLY_BYTES {
+        if loaded.len > READ_ONLY_BYTES {
             self.view.set_language(languages::plain());
             self.view.read_only = true;
             self.read_only_reason = Some(services.t("editor-read-only"));
         } else {
             self.view.set_language(lang);
-            self.view.read_only = !is_writable(&meta);
+            self.view.read_only = !loaded.writable;
             self.read_only_reason = self.view.read_only.then(|| services.t("editor-read-only"));
         }
-        self.saved_mtime = meta.modified().ok();
+        self.saved_mtime = loaded.modified;
         self.disk = DiskState::Clean;
         self.path = Some(path.to_path_buf());
         self.preview = self.preview && self.view.language.is_markdown;
         if services.settings.read().editor.format_minified_on_open {
             self.lay_out_minified();
         }
-        Ok(())
     }
 
     /// A JSON file that arrives on one line (a source map, a minified
@@ -374,13 +562,16 @@ impl Doc {
         let Some(path) = self.path.clone() else {
             return;
         };
+        // Not while its text is on its way in, and not while it is on its
+        // way out: a read that overtakes the write would bring back the
+        // file as it was before the save.
+        if self.loading.is_some() || self.saving.is_some() {
+            return;
+        }
         let pos = self.cursors.primary().head;
         let preview = self.preview;
-        if self.load(&path, services).is_ok() {
-            self.cursors
-                .set_single(Cursor::at(pos.min(self.buf.len_chars())));
-            self.preview = preview && self.view.language.is_markdown;
-            self.view.scroll_to_cursor();
+        if self.start_load(&path, services).is_ok() {
+            self.place(Some(pos), None, Some(preview));
         }
     }
 
@@ -388,6 +579,10 @@ impl Doc {
         let Some(path) = self.path.clone() else {
             return Err("This document has no file on disk to reopen.".into());
         };
+        if self.loading.is_some() || self.saving.is_some() {
+            // Its text is on its way in or out; asked again, it reopens.
+            return Ok(());
+        }
         let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
         let pos = self.cursors.primary().head;
         self.buf = Buffer::from_bytes_with_encoding(&bytes, encoding);
@@ -935,6 +1130,9 @@ pub struct EditorTool {
     menu: Option<(PathBuf, egui::Pos2)>,
     prompt: Option<Prompt>,
     confirm_delete: Option<PathBuf>,
+    /// A file or folder being deleted on the blocking pool; the tree is
+    /// read again when it is gone.
+    deleting: Vec<hs_core::runtime::Offload<Result<(), String>>>,
     confirm_close: Option<CloseTarget>,
     /// Run or Debug asked for while files are unsaved: which one, so the
     /// answer can go on to the right action.
@@ -999,6 +1197,7 @@ impl EditorTool {
             zip_result: None,
             prompt: None,
             confirm_delete: None,
+            deleting: Vec::new(),
             confirm_close: None,
             confirm_unsaved: None,
             show_column: true,
@@ -1052,10 +1251,7 @@ impl EditorTool {
                 }
                 match Doc::open(&f.path, services) {
                     Ok(mut d) => {
-                        let pos = f.cursor.min(d.buf.len_chars());
-                        d.cursors.set_single(Cursor::at(pos));
-                        d.view.scroll_to_cursor();
-                        d.preview = f.preview && d.view.language.is_markdown;
+                        d.place(Some(f.cursor), None, Some(f.preview));
                         let target = t.project_for(&f.path).unwrap_or(pi);
                         t.projects[target].docs.push(d);
                         if fi == ps.active && target == pi {
@@ -1217,10 +1413,105 @@ impl EditorTool {
             self.activate(pi, di);
             self.sync_watches();
         }
-        if let Some(l) = line {
-            self.doc_mut().goto_line(l);
+        if line.is_some() {
+            self.doc_mut().place(None, line, None);
         }
         Ok(())
+    }
+
+    /// What the blocking pool has finished since the last frame: a large
+    /// file read, a large buffer written, a file or folder deleted
+    /// (BUG-0085).
+    fn poll_files(&mut self, cx: &mut ToolContext) {
+        let s = cx.services;
+        let mut closed: Vec<(usize, usize)> = Vec::new();
+        let mut written: Vec<PathBuf> = Vec::new();
+        for (pi, p) in self.projects.iter_mut().enumerate() {
+            for (di, d) in p.docs.iter_mut().enumerate() {
+                if let Some(done) = d.loading.as_ref().and_then(|l| l.work.take())
+                    && let Some(was) = d.loading.take()
+                    && let Some(path) = d.path.clone()
+                {
+                    match (done, was.reload) {
+                        (Ok(loaded), _) => {
+                            d.apply_loaded(&path, loaded, s);
+                            d.place(was.cursor, was.line, was.preview);
+                        }
+                        (Err(e), Some((read_only, reason))) => {
+                            // A reload that failed leaves the text as it was.
+                            d.view.read_only = read_only;
+                            d.read_only_reason = reason;
+                            tracing::warn!("editor: could not reload {}: {e:?}", path.display());
+                        }
+                        (Err(e), None) => {
+                            let name = d.file_name();
+                            let error = load_error_text(e, &path, s);
+                            cx.toast(
+                                ToastLevel::Error,
+                                s.i18n.t_args(
+                                    "editor-open-failed",
+                                    &[("name", &name), ("error", &error)],
+                                ),
+                            );
+                            closed.push((pi, di));
+                        }
+                    }
+                }
+                if let Some(done) = d.saving.as_ref().and_then(|w| w.work.take())
+                    && let Some(was) = d.saving.take()
+                {
+                    match done {
+                        Ok(modified) => {
+                            // Saved only if nothing was typed while the
+                            // write ran: the file holds what was handed
+                            // over, not what is in the buffer now.
+                            if d.buf.version() == was.version {
+                                d.buf.mark_saved();
+                            }
+                            d.saved_mtime = modified;
+                            d.just_saved = Some(Instant::now());
+                            d.disk = DiskState::Clean;
+                            s.events.publish(Event::FileSaved {
+                                uri: format!("file://{}", was.path.display()),
+                            });
+                            cx.status(s.i18n.t_args("editor-saved", &[("name", &was.name)]));
+                            written.push(was.path);
+                        }
+                        Err(e) => {
+                            let msg = s.i18n.t_args(
+                                "editor-save-failed",
+                                &[("name", &was.name), ("error", &e)],
+                            );
+                            cx.toast(ToastLevel::Error, msg);
+                        }
+                    }
+                }
+            }
+        }
+        for path in written {
+            if let Some((pi, di)) = self.find_doc(&path) {
+                let d = &self.projects[pi].docs[di];
+                self.lsp.saved(&path, &d.buf);
+            }
+        }
+        // Last first, so an index stays good while the ones after it go.
+        for (pi, di) in closed.into_iter().rev() {
+            self.close_file(pi, di, s);
+        }
+        let mut gone = false;
+        self.deleting.retain(|work| match work.take() {
+            Some(done) => {
+                if let Err(e) = done {
+                    cx.toast(ToastLevel::Error, e);
+                }
+                gone = true;
+                false
+            }
+            None => true,
+        });
+        if gone {
+            self.refresh_tree();
+        }
     }
 
     /// Remove the active empty untitled file before something replaces it.
@@ -1513,10 +1804,69 @@ impl EditorTool {
             .collect()
     }
 
+    /// Save from the keyboard, the toolbar or the palette. A large buffer
+    /// is written on the blocking pool and the status bar says Saving;
+    /// `poll_files` marks the document saved when the write has ended. A
+    /// small one is written here, as `save` does.
+    fn save_soon(&mut self, cx: &mut ToolContext) {
+        let Some(path) = self.doc().path.clone() else {
+            self.save_as(cx);
+            return;
+        };
+        let d = self.doc();
+        if d.loading.is_some() || d.saving.is_some() {
+            // Not its file's text yet, or already on its way to disk.
+            return;
+        }
+        if !off_thread(d.buf.len_chars() as u64) {
+            self.save(cx);
+            return;
+        }
+        // Another tab is writing this file: one write of a file at a time.
+        let Some(mark) = WriteMark::take(&path) else {
+            return;
+        };
+        let (trim, final_nl) = (self.trim_trailing, self.final_newline);
+        let d = self.doc_mut();
+        d.prepare_save(trim, final_nl);
+        let bytes = d.buf.to_bytes();
+        let name = d.file_name();
+        let file = path.clone();
+        let work = cx.services.runtime.offload(move || {
+            // Off the list when the write has ended, however it ended.
+            let _mark = mark;
+            hs_core::storage::write_atomic(&file, &bytes).map_err(|e| e.to_string())?;
+            Ok(std::fs::metadata(&file).and_then(|m| m.modified()).ok())
+        });
+        d.saving = Some(Saving {
+            version: d.buf.version(),
+            name: name.clone(),
+            path,
+            work,
+        });
+        cx.status(cx.services.i18n.t_args("editor-saving", &[("name", &name)]));
+    }
+
+    /// Write the active document now and say whether it was written: the
+    /// road for closing and for Save As, which go on only once the file
+    /// is on disk.
     fn save(&mut self, cx: &mut ToolContext) -> bool {
         let Some(path) = self.doc().path.clone() else {
             return self.save_as(cx);
         };
+        if self.doc().loading.is_some() {
+            // Its text is not its file's yet: writing it would empty the file.
+            return false;
+        }
+        // A write of this file that is still under way off the UI thread
+        // - this document's or another tab's - finishes first: two writes
+        // of one file share a temporary name.
+        while is_being_written(&path) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // This write is the newer one: what the earlier one would have
+        // reported is no longer this document's state.
+        self.doc_mut().saving = None;
         let (trim, final_nl) = (self.trim_trailing, self.final_newline);
         let d = self.doc_mut();
         d.prepare_save(trim, final_nl);
@@ -1553,6 +1903,11 @@ impl EditorTool {
     }
 
     fn save_as(&mut self, cx: &mut ToolContext) -> bool {
+        if self.doc().loading.is_some() {
+            // Its text is not here yet: there is nothing of it to save,
+            // and naming it now would let the read land on the new name.
+            return false;
+        }
         let mut dlg = rfd::FileDialog::new();
         let root = self.projects[self.active].root.clone();
         if let Some(dir) = self
@@ -2451,16 +2806,19 @@ impl EditorTool {
             true,
         ) {
             hs_ui::dialog::DialogResult::Ok => {
-                let r = if path.is_dir() {
-                    std::fs::remove_dir_all(&path)
-                } else {
-                    std::fs::remove_file(&path)
-                };
-                if let Err(e) = r {
-                    cx.toast(ToastLevel::Error, e.to_string());
-                }
+                // A folder can hold a build's worth of files: removed on
+                // the blocking pool, with the status bar saying so, and
+                // the tree read again when it is gone (`poll_files`).
+                cx.status(s.i18n.t_args("editor-deleting", &[("name", &name)]));
+                self.deleting.push(s.runtime.offload(move || {
+                    let r = if path.is_dir() {
+                        std::fs::remove_dir_all(&path)
+                    } else {
+                        std::fs::remove_file(&path)
+                    };
+                    r.map_err(|e| e.to_string())
+                }));
                 self.confirm_delete = None;
-                self.refresh_tree();
             }
             hs_ui::dialog::DialogResult::Cancel => self.confirm_delete = None,
             hs_ui::dialog::DialogResult::Open => {}
@@ -3425,7 +3783,7 @@ impl Tool for EditorTool {
         let read_only = self.doc().view.read_only;
         ui.add_enabled_ui(!read_only, |ui| {
             if hs_ui::toolbar::btn(ui, &theme, ph::FLOPPY_DISK, &s.t("editor-save")).clicked() {
-                self.save(cx);
+                self.save_soon(cx);
             }
         });
         if hs_ui::toolbar::btn(ui, &theme, ph::FLOPPY_DISK_BACK, &s.t("editor-save-as")).clicked() {
@@ -3681,6 +4039,7 @@ impl Tool for EditorTool {
                 .push(hs_core::tool::Action::FocusTab { tab_id: cx.tab_id });
         }
         self.poll_watch(s);
+        self.poll_files(cx);
         self.git.poll(s, ui.ctx());
         self.prompt_modal(ui, cx);
         self.delete_dialog(ui, cx);
@@ -3845,6 +4204,17 @@ impl Tool for EditorTool {
         }
         let (pa, pd) = (self.active, self.projects[self.active].active);
         let d = &mut self.projects[pa].docs[pd];
+        if d.loading.is_some() && d.buf.len_chars() == 0 {
+            // A large file being read: nothing to show yet but that.
+            let name = d.file_name();
+            hs_ui::form::pane(ui, |ui| {
+                hs_ui::form::centred_row(ui, |ui| {
+                    ui.spinner();
+                    ui.label(s.i18n.t_args("editor-loading", &[("name", &name)]));
+                });
+            });
+            return;
+        }
         if d.preview && d.view.language.is_markdown {
             let w = ui.available_width() / 2.0;
             egui::Panel::right(d.view.id.with("preview"))
@@ -3885,7 +4255,7 @@ impl Tool for EditorTool {
         );
         self.lsp_apply_actions(cx);
         if r.save_requested {
-            self.save(cx);
+            self.save_soon(cx);
         }
     }
 
@@ -4057,9 +4427,7 @@ impl Tool for EditorTool {
             "file.open" => self.open_file_dialog(cx),
             "file.open_folder" => self.open_folder_dialog(cx),
             "file.new" => self.new_file(s),
-            "file.save" => {
-                self.save(cx);
-            }
+            "file.save" => self.save_soon(cx),
             "file.save_as" => {
                 self.save_as(cx);
             }
@@ -4310,10 +4678,15 @@ impl Tool for EditorTool {
                         if di == p.active {
                             active = files.len();
                         }
+                        // A document still being read keeps the place
+                        // it was restored with, not the empty buffer's.
+                        let waiting = d.loading.as_ref();
                         files.push(FileState {
                             path: path.clone(),
-                            cursor: d.cursors.primary().head,
-                            preview: d.preview,
+                            cursor: waiting
+                                .and_then(|l| l.cursor)
+                                .unwrap_or_else(|| d.cursors.primary().head),
+                            preview: waiting.and_then(|l| l.preview).unwrap_or(d.preview),
                         });
                     }
                 }
@@ -5016,6 +5389,72 @@ mod zip_tests {
             .unwrap();
         assert_eq!(body, "fn main() {}\n");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::{LoadError, OFF_THREAD_BYTES, WriteMark, is_being_written, off_thread, read_file};
+
+    /// A file is written by one writer at a time, whichever tab asks: a
+    /// second mark for the same path is refused until the first is gone,
+    /// and another path is its own.
+    #[test]
+    fn a_file_has_one_writer_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, other) = (dir.path().join("one.txt"), dir.path().join("other.txt"));
+        assert!(!is_being_written(&one));
+        let first = WriteMark::take(&one).expect("nobody is writing it");
+        assert!(is_being_written(&one));
+        assert!(
+            WriteMark::take(&one).is_none(),
+            "a second writer is refused"
+        );
+        let elsewhere = WriteMark::take(&other).expect("another file is free");
+        drop(first);
+        assert!(!is_being_written(&one), "free again when the write ends");
+        assert!(WriteMark::take(&one).is_some());
+        drop(elsewhere);
+    }
+
+    /// BUG-0085: a megabyte and more goes to the blocking pool, less is
+    /// read where it is asked for.
+    #[test]
+    fn a_megabyte_and_more_is_handled_off_the_ui_thread() {
+        assert!(!off_thread(0));
+        assert!(!off_thread(OFF_THREAD_BYTES - 1));
+        assert!(off_thread(OFF_THREAD_BYTES));
+        assert!(off_thread(200 * 1024 * 1024));
+    }
+
+    /// What the blocking pool runs: the file read whole into a buffer,
+    /// with its size, its time and whether it can be written; a file that
+    /// is not there is an error, not a panic.
+    #[test]
+    fn a_file_is_read_into_a_buffer_with_what_the_document_needs() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.txt");
+        std::fs::write(
+            &file,
+            "first
+second
+",
+        )
+        .unwrap();
+        let loaded = read_file(&file).expect("read");
+        assert_eq!(
+            loaded.buf.text(),
+            "first
+second
+"
+        );
+        assert_eq!(loaded.len, 13);
+        assert!(loaded.writable);
+        assert!(loaded.modified.is_some());
+        assert!(matches!(
+            read_file(&dir.path().join("missing.txt")),
+            Err(LoadError::Io(_))
+        ));
     }
 }
 

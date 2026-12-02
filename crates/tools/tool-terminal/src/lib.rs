@@ -729,18 +729,16 @@ impl TerminalTool {
         }
     }
 
-    /// Take the detected shells when they are there; until then come back
-    /// in a moment to look again.
-    fn sync_profiles(&mut self, ctx: &egui::Context) {
+    /// Take the detected shells when they are there. Nothing is asked
+    /// for meanwhile: the app is woken when they are found
+    /// (`hs_term::shells::wake_when_found`).
+    fn sync_profiles(&mut self) {
         if self.profiles_known {
             return;
         }
-        match hs_term::shells::ready() {
-            Some(found) => {
-                self.profiles = found;
-                self.profiles_known = true;
-            }
-            None => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+        if let Some(found) = hs_term::shells::ready() {
+            self.profiles = found;
+            self.profiles_known = true;
         }
     }
 
@@ -1029,7 +1027,7 @@ impl Tool for TerminalTool {
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) -> bool {
-        self.sync_profiles(ui.ctx());
+        self.sync_profiles();
         let s = cx.services;
         let theme = hs_ui::theme::Theme::from_settings(&s.settings.read().appearance);
         hs_ui::form::header_bar(ui, &theme, |ui| {
@@ -1173,7 +1171,7 @@ impl Tool for TerminalTool {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
-        self.sync_profiles(ui.ctx());
+        self.sync_profiles();
         if cx.is_home {
             self.dashboard(ui, cx);
             return;

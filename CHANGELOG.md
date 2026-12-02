@@ -11,43 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- (nothing yet)
+
+## 0.159.0 — 2026-12-02
+
 ### Added
 
-- **Ctrl+Tab** and **Ctrl+Shift+Tab** turn the tabs of the activity in
-  front, round the ends; **Alt+PageDown** and **Alt+PageUp** walk the
-  activities on the rail (Home, the ones the workspace shows, Settings).
-  Both pairs are rebindable, and Next Activity and Previous Activity are
-  in the command palette (FEAT-0158).
-- Browser: **Ctrl+T** and **Ctrl+N** open a new page and Ctrl+Tab turns
-  the pages - also while a web page has the keyboard, which used to
-  swallow every shortcut (FEAT-0159).
-- The status bar says what is loading: the running job's title with its
-  percentage when the job reports one, and how many more are running
-  (FEAT-0160).
-- A stall watch: the shell times every call it makes into a tool on the UI
-  thread and logs the one that holds a frame for 100 ms or more, by name
-  (FEAT-0160).
-
-### Changed
-
-- Ctrl+N in the Browser opens a new page; it used to open a new Editor
-  file from there (FEAT-0159).
-
-### Fixed
-
-- Terminal: opening a shell no longer holds the window while the shell
-  starts (it took 0.5 to 1.2 s); the pane says Starting meanwhile
-  (BUG-0083).
-- The workspace logo was read from disk on every frame by the title bar,
-  Home and Settings → Workspace (BUG-0080).
-- Editor: a language server that is not running was looked for in every
-  PATH folder on every frame (BUG-0081).
-- Devtools: Base64 → Encode encoded a picked file again on every frame
-  (BUG-0082).
-- A Terminal tab restored at startup no longer holds the window while the
-  installed shells are being found (it waited 0.5 s here, longer where
-  WSL is slow to answer); it says so in its pane and starts its shell when
-  they are known (BUG-0092).
+- Keys for tabs and activities, a stall watch, Loading in the status bar (0a764df3)
 
 ## 0.158.0 — 2026-12-01
 

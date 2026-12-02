@@ -122,6 +122,7 @@ trait LogSource: Send {
 | Windows Event Log | P1 | `windows` crate `EvtSubscribe` (local only) |
 | Clipboard / paste | P0 | ad-hoc text |
 | Grafana data source (Loki, Elasticsearch) | P2 | a saved `grafana` connection, a log data source and a query, read through Grafana's query API and polled for new lines (§21) |
+| HTTP server | P2 | the log files a web server serves, by its URL: the server's folder listing in a browse column, the picked file's tail by a byte-range request, polled for the bytes added since (§22) |
 
 ## 5. Engine
 
@@ -944,4 +945,171 @@ never depend on each other.
   still marks its place in the list. A rejected query is Grafana's own
   sentence from `results.<refId>.error` ("parse error at line 1, col 1: …"),
   not the raw HTTP body.
+
+## 22. HTTP server source (2026-12-02)
+
+Added at the owner's request ("I view log from browser"; "it is not tied
+only to that ip and port"; "i dont have the ssh access. Only through
+browser"; "allow folder browsing. so that user can browse which log it can
+pick"; "own folder browsing on the left pane colum and the log itself on
+the right pane column. THen user can save the ip and port to view it later
+with updates"). Some teams publish an application's folder through a web
+server - a static file server with a directory listing - and that page is
+the only way in: no SSH, no agent, no log system. The source browses such
+a server as a browser does, and reads and follows the log files on it.
+**Not built yet (FEAT-0161)**; this section is the design.
+
+It was designed against one such server (Apache httpd 2.4, the folder
+served as static files with `mod_autoindex`, no sign-in, plain HTTP), but
+nothing in it is tied to one server, address or port: the source is a
+URL.
+
+- **A source is a server, not one file**: Add Source offers **HTTP
+  Server**. The form is the **URL** to start from - the server itself
+  (`http://<host>:<port>/`), a folder on it, or one file
+  (`…/app/app.log`); `http` or `https`, any host, port and path -
+  **Follow** with its **Interval** (1 to 30 s, default 5; off reads
+  once) and **History Lines**. The name hint is the host and port
+  ("10.0.0.5:9000"). **Test Connection** asks for the URL's headers and
+  says what answered: a page that can be browsed, or a file with its
+  size, when it changed and whether the server serves byte ranges.
+  Saved, it is `kind = "http"` with `url` (the folder the browse column
+  starts at), `file` (the file being read when it was saved, empty for
+  none) and `follow_secs`; it has no connection profile. A file's URL
+  typed in the form is saved as its folder and that file. Opening a
+  saved server later lists the folder as it is now and, when it has a
+  `file`, follows that file from its current tail - the saved thing is
+  the address; what is shown is always the server's present state.
+- **The tab is two columns**: the server's folders and files in a
+  **browse column** on the left, the log on the right.
+  - The browse column is a tree rooted at the source's `url`: folders
+    first, then files, each by name, each with its kind's icon; a
+    folder is listed when it is first opened. A file's size and when it
+    changed are in its tooltip where the listing gives them. The
+    column's head has the root's address and **Refresh**, which reads
+    the open folders again (a new day's file appears, a deleted one
+    goes). It is hidden and shown by the first toggle of the tab's
+    toolbar and resized by its edge, never narrower than its head, as
+    every browse column is. The tree has its loading, empty ("This page
+    lists no files.") and error states.
+  - Picking a file reads it on the right: the last History Lines, then
+    Follow. Picking another stops the first and reads the second in
+    the same tab; the file being read is marked in the tree. A rotated
+    file in a `logs/` folder is picked the same way and simply stops
+    growing. Before any file is picked the right column is the empty
+    state ("Pick a log file on the left to read it.").
+  - The right column is the Logs view as for any source: the header
+    with the file's URL, size and Follow state, the filter chips,
+    search (§7), the level colours, the record detail. Search and
+    filters run over the lines the tab holds - the first read, what
+    Load Older brought and everything followed since.
+- **Reading a folder**:
+  - The listing is read from the page's HTML, whatever server wrote it
+    (Apache and nginx autoindex, IIS directory browsing, Python's
+    `http.server`, a hand-written index page): every `<a href>` is
+    resolved against the page's URL, and a link is kept only when it is
+    on the same origin and below the page's own folder. Sort links
+    (`?C=N;O=D`), the parent link and links to other sites are not
+    entries. Anchors are found with a regular expression - no HTML
+    parser is added for this.
+  - A link that ends in `/` is a folder. Any other is a file until it is
+    picked: its headers are asked for, and one whose content type is
+    `text/html` after redirects (a folder linked without its slash) is
+    opened as a folder instead.
+  - Size and Modified are filled where the page has them in a form the
+    app knows (Apache's table and `<pre>` listings, nginx's); otherwise
+    they are left out, never guessed.
+  - A page is read up to 2 MiB and 5,000 entries. A server that refuses
+    the listing (403, 404) shows the tree's error state with the
+    status; a file's URL can still be typed in the form.
+- **What may be read**: text only. Before a file's first read its
+  headers are checked: a content type that is not `text/*` (a `.jar`, a
+  `.gz`) is refused with a sentence, and a file with no content type is
+  refused when its first bytes hold a NUL. Compressed rotated files are
+  not read.
+- **How many lines**: **History Lines** is what the first read brings,
+  **2,000 by default** (as for every source) and **1 to 100,000** (as
+  for an SSH file). Lines cost bytes on this source, so the first read
+  is also capped at **32 MiB**: on the designed-against server a record
+  is about 300 bytes, so 2,000 lines are about 0.6 MB, 10,000 about
+  3 MB and 100,000 about 30 MB. When the cap stops the read short the
+  header says how many lines came. **Load Older** then brings the
+  History Lines before the oldest line held, a press at a time, back to
+  the file's start, so the whole file can be reached without
+  downloading it to open it; the tab holds at most the engine's window
+  (§5, 200 k records).
+- **The first read** is the tail, by a suffix range: `Range: bytes=-N`
+  starting at 256 KiB and doubling (to the 32 MiB cap) until History
+  Lines are held or the range reaches the file's start. The first line
+  of a range that does not start at byte 0 is dropped as partial. The
+  total length in `Content-Range` is the offset Follow starts from, and
+  the range's first whole line is the offset Load Older reads back
+  from.
+- **Load Older** (the toolbar; the Grafana source's button, §21, offered
+  here too) reads the range that ends at the oldest byte held, widened
+  the same way until History Lines more are held, puts them in front
+  and renumbers the window; Follow pauses and the view goes to the
+  newest of the older lines. At the file's start it is disabled, with
+  the reason in its tooltip.
+- **Following** polls: each interval asks `Range: bytes=<offset>-`.
+  - `206` is the bytes added; the offset moves by what came. Bytes after
+    the last line break are kept until their line break arrives, as on
+    any stream.
+  - `416` is nothing new, or a shorter file: the headers are asked for,
+    and a length below the offset means the file was **rotated** - the
+    window keeps what it has, a marker line says the file started again,
+    and reading resumes from byte 0. A file rotated and grown past the
+    old offset between two polls cannot be told from an append; the
+    first line after it may start part-way, which is accepted.
+  - Every request sends `Accept-Encoding: identity`, so offsets are the
+    file's own bytes whatever the server would compress.
+  - Follow stops when the tab closes, another file is picked or Follow
+    is turned off; cancel stops the request in flight.
+- **A server without byte ranges** answers a range request with `200`
+  and the whole file. The source still works: the first read keeps the
+  last History Lines of it, and each poll is conditional
+  (`If-None-Match` / `If-Modified-Since`; `304` is nothing new) and
+  skips to the offset while the body streams, without holding the file
+  in memory. The header says each read downloads the whole file; over
+  32 MiB Follow is turned off with that reason, and Load Older is
+  disabled with it.
+- **The records**: lines go through the shared parsers as for any
+  source (Auto by default). The designed-against server needed one
+  addition, made for every source rather than this one: **a JSON
+  trailer**. Its application writes each record as a Spring Boot line
+  followed by a line break and a JSON object with no line break after
+  it, so the next record's time runs straight on from the closing brace:
+
+  ```
+  2026-12-02T16:11:16.246+08:00  WARN 429685 --- [nio-8001-exec-4] o.s.a.Converter : Could not convert …
+  {"app_name": "orders", "app_version": "4.0.0", "hostname": "app-01"}2026-12-02T16:11:16.426+08:00  WARN 429685 --- …
+  ```
+
+  At ingest, a line that starts with a whole JSON object and has text
+  after its closing brace is split there: the object's keys become
+  **fields** of the record before it, and the rest starts the next
+  record, read as any plain line (its time, its level). A last line
+  that is only the object is the previous record's trailer too, once a
+  record precedes it. A file of JSON lines is not touched - there the
+  object is the whole line and Auto has already chosen JSON.
+- **Guards**: the source only sends `GET` and `HEAD`; a protected
+  environment does not restrict it. A URL that carries a password
+  (`http://user:secret@host/…`) is refused in the form with a sentence,
+  because a saved source's file is plain text and sign-in is not part
+  of this source. A refused connection, a timeout, a 403 or 404 and a
+  TLS failure are sentences in the error state of the column they
+  belong to (the tree's or the log's), never swallowed. Requests run on
+  the runtime with a connect timeout; nothing blocks the UI thread.
+- **Sidebar and tab**: the source wears a globe glyph in its rotating
+  source colour (CR-0059) - it is not a product, so it has no logo - the
+  same on its sidebar row, its tab, the header band and its dashboard
+  card. The tab's title is the saved name, else the host and port; its
+  tooltip shows the whole URL.
+- **Not in this source**: sign-in (Basic, a token, a cookie), a Verify
+  TLS switch or a private CA, compressed files, and two files of one
+  server side by side in one tab (Merge, §9, takes saved sources). Each
+  is a later item if the owner asks.
+- Testing: a local mock server in the crate's tests - an Apache and an
+  nginx listing kept as fixtures, a file that grows, a file that
+  shrinks, a server with ranges and one without.
 

@@ -206,6 +206,9 @@ Change Request : CR-0104
 > database, a slow disk or a server that is not on this machine; and
 > their App box names more than was walked on screen. What was walked is
 > written out per item; nothing is ticked on reading the code.
+>
+> **Shipped in:** app v0.159.1, 2026-12-02 (all twelve items' code; the
+> open boxes are checks still to be made, not work still to be built).
 
 ### BUG-0084 · Vault: unlocking derives the key on the UI thread
 - **State:** In-Progress · **Spec:** docs/06-security.md

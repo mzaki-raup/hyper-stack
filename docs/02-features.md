@@ -44,6 +44,9 @@ suggestion.
 | Detach tab to its own OS window | P2 | L | egui viewports |
 | Session audit log of commands run (local only) | P2 | M | Useful for DBAs and SREs |
 | Material icons inside each activity's work pane, switched on per activity in Settings → Appearance | P1 | S | Done 2026-11-02 (FEAT-0084) |
+| Keys that turn the tabs and the activities: Ctrl+Tab / Ctrl+Shift+Tab over the tabs of the activity in front, Alt+PageDown / Alt+PageUp over the rail (Home, the workspace's visible activities, Settings), all rebindable | P1 | S | Done 2026-12-02 (FEAT-0158); Alt+Tab is the operating system's own |
+| A **stall watch**: the shell times every call it makes into a tool on the UI thread and logs one that holds the window for 100 ms or more, by name | P1 | S | Done 2026-12-02 (FEAT-0160); the holds it finds are bug items (v0.14.0, v0.15.0) |
+| The status bar says what is loading: the running job's title, its percentage where the job reports one, and how many more are running | P1 | S | Done 2026-12-02 (FEAT-0160) |
 
 ## 2. Code editor (requested) — [spec](tools/editor.md)
 
@@ -231,6 +234,7 @@ suggestion.
 | Inspect (developer tools), Print, Clear Browsing Data — done | P1 | S |
 | Pages restored per workspace; Shift+click on a terminal link opens it here — done | P1 | S |
 | Favourites (a per-workspace tree with folders and a bar) and saved logins whose secrets live in the vault, with Fill in Password — done | P1 | M |
+| Ctrl+T and Ctrl+N open a new page and Ctrl+Tab / Ctrl+Shift+Tab turn the pages, also while a web page has the keyboard — done 2026-12-02 (FEAT-0159) | P1 | S |
 | Platforms other than Windows (webkit2gtk / WKWebView through `wry`) | P2 | M |
 
 ## 9c. Graphics (requested) — [spec](tools/graphics.md)
@@ -282,18 +286,52 @@ suggestion.
 | Server-fed Assignee and Priority pickers and a Due Date calendar — done 2026-11-05 (FEAT-0095) | P1 | S |
 | AI assistant: Summarise This Ticket, Draft a Reply, Suggest a Status — done 2026-10-31 | P1 | S |
 
+## 9g. Identity (owner's request, 2026-11-08) — [spec](tools/idm.md)
+
+| Feature | Priority | Effort |
+|---|---|---|
+| Keycloak through its Admin REST API: realms, users, groups, realm and client roles, clients, sessions, login and admin events, realm settings and export — done 2026-11-16 (FEAT-0109 to FEAT-0116) | P1 | L |
+| Every write guarded: a review of the change, a typed confirmation for delete, a local audit log, read-only on a protected environment until Allow Writes — done | P1 | M |
+| LDAP directories: users, groups and the directory tree with an attribute editor — done 2026-11-20 (FEAT-0117) | P1 | M |
+| Active Directory mode (FEAT-0118) | P2 | M |
+
+## 9h. Analytics (owner's request, 2026-11-20) — [spec](tools/analytics.md)
+
+| Feature | Priority | Effort |
+|---|---|---|
+| Metabase through its REST API, read-only: collections, search, questions drawn natively as charts, dashboards with filters, databases and SQL — done 2026-11-27 (FEAT-0126 to FEAT-0130) | P1 | L |
+| Tableau Server, SAS Viya, Apache Superset, Power BI Report Server (Basic or NTLM) and Grafana behind the same provider trait — built 2026-11-27 to 2026-11-30 (FEAT-0131, FEAT-0133 to FEAT-0137, FEAT-0145, FEAT-0146); the on-screen checks of Tableau, SAS Viya and Power BI against real servers are open | P1 | L |
+| Grafana also as a source in the Logs activity — done 2026-11-29 | P1 | M |
+
+## 9i. ETL (owner's request, 2026-11-26) — [spec](tools/etl.md)
+
+| Feature | Priority | Effort |
+|---|---|---|
+| Apache Hop projects read from their folder, read-only: project list, Settings → ETL, the tree with a filter, Search and Recent — done 2026-12-01 (FEAT-0138, FEAT-0139) | P1 | M |
+| Pipelines and workflows drawn as their real canvas, with Export SVG — done 2026-12-01 (FEAT-0140) | P1 | L |
+| Node detail, metadata (connections with Open in Database, run configurations, datasets, unit tests) and variables, secrets masked (FEAT-0141) | P1 | M |
+| Hop Server: runs and their logs (FEAT-0142) | P2 | L |
+
+## 9j. Email (owner's request, 2026-12-01) — [spec](tools/email.md)
+
+| Feature | Priority | Effort |
+|---|---|---|
+| The test mail a local SMTP catcher holds, a tab per server: Mailpit, MailCatcher, MailHog, smtp4dev and Inbucket behind one provider trait; list with search and Live, the message with text, HTML as sanitised text, headers, raw source and attachments, Open in Browser; delete and mark read, guarded; never sends — planned (FEAT-0148 to FEAT-0152) | P1 | L |
+
 ## 10. Devtools drawer (suggested) — [spec](tools/devtools.md)
 
 | Utility | Priority | Effort |
 |---|---|---|
-| JSON / YAML / TOML / XML format, validate, convert, query (JSONPath / jq-like) | P0 | M |
+| JSON / YAML / TOML / XML format, validate, convert, query (JSONPath / jq-like) — YAML ↔ JSON with key order kept (FEAT-0153) and Format, which lays out or minifies JSON, XML and SQL (FEAT-0157), done 2026-12-01; TOML and the query remain | P0 | M |
 | JWT decode and verify, Base64 / URL / HTML encode, hex | P0 | S |
 | Regex tester with highlighting and explanation | P0 | S |
 | Cron expression builder and next-runs preview | P0 | S |
 | UUID / ULID / random / password generator, hash (MD5/SHA/CRC/BLAKE3) | P0 | S |
 | Timestamp / timezone converter, duration calculator | P0 | S |
 | Text diff (reuses editor diff), Markdown preview, number base converter | P1 | S |
-| Colour picker/converter, fake data generator, SQL formatter, case converter | P1 | S |
+| Colour picker/converter, fake data generator, SQL formatter, case converter — Lorem Ipsum by paragraphs, sentences, words or characters in Generators (FEAT-0154) and the SQL formatter in Format (FEAT-0157) done 2026-12-01; names, emails and other fake data remain | P1 | S |
+| QR codes: text, URL, Wi-Fi, contact, email, SMS, phone and place, four correction levels, saved as PNG or SVG — done 2026-12-01 (FEAT-0155) | P1 | S |
+| Delimited text: CSV, TSV or any delimiter read into a table and written out with another delimiter, as a Markdown table or as JSON — done 2026-12-01 (FEAT-0156) | P1 | S |
 | Network tools: DNS lookup, TCP/HTTP ping, port check, whois, TLS certificate viewer — done 2026-10-30 (depth phase G) | P1 | M |
 | Local process and port viewer (what is listening on :8080) — done 2026-10-30 (depth phase G) | P1 | M |
 | Snippet manager (code, SQL, shell) with tags — done 2026-10-30 (depth phase G) | P1 | M |

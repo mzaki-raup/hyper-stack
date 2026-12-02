@@ -1,6 +1,6 @@
 # 04 — UI design
 
-**Status:** draft · **Last updated:** 2026-10-10
+**Status:** draft · **Last updated:** 2026-12-02
 
 ## 1. Window anatomy
 

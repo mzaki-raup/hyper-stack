@@ -1,6 +1,6 @@
 # Tool spec — Devtools drawer
 
-**Crate:** `tool-devtools` · **Priority:** P0 (core utilities) · P1 (network tools, process viewer, snippets, .env editor, scratchpad) · **Status:** first utilities implemented (2026-10-15); see §0
+**Crate:** `tool-devtools` · **Priority:** P0 (core utilities) · P1 (network tools, process viewer, snippets, .env editor, scratchpad) · **Status:** twenty-two utilities implemented (first set 2026-10-15, see §0; the latest five in the addendum of 2026-12-01)
 
 ## 0. What is implemented (2026-10-15)
 
@@ -95,8 +95,8 @@ individually ("JWT", "Cron") and can be pinned.
 |---|---|
 | **Regex** | Rust `regex` and PCRE-ish (`fancy-regex`) flavours, live highlighting of matches and groups, replace preview, explanation tree, flags, cheat sheet, test strings saved with the pattern, generate code snippet for Rust/JS/Python/Go (P1) |
 | **Case / lines** | snake/camel/kebab/title/upper/lower, sort/unique/reverse/shuffle lines, trim, remove duplicates, number lines, word/char counts |
-| **SQL formatter (P1)** | format and minify SQL per dialect (`sqlformat`), keyword case |
-| **Lorem / fake data (P1)** | names, emails, addresses, phone numbers, UUIDs, dates, JSON fixtures from a template (`fake` crate) |
+| **SQL formatter (P1)** | format and minify SQL per dialect (`sqlformat`), keyword case — done 2026-12-01 as part of **Format** (FEAT-0157; one dialect-agnostic layout, see the addendum) |
+| **Lorem / fake data (P1)** | names, emails, addresses, phone numbers, UUIDs, dates, JSON fixtures from a template (`fake` crate) — Lorem Ipsum done 2026-12-01 in **Generators** (FEAT-0154); names, emails, addresses and JSON fixtures are not built |
 | **Colour (P1)** | picker, hex/rgb/hsl/oklch conversion, contrast ratio (WCAG), palette shades |
 | **String escape** | shell (bash/PowerShell), SQL, JSON, C, regex escaping |
 

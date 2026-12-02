@@ -1,6 +1,6 @@
 # 03 — Architecture
 
-**Status:** draft · **Last updated:** 2026-10-10
+**Status:** draft · **Last updated:** 2026-12-02
 
 ## Shutting down (2026-10-25)
 
@@ -117,8 +117,13 @@ hyper-stack/
 │       ├── tool-s3/
 │       ├── tool-git/
 │       ├── tool-terminal/
-│       ├── tool-devtools/          # Base64, hashes, JWT, Firebase tokens, Jasypt, PKI messages (crypto.rs primitives)
+│       ├── tool-devtools/          # twenty-two utilities: Base64, hashes, JWT, Firebase tokens, Jasypt, PKI messages (crypto.rs primitives), regex, diff, URL, YAML and JSON, Format, QR codes, delimited text, generators, cron, units, network checks, listening ports, snippets, .env
 │       ├── tool-containers/
+│       ├── tool-queue/             # brokers behind one driver trait: RabbitMQ, Kafka, Redis Streams, NATS, MQTT
+│       ├── tool-automation/        # CI and automation servers: Jenkins, TeamCity, GitHub Actions, GitLab CI, Forgejo Actions, AWX, Puppet
+│       ├── tool-tracker/           # issue trackers and wikis: Jira, Redmine, GitHub / GitLab / Forgejo issues, Confluence
+│       ├── tool-analytics/         # BI servers behind a provider trait, read-only, charts with egui_plot (ADR-034)
+│       ├── tool-etl/               # Apache Hop projects read from their folder: tree, search, canvas (ADR-035)
 │       └── tool-idm/               # identity servers behind an IdmProvider trait: provider/keycloak/ (Admin REST), guarded.rs, audit.rs, mask.rs (ADR-032)
 ├── assets/
 │   ├── icon/                       # app icon: hyperstack.png (512 master), hyperstack.ico, hyperstack-<size>.png

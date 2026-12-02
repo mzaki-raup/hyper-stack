@@ -125,7 +125,8 @@ the fixtures behind them.
 | [Automation](#automation) | Jenkins, TeamCity, GitHub Actions, GitLab CI, Forgejo Actions, AWX and Puppet: jobs and runs, run with parameters, follow the log, guarded cancel |
 | [Tracker](#tracker) | Jira, Redmine, GitHub, GitLab and Forgejo issues and Confluence pages: queries, read, change status, edit with a review, comment, file new items |
 | [Identity](#identity) | Keycloak: users, groups, realm and client roles, clients, sessions, login and admin events, realm settings, realm export; LDAP directories: users and groups; every write guarded and audited |
-| [Analytics](#analytics) | Business intelligence servers, read-only: **Metabase** (password or API key) signs in, browses its collections and searches it; questions with charts and dashboards follow in later steps |
+| [Analytics](#analytics) | Business intelligence servers, read-only: **Metabase** collections, questions drawn as charts, dashboards with their filters, and SQL; **Tableau Server**, **SAS Viya**, **Apache Superset**, **Power BI Report Server** and **Grafana** too |
+| [ETL](#etl) | Apache **Hop** projects, read-only: the project tree with a filter, Search and Recent, pipelines and workflows drawn as their real canvas, Export SVG |
 | [API client](#api-client) | Requests, scripts, assistant |
 | [Devtools](#devtools) | JWT, hashes, Jasypt, PKI, regex, diff, Base64, URL, YAML and JSON, generators with Lorem Ipsum, QR codes, delimited text, Format (JSON, XML, SQL), cron, units, network checks, listening ports, snippets, .env editor; the utility toolbar row |
 | [Graphics](#graphics) | Activity dashboard, image and icon tabs, operations, crop |
@@ -718,7 +719,7 @@ Full reasoning in [docs/08-decisions.md](docs/08-decisions.md).
 | 09 | [CI/CD, releases and in-app updates](docs/09-ci-cd-and-updates.md) | Forgejo workflows, automatic versioning, signed release manifest, Settings → Updates (check, download, verify, install, revert), the public GitHub mirror (§10) |
 | 10 | [Depth programme](docs/10-depth-programme.md) | The Phase 2 / 3 items re-planned on 2026-10-30 as fifteen phases: Redis, SQL, SQL engines, Logs, SSH, S3, Devtools, SQL compare / ERD, Cassandra, forge integration, an Automation activity, a Queue activity (RabbitMQ, Kafka, …), ELK (Elasticsearch / Kibana), a Tracker activity (Jira, Redmine, GitLab, Confluence, …), Scratchpad folders |
 | — | [Workflows](.forgejo/workflows/) and [release scripts](scripts/) | Active Forgejo Actions (`ci.yml`, `release.yml`), their GitHub counterparts in [.github/workflows/](.github/workflows/) and the PowerShell scripts both run; [keys/](keys/) holds the release-signing public key |
-| — | [Tool specs](docs/tools/) | One design document per tool (editor, SQL database, NoSQL, Redis, logs, API client, SSH/SFTP, S3, Git, terminal, containers, devtools) |
+| — | [Tool specs](docs/tools/) | One design document per tool or activity, twenty-four in all; the table below lists them |
 
 ## Tool specs
 
@@ -740,6 +741,14 @@ Full reasoning in [docs/08-decisions.md](docs/08-decisions.md).
 | Graphics diagrams (editor and generator) | [tools/diagrams.md](docs/tools/diagrams.md) | Planned (R1: flowchart, architecture) |
 | Scratchpad | [tools/scratchpad.md](docs/tools/scratchpad.md) | Yes |
 | Browser | [tools/browser.md](docs/tools/browser.md) | Windows |
+| Git activity (dashboard, File Status, History, hosts) | [tools/git-activity.md](docs/tools/git-activity.md) | Built |
+| Queue (RabbitMQ, Kafka, Redis Streams, NATS, MQTT) | [tools/queue.md](docs/tools/queue.md) | Built (Kafka TLS and OAUTHBEARER open) |
+| Automation (Jenkins, TeamCity, GitHub Actions, GitLab CI, Forgejo Actions, AWX, Puppet) | [tools/automation.md](docs/tools/automation.md) | Built (AWX not yet against a live server) |
+| Tracker (Jira, Redmine, GitHub, GitLab, Forgejo, Confluence) | [tools/tracker.md](docs/tools/tracker.md) | Built (Jira and Confluence against a mock only) |
+| Identity (Keycloak, LDAP) | [tools/idm.md](docs/tools/idm.md) | Built (Active Directory mode open) |
+| Analytics (Metabase, Tableau Server, SAS Viya, Superset, Power BI Report Server, Grafana) | [tools/analytics.md](docs/tools/analytics.md) | Built, read-only |
+| ETL (Apache Hop) | [tools/etl.md](docs/tools/etl.md) | Built in part: tree, search and canvas; node detail and Hop Server planned |
+| Email (Mailpit, MailCatcher, MailHog, smtp4dev, Inbucket) | [tools/email.md](docs/tools/email.md) | Planned |
 
 ## Build and run
 
@@ -796,6 +805,9 @@ hyper-stack/
 │   ├── hs-ui/                 # shared widgets: tab strip, data table, tree, palette, theme
 │   ├── hs-editor/             # text buffer + highlighting + editor widget (used by several tools)
 │   ├── hs-term/               # terminal grid, PTY, SSH shell transport
+│   ├── hs-git/, hs-ssh/, hs-container/   # the Git read side, SSH/SFTP sessions, container engines and clusters
+│   ├── hs-lsp/, hs-dap/       # language-server and debug-adapter clients
+│   ├── hs-diagram/            # diagram document, layout and SVG/PNG/PDF export
 │   └── tools/
 │       ├── tool-editor/
 │       ├── tool-db/           # SQL: driver/ (postgres, mysql, sqlite, mssql, clickhouse, duckdb, odbc), splitter + classifier, grid
@@ -808,7 +820,15 @@ hyper-stack/
 │       ├── tool-git/
 │       ├── tool-terminal/
 │       ├── tool-containers/
-│       └── tool-devtools/
+│       ├── tool-devtools/
+│       ├── tool-browser/      # browser chrome and page model (the native web views live in the binary)
+│       ├── tool-graphics/     # image and icon editing, diagram editor and generator
+│       ├── tool-queue/        # RabbitMQ, Kafka, Redis Streams, NATS, MQTT
+│       ├── tool-automation/   # Jenkins, TeamCity, GitHub Actions, GitLab CI, Forgejo Actions, AWX, Puppet
+│       ├── tool-tracker/      # Jira, Redmine, GitHub / GitLab / Forgejo issues, Confluence
+│       ├── tool-idm/          # Keycloak and LDAP behind one provider trait
+│       ├── tool-analytics/    # Metabase, Tableau Server, SAS Viya, Superset, Power BI Report Server, Grafana
+│       └── tool-etl/          # Apache Hop projects: tree, search, canvas
 ├── assets/
 │   └── icon/                  # hyperstack.png (512 master), hyperstack.ico, PNG sizes — regenerate with scripts/make-icons.ps1
 ├── locales/                   # Fluent .ftl files

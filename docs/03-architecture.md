@@ -212,6 +212,25 @@ sequenceDiagram
   token. The dock's Jobs panel lists them; toasts summarise completion.
 - **Back-pressure.** Channels are bounded; streaming result sets and terminal
   output use chunked messages, and the sender awaits capacity.
+- **The stall watch (FEAT-0160, 2026-12-01).** "The UI thread never blocks"
+  is measured, not hoped: the shell times every call it makes into a tool
+  on the UI thread - `create`, `pane` (`Tool::ui`), `sidebar`, `toolbar`,
+  `open`, `command`, `event`, `save state` - and two pieces of its own
+  work, `shell layout write` and `browser host` (the web views' sync),
+  and brackets each frame (`hyperstack::stall`). A call or a frame of 100 ms or more writes a
+  `WARN stall:` line that names the tool and the call
+  (`the UI thread was held 412 ms by terminal pane`; `a frame took 431 ms;
+  its slowest call was terminal pane (412 ms)`); a frame that is slow with
+  no slow call in it is the shell's own work and says so. From 30 ms a
+  call is written at debug level, for a measuring session. A call site
+  writes at most one line of each kind in five seconds (the warning has
+  its own count, so a pane that is noted often still gets it), and a quick call costs two
+  clock reads and no allocation. The same measurement runs without a
+  screen in `stall_tests`: every activity is created and drawn in a test
+  harness, from the rail and as a tab, and the time of each call is
+  printed; `HS_HOP_PROJECT` adds a Hop project opened from its folder.
+  Fix what the log names by moving the work to the runtime and drawing a
+  Loading state meanwhile - never by raising the threshold.
 
 ## 4. The `Tool` trait
 

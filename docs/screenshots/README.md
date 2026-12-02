@@ -47,6 +47,16 @@ Noto Color (the default).
   and without U+FE0F, flags, keycaps, skin tones, joined emoji, and a
   Markdown table with emoji in its cells.
 
+## 2026-12-02: Loading in the status bar (FEAT-0160)
+
+Taken from the `batch/v0.14.0` release build with `scripts/gui-smoke.ps1` on
+the scratch data folder at 1736 x 900. The project on screen is made up:
+20,000 generated pipeline files in a scratch folder.
+
+- `status-loading.png` - the ETL activity reading a large project: its
+  pane says Reading with Cancel, and the status bar says Loading with the
+  job's title and its percentage.
+
 ## 2026-12-01: five more Devtools tools (FEAT-0153 to FEAT-0157)
 
 Taken from the `batch/v0.13.0` release build with `scripts/gui-smoke.ps1` on

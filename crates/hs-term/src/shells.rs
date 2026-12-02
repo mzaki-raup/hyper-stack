@@ -34,9 +34,23 @@ impl ShellProfile {
 /// which can take seconds). Call [`prefetch`] at startup so the first
 /// terminal opens without waiting.
 pub fn profiles() -> std::sync::Arc<Vec<ShellProfile>> {
-    static CACHE: std::sync::OnceLock<std::sync::Arc<Vec<ShellProfile>>> =
-        std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Arc::new(detect())).clone()
+}
+
+static CACHE: std::sync::OnceLock<std::sync::Arc<Vec<ShellProfile>>> = std::sync::OnceLock::new();
+
+/// The detected profiles if detection has finished, and `None` while it
+/// has not - never a wait. This is the one for the UI thread: [`profiles`]
+/// waits for the detection thread, and with WSL slow to answer that was
+/// half a second of a window that did not respond (BUG-0092). Detection
+/// is started here if nothing has started it.
+pub fn ready() -> Option<std::sync::Arc<Vec<ShellProfile>>> {
+    if let Some(found) = CACHE.get() {
+        return Some(found.clone());
+    }
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(prefetch);
+    None
 }
 
 /// Run detection on a background thread so [`profiles`] is instant later.
@@ -247,6 +261,25 @@ fn decode_utf16le_or_utf8(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `ready` is the detection's answer once there is one - the same list
+    /// `profiles` gives - and it is what starts the detection when nobody
+    /// has.
+    #[test]
+    fn ready_gives_the_detected_shells_once_they_are_known() {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let found = loop {
+            if let Some(found) = ready() {
+                break found;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "detection never finished"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert!(std::sync::Arc::ptr_eq(&found, &profiles()));
+    }
 
     #[test]
     fn at_least_one_shell_is_detected() {

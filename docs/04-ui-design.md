@@ -87,6 +87,19 @@ Regions, top to bottom:
    failed assertions, SQL errors). The quick shell was removed on
    2026-10-18. Height persisted.
 8. **Status bar** — tool-supplied left segments, global right segments.
+   While a background job runs, the bar says so after the status text
+   (FEAT-0160, 2026-12-01): a mark and **Loading: <the job's title>**,
+   with **· 42%** when the job reports how far along it is (a fraction,
+   or bytes of a known total - `Progress::percent`) and **+2 more** when
+   others run beside it (`status-loading`, `status-loading-percent`,
+   `status-loading-more`). It is the job started last; the Jobs button on
+   the right still counts them all and opens the list. A title is cut at
+   60 characters so the right-hand segments keep their place, and the bar
+   is drawn again four times a second while a job runs so the figure
+   moves - a still mark and not egui's spinner, which asks for a repaint
+   on every frame and would run every pane at the display's rate for as
+   long as a job lasted. What a work pane shows while its own content loads is the
+   pane's Loading state, as every async action has one.
 
 ### 1.6 UI/UX consistency rules
 
@@ -289,7 +302,7 @@ closing (CR-0029).
 
 | Action | Mouse | Keyboard |
 |---|---|---|
-| Switch | click | Ctrl+Tab / Ctrl+Shift+Tab (MRU), Ctrl+1…9, Ctrl+PgUp/PgDn (by position) |
+| Switch | click | Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PgUp/PgDn (by position, round the ends; §7), Ctrl+1…9 |
 | New (launcher) | `+` or double-click empty strip | Ctrl+T |
 | Close | ✕, middle-click | Ctrl+W (asks if dirty) |
 | Reopen closed | — | Ctrl+Shift+T |
@@ -575,7 +588,9 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Shortcut | Action |
 |---|---|
 | Ctrl+T / Ctrl+W / Ctrl+Shift+T | new tab / close / reopen |
-| Ctrl+Tab, Ctrl+1…9 | switch tabs |
+| Ctrl+Tab / Ctrl+Shift+Tab | the next / the previous tab of the activity in front, round the ends (Ctrl+PageDown / Ctrl+PageUp do the same) |
+| Alt+PageDown / Alt+PageUp | the next / the previous activity on the rail, round the ends |
+| Ctrl+1…9 | switch tabs |
 | Ctrl+Shift+P, Ctrl+P | palette, quick-open |
 | Ctrl+B | toggle sidebar |
 | Ctrl+J | toggle bottom dock |
@@ -590,6 +605,36 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 
 Tool-specific maps live in each tool spec. Conflicts are shown in the
 shortcuts page.
+
+**Turning tabs and activities (FEAT-0158, 2026-12-01).**
+
+- **Ctrl+Tab** and **Ctrl+Shift+Tab** (`tab.cycle`, `tab.cycle_back`)
+  turn the tabs of the activity in front, in the strip's order and round
+  the ends; Ctrl+PageDown and Ctrl+PageUp (`tab.next`, `tab.prev`) are
+  the same two moves. The tool in front is asked first
+  (`Tool::run_command("tab.cycle")`): an activity that is one tab holding
+  pages of its own - the Browser - turns those instead. egui moves the
+  focus only on a bare Tab or Shift+Tab, so the two never fight.
+- **Alt+PageDown** and **Alt+PageUp** (`activity.next`,
+  `activity.prev`) walk the rail from top to bottom and round again:
+  Home, the activities this workspace shows in its own order
+  (Settings → Appearance → Activity Rail; a hidden one is skipped), then
+  Settings. It is the rail's own click: an activity's tab comes back to
+  the front, and one with no tab yet opens its first. Alt+Tab was asked
+  for and is the operating
+  system's own window switcher, which an application never sees; the
+  owner chose these two instead (2026-12-01). From an activity the rail
+  does not show, forward starts at Home and back at Settings.
+- **New Tab** (Ctrl+T, `tab.new`) also asks the tool in front first, so
+  in the Browser it is a new page; everywhere else it is the launcher,
+  as before.
+- These four keys are taken out of the frame's input when they trigger:
+  left in, Ctrl+Tab would also put a tab character into a focused
+  multi-line field and into a shell. Like every global shortcut they do
+  nothing while the command palette is open, whose own field has the
+  keyboard then.
+- All of them are in Settings → Shortcuts like every other binding, and
+  Next Activity and Previous Activity are in the command palette.
 
 The workspace switcher shows each workspace with its own logo (the
 folder glyph when none is set) and a trash icon on every row while more

@@ -229,7 +229,48 @@ pub struct Lsp {
     actions: Vec<LspAction>,
     wake: Arc<dyn Fn() + Send + Sync>,
     id: egui::Id,
+    /// What `registry::resolve` said for a language, and when. The status
+    /// segment asks on every frame, and resolving looks for the server's
+    /// command in every `PATH` folder under every `PATHEXT` name - several
+    /// hundred file checks a frame for a language whose server is not
+    /// installed (BUG-0081).
+    resolved: ResolveCache,
 }
+
+/// A language's resolved server, with the moment it was resolved.
+#[derive(Default)]
+struct ResolveCache(std::cell::RefCell<HashMap<String, (std::time::Instant, Option<Resolved>)>>);
+
+impl ResolveCache {
+    /// The answer for `language`: the kept one while it is younger than
+    /// [`RESOLVED_TTL`] at `now`, else whatever `resolve` says, kept.
+    fn get(
+        &self,
+        language: &str,
+        now: std::time::Instant,
+        resolve: impl FnOnce() -> Option<Resolved>,
+    ) -> Option<Resolved> {
+        if let Some((at, resolved)) = self.0.borrow().get(language)
+            && now.saturating_duration_since(*at) < RESOLVED_TTL
+        {
+            return resolved.clone();
+        }
+        let resolved = resolve();
+        self.0
+            .borrow_mut()
+            .insert(language.to_string(), (now, resolved.clone()));
+        resolved
+    }
+
+    fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+}
+
+/// How long a language's resolved server is believed before `PATH` is
+/// searched again: long enough to cost nothing, short enough that a server
+/// installed a moment ago is found without a restart.
+const RESOLVED_TTL: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Lsp {
     pub fn new(s: &Services, id: egui::Id) -> Self {
@@ -258,6 +299,7 @@ impl Lsp {
             actions: Vec::new(),
             wake: Arc::new(move || waker.request_repaint()),
             id: id.with("lsp"),
+            resolved: ResolveCache::default(),
         };
         me.read_settings(s);
         me
@@ -290,6 +332,9 @@ impl Lsp {
         if !self.read_settings(s) {
             return false;
         }
+        // The overrides changed: what was resolved under the old ones is
+        // not an answer any more.
+        self.resolved.clear();
         self.shutdown_all();
         true
     }
@@ -1751,6 +1796,14 @@ impl Lsp {
         }
     }
 
+    /// `registry::resolve` for `language`, from memory while the answer is
+    /// younger than [`RESOLVED_TTL`].
+    fn resolve_cached(&self, language: &str) -> Option<Resolved> {
+        self.resolved.get(language, std::time::Instant::now(), || {
+            hs_lsp::registry::resolve(language, &self.overrides)
+        })
+    }
+
     /// The status-bar segment for a file: the server's state, or how to
     /// install one: `(text, tooltip, busy)`. `None` when there is nothing
     /// to say (servers off, a language without one).
@@ -1784,7 +1837,7 @@ impl Lsp {
                 install: None,
             });
         }
-        let spec = hs_lsp::registry::resolve(language, &self.overrides)?;
+        let spec = self.resolve_cached(language)?;
         if spec.path.is_some() {
             // Installed, but this file has no server session (no project).
             return None;
@@ -1895,6 +1948,61 @@ fn markdown(ui: &mut egui::Ui, theme: &Theme, text: &str, font_size: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0081: the status segment asked for the server on every frame,
+    /// and every answer searched PATH. One search serves five seconds.
+    #[test]
+    fn a_resolved_server_is_asked_for_once_in_five_seconds() {
+        let server = |id: &str| Resolved {
+            language: "rust".into(),
+            language_id: "rust".into(),
+            id: id.into(),
+            command: id.into(),
+            args: Vec::new(),
+            install: String::new(),
+            install_command: String::new(),
+            install_url: String::new(),
+            path: None,
+        };
+        let cache = ResolveCache::default();
+        let asked = std::cell::Cell::new(0);
+        let ask = |id: &'static str| {
+            let asked = &asked;
+            move || {
+                asked.set(asked.get() + 1);
+                Some(server(id))
+            }
+        };
+        let start = std::time::Instant::now();
+        let later = |secs| start + std::time::Duration::from_secs(secs);
+        assert_eq!(
+            cache.get("rust", start, ask("first")).expect("a server").id,
+            "first"
+        );
+        // Sixty frames a second for four seconds: one search.
+        for _ in 0..240 {
+            cache.get("rust", later(4), ask("second"));
+        }
+        assert_eq!(asked.get(), 1);
+        // After five seconds PATH is searched again: a server installed
+        // meanwhile is found.
+        assert_eq!(
+            cache
+                .get("rust", later(6), ask("second"))
+                .expect("a server")
+                .id,
+            "second"
+        );
+        assert_eq!(asked.get(), 2);
+        // Another language is its own answer, and "no server" is kept too.
+        assert!(cache.get("toml", later(6), || None).is_none());
+        assert!(cache.get("toml", later(7), ask("never")).is_none());
+        assert_eq!(asked.get(), 2);
+        // New overrides: nothing kept is an answer any more.
+        cache.clear();
+        cache.get("rust", later(7), ask("third"));
+        assert_eq!(asked.get(), 3);
+    }
 
     #[test]
     fn word_start_finds_the_identifier_under_or_before_the_cursor() {

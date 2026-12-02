@@ -5,7 +5,7 @@ States: `Completed` · `In-Progress` · `Pending`. Update a line only after the
 work is verified (checks pass and the feature was exercised in the running
 app), then commit and push.
 
-Last updated: 2026-11-06 (the table designer (FEAT-0103) released in v0.127.0; the v0.7.4 and v0.7.6 batches and the 2026-11-06 follow-ups recorded; Kafka SASL verified against a broker; depth phases K, L and N still open on the servers this machine cannot run)
+Last updated: 2026-12-02 (five Devtools tools released in v0.158.0; the tab and activity keys, the Browser's keys inside a page, the stall watch and the first four holds it found are built, with the on-screen check to follow; the table designer (FEAT-0103) released in v0.127.0; the v0.7.4 and v0.7.6 batches and the 2026-11-06 follow-ups recorded; Kafka SASL verified against a broker; depth phases K, L and N still open on the servers this machine cannot run)
 
 ## Planning
 
@@ -694,3 +694,15 @@ and ADR-025.
 | QR Code: text, link, Wi-Fi, contact, email, SMS, phone and place (FEAT-0155) | Completed | Drawn dark on white, saved as PNG or SVG; every kind's code read back by an independent decoder in a test. Seen on screen 2026-12-01 |
 | Delimited Text: CSV, tabs or any delimiter to a table, another delimiter, Markdown or JSON (FEAT-0156) | Completed | Delimiter detected; ragged rows counted. Seen on screen 2026-12-01 |
 | Format: prettify and minify JSON, XML and SQL (FEAT-0157) | Completed | Language detected; the two minifiers never change what the text says. The Database activity shares the SQL formatter. Seen on screen 2026-12-01 |
+
+## Owner's requests, 2026-12-01 (keys for tabs and activities; a window that never stalls)
+
+| Item | State | Notes |
+|---|---|---|
+| Ctrl+Tab / Ctrl+Shift+Tab turn the activity's tabs; Alt+PageDown / Alt+PageUp walk the rail (FEAT-0158) | Completed | Seen on screen 2026-12-02: Devtools' tabs both ways, the rail round both ends and past a hidden activity, and from inside a shell with nothing left in the prompt |
+| Browser: Ctrl+T and Ctrl+N open a page, Ctrl+Tab turns the pages, also while a web page has the keyboard (FEAT-0159) | Completed | Seen on screen 2026-12-02 with the address bar focused and after a click inside a page; a page's own script cannot fire them (the keys must be held down) |
+| The stall watch, and Loading with a percentage in the status bar (FEAT-0160) | In-Progress | The watch and the Loading line are built and seen on screen 2026-12-02 (a 20,000-file project read from 3% to 45%); every activity timed without a screen; nine of twenty-three opened on screen, the rest and a clean Browser log are what is left |
+| Opening a shell no longer holds the window (BUG-0083), nor does a Terminal tab restored at startup (BUG-0092); the workspace logo is no longer read on every frame (BUG-0080) | Completed | Seen on screen 2026-12-02: the shell opens with no stall line, the start's log is clean where it had 536 ms, a replaced logo shows within a second |
+| The language-server lookup and Base64 no longer work on every frame (BUG-0081, BUG-0082) | In-Progress | Fixed 2026-12-01, each with its test; not yet looked at on screen |
+| ETL: opening a Hop project holds the window (BUG-0079) | In-Progress | Not reproduced 2026-12-02, in the harness or in the running app (538 and 20,000 files, no stall line); the watch now names the call in the owner's own log |
+| The other holds the audit and the watch found (BUG-0084 to BUG-0096, without BUG-0092) | Pending | Read in the code; the Browser's web view (670 ms) and the layout write (32 ms) measured; v0.15.0 |

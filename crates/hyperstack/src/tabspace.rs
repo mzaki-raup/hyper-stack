@@ -330,7 +330,9 @@ impl TabSpace {
         restore: Option<serde_json::Value>,
     ) -> u64 {
         let id = alloc_tab_id();
-        let mut tool = factory.create(services, restore);
+        let mut tool = crate::stall::timed(factory.descriptor().id, "create", || {
+            factory.create(services, restore)
+        });
         let factory_id = factory.descriptor().id.to_string();
         // The first tab of an activity that wants a home becomes it. There
         // is never a second: this is asked before the tab is pushed, so a
@@ -496,7 +498,7 @@ impl TabSpace {
                     pinned: t.pinned,
                     colour: t.colour.map(|c| [c.r(), c.g(), c.b()]),
                     home: t.home,
-                    state: t.tool.save_state(),
+                    state: crate::stall::timed(&t.factory_id, "save state", || t.tool.save_state()),
                 })
                 .collect(),
             active: self.active,
@@ -565,7 +567,9 @@ impl TabSpace {
             let Some(factory) = factories.get(id.as_str()) else {
                 continue;
             };
-            let mut tool = factory.create(services, None);
+            let mut tool = crate::stall::timed(factory.descriptor().id, "create", || {
+                factory.create(services, None)
+            });
             tool.set_home_tab(true, services);
             let new_id = alloc_tab_id();
             self.tabs.insert(
@@ -592,7 +596,9 @@ impl TabSpace {
             let Some(factory) = factories.get(lt.tool.as_str()) else {
                 continue;
             };
-            let mut tool = factory.create(services, Some(lt.state.clone()));
+            let mut tool = crate::stall::timed(factory.descriptor().id, "create", || {
+                factory.create(services, Some(lt.state.clone()))
+            });
             // Which tab is the home tab was decided when it was opened and
             // saved with the layout; a tab restored from an older layout,
             // or from one written before an activity had a home, is never

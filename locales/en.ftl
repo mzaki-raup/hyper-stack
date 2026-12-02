@@ -76,6 +76,9 @@ status-jobs = { $n ->
     [one] 1 job
    *[other] { $n } jobs
 }
+status-loading = Loading: { $title }
+status-loading-percent = Loading: { $title } · { $percent }%
+status-loading-more = +{ $n } more
 env-none = No Environment
 env-switch = Switch Environment
 env-protected = Protected
@@ -975,6 +978,8 @@ terminal-restart = Restart
 terminal-clear = Clear
 terminal-exited = The shell exited with code { $code }.
 terminal-no-shell = No shell was found on this machine.
+terminal-starting = Starting { $shell }…
+terminal-finding-shells = Looking for the shells on this machine…
 terminal-no-cluster = That cluster connection no longer exists.
 terminal-find = Find
 terminal-find-placeholder = Find in output…
@@ -1450,6 +1455,8 @@ cmd-close-tab = Close Tab
 cmd-reopen-tab = Reopen Closed Tab
 cmd-next-tab = Next Tab
 cmd-prev-tab = Previous Tab
+cmd-next-activity = Next Activity
+cmd-prev-activity = Previous Activity
 cmd-toggle-sidebar = Toggle Sidebar
 cmd-toggle-dock = Toggle Bottom Dock
 cmd-settings = Open Settings

@@ -181,6 +181,15 @@ pub struct KeymapFile {
 pub struct Keymap {
     bindings: BTreeMap<String, KeyCombo>,
     overrides: BTreeMap<String, String>,
+    /// Changes whenever the bindings do ([`Keymap::revision`]).
+    revision: u64,
+}
+
+/// The next revision: counted across every keymap of the run, so one
+/// loaded in place of another never repeats the other's number.
+fn next_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 pub const DEFAULTS: &[(&str, &str)] = &[
@@ -189,6 +198,14 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("tab.reopen", "Ctrl+Shift+T"),
     ("tab.next", "Ctrl+PageDown"),
     ("tab.prev", "Ctrl+PageUp"),
+    // The same two moves on the keys a browser uses. egui moves the focus
+    // only on a bare Tab or Shift+Tab, so these never fight it.
+    ("tab.cycle", "Ctrl+Tab"),
+    ("tab.cycle_back", "Ctrl+Shift+Tab"),
+    // Alt+Tab is the operating system's; the activities take the keys
+    // beside the tabs' own.
+    ("activity.next", "Alt+PageDown"),
+    ("activity.prev", "Alt+PageUp"),
     ("palette.commands", "Ctrl+Shift+P"),
     ("palette.quick_open", "Ctrl+P"),
     ("view.sidebar", "Ctrl+B"),
@@ -281,7 +298,14 @@ impl Keymap {
                 }
             }
         }
+        km.revision = next_revision();
         km
+    }
+
+    /// A number that is different after any change to the bindings, so
+    /// what is derived from them can be kept until it moves.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn save(&self, path: &Path) -> storage::Result<()> {
@@ -303,6 +327,7 @@ impl Keymap {
             Some(c) => {
                 self.bindings.insert(action.to_string(), c);
                 self.overrides.insert(action.to_string(), combo.to_string());
+                self.revision = next_revision();
                 true
             }
             None => false,
@@ -350,6 +375,47 @@ mod tests {
         assert_eq!(KeyCombo::parse("Ctrl+1").unwrap().display(), "Ctrl+1");
         assert!(KeyCombo::parse("Ctrl+").is_none());
         assert!(KeyCombo::parse("Ctrl+Bogus").is_none());
+    }
+
+    /// Every default parses (a binding that does not is silently absent)
+    /// and no two actions share a key - the four that turn tabs and
+    /// activities among them (FEAT-0158).
+    #[test]
+    fn the_defaults_parse_and_do_not_collide() {
+        for (action, combo) in DEFAULTS {
+            assert!(KeyCombo::parse(combo).is_some(), "{action}: {combo}");
+        }
+        let km = Keymap::load(Path::new("no-such-folder/shortcuts.toml"));
+        assert_eq!(km.all().count(), DEFAULTS.len());
+        let conflicts: Vec<String> = km
+            .conflicts()
+            .into_iter()
+            .map(|(combo, actions)| format!("{} -> {}", combo.display(), actions.join(", ")))
+            .collect();
+        assert!(conflicts.is_empty(), "{conflicts:?}");
+        for (action, combo) in [
+            ("tab.cycle", "Ctrl+Tab"),
+            ("tab.cycle_back", "Ctrl+Shift+Tab"),
+            ("activity.next", "Alt+PageDown"),
+            ("activity.prev", "Alt+PageUp"),
+        ] {
+            assert_eq!(km.get(action).map(|c| c.display()).as_deref(), Some(combo));
+        }
+    }
+
+    #[test]
+    fn a_change_to_the_bindings_moves_the_revision() {
+        let mut km = Keymap::load(Path::new("no-such-folder/shortcuts.toml"));
+        let first = km.revision();
+        assert!(!km.set("tab.new", "Ctrl+"));
+        assert_eq!(km.revision(), first);
+        assert!(km.set("tab.new", "Ctrl+Alt+T"));
+        assert_ne!(km.revision(), first);
+        // Another keymap in its place is another revision too.
+        assert_ne!(
+            Keymap::load(Path::new("no-such-folder/shortcuts.toml")).revision(),
+            first
+        );
     }
 
     #[test]

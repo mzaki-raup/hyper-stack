@@ -93,6 +93,9 @@ pub enum HostEvent {
     /// A page asked for a new window (target=_blank): open it as a page.
     NewWindow(u64, String),
     Error(u64, String),
+    /// A key the app asked for (`TabDesire::keys`) was pressed while the
+    /// page had the keyboard, as `KeyCombo::display` writes it.
+    Key(u64, String),
 }
 
 #[derive(Debug, Default)]
@@ -109,6 +112,11 @@ pub struct TabDesire {
     /// Favorites. The shell's own modals are known to `app.rs`; a tool's
     /// are not, so the tool says so here. Owner's report, 2026-10-17.
     pub overlay: bool,
+    /// The key combinations a page hands back instead of keeping
+    /// (`page_keys`): a web view with the keyboard swallows every key, so
+    /// the app's own shortcuts would stop at the page. Shared, and made
+    /// again only when the keymap changes.
+    pub keys: Arc<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -226,6 +234,32 @@ pub const INIT_SCRIPT: &str = r#"
 (function () {
   if (window.__hs) return;
   const ADS = '.adsbygoogle, ins.adsbygoogle, [id^="google_ads"], [id^="div-gpt-ad"], [class*="ad-slot"], [class*="ad_slot"], [class*="advert"], [id*="advert"], [class*="sponsored"], iframe[src*="doubleclick"], iframe[src*="googlesyndication"], iframe[src*="adnxs"], iframe[src*="taboola"], iframe[src*="outbrain"], iframe[src*="criteo"], [data-ad-slot], [data-ad-client], .taboola, .OUTBRAIN, #taboola-below-article, .trc_related_container';
+  // The app's shortcuts that must work while a page has the keyboard. The
+  // host says which (`keys`); the page asks for them when it starts, so a
+  // rebound key reaches a page opened before the change.
+  const KEYS = new Set();
+  const CODES = { Backquote: '`', Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'", ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Space: 'Space' };
+  // The key as the keymap names it. A letter or a digit is the one the
+  // layout types (Ctrl+T is T on Dvorak too), as the app's own window
+  // reads it; where the layout types no such character (Cyrillic, Greek)
+  // it is the key's position, which is also what the app falls back to.
+  const keyName = (e) => {
+    if (/^[a-z0-9]$/i.test(e.key)) return e.key.toUpperCase();
+    const c = e.code || '';
+    if (c.startsWith('Key')) return c.slice(3);
+    if (c.startsWith('Digit')) return c.slice(5);
+    return CODES[c] || e.key;
+  };
+  const post = (m) => { try { window.ipc.postMessage(m); } catch (e) {} };
+  window.addEventListener('keydown', (e) => {
+    if (!KEYS.size || !(e.ctrlKey || e.altKey || /^F\d+$/.test(e.key))) return;
+    if (e.getModifierState && e.getModifierState('AltGraph')) return;
+    const combo = (e.ctrlKey ? 'Ctrl+' : '') + (e.shiftKey ? 'Shift+' : '') + (e.altKey ? 'Alt+' : '') + keyName(e);
+    if (!KEYS.has(combo)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    post('hs-key:' + combo);
+  }, true);
   const style = (id, css) => {
     let s = document.getElementById(id);
     if (css === null) { if (s) s.remove(); return; }
@@ -243,9 +277,60 @@ pub const INIT_SCRIPT: &str = r#"
     ads(on) {
       style('__hs_ads', on ? ADS + '{display:none !important;visibility:hidden !important}' : null);
     },
+    keys(list) {
+      KEYS.clear();
+      for (const k of list) KEYS.add(k);
+    },
   };
+  post('hs-keys?');
 })();
 "#;
+
+/// The shortcuts a page with the keyboard hands back to the app: the ones
+/// that open and turn tabs and activities, and nothing else. A page can
+/// post any message it likes, so this list is also all a page can ever
+/// make the app do - none of them changes or sends anything.
+///
+/// What stands between a page's script and these: the host takes a key
+/// only while the keys it names are held down on the keyboard and its
+/// page is the one showing, and the tool acts on one a frame.
+pub const PAGE_ACTIONS: &[&str] = &[
+    "tab.new",
+    "file.new",
+    "tab.cycle",
+    "tab.cycle_back",
+    "tab.next",
+    "tab.prev",
+    "activity.next",
+    "activity.prev",
+];
+
+/// The key combinations of `PAGE_ACTIONS` as they are bound now, written
+/// as `KeyCombo::display` writes them (which is what the page builds).
+pub fn page_keys(keymap: &hs_core::shortcuts::Keymap) -> Vec<String> {
+    PAGE_ACTIONS
+        .iter()
+        .filter_map(|a| keymap.get(a))
+        .map(|c| c.display())
+        .collect()
+}
+
+/// The action a combination a page sent stands for, if it is one of
+/// `PAGE_ACTIONS`' bindings; anything else a page sends is dropped.
+pub fn page_action(keymap: &hs_core::shortcuts::Keymap, combo: &str) -> Option<&'static str> {
+    PAGE_ACTIONS
+        .iter()
+        .copied()
+        .find(|a| keymap.get(a).is_some_and(|c| c.display() == combo))
+}
+
+/// The page `step` places after `active` of `len`, round the ends.
+fn turned(active: usize, len: usize, step: i32) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    (active as i64 + i64::from(step)).rem_euclid(len as i64) as usize
+}
 
 // ---------------------------------------------------------------------------
 // The tool
@@ -350,6 +435,8 @@ impl ToolFactory for BrowserFactory {
             state,
             tab_id: 0,
             focus_address: 0,
+            page_keys: Arc::default(),
+            page_keys_at: None,
             address_focused: false,
             pending: Vec::new(),
             active_favicon: None,
@@ -376,6 +463,9 @@ pub struct BrowserTool {
     /// window gets WM_KILLFOCUS and egui drops the field's focus with
     /// it - so one request is lost (owner's report, 2026-10-29).
     focus_address: u8,
+    /// `page_keys` of the keymap at the revision beside it.
+    page_keys: Arc<Vec<String>>,
+    page_keys_at: Option<u64>,
     /// The address bar had keyboard focus last frame, so the page's own
     /// URL reports must not overwrite what is being typed.
     address_focused: bool,
@@ -612,7 +702,12 @@ impl BrowserTool {
         self.pending.push(Cmd::Navigate(id, url));
     }
 
-    fn apply_events(&mut self) {
+    /// Take the host's news for this tab's pages. Returns the shortcut
+    /// keys the page in front sent; one from a page behind it is dropped
+    /// (a page that is not showing has no keyboard to speak of).
+    fn apply_events(&mut self) -> Vec<String> {
+        let mut keys = Vec::new();
+        let front = self.page().id;
         let events: Vec<HostEvent> = {
             let mut hub = self.hub.lock();
             std::mem::take(&mut hub.events)
@@ -626,7 +721,8 @@ impl BrowserTool {
                 | HostEvent::Loading(id, _)
                 | HostEvent::Blocked(id, _)
                 | HostEvent::NewWindow(id, _)
-                | HostEvent::Error(id, _) => *id,
+                | HostEvent::Error(id, _)
+                | HostEvent::Key(id, _) => *id,
             };
             let Some(p) = self.state.pages.iter_mut().find(|p| p.id == page_id) else {
                 // Another browser tab's page.
@@ -650,6 +746,11 @@ impl BrowserTool {
                     p.last_blocked = u;
                 }
                 HostEvent::Error(_, e) => p.error = Some(e),
+                HostEvent::Key(_, combo) => {
+                    if page_id == front {
+                        keys.push(combo);
+                    }
+                }
                 HostEvent::NewWindow(_, u) => {
                     let (js, ad, dark) = (p.javascript, p.adblock, p.dark);
                     self.state.pages.push(Page {
@@ -667,6 +768,14 @@ impl BrowserTool {
         if !reinsert.is_empty() {
             self.hub.lock().events.extend(reinsert);
         }
+        keys
+    }
+
+    /// A new page at the home address, the address bar ready to type in.
+    fn new_page(&mut self, s: &Services) {
+        let home = s.settings.read().browser.home_url.clone();
+        self.open_url(&home, s);
+        self.focus_address = FOCUS_RETRY_FRAMES;
     }
 }
 
@@ -738,7 +847,16 @@ impl Tool for BrowserTool {
         let s = cx.services;
         self.tab_id = cx.tab_id;
         self.sync_workspace(ui.ctx(), s);
-        self.apply_events();
+        // A shortcut pressed inside a page comes back as its key; the
+        // shell runs it as if its own window had seen it. One a frame, the
+        // rest dropped: a page can post what it likes, and a burst must
+        // not walk the rail or open a row of pages.
+        if let Some(combo) = self.apply_events().into_iter().next()
+            && let Some(id) = page_action(&s.shortcuts.read(), &combo)
+        {
+            cx.actions
+                .push(hs_core::tool::Action::RunCommand { id: id.into() });
+        }
         let favicons = self.sync_favicons(ui.ctx(), s);
         self.active_favicon = (!self.page().loading)
             .then(|| favicons.get(&self.page().url).cloned().flatten())
@@ -809,9 +927,7 @@ impl Tool for BrowserTool {
             self.state.active = i;
         }
         if r.new_tab {
-            let home = s.settings.read().browser.home_url.clone();
-            self.open_url(&home, s);
-            self.focus_address = FOCUS_RETRY_FRAMES;
+            self.new_page(s);
         }
         let mut close = Vec::new();
         if let Some(id) = r.close {
@@ -1142,6 +1258,14 @@ impl Tool for BrowserTool {
             });
         side::add_favorite_dialog(self, ui, cx, &theme);
         side::fill_password_dialog(self, ui, cx, &theme);
+        // The keys a page hands back, made again when the keymap changes.
+        {
+            let keymap = s.shortcuts.read();
+            if self.page_keys_at != Some(keymap.revision()) {
+                self.page_keys = Arc::new(page_keys(&keymap));
+                self.page_keys_at = Some(keymap.revision());
+            }
+        }
         let mut hub = self.hub.lock();
         let tab = hub.tabs.entry(cx.tab_id).or_default();
         // Any open popup too: a favourites-bar folder menu or a chip's
@@ -1152,6 +1276,7 @@ impl Tool for BrowserTool {
             || self.side.confirm.is_some()
             || egui::Popup::is_any_open(ui.ctx());
         tab.rect = Some(rect);
+        tab.keys = self.page_keys.clone();
         tab.active_page = Some(self.page().id);
         tab.pages = self
             .state
@@ -1194,10 +1319,13 @@ impl Tool for BrowserTool {
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
         let page = self.page().id;
         match id {
-            "browser.new_tab" => {
-                let home = cx.services.settings.read().browser.home_url.clone();
-                self.open_url(&home, cx.services);
-                self.focus_address = FOCUS_RETRY_FRAMES;
+            // The shell's New Tab (Ctrl+T) and New (Ctrl+N) are a new page
+            // here: this activity is one tab, and its pages are its tabs.
+            "browser.new_tab" | "tab.new" | "file.new" => self.new_page(cx.services),
+            // And the keys that turn the tabs turn the pages.
+            "tab.cycle" | "tab.cycle_back" => {
+                let step = if id == "tab.cycle" { 1 } else { -1 };
+                self.state.active = turned(self.state.active, self.state.pages.len(), step);
             }
             "browser.reload" => self.pending.push(Cmd::Reload(page)),
             "browser.devtools" => {
@@ -1317,6 +1445,75 @@ mod tests {
                 assert!(!src.contains(bad), "found {bad}");
             }
         }
+    }
+
+    #[test]
+    fn the_pages_turn_round_both_ends() {
+        assert_eq!(turned(0, 3, 1), 1);
+        assert_eq!(turned(2, 3, 1), 0);
+        assert_eq!(turned(0, 3, -1), 2);
+        assert_eq!(turned(0, 1, 1), 0);
+        assert_eq!(turned(0, 0, 1), 0);
+    }
+
+    /// A page is handed only the keys that open and turn tabs and
+    /// activities, as they are bound now, and can only ask for those.
+    #[test]
+    fn a_page_hands_back_only_the_tab_and_activity_keys() {
+        // No file there: the defaults.
+        let mut keymap =
+            hs_core::shortcuts::Keymap::load(std::path::Path::new("no-such-folder/shortcuts.toml"));
+        let keys = page_keys(&keymap);
+        for combo in [
+            "Ctrl+T",
+            "Ctrl+N",
+            "Ctrl+Tab",
+            "Ctrl+Shift+Tab",
+            "Alt+PageDown",
+            "Alt+PageUp",
+        ] {
+            assert!(keys.iter().any(|k| k == combo), "{combo} in {keys:?}");
+        }
+        assert_eq!(keys.len(), PAGE_ACTIONS.len());
+        assert_eq!(page_action(&keymap, "Ctrl+T"), Some("tab.new"));
+        assert_eq!(
+            page_action(&keymap, "Ctrl+Shift+Tab"),
+            Some("tab.cycle_back")
+        );
+        // Bound, but not a page's to ask for.
+        assert_eq!(page_action(&keymap, "Ctrl+W"), None);
+        assert_eq!(page_action(&keymap, "Ctrl+Shift+L"), None);
+        assert_eq!(page_action(&keymap, "nonsense"), None);
+        // A rebound key follows.
+        assert!(keymap.set("tab.new", "Ctrl+Alt+T"));
+        assert!(page_keys(&keymap).iter().any(|k| k == "Ctrl+Alt+T"));
+        assert_eq!(page_action(&keymap, "Ctrl+T"), None);
+        assert_eq!(page_action(&keymap, "Ctrl+Alt+T"), Some("tab.new"));
+    }
+
+    /// The page builds a key's name the way `KeyCombo::display` does, so
+    /// the script has to know the same names.
+    #[test]
+    fn the_page_script_names_keys_as_the_keymap_does() {
+        // A letter is the one the layout types, not the key's position.
+        assert!(INIT_SCRIPT.contains("e.key.toUpperCase()"));
+        for piece in [
+            "'Ctrl+'",
+            "'Shift+'",
+            "'Alt+'",
+            "hs-key:",
+            "hs-keys?",
+            "keys(list)",
+        ] {
+            assert!(INIT_SCRIPT.contains(piece), "{piece}");
+        }
+        // Modifiers in the keymap's order.
+        let (c, s, a) = (
+            INIT_SCRIPT.find("'Ctrl+'").expect("ctrl"),
+            INIT_SCRIPT.find("'Shift+'").expect("shift"),
+            INIT_SCRIPT.find("'Alt+'").expect("alt"),
+        );
+        assert!(c < s && s < a);
     }
 
     #[test]

@@ -158,6 +158,15 @@ defaults; each is a variable in `.env` ([Host ports](#host-ports)).
 The generated tokens (Forgejo, Jenkins, Redmine) differ per installation;
 `seed-all.sh` writes each to `.state/` and prints where.
 
+`.env.example` names every key the bench uses. Two of them are read by
+nothing and are there to be looked up: `LDAP_BASE_DN` (the base a
+connection in the app takes; it follows from `LDAP_DOMAIN` in the compose
+file) and, at the end, three empty keys - `ELASTIC_API_KEY`,
+`GRAFANA_TOKEN`, `METABASE_API_KEY` - for keeping a copy of the tokens the
+seeds generate beside the passwords. `.state/` stays the place the `HS_*`
+variables below read them from, because a re-run of a seed may make a new
+one.
+
 ## What the seeds load
 
 | Service | Data |

@@ -248,7 +248,7 @@ Change Request : CR-0104
 - [x] Test: a dropped runner's child still ends; at exit it is gone when the call returns; End Process ends the process it is given (`at_exit_the_child_is_gone_when_the_call_returns`, `kill_ends_the_process_it_is_given`, and the existing drop test)
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a running Logs source reopened and its tab closed; a process ended from Listening Ports
-- [x] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: docs/03-architecture.md · CHANGELOG · GOTCHAS
 - **Notes:** A dropped Logs runner hands its child to a thread that runs `taskkill /T` and waits; **at exit it kills in place** (`hs_core::runtime::shutting_down`, set by the shell before it drops the tools), because the process leaves through `exit` and a thread started then would leave the child running - the bug of 2026-10-25. End Process runs on the blocking pool and answers through the list's own slot. The tests assert that the processes end; that the frame does not wait is by construction and is what the App box is for. **Not looked at on screen.**
 
 ### BUG-0088 · Database: the schema tree is built and the catalog copied on every frame
@@ -259,7 +259,7 @@ Change Request : CR-0104
 - [x] Test: the tree is built once per change (`the_schema_tree_is_built_once_per_change`, `a_change_to_the_nodes_takes_a_number_never_used_before`, `saved_queries_are_read_for_their_connection_by_name`)
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a schema with several thousand tables browsed and typed against
-- [x] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: docs/03-architecture.md · CHANGELOG · GOTCHAS
 - **Notes:** The tree is kept and built again only when the loaded nodes, the filter or the icon setting changed (`nodes_rev`, a number taken from one counter for the whole app so a reconnect can never repeat one); the catalogue is an `Arc` shared with completion and the table designer; the cached catalogue file and the saved queries are read on the blocking pool. The tests cover the rule that decides a rebuild and the two functions; none draws the tab. **Not looked at on screen:** the scratch data folder has no database connection.
 
 ### BUG-0089 · Git and Settings: the disk is asked on every frame
@@ -270,7 +270,7 @@ Change Request : CR-0104
 - [x] Test: a second frame asks the disk nothing (`an_answer_is_asked_for_once_in_its_time_and_again_after_it`, `whether_a_folder_is_a_repository_is_asked_once_a_second`, `the_kept_registry_is_read_once_and_again_after_a_save`)
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the Git dashboard with a repository on a slow path; each of the Settings pages named
-- [x] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: docs/03-architecture.md · CHANGELOG · GOTCHAS
 - **Notes:** `hs_core::kept::Kept` holds an answer for a second: whether a folder is a repository, `workspaces.toml` (forgotten at once by `Registry::save`), a folder's API collections (forgotten by a save or a delete). After a clone made by the app the tab can say "not a repository" for up to a second. **On screen** (release build on a scratch data folder, 1736 x 900, 2026-12-02): Settings → General, Workspace, Appearance and Environments opened with no `stall` line. **The App box stays open:** the Git dashboard was not opened and there is no slow path here.
 
 ### BUG-0090 · Scratchpad: the notes folder is walked on the UI thread
@@ -281,7 +281,7 @@ Change Request : CR-0104
 - [x] Test: the call that asks for a rescan applies nothing; a later frame does (`a_rescan_is_asked_for_and_applied_by_a_later_frame`, `a_note_file_is_its_own_while_it_is_named_for_it_and_there`)
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a Scratchpad of several thousand notes typed in
-- [x] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: docs/03-architecture.md · CHANGELOG · GOTCHAS
 - **Notes:** The walk runs on the blocking pool for what happens unasked and often: the ten-second timer, the rescan after every save, a pin changed in another tab, a folder collapsed. A save no longer searches every folder for a note that is still where it was. **A folder action still reads the folder back in the frame** (a row dropped elsewhere, a folder made, renamed or deleted, a note deleted, a pin): the next such action builds the order it writes from those lists, and **the review showed the first draft could lose a move** - a second drag made before the walk had come back wrote an order without the first one in it. An empty list before the first walk says "Reading the notes…", not "No notes yet". **On screen** (release build on a scratch data folder, 1736 x 900, 2026-12-02): a note added, typed, saved by itself and listed in the sidebar; there again after a restart; no `stall` line. **The App box stays open:** several thousand notes were not made.
 
 ### BUG-0091 · Shell: the layout is written and thumbnails are encoded on the UI thread
@@ -292,7 +292,7 @@ Change Request : CR-0104
 - [x] Test: the write is off the UI thread, in order, and waited for where it must be (`writes_are_queued_made_in_order_and_waited_for_by_flush`)
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — twenty tabs open on a slow disk: no stall line while working; a workspace switch shows Loading
-- [x] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: docs/03-architecture.md · CHANGELOG · GOTCHAS
 - **Notes:** `hyperstack::saver::Saver` writes the layout, `window.toml` and the settings one at a time, in the order asked, off the UI thread; closing, leaving a workspace and an update wait for the queue (4 s, under the shutdown watchdog's 5). Thumbnails are cropped, shrunk and encoded on the pool. A workspace picked from the palette says "Opening <name>…" on the frame before it loads. **Still in the frame:** asking every tab for its state and the five-second comparison (they call into the tools), and the load of a workspace itself - it is announced, not moved. **Found in review:** the once-a-second window poll still wrote `window.toml` in place beside the queue's write of the same file (it goes through the queue now); the queue was bounded with an in-place fallback that could write out of order (it is not bounded now, with the reason in the code). **On screen** (release build on a scratch data folder, 1736 x 900, 2026-12-02): eight starts with 20 and 21 tabs and no `stall` line at any of them (the build before logged 188 ms at a start); `layout.json` written while working and again at the moment the window was closed the normal way, and everything back at the next start; a second workspace made and switched to, and back, with no `stall` line. **The App box stays open:** this disk is not slow, and the Opening line was not caught - switching back to a workspace that is still in memory is instant.
 
 ### BUG-0093 · Shell: the command palette builds its whole list on every frame
@@ -303,7 +303,7 @@ Change Request : CR-0104
 - [x] Test: the list is built when the palette opens or its mode changes, and once a second while it stays open (`the_palette_list_is_built_on_opening_and_once_a_second`)
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — Quick Open in a project of 10,000 files: typing keeps up
-- [x] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: docs/03-architecture.md · CHANGELOG · GOTCHAS
 - **Notes:** The list is kept while the palette is open and built again once a second, which is how soon a file index that finishes meanwhile shows; the box asked for "when its sources change", and a second's timer is what was built instead of tracking each source. **On screen** (release build on a scratch data folder, 1736 x 900, 2026-12-02): the palette opened three times, filtered by typing and its command run each time. **The App box stays open:** no large project was open.
 
 ### BUG-0094 · S3 and SSH: the listing is copied on every frame
@@ -314,7 +314,7 @@ Change Request : CR-0104
 - [x] Test: a frame does not build the listing again (`the_listing_is_built_once_per_change`, `a_listing_is_folders_then_objects_named_without_the_prefix`)
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — an S3 prefix of 1,000 objects and a remote folder of a few thousand files scrolled
-- [x] Docs: CHANGELOG · GOTCHAS
+- [x] Docs: docs/03-architecture.md · CHANGELOG · GOTCHAS
 - **Notes:** S3: the rows, each row's five cells and its icon are built when the listing, the prefix or the icon setting changed (`objects_rev`, moved by every write to the listing) and shared as an `Arc`. SSH: the remote entries are an `Arc<Vec<Entry>>`, so the pane takes them without a copy - by its type, there is no test of it; the pane's cells are still formatted each frame. **Not looked at on screen:** no S3 server or SSH host is saved in the scratch data folder.
 
 ### BUG-0095 · Browser: making a web view holds the window

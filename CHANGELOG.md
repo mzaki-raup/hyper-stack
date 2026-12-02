@@ -11,7 +11,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Changed
+
+- Bench kit: `bench/.env.example` names every key the live bench uses - `LDAP_BASE_DN`, and three empty keys for a copy of the tokens the seeds generate (CR-0095)
+
+### Docs
+
+- The ledger closes the finished items of task versions v0.7.3 to v0.15.0 on the owner's word of 2026-12-02, each with its unmade checks named; CHECKLIST and the depth programme follow (phases K, L, N and Q Completed)
+- README: JSON laid out in every preview and by Format Document (FEAT-0132), and Use Saved Credential on every connection form (FEAT-0125), which also gets its addenda in docs/05 and docs/06
 
 ## 0.159.1 — 2026-12-02
 

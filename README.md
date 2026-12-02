@@ -210,7 +210,7 @@ Across every activity (2026-11-06/07):
 | | |
 |---|---|
 | ![Editor](docs/screenshots/editor.png) | ![Markdown preview](docs/screenshots/editor-markdown-preview.png) |
-| **Editor** — project tree with file icons, syntax highlighting, status bar (indent, encoding, EOL, language) | **Markdown preview** side by side (Ctrl+Shift+M) |
+| **Editor** — project tree with file icons, syntax highlighting, status bar (indent, encoding, EOL, language) | **Markdown preview** side by side (Ctrl+Shift+M); a `json` code block that parses, and a file that is only JSON, are laid out in every preview, and **Format Document** (Shift+Alt+F) lays out a JSON file with no language server - only white space changes, key order is kept |
 | ![Find and replace](docs/screenshots/editor-find-replace.png) | ![Mermaid flowchart](docs/screenshots/editor-mermaid-flowchart.png) |
 | **Find and replace** — case, whole word and regex, match count | **Mermaid flowcharts** drawn natively in the preview — subgraphs, shapes, wrapped wide ranks |
 | ![Several projects](docs/screenshots/editor-projects.png) | ![AI model picker](docs/screenshots/editor-ai-models.png) |
@@ -324,7 +324,8 @@ scrolls. Bringing a host's tab to the front puts the caret in its shell.
 
 Stores wear their provider's logo (AWS, MinIO…) in the sidebar, the tab
 and the dashboard. Click an object and a **preview** column beside its
-details shows it - text, an image or rendered Markdown - from a capped
+details shows it - text (a `.json` object laid out), an image or rendered
+Markdown - from a capped
 read of at most 2 MiB that can be cancelled; the bucket and preview
 columns can be hidden from the toolbar and every column resized.
 
@@ -650,7 +651,7 @@ Properties toggle that hides the settings column.
 | ![Environments](docs/screenshots/settings-environments.png) | ![Security](docs/screenshots/settings-security.png) |
 | **Environments** — colour, inheritance, protected flag; variables edited in place; **Import…** merges Postman/Insomnia/Bruno JSON and **Export…** writes Postman, Insomnia, Bruno or Flat JSON (secrets omitted) | **Security** — unlocked vault, relock and clipboard timers, and the credentials table: masked passwords, **Reveal Secret** and **Edit Secret** in the Action column |
 | ![Edit Secret](docs/screenshots/settings-credential-edit.png) | ![Connections](docs/screenshots/settings-connections.png) |
-| **Edit Secret** — after the master password, the password and key are editable; typed values move into the vault, an empty field clears the secret | **Connections** — every profile by kind, folder and tags, drag to reorder, Test Connection and **Connect**, which saves and opens the profile in its own activity. Right-click a connection in any activity sidebar for **Edit This Connection…**, which opens its form here |
+| **Edit Secret** — after the master password, the password and key are editable; typed values move into the vault, an empty field clears the secret | **Connections** — every profile by kind, folder and tags, drag to reorder, Test Connection and **Connect**, which saves and opens the profile in its own activity. Right-click a connection in any activity sidebar for **Edit This Connection…**, which opens its form here. **Use Saved Credential** on every connection form lists the other connections by name, user and kind - never the secret - and copies the picked one's user and secret into this connection as a new vault entry, so the two stay independent |
 | ![Terminal settings](docs/screenshots/settings-terminal.png) | ![Editor settings](docs/screenshots/settings-editor.png) |
 | **Terminal** — default shell, font, right-click copy/paste, link detection; the Terminal List with its CLI editor beside it | **Editor** — the Project List with its form beside it (list left, form right, as every list on a Settings page is laid out since 2026-10-30), then font, right-click, trim and final newline on save, auto reload, language servers and debug adapters |
 | ![Terminal List](docs/screenshots/settings-terminal-list.png) | ![Git settings](docs/screenshots/settings-git.png) |

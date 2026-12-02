@@ -432,3 +432,11 @@ app loads - at start and on a workspace switch - is handed the set
 copy. Before this date the API client kept the set per workspace in
 `<workspace>/api/globals.json`; `Globals::migrate_from` seeds the new
 file from the current workspace's old one, once, and never overwrites.
+
+## Addendum (2026-12-02): a reused credential is a copy (FEAT-0125, built 2026-11-20)
+
+Use Saved Credential on a connection form writes nothing new to the
+profile's shape: the profile gets the picked connection's user and a new
+`secret:<ulid>` of its own, holding a copy of the secret. No profile
+points at another profile's secret. The rules are in
+`docs/06-security.md` (the addendum of the same date).

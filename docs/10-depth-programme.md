@@ -52,7 +52,7 @@ is its summary.
 |---|---|
 | A — Redis depth | Completed |
 | B — SQL depth 1 | Completed |
-| C — SQL engines | Completed (Oracle and Db2 through ODBC remain In-Progress under FEAT-0068) |
+| C — SQL engines | Completed (FEAT-0068 closed 2026-12-02 with Db2 through ODBC unverified: IBM's driver fails on the development machine; Oracle is verified) |
 | D — Logs depth | Completed |
 | E — SSH depth | Completed |
 | F — S3 depth | Completed |
@@ -60,13 +60,13 @@ is its summary.
 | H — SQL depth 2 | Completed |
 | I — Cassandra / ScyllaDB | Pending |
 | J — Forge integration | Pending (repository listing, Files view and clone shipped under FEAT-0100 to FEAT-0102) |
-| K — Automation activity | In-Progress (AWX needs a live server) |
-| L — Queue activity | In-Progress (Kafka TLS and OAUTHBEARER open) |
+| K — Automation activity | Completed (closed 2026-12-02; AWX was only ever driven against a mock server) |
+| L — Queue activity | Completed (closed 2026-12-02; Kafka over TLS and OAUTHBEARER never run against a broker) |
 | M — ELK | Pending |
-| N — Tracker activity | In-Progress (Jira and Confluence need live servers) |
+| N — Tracker activity | Completed (closed 2026-12-02; Jira and Confluence only ever driven against a mock server) |
 | O — Scratchpad folders | Completed |
 | P — IDM activity | In-Progress (Keycloak, FEAT-0109 to FEAT-0116, and the LDAP provider, FEAT-0117, shipped; the Active Directory mode, FEAT-0118, is open) |
-| Q — Analytics activity | In-Progress (all six providers shipped, app v0.139.0 to v0.153.1; open: the on-screen checks of Tableau, SAS Viya and Power BI against the owners' servers) |
+| Q — Analytics activity | Completed (all six providers shipped, app v0.139.0 to v0.153.1; closed 2026-12-02 with the on-screen checks of Tableau, SAS Viya and Power BI against the owners' servers unmade) |
 | R — ETL activity | In-Progress (the shell, the tree with Search and Recent, and the canvas with Export SVG shipped, FEAT-0138 to FEAT-0140; node detail and Hop Server, FEAT-0141 and FEAT-0142, are open) |
 | S — Email activity | Pending (specified 2026-12-01; FEAT-0148 to FEAT-0152) |
 

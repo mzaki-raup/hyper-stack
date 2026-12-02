@@ -311,7 +311,7 @@ back is only success or the error. `change_master` derives the new key
 before it takes the vault's lock, so a `get` on the UI thread never
 waits behind Argon2.
 
-## Addendum (2026-11-20): Use Saved Credential (FEAT-0125)
+## Addendum (2026-12-02): Use Saved Credential (FEAT-0125, built 2026-11-20)
 
 Every connection form has a **Use Saved Credential** pick beside its
 credential. It lists the other connections that keep a secret in the
@@ -322,6 +322,8 @@ stay independent: editing or deleting one does not touch the other. The
 copy needs the vault unlocked, like any other write to it.
 
 The copy is made when the row is picked, not when the form is saved, so
-a form closed unsaved leaves one unused entry in the vault. Nothing in
-plaintext is written at any point; the profile holds only the new
-reference.
+a form closed unsaved leaves one unused entry in the vault. The secret
+goes from the vault to the vault and the profile holds only the new
+reference; what each kind of profile is given is tested
+(`a_reused_credential_lands_where_each_kind_keeps_it`), the vault copy
+itself and a grep of the data folder after it are not yet.

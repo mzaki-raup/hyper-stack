@@ -433,7 +433,7 @@ copy. Before this date the API client kept the set per workspace in
 `<workspace>/api/globals.json`; `Globals::migrate_from` seeds the new
 file from the current workspace's old one, once, and never overwrites.
 
-## Addendum (2026-11-20): a reused credential is a copy (FEAT-0125)
+## Addendum (2026-12-02): a reused credential is a copy (FEAT-0125, built 2026-11-20)
 
 Use Saved Credential on a connection form writes nothing new to the
 profile's shape: the profile gets the picked connection's user and a new

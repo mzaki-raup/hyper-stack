@@ -17,12 +17,12 @@ HyperStack profile works against either by changing only the host.
 
 | Path | What |
 |---|---|
-| `docker-compose.yml` | 31 services in six profiles, named volumes, healthchecks, memory limits |
+| `docker-compose.yml` | 44 services in eleven profiles, named volumes, healthchecks, memory limits |
 | `.env.example` | Every variable, host ports included; passwords are `change-me`. Copy to `.env` (gitignored) and fill them in |
 | `config/` | Files mounted into containers: the Kafka SASL JAAS template, Jenkins' init script and job definitions, the PuppetDB fake's nginx config and recorded answers |
 | `seed/seed-all.sh` | Loads all demo data into whatever is running; idempotent |
 | `seed/seed-<service>.sh` | One script per service (`seed-k8s.sh` for k3s, `seed-heavy.sh` for the whole heavy profile) |
-| `seed/data/` | The data the seeds load: SQL dumps, Mongo/Couch/Qdrant JSON, Redis commands, S3 and WebDAV files, RabbitMQ definitions, Kafka messages, the Redmine seed, the Kubernetes manifests |
+| `seed/data/` | The data the seeds load: SQL dumps, Mongo/Couch/Qdrant JSON, Cassandra CQL, Redis commands, S3 and WebDAV files, RabbitMQ definitions, Kafka messages, the Redmine seed, the Kubernetes manifests |
 | `fixtures/` | Files the app was tested with (below) |
 | `fixtures/make-git-fixtures.sh` | Recreates the git fixture repositories from scratch |
 | `.state/` | Written by the seeds: generated tokens, the k3s kubeconfigs (gitignored) |
@@ -45,7 +45,7 @@ docker compose --profile core --profile queue up -d
 ./seed/seed-all.sh
 ```
 
-Add `--profile ci`, `--profile k8s` or `--profile idm` (and later `--profile heavy`, a service or two at a time)
+Add `--profile ci`, `--profile k8s`, `--profile idm` or `--profile cassandra` (and later `--profile heavy`, a service or two at a time)
 when you need them, then run `./seed/seed-all.sh` again: it skips what is not
 running and re-loads the rest without duplicating anything. Run one service's
 seed alone with `./seed/seed-all.sh redis` or `./seed/seed-kafka.sh`.
@@ -89,6 +89,7 @@ The limits are ceilings (`mem_limit`); idle use is much lower.
 | `idm` | keycloak (dev mode, embedded H2), openldap | 1.25 GB | about 0.65 GB |
 | `bi` | metabase (v0.52.4, embedded H2), grafana, loki, superset (the real products), tableau-mock, sasviya-mock and powerbirs-mock (stand-ins, see below) | 4.4 GB | about 2.6 GB |
 | `elk` | elasticsearch 8.15 (512 MB heap), kibana | 2.6 GB | about 1.6 GB |
+| `cassandra` | cassandra (Apache Cassandra 5.0, one node, 512 MB heap) | 1.5 GB | about 0.8 GB |
 | `etl` | hop (Apache Hop 2.20, kept alive for `docker exec` / `docker cp`) | 0.9 GB | about 0.4 GB |
 | `tools` | nats-box (only run by the NATS seed) | - | - |
 
@@ -103,7 +104,7 @@ their healthchecks probe the database itself, and the seed waits on them.
 Measured on 2026-11-08 (`docker stats`, a few minutes after seeding):
 `core` 1.1 GB, `queue` 0.9 GB, `ci` without TeamCity 0.7 GB, TeamCity server
 and agent 1.9 GB, k3s with the demo workloads 0.5 GB, SQL Server 0.9 GB,
-ClickHouse 0.35 GB.
+ClickHouse 0.35 GB. Cassandra, measured on 2026-12-03 after seeding: 0.8 GB.
 
 ## Credentials
 
@@ -121,6 +122,7 @@ defaults; each is a variable in `.env` ([Host ports](#host-ports)).
 | Redis | `<host>:6381` | - | none | db 0 | same |
 | Valkey | `<host>:6380` | - | none | db 0 | same |
 | CouchDB | `http://<host>:5984` | `$COUCHDB_USER` (`admin`), also `dev` | `$COUCHDB_PASSWORD`; `dev`: `$COUCH_DEV_PASSWORD` | `notes`, `orders` | same |
+| Cassandra (profile `cassandra`) | `<host>:9042` (`CASSANDRA_PORT`), CQL native protocol, no TLS | `$CASSANDRA_USER` (`dev`); also `reader` (read-only) and the superuser `cassandra` | `$CASSANDRA_PASSWORD`; `$CASSANDRA_READER_PASSWORD`; `$CASSANDRA_ADMIN_PASSWORD` | keyspaces `shop`, `audit`, `hstest`; datacenter `dc1` - see [Cassandra](#cassandra-profile-cassandra) | not on the Windows/WSL bench |
 | S3 | `http://<host>:9000` (no web console: the Bitnami legacy MinIO build has none) | access key `$S3_ACCESS_KEY` (`dev`) | `$S3_SECRET_KEY`, region `us-east-1`, path-style | buckets `hyperstack`, `backups` | **adobe/s3mock: it checks no credentials at all; any key and secret work** |
 | Qdrant | `http://<host>:6333` (gRPC `:6334`) | - | no API key | `articles`, `faces` | same |
 | SSH / SFTP | `<host>:2222` | `$SSH_USER` (`dev`) | `$SSH_PASSWORD` (sudo allowed) | - | same |
@@ -176,6 +178,7 @@ one.
 | MongoDB | `shop.orders` 3, `shop.customers` 1, `catalogue.products` 5 (unique `sku`), `catalogue.reviews` 4, `hstest.orders` (empty) |
 | Redis / Valkey | 23 / 11 keys: `app:*`, `cart:*`, `user:*` hashes, `session:*`, `queue:*` lists, `tags:*` sets, `leaderboard` zset, `events` / `events:signup` streams, `alpha`, `zeta` |
 | CouchDB | `notes` 3 docs, `orders` 2 docs |
+| Cassandra | `shop`: `products` 36, `orders_by_customer` 412 (260 of them customer 42's), `events` 42, `page_views` 6 (counters), `all_types` 4; `audit.changes` 24; `hstest.orders` (empty); logins `dev` and `reader` - see [Cassandra](#cassandra-profile-cassandra) |
 | S3 | `hyperstack`: `data.csv`, `docs/{api/b.txt,guides/a.txt,notes.md,readme.txt}`, `images/logo.png`, `src/{lib/c.txt,main.rs}`; `backups` empty |
 | Qdrant | `articles` (5 points, dim 4, cosine), `faces` (1 point, dim 3, euclid) |
 | WebDAV | `/documents/plan.md`, `/documents/2026/standup.txt`, `/photos/holiday.jpg`, `/hs-check/`, `/hello.txt` |
@@ -214,6 +217,75 @@ authentication token" from `teamcity-server.log` as the password), and the
 admin created with `POST /app/rest/users` and the `SYSTEM_ADMIN` role.
 Until the licence is accepted, every REST call answers with a redirect to
 `/showAgreement.html`.
+
+## Cassandra (profile `cassandra`)
+
+Apache Cassandra `5.0` (5.0.9 when pulled) for the NoSQL activity's
+Cassandra / ScyllaDB driver (FEAT-0172 to FEAT-0174): one node, cluster
+`hs-bench`, datacenter `dc1`, rack `rack1`, a 512 MB heap (about 0.8 GB in
+use, limit 1.5 GB). It has a profile of its own, as `elk` has, so `core`
+stays light. It is slow to start: two minutes before CQL answers on the
+first start, and the healthcheck (a `cqlsh` query, signed in) allows three.
+
+```bash
+docker compose --profile cassandra up -d cassandra
+./seed/seed-all.sh cassandra     # or just ./seed/seed-all.sh
+```
+
+- **Password authentication is on** (`PasswordAuthenticator` and
+  `CassandraAuthorizer`). The image has no environment switch for it, so the
+  service's `command` rewrites those two lines of `cassandra.yaml` before the
+  image's own entrypoint runs. No TLS; `cqlsh` negotiates native protocol 5.
+- **How HyperStack connects:** contact point `<host>`, port 9042, datacenter
+  `dc1`, keyspace `shop`, username `$CASSANDRA_USER`, password
+  `$CASSANDRA_PASSWORD`.
+- **Live test variable:**
+  `HS_CASSANDRA=<host>:9042:$CASSANDRA_USER:$CASSANDRA_PASSWORD:shop`
+  (host:port:user:password:keyspace, like `HS_PG`). The live tests write to
+  the keyspace `hstest` only.
+- **The superuser** is created by the first start as `cassandra` with the
+  image's default password; the seed changes it to
+  `$CASSANDRA_ADMIN_PASSWORD` on its first run. Changing that key in `.env`
+  afterwards locks the seed out (change it back, or `ALTER ROLE cassandra`
+  by hand); a changed `CASSANDRA_PASSWORD` or `CASSANDRA_READER_PASSWORD` is
+  applied by the next run.
+- **Not enabled** (Cassandra 5.0's defaults, left alone): materialized views
+  (`CREATE MATERIALIZED VIEW` answers "Materialized views are disabled"),
+  SASI indexes and user-defined functions. So the tree shows no view here.
+
+| Login | Password | May |
+|---|---|---|
+| `$CASSANDRA_USER` (`dev`) | `$CASSANDRA_PASSWORD` | everything on `shop` and `hstest`; `SELECT` on `audit`, where a write is refused |
+| `reader` | `$CASSANDRA_READER_PASSWORD` | `SELECT` on `shop` and `audit`; every write is refused (`Unauthorized`: "User reader has no MODIFY permission on …") |
+| `cassandra` | `$CASSANDRA_ADMIN_PASSWORD` | the superuser; the seed and the healthcheck sign in as it |
+
+Every login reads `system_schema`, `system.local` and `system.peers` without a
+grant, so the tree lists all eight keyspaces (the five `system*` ones
+included); `system_auth` is refused to the two ordinary logins, and
+`LIST ROLES` shows each only itself.
+
+What the seed loads (`seed/data/cassandra/schema.cql` and `data.cql`, run with
+`cqlsh -f` inside the container, where the folder is mounted at `/hs-seed`):
+
+| Table | Rows | Shape |
+|---|---|---|
+| `shop.products` | 36 | `id uuid` key; text, int, bigint (one above 2^32), decimal, double, boolean, timestamp, date, inet (IPv4 and IPv6), blob (one of 2048 bytes), `list<text>`, `set<text>`, `map<text, int>` and the frozen user-defined type `dimensions`; `description`, `thumbnail`, `images`, `dimensions` and `discontinued_on` are null in some rows. Indexes: `products_category_idx` (legacy), `products_tags_idx` (a collection's values), `products_stock_sai` (storage-attached, `USING 'sai'`) |
+| `shop.orders_by_customer` | 412 in 6 partitions | key `((customer_id), placed_at DESC, order_id)`, static `customer_name` and `customer_tier`. **Customer 42 holds 260 rows** (two full 100-row pages and a third); 7 has 60, 13 has 45, 21 has 30, 99 has 15, 5 has 2. `WHERE status = 'paid'` is the filter the server refuses without `ALLOW FILTERING` |
+| `shop.events` | 42 in 3 partitions (`checkout` 20, `signup` 12, `inventory` 10) | clustered by a `timeuuid`, newest first; the newest `checkout` row is written with a five-year TTL (`ttl(payload)` is a number there, null elsewhere) |
+| `shop.page_views` | 6 | counters `views` and `unique_visitors`; `docs` `/api` has 5 000 000 000 views |
+| `shop.all_types` | 4 | one column per CQL type: ascii, bigint, blob, boolean, date, decimal, double, duration, float, inet, int, smallint, text, time, timestamp, timeuuid, tinyint, uuid, varchar, varint, list, set, map, tuple, the UDT, a frozen list and a map of lists. Row 1 typical values, row 2 the extremes (an empty string and blob, 30-digit varint and decimal, nanosecond time, a null inside the tuple and the UDT), row 3 nothing but its key, row 4 `NaN` and `-Infinity`, which JSON cannot hold |
+| `audit.changes` | 24 in 3 daily partitions | keyspace on `NetworkTopologyStrategy` (`dc1: 1`); key `((day), at DESC, id)`, a `map<text, text>` |
+| `hstest.orders` | 0 | key `((customer_id), order_id)`: for the live tests' own rows |
+
+A re-run is safe: the schema is `IF NOT EXISTS`, every row has a fixed key
+(so the rows are written again, never added to; a seeded row edited in the app
+goes back to its seeded values, the TTL starts over), and the counters, which
+can only be added to, are loaded only while `page_views` is empty. Cassandra 5
+refuses a role's second password change within five seconds ("can only be
+changed every 5000ms"), which is why the seed creates a missing login and
+alters an existing one only when it no longer signs in, never both. To start
+over: `docker compose rm -sf cassandra && docker volume rm
+hs-bench_cassandra-data`.
 
 ## Kubernetes (profile `k8s`)
 
@@ -659,6 +731,7 @@ export HS_MYSQL=$H:$MYSQL_PORT:$MYSQL_USER:$MYSQL_PASSWORD:shop
 export HS_REDIS=$H:$REDIS_PORT
 export HS_MONGO=$H:$MONGO_PORT
 export HS_COUCH=http://$COUCHDB_USER:$COUCHDB_PASSWORD@$H:$COUCH_PORT
+export HS_CASSANDRA=$H:$CASSANDRA_PORT:$CASSANDRA_USER:$CASSANDRA_PASSWORD:shop
 export HS_S3_ENDPOINT=http://$H:$S3_PORT HS_S3_ACCESS_KEY=$S3_ACCESS_KEY HS_S3_SECRET_KEY=$S3_SECRET_KEY
 export HS_RABBITMQ=$H:$RABBITMQ_MGMT_PORT:$RABBITMQ_USER:$RABBITMQ_PASSWORD
 export HS_KAFKA=$H:$KAFKA_PORT
@@ -707,7 +780,7 @@ the bench's MySQL is on `3307` (`MYSQL_PORT`), not the usual `3306`.
 On **your Linux box** only:
 
 ```bash
-docker compose --profile core --profile queue --profile ci --profile k8s --profile idm --profile heavy --profile bi --profile elk --profile etl down -v
+docker compose --profile core --profile queue --profile ci --profile k8s --profile idm --profile heavy --profile bi --profile elk --profile cassandra --profile etl down -v
 rm -rf .state
 ```
 

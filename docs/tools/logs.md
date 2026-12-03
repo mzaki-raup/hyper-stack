@@ -903,7 +903,7 @@ never depend on each other.
   `labelTypes`) has the line, its time (nanoseconds) and its labels: each becomes a record whose
   text is the line and whose **labels are its fields** in the structured
   view; the level comes from a `level` or `detected_level` label, else from
-  the shared parser as for any line (`hs_ui::log_levels`).
+  the shared parser as for any line (`hs_core::loglevel`).
 - **Following**: Grafana has no push channel the app can rely on, so
   Follow **polls**: each interval asks for the lines after the newest one
   seen and drops duplicates by time and line, stopping when the tab

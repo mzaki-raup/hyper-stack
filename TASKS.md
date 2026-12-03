@@ -217,8 +217,10 @@ Change Request : CR-0104
 > **ELK**: Elasticsearch and OpenSearch as a Logs source and a NoSQL
 > Search tab, with Kibana deep links - depth-programme phase M. Spec
 > `docs/tools/elk.md`. Specified 2026-12-03 on the owner's "Start on
-> Phase I,J,M and FEAT-0161"; the spec's §11 holds three questions for
-> the owner (KQL, OpenSearch Dashboards, where the profile is edited).
+> Phase I,J,M and FEAT-0161"; the spec's §11 holds two questions for
+> the owner (KQL, OpenSearch Dashboards); the profile is edited in
+> Settings → Connections, as the other NoSQL kinds are (the spec was
+> corrected against the code the same day).
 > The bench's `elk` profile (Elasticsearch 8.15.3, Kibana) is the live
 > server; OpenSearch has none here.
 
@@ -226,7 +228,7 @@ Change Request : CR-0104
 - **State:** Pending · **Spec:** docs/tools/elk.md §3, §4 · **Phase:** M
 - **Branch:** feat/depth-m-elk
 - **Source:** owner, 2026-12-03
-- **Scope:** `hs_core::elastic` on `hs_core::service_http` - info (product, version, cluster name), cluster health, indices, mapping, aliases, lifecycle, search, the point in time in both products' spellings - with the server's own error as the sentence; the `elasticsearch` profile's fields (URL, Credential through `hs_core::service_auth`: None, Username and Password, Token, API Key as `Authorization: ApiKey`; Verify TLS, CA File, Kibana URL, Default Index Pattern) with `from_table`, `write_into`, `secret_fields` and `resolve`; the Settings → NoSQL form for the kind with Use Saved Credential; Test Connection naming the product, version and cluster; `launcher::tool_for_kind` (and its test, which asserts today that no tool opens the kind), Settings → Security → Credentials, the product's mark for Elasticsearch and for OpenSearch
+- **Scope:** `hs_core::elastic` on `hs_core::service_http` - info (product, version, cluster name), cluster health, indices, mapping, aliases, lifecycle, search, the point in time in both products' spellings - with the server's own error as the sentence; the `elasticsearch` profile's fields (URL, Credential through `hs_core::service_auth`: None, Username and Password, Token, API Key as `Authorization: ApiKey`; Verify TLS, CA File, Kibana URL, Default Index Pattern) with `from_table`, `write_into`, `secret_fields` and `resolve`; the kind's own form in Settings → Connections with Use Saved Credential; Test Connection naming the product, version and cluster; `launcher::tool_for_kind` (and its test, which asserts today that no tool opens the kind), Settings → Security → Credentials, the Elasticsearch mark for both products, no new logo
 - [ ] The client and its types; both products' spellings chosen from `info`
 - [ ] The profile's fields, resolve and the vault
 - [ ] The Settings form; Test Connection
@@ -240,7 +242,7 @@ Change Request : CR-0104
 - **State:** Pending · **Spec:** docs/tools/elk.md §5 (and the source row in docs/tools/logs.md §4) · **Phase:** M
 - **Branch:** feat/depth-m-elk
 - **Depends on:** FEAT-0167
-- **Scope:** `SourceSpec::Elasticsearch { conn_id, index, query, time_field, follow_secs }` with its label, describe, icon, uri and the workspace round trip; the Add Source form's kind - the connection picked with its mark, Index Pattern and Time Field as `form::pick_field`s filled from the server, Query, Follow with its interval, History Lines (1 to 10,000), Test Connection with the hit count; the reader on the runtime - newest first by the time field, the last 24 hours on the first read, a Lucene query string or a Query DSL object; a hit into a record (text, time, level, the `_source` flattened into fields with `_index` and `_id`); Follow by polling with a one-millisecond overlap and the dedupe by `_index` and `_id`; Load Older by `search_after` inside a point in time, by time where the server has none; the errors in the tab's error state; the product's mark and the rotating colour on the row, tab, header band and dashboard card
+- **Scope:** `SourceSpec::Elasticsearch { conn_id, index, query, time_field, follow_secs }` with its label, describe, icon, uri and the workspace round trip; the Add Source form's kind - the connection picked with its mark, Index Pattern and Time Field as `form::pick_field`s filled from the server, Query, Follow with its interval, History Lines (1 to 10,000), Test Connection with the hit count; the reader on the runtime - newest first by the time field, the last 24 hours on the first read, a Lucene query string or a Query DSL object; a hit into a record (text, time, level, the `_source` flattened into fields with `_index` and `_id`); Follow by polling with a one-millisecond overlap and the dedupe by `_index` and `_id`; Load Older by `search_after` inside a point in time, by time where the server has none; the errors in the tab's error state; the Elasticsearch mark and the rotating colour on the row, tab, header band and dashboard card
 - [ ] The source spec and its round trip
 - [ ] The form's kind with its pick fields and Test Connection
 - [ ] The reader: first read, the record mapping, Follow
@@ -254,7 +256,7 @@ Change Request : CR-0104
 - **State:** Pending · **Spec:** docs/tools/elk.md §6 · **Phase:** M
 - **Branch:** feat/depth-m-elk
 - **Depends on:** FEAT-0167
-- **Scope:** an `elasticsearch` connection opened in the NoSQL activity as a tab of its own shape beside the `DocStore` tab: the browse column (Indices with the health dot, a filter and Show Hidden; Aliases; Data Streams; Refresh; hidden by the toolbar's first toggle, resizable); the Overview `DataTable` of the indices; for a picked index the sub-tabs Search (the Query DSL body in `hs-editor`, the Lucene quick bar, Run on Ctrl+Enter, the hits in the table / tree / JSON views with `_id` and `_score` first, the picked hit beside the list, the status line, Next by `search_after` or `from`, the Aggregations view), Mappings (the field tree with a filter, and the raw JSON), Aliases and Lifecycle (read-only); the header band with the product's mark, version and health; the AI Assistant told the index, the field names and the body, never the hits; the palette commands; nothing in the tab writes
+- **Scope:** an `elasticsearch` connection opened in the NoSQL activity as a tab of its own shape beside the `DocStore` tab: the browse column (Indices with the health dot, a filter and Show Hidden; Aliases; Data Streams; Refresh; hidden by the toolbar's first toggle, resizable); the Overview `DataTable` of the indices; for a picked index the sub-tabs Search (the Query DSL body in `hs-editor`, the Lucene quick bar, Run on Ctrl+Enter, the hits in the table / tree / JSON views with `_id` and `_score` first, the picked hit beside the list, the status line, Next by `search_after` or `from`, the Aggregations view), Mappings (the field tree with a filter, and the raw JSON), Aliases and Lifecycle (read-only); the header band with the Elasticsearch mark, the product's name, version and health; the AI Assistant told the index, the field names and the body, never the hits; the palette commands; nothing in the tab writes
 - [ ] The tab's shape and the browse column
 - [ ] Overview
 - [ ] Search: editor, quick bar, hits, paging, aggregations
@@ -283,7 +285,7 @@ Change Request : CR-0104
 - **Branch:** feat/depth-m-elk
 - **Depends on:** FEAT-0167
 - **Scope:** the NoSQL dashboard's Saved Connections card for an `elasticsearch` profile shows the cluster's health (the word with its coloured dot), nodes and unassigned shards, asked once when the dashboard is shown and on Refresh, never on a timer and never in the frame; an unreachable cluster says so on its card
-- [ ] The health read and its pending shape
+- [ ] The health read, asked once per showing
 - [ ] The card
 - [ ] Test: green, yellow, red and unreachable into the card's line; the dashboard asks once per showing
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
@@ -382,7 +384,7 @@ Change Request : CR-0104
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-03: all green at a74ebe8 (108 test binaries, 2,035 tests, none failed; deny ok; the release build's self-test ok)
 - [ ] App: `--data-dir ./tmp-data` — the bench Forgejo's `demo`: the issues listed, one created with a label and opened in the Browser, Closed and All; the view through *Checking a screen*
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS — 2026-12-03
-- **Notes:** **Seen on screen 2026-12-03** (same set-up): the open issue listed; Create Issue with its disabled Create and the reason under it until a title is typed, the Labels field plain because the repository has no labels; created as #3, the list read again and the tree's count at 2. **Not seen, so the App box is open:** an issue created with a label (the bench repository has none), the row menu, Closed and All.
+- **Notes:** **Seen on screen 2026-12-03** (same set-up): the open issue listed; Create Issue with its disabled Create and the reason under it until a title is typed, the Labels field plain because the repository has no labels; created as #3, the list read again and the tree's count at 2. **Seen later the same day:** State set to Closed - the empty state, the tree's count still the open ones' - and to All. **Not seen, so the App box is open:** an issue created with a label (the bench repository has none) and the row menu, so Open in Browser and Copy Link.
 
 ### FEAT-0166 · Git: the CI status of the head
 - **State:** In-Progress · **Spec:** docs/tools/git-activity.md (Forge: *Checks*) · **Phase:** J
@@ -395,7 +397,7 @@ Change Request : CR-0104
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-03: all green at a74ebe8 (108 test binaries, 2,035 tests, none failed; deny ok; the release build's self-test ok)
 - [ ] App: `--data-dir ./tmp-data` — the bench Forgejo: a commit with a status set through its API shown, its log address opened in the Browser, a commit with none; this repository's own head against `git.zacx.net` read-only, if the owner's credential is saved
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS — 2026-12-03
-- **Notes:** **Seen on screen 2026-12-03** (same set-up): a head not yet pushed ("This commit has not been pushed, so nothing has run for it yet."); after the push, the workflow's status as a row (`/ build (push)`, Pending, "Waiting to run") with the head line and the amber dot in the view, on the Checks row and on the branch row. **Not seen, so the App box is open:** a status that has ended (the bench has no runner taking that workflow, so it stays pending), Open Log in Browser, and this repository's own head on the owner's forge.
+- **Notes:** **Seen on screen 2026-12-03** (same set-up): a head not yet pushed ("This commit has not been pushed, so nothing has run for it yet."); after the push, the workflow's status as a row (`/ build (push)`, Pending, "Waiting to run") with the head line and the amber dot in the view, on the Checks row and on the branch row. **Seen later the same day:** three statuses set on the head through Forgejo's API - a success, a warning and a failure - listed with their details, each state in its colour, the head line and both dots red (failed wins); the failed row selected and **Open Log in Browser** opening its address in the Browser activity. **Not seen, so the App box is open:** the row's right-click menu, a commit with no status at all after a push (the bench workflow always leaves one pending), and this repository's own head on the owner's forge.
 
 ## v0.16.0 — Planned
 

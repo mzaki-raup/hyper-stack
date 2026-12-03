@@ -1,6 +1,6 @@
 # Tool spec — ELK (Elasticsearch, OpenSearch and Kibana)
 
-**Status:** draft, **not built yet** (FEAT-0167 to FEAT-0171) · **Last updated:** 2026-12-03 · **Phase:** M of `docs/10-depth-programme.md`
+**Status:** draft, **not built yet** (FEAT-0167 to FEAT-0171) · **Last updated:** 2026-12-03 (corrected the same day after a survey of the code) · **Phase:** M of `docs/10-depth-programme.md`
 
 ## 1. Purpose
 
@@ -35,32 +35,89 @@ ingest pipelines, security and snapshots are not in this phase.
 
 Profile kind `elasticsearch` (already in `hs_core::connections::KINDS`,
 with its mark in `hs_ui::icons`); it serves Elasticsearch 7.10 and later,
-8.x, and OpenSearch 1.x and 2.x. Its fields, in the profile's
-`elasticsearch` table:
+8.x, and OpenSearch 1.x and 2.x. Its fields are the profile's own
+top-level `[elasticsearch]` table - the table named after the kind, as
+the MongoDB, CouchDB and Qdrant profiles keep theirs - and
+`hs_core::elastic` owns that table (§4): Settings, the Logs source and
+the NoSQL tab all read its one definition, and none parses the table
+itself.
 
 | Field | What |
 |---|---|
 | **URL** | one node or the load balancer, `http` or `https` (`https://es.example.com:9200`); variables allowed |
-| **Credential** | `hs_core::service_auth`: **None**, **Username and Password** (basic), **Token** (bearer), **API Key** - sent as `Authorization: ApiKey <key>`, the key being the encoded form Elasticsearch shows once. The form shows only the chosen kind's fields; the secret is a `secret:<ulid>`; Use Saved Credential is offered as on every connection form |
+| **Credential** | `hs_core::service_auth::Credential`, with the shared `AUTH_KINDS` less `ntlm`: **None**, **Username and Password** (basic), **Token** (bearer) and **API Key** - the encoded key Elasticsearch shows once, always sent as `Authorization: ApiKey <key>` (§4), so the form asks for no header name. The form shows only the chosen kind's fields; the secret is a `secret:<ulid>`; Use Saved Credential is offered as on the other connection forms |
 | **Verify TLS**, **CA File** | `hs_core::service_http::Tls`, as the Identity and Analytics forms have them |
 | **Kibana URL** | optional; the base of Kibana (or OpenSearch Dashboards), with its space path where there is one (`https://kibana.example.com/s/ops`). Empty hides Open in Kibana |
 | **Default Index Pattern** | optional; pre-fills the Logs source form and the Search tab (`logs-*`) |
 
-- The form is a kind of **Settings → NoSQL** (`docs/tools/nosql.md` §11
-  already lists the kind); the Logs activity picks the same profiles.
+- The profile is edited in **Settings → Connections**, where the
+  MongoDB, CouchDB and Qdrant profiles are edited (`docs/tools/nosql.md`
+  §11 already lists the kind). That is its one form: the Logs activity
+  picks the same profiles and edits none. The kind gets a form of its
+  own there - not the raw field box a kind without a form falls back to
+  today, and not `nosql_form`, whose URL import, host, port and SSH
+  tunnel rows do not apply. Its rows are the table above: the
+  credential's kind as a dropdown, the secret as a `secret_field`,
+  Verify TLS and CA File laid out as the Identity form's TLS section.
+  (Corrected 2026-12-03 after a survey of the code: this said Settings →
+  NoSQL. There is no such page; `settings_ui::page_for_kind` keeps every
+  kind without a page of its own on Connections.)
 - **Test Connection** asks `GET /` and says what answered: the product
   (**Elasticsearch** or **OpenSearch**, from `version.distribution`), its
   version and the cluster's name. A 401 and a TLS failure are sentences.
+- **The mark** is Elasticsearch's, whichever product answers: it is the
+  only logo of the three in the repository
+  (`assets/icons/devicon/elasticsearch.svg`), the kind is one kind, and
+  OpenSearch is only known at run time from `GET /`. Where the product
+  matters it is said in words - Test Connection's answer, the Search
+  tab's header. No OpenSearch or Kibana logo is vendored in this phase
+  (`every_vendored_logo_is_an_svg_some_kind_uses` fails for a logo no
+  kind draws).
 - Cloud id, several node URLs, client certificates and an SSH tunnel
   (listed in nosql.md §11) are not in this phase.
 - The saved profile appears in Settings → Security → Credentials, and the
   launcher opens the kind in the NoSQL activity.
+
+**What the kind joins.** The kind's name, label, glyph and logo exist
+(`hs_core::connections::KINDS` and `kind_label`, `hs_ui::icons`); no
+family list is added, so it stays on Settings → Connections with no
+change to `page_for_kind` or `kind_family`. Beside the new
+`hs_core::elastic`, these are the places a builder touches to make the
+profile a working one:
+
+| Where | What |
+|---|---|
+| `hyperstack/src/settings_ui.rs` | `new_kind_draft` (the kind's defaults); the form's branch in `conn_detail`, before the raw-fields fallback; `save_draft` - the kind joins the forms that write `draft.fields` themselves, and its secret goes through `store_typed_secrets`, which must succeed before the profile is written (a locked vault is an error, never a dropped value); `apply_secret_edit`, so Settings → Security can change the secret. It does **not** join `is_nosql` or the `mongodb`, `couchdb`, `qdrant` arms, which read `NoSqlFields` |
+| `hyperstack/src/credentials.rs` | a read arm in `row` and a write arm in `apply`; `accepts` follows from `apply`, and that is what offers Use Saved Credential on the form |
+| `hyperstack/src/conn_test.rs` | `testable`, an arm in `probe`, and the kind in the test's list |
+| `hyperstack/src/launcher.rs` | `tool_for_kind` answers `nosql`; its test asserts today that no tool opens the kind |
+| `tool-nosql/src/ui.rs` | `KINDS` (§6, §10) |
+| `locales/en.ftl` | the form's labels and hints |
 
 ## 4. The client — `hs_core::elastic`
 
 On `hs_core::service_http::Http` (reqwest; ADR-008b: no vendor client).
 Read on the runtime, never on the UI thread; every call has the client's
 timeout and stops when its task is dropped.
+
+The module also owns the profile: a fields struct for the
+`[elasticsearch]` table with `from_table`, `write_into`, `secret_fields`
+and `resolve` (fields, the environment's variables and the vault secret
+into the client's config). `hs_core::grafana` is the model for the
+client and for `resolve` only - it has no fields struct; the Grafana
+profile's `from_table`, `write_into` and `secret_fields` live in
+`tool-analytics`, and `tool-logs` reads the same table again by hand.
+This kind has no activity crate of its own to hold them, and three
+places read it, so they live here.
+
+**The credential on the wire.** Basic for a username and password, and
+`Authorization: Bearer <token>` for a token, are what `Http` sends
+already. `Auth::ApiKey { header, key }` puts the key in the named header
+exactly as given, and Elasticsearch wants a scheme word before it, so
+the client builds its `Http` with the header `Authorization` and the
+value `ApiKey <key>`, whatever header the profile holds - as
+`Grafana::new` rewrites its token before it builds its own. `ntlm` is
+not accepted: `resolve` narrows the credential to the four kinds of §3.
 
 | Call | Request |
 |---|---|
@@ -75,8 +132,19 @@ timeout and stops when its task is dropped.
 
 The product and version from `info` decide which of two spellings a call
 uses; a server that has neither point-in-time API is paged by time alone
-(§5). The server's own error (`error.root_cause[0].reason`, with
-`error.type`) is the sentence shown, not the raw body.
+(§5).
+
+**Errors in words.** The server's own explanation is the sentence shown,
+not the raw body, and the client reads it itself:
+`error.root_cause[0].reason`, else `error.reason`, with `error.type`
+beside it where there is one; a refusal with neither is the status in
+words, as `service_http::status_error` says it. `Http::send` cannot do
+this - `status_error` looks only for a top-level string under `message`,
+`detail`, `error` or `reason`, and Elasticsearch's `error` is an object,
+so the first 200 characters of JSON would be shown. The client therefore
+sends its requests raw and reads the status and the body, as the Grafana
+client's `query` does for `results.<refId>.error`. A request that got no
+answer is `service_http::transport_error`'s sentence.
 
 ## 5. Logs: the Elasticsearch source
 
@@ -89,8 +157,11 @@ profiles, picked with their mark), **Index Pattern** (a
 empty), **Query**, **Time Field** (a `pick_field` of the pattern's date
 fields from its mapping), **Follow** with its interval (1 to 30 s,
 default 5; off reads once) and **History Lines** (1 to 10,000, default
-2,000 - Elasticsearch's own `index.max_result_window`). Test Connection
-runs the query once and says how many hits it matches.
+2,000; the ceiling is deliberately Elasticsearch's default
+`index.max_result_window`, the most one search returns, and not the
+Grafana source's 5,000). Test Connection runs the query once and says
+how many hits it matches; the Grafana form has no such button, so the
+HTTP server source's test in the same form is the one to follow.
 
 - **The query** is a Lucene query string (`level:error AND
   service:orders`), sent as `query_string`; empty matches everything. A
@@ -107,12 +178,23 @@ runs the query once and says how many hits it matches.
   flattened to dotted paths (`host.name`, `kubernetes.pod.name`), plus
   `_index` and `_id`; its level is `log.level`, `level` or `severity`
   where present, else the shared parser's reading of the text
-  (`hs_ui::log_levels`). So the level colours, the structured view,
+  (`hs_core::loglevel::level_span`, which `tool-logs` re-exports from
+  its `parse` module). So the level colours, the structured view,
   statistics and highlights work as for any parsed source.
 - **Following** polls: each interval asks for the hits newer than the
   newest one held, overlapping by a millisecond and dropping the hits
   already held by `_index` and `_id`, so a burst within one millisecond
-  is neither missed nor shown twice.
+  is neither missed nor shown twice. The key is (`_index`, `_id`), which
+  a document always has - not the Grafana source's (time, text), which
+  would fold two different documents with the same line into one.
+- **Stopping**: every read of the follow loop and of Load Older is
+  wrapped in the engine's `or_stop`, which the HTTP server source
+  brought (FEAT-0161): the stop flag is looked at five times a second,
+  the request in flight is dropped with its future, and an answer that
+  comes back after the tab stopped or changed source is dropped rather
+  than fed to a window that may hold something else. Load Older is an
+  arm of `engine::older_page`, which already takes the tab's
+  `stop: &AtomicBool`.
 - **Load Older** (the toolbar's button, as for Grafana and the HTTP
   source) reads the page before the oldest hit held with `search_after`
   from that hit's sort values, inside a point in time where the server
@@ -126,8 +208,10 @@ runs the query once and says how many hits it matches.
 - **Guards**: the source only searches; a protected environment does not
   restrict it. The vault is read before the read starts, so a locked
   vault is the tab's sentence at once.
-- **Sidebar and tab**: the source wears Elasticsearch's mark (OpenSearch's
-  where `info` said so) and its rotating source colour (CR-0059).
+- **Sidebar and tab**: the source wears Elasticsearch's mark, whichever
+  product answers (§3), and its rotating source colour (CR-0059) - on
+  its sidebar row, its tab, the header band and its dashboard card, as a
+  Grafana source wears Grafana's.
 - The Logs toolbar gains **Open in Kibana** for this source when the
   profile has a Kibana URL (§7).
 
@@ -135,7 +219,11 @@ runs the query once and says how many hits it matches.
 
 An `elasticsearch` connection opens in the NoSQL activity as a tab of its
 own shape - not through `DocStore`, whose database → container →
-document tree does not describe a cluster of indices.
+document tree does not describe a cluster of indices. The tool's own
+`KINDS` list (which fills its sidebar and its dashboard) gains the kind;
+the kind has no `StoreKind`, so the tool's connect reads the profile
+through `hs_core::elastic` and opens the Search tab instead of a
+`DocStore`.
 
 - **The browse column** (hidden by the first toggle of the toolbar,
   resizable): **Indices** - every index with its health dot, a filter
@@ -166,10 +254,11 @@ document tree does not describe a cluster of indices.
 - **Guards**: this tab reads. Delete, close, re-index and settings
   changes are not offered in this phase; the Search body is sent to
   `_search` only, whatever it says, so it cannot write.
-- The tab's header band wears the product's mark with the server's
-  version and the cluster's health as a fact; the AI Assistant is the
-  hard-right toolbar item, told the index, the mapping's field names and
-  the body on screen, never the hits.
+- The tab's header band wears the Elasticsearch mark (§3) with the
+  product's name (Elasticsearch or OpenSearch, from `info`), the
+  server's version and the cluster's health as facts; the AI Assistant
+  is the hard-right toolbar item, told the index, the mapping's field
+  names and the body on screen, never the hits.
 
 ## 7. Kibana
 
@@ -193,9 +282,43 @@ With a Kibana URL on the profile:
 
 - The NoSQL dashboard's Saved Connections card for an `elasticsearch`
   profile shows the cluster's **health** (green, yellow, red as a
-  coloured dot with the word), nodes and unassigned shards, asked once
-  when the dashboard is shown and on Refresh - never on a timer, and
-  never holding the frame (the Identity dashboard's `Pending` shape).
+  coloured dot with the word), nodes and unassigned shards. Its detail
+  line is the URL's host, since the `host:port` the other kinds' cards
+  show comes from `NoSqlFields`, which this kind does not have.
+- **The read** is asked once per showing of the dashboard and again on
+  Refresh - never on a timer, and never holding the frame. The dashboard
+  keeps an "asked" flag: the first frame that finds it unset sets it and
+  spawns one `health` read per saved profile on the runtime; the answers
+  are kept in the tool's state and the runtime's waker repaints. That is
+  how the Identity dashboard reads its Recent Changes (`DashState.asked`
+  in `tool-idm`'s `ui/dashboard.rs`). Refresh clears the flag; it is a
+  second Start Here button beside Add, since the shared dashboard has no
+  Refresh of its own. An unreachable cluster says so on its card, and so
+  does a locked vault; the dashboard never asks for the master password.
+  (Corrected 2026-12-03 after a survey of the code: this named the
+  Identity dashboard's `Pending`, which is a confirmation waiting for
+  its answer, not a read.)
+- **The card**: `hs_ui::dashboard::Entry` has no status slot (its fields
+  are `id`, `name`, `detail`, `icon`, `image`, `tint`) and does not gain
+  one: it has no `Default` and is built as a literal naming every field
+  in thirteen places across twelve tool crates, which would all change
+  for a status one dashboard shows. Instead `hs_ui::dashboard` gains a
+  sibling of `saved_dashboard`, `saved_dashboard_with_status`: the same
+  arguments and the same page, plus an optional status per entry id - a
+  dot in the theme's `success`, `warning`, `error` or `text_muted`
+  colour and one short line of text, drawn under the card's detail
+  line. Only the NoSQL dashboard calls it. The two share their code
+  rather than copying it: `saved_dashboard` keeps its signature and
+  becomes the sibling called with no statuses, and the card is still
+  the private `item_button_art`, which takes the optional status. A grid
+  that has statuses draws every card one line taller, so its rows line
+  up; a grid without them is drawn exactly as today, and no other
+  dashboard changes.
+- **The status** is green in `success`, yellow in `warning` and red in
+  `error`, each with the word, the nodes and the unassigned shards
+  (`Yellow · 1 node · 3 unassigned`); a card with no health to show -
+  still asking, unreachable, vault locked - has the `text_muted` dot and
+  says which.
 - The Logs dashboard lists Elasticsearch sources among Saved Sources like
   any other.
 
@@ -209,22 +332,42 @@ hits; the Logs window is the engine's 200 k records.
 
 ## 10. Implementation notes
 
-- `crates/hs-core/src/elastic.rs`: the client and its types; the
+- `crates/hs-core/src/elastic.rs`: the client and its types, and the
   profile's fields with `from_table`, `write_into`, `secret_fields` and
-  `resolve`, as `hs_core::grafana` has them.
-- `tool-logs`: `SourceSpec::Elasticsearch`, `engine::start_elastic`, the
-  Load Older page, the form's kind; `tool-nosql`: the Search tab beside
-  the `DocStore` tab, `KINDS` gaining `elasticsearch`.
-- `hyperstack`: the Settings → NoSQL form for the kind, `conn_test`,
-  `credentials`, `launcher::tool_for_kind` (and its test, which today
-  asserts no tool opens the kind).
-- No new dependency.
+  `resolve` (§4). `hs_core::grafana` is the model for the client and for
+  `resolve`; it has no fields struct to copy.
+- `tool-logs`: `SourceSpec::Elasticsearch` with the arms the Grafana
+  variant has (label, describe, icon, connection id, uri);
+  `engine::start_elastic` and an arm in `engine::older_page`, both
+  through `or_stop` (§5); a small `elastic` module beside its `grafana`
+  one for the client from a saved profile and the hit → record mapping;
+  the form's kind. `ui::source_mark` and `ui::source_icon` name
+  `grafana` outright today and become the source's own kind.
+- `tool-nosql`: the Search tab beside the `DocStore` tab, in a module of
+  its own; `ui::KINDS` gaining `elasticsearch`. Its test
+  `every_kind_the_tool_lists_is_one_it_can_open` asserts today that the
+  list is exactly the three document stores and that each has a
+  `StoreKind`; it changes with the list - the store check stays for the
+  three, and the new kind is checked to open the Search tab.
+- `hs-ui`: `dashboard::saved_dashboard_with_status` beside
+  `saved_dashboard`, sharing its body and the card (§8); `Entry` and
+  every other dashboard are untouched. No new logo (§3).
+- `hyperstack`: the kind's form in Settings → Connections, `conn_test`,
+  `credentials`, `launcher::tool_for_kind` and their tests - the table
+  in §3.
+- No new dependency: `tool-nosql` already has `hs-editor`.
 - Tests: recorded answers through a local mock server (info for both
-  products, indices, mapping, a search page, an error); the hit → record
-  mapping; the follow overlap and the dedupe; the Load Older cursor; a
-  saved credential grepped clean from the data folder; a live test gated
-  on `HS_ELASTIC` (`bench/README.md`, profile `elk`: Elasticsearch
-  8.15.3 and Kibana, indices `hs-logs`, `hs-orders`, `hs-products`).
+  products, indices, mapping, a search page, an error, a 401) -
+  `hs-core` has none for its service clients today, the Grafana
+  client's tests being inline JSON, so it is one shaped like
+  `tool-tracker`'s `tests/mock.rs`, which records the method, the path,
+  the `Authorization` header and the body; each credential kind's header
+  on the wire; the hit → record mapping; the follow overlap and the
+  dedupe; the Load Older cursor; a read that answers after the stop is
+  dropped; a saved credential grepped clean from the data folder; a live
+  test gated on `HS_ELASTIC`, `url|user|password`
+  (`bench/README.md`, profile `elk`: Elasticsearch 8.15.3 and Kibana,
+  indices `hs-logs`, `hs-orders`, `hs-products`).
 
 ## 11. Open questions
 
@@ -236,9 +379,9 @@ hits; the Logs window is the engine's 200 k records.
    address match Kibana's closely enough to share the code is checked
    against a server when one is at hand; the bench runs Elasticsearch and
    Kibana only.
-3. **Where the profile is edited.** Settings → NoSQL (this spec), with
-   the Logs form picking it - or a row in Settings → Logs as well. One
-   place is proposed so a profile has one form.
+
+Where the profile is edited was a third question here; it is answered in
+§3: Settings → Connections, one form.
 
 ## What is implemented (2026-12-03)
 

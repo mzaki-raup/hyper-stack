@@ -4470,10 +4470,8 @@ git-forge-state-failed = Failed
 git-forge-state-cancelled = Cancelled
 git-forge-state-skipped = Skipped
 git-forge-pulls-sub = The changes proposed to this repository on its forge.
-git-forge-issues-sub = The open issues of this repository on its forge.
+git-forge-issues-sub = The issues of this repository on its forge.
 git-forge-checks-sub = What ran for the current branch's head commit.
-git-forge-open-count = Open: { $count }
-git-forge-view-pending = This view is not built yet.
 git-forge-open = Open
 git-forge-closed = Closed
 git-forge-all = All
@@ -4506,6 +4504,15 @@ git-forge-need-title = Give it a title.
 git-forge-created-pull = Pull request #{ $number } created.
 git-forge-created-merge = Merge request !{ $number } created.
 git-forge-confirm-create = "{ $target }" matches a protected pattern. Create it anyway?
+git-forge-col-labels = Labels
+git-forge-col-comments = Comments
+git-forge-issues-none = No issues to show.
+git-forge-create-issue = Create Issue
+git-forge-f-labels = Labels
+git-forge-labels-hint = Pick from the repository's labels
+git-forge-create-where = It will be created in { $repo } on { $host }.
+git-forge-unknown-label = "{ $label }" is not a label of this repository.
+git-forge-created-issue = Issue #{ $number } created.
 copy = Copy
 
 ## Settings → Git

@@ -1139,6 +1139,7 @@ fn forge_commands(host: Option<forge::Host>) -> &'static [(&'static str, &'stati
                 "git.forge.create_pull_request",
                 "Git: Create Merge Request…",
             ),
+            ("git.forge.create_issue", "Git: Create Issue…"),
         ],
         Some(forge::Host::GitHub | forge::Host::Forgejo) => &[
             ("git.forge.refresh", "Git: Refresh Forge"),
@@ -1146,6 +1147,7 @@ fn forge_commands(host: Option<forge::Host>) -> &'static [(&'static str, &'stati
             ("git.forge.issues", "Git: Issues"),
             ("git.forge.checks", "Git: Checks"),
             ("git.forge.create_pull_request", "Git: Create Pull Request…"),
+            ("git.forge.create_issue", "Git: Create Issue…"),
         ],
     }
 }
@@ -1195,6 +1197,7 @@ mod tests {
             "git.forge.issues",
             "git.forge.checks",
             "git.forge.create_pull_request",
+            "git.forge.create_issue",
         ];
         for host in [
             forge::Host::GitHub,

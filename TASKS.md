@@ -343,14 +343,14 @@ Change Request : CR-0104
 - [ ] Docs: spec · README (feature text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
 
 ### FEAT-0165 · Git: issues
-- **State:** Pending · **Spec:** docs/tools/git-activity.md (Forge: *Issues*) · **Phase:** J
+- **State:** In-Progress · **Spec:** docs/tools/git-activity.md (Forge: *Issues*) · **Phase:** J
 - **Branch:** feat/depth-j-forge
 - **Depends on:** FEAT-0163
 - **Scope:** the Issues view - a `DataTable` (#, Title, Author, Labels, Comments, Updated), the State dropdown, the filter, Load More, Refresh; Open in Browser and Copy Link on a row; Create Issue as an inline panel - Title, Description, Labels as a `form::pick_field` from the repository's labels, one per pick - saying where it will be created; the toast with the number and the list read again; editing, commenting and transitions left to the Tracker activity
-- [ ] The view and its table
-- [ ] Open in Browser, Copy Link
-- [ ] Create Issue with labels
-- [ ] Test: the create body per host (label names on GitHub and GitLab, label ids on Forgejo); an issue list holds no pull request on any host; the empty state
+- [x] The view and its table — 2026-12-03: `forge_lists::issues_view` on FEAT-0164's list, table, filter and paging; a State column beside the spec's six, which Closed and All need
+- [x] Open in Browser, Copy Link — 2026-12-03: the row's menu and a double-click; the pane's hand-over is FEAT-0164's, compiled and left to the App box
+- [x] Create Issue with labels — 2026-12-03: the panel with Labels as `form::multi_pick_field_width` from `Forge::labels`, read when the panel first opens; `picked_labels` gives each host what it takes and is the reason under Create for a label Forgejo has no id for; only a protected remote asks first
+- [x] Test: the create body per host (label names on GitHub and GitLab, label ids on Forgejo); an issue list holds no pull request on any host; the empty state — 2026-12-03: 6 tests - the labels picked into each host's body (names, one string of names, ids) through `forge::issue_body`; the three hosts' issue lists through `ForgeView::tick` against a mock forge, GitHub's with a pull request in the answer that is neither listed nor counted, Forgejo asked for `type=issues`, GitLab for its project's issues; the view drawn on a bare `egui::Context` for loading, the empty sentence under the header, rows, the filter over labels and a refusal; the menu's two items and the panel's Create by placed clicks; a create through `tick` with the labels read once and only the issues list read again
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the bench Forgejo's `demo`: the issues listed, one created with a label and opened in the Browser, Closed and All; the view through *Checking a screen*
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS

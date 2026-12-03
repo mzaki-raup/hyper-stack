@@ -488,10 +488,9 @@ repositories (`hs_core::git_repos::icon_generation`), never per frame.
 
 ## Addendum (2026-12-03): the Forge section (depth phase J)
 
-**Built in part: the client, the tree's section, the Checks view and
-pull requests (FEAT-0162, FEAT-0163, FEAT-0166, FEAT-0164), each with
-its *As built* paragraph below. Issues (FEAT-0165) are not built yet;
-for them this section is the design.**
+**Built (FEAT-0162 to FEAT-0166): each sub-section's *As built*
+paragraph says where the code differs from the design above it or
+sharpens it.**
 The programme's row (`docs/10-depth-programme.md`, phase J): pull / merge
 requests, issues and the CI status of the current branch's head, for a
 repository on GitHub, GitLab or Forgejo / Gitea, in the Git activity.
@@ -587,8 +586,7 @@ skipped checks draw the muted dot, as none do. A view opened from the
 section takes the centre and the right column both, having no diff
 beside it; in a repository with no forge it says what gives one. A head
 commit no remote-tracking branch holds was never pushed: it is not
-asked about, and has no checks. Pull Requests and Issues show the count
-read until FEAT-0164 and FEAT-0165 build their lists.
+asked about, and has no checks.
 
 ### Pull requests
 
@@ -671,6 +669,22 @@ pick). Issues are listed and created here; editing, commenting and
 transitions are the Tracker activity's (`docs/tools/tracker.md`), which
 reads the same hosts.
 
+*As built (FEAT-0165, 2026-12-03):* `forge_lists::issues_view`, on the
+list, table, filter and row menu the Pull Requests view uses. The
+table has a **State** column as well (Open green, Closed muted), which
+Closed and All need; the labels are one cell, and the filter reads it.
+**Labels** is `form::multi_pick_field_width` - the field for a list of
+values, one per pick: the names picked, with the repository's labels
+behind the caret, a plain field while the forge has listed none. They
+are asked for the first time the panel opens. Each name picked is sent
+as the repository's label of that name; a name it does not have goes
+by name on GitHub and GitLab, which take names, and on Forgejo and
+Gitea, which take ids, is the reason under a disabled Create. An issue
+is onto no branch, so only a protected remote asks before the create.
+A row's menu has **Open in Browser** and **Copy Link**; a
+double-click opens it. `git.forge.create_issue` opens the view with
+its panel.
+
 ### Checks
 
 For the current branch's head commit, named in the view's head (short
@@ -752,7 +766,8 @@ second titled Merge Requests on GitLab. Like the activity's other
 commands they name no shortcut action yet, so they have no default
 chord: that part is still to be built.
 `git.forge.create_pull_request` (FEAT-0164) opens the Pull Requests
-view with its create panel, titled for merge requests on GitLab.
+view with its create panel, titled for merge requests on GitLab, and
+`git.forge.create_issue` (FEAT-0165) the Issues view with its.
 
 ### Testing
 

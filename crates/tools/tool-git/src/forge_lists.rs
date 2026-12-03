@@ -11,6 +11,7 @@
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use hs_core::i18n::I18n;
 use hs_ui::form;
@@ -19,7 +20,7 @@ use hs_ui::table::{ColumnSpec, DataTable, TableState};
 use hs_ui::theme::Theme;
 use parking_lot::Mutex;
 
-use crate::forge::{Host, ListState, NewPull, PrState, PullRequest};
+use crate::forge::{Host, Issue, IssueState, Label, ListState, NewPull, PrState, PullRequest};
 use crate::forge_view::{
     Count, Create, Kind, MenuItem, ViewPick, failed, loading, row_menu, view_head, web_url,
 };
@@ -103,6 +104,13 @@ pub struct List<T> {
     rev: u64,
 }
 
+/// The next revision of any list: one counter for them all, so a list
+/// made new again never repeats a number a table was built from.
+fn next_rev() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 impl<T> Default for List<T> {
     fn default() -> Self {
         Self {
@@ -156,7 +164,7 @@ impl<T> List<T> {
         self.error = None;
         self.want_more = false;
         self.stale = true;
-        self.rev += 1;
+        self.rev = next_rev();
     }
 
     /// Whether a read is due: one at a time.
@@ -247,7 +255,7 @@ impl<T> List<T> {
             }
         }
         self.answered = true;
-        self.rev += 1;
+        self.rev = next_rev();
     }
 }
 
@@ -1028,6 +1036,256 @@ fn pull_panel(
                 head: head.to_string(),
                 base: draft.base.trim().to_string(),
                 draft: draft.draft,
+            }),
+            _ => None,
+        }
+    })
+}
+
+fn issue_state_key(state: IssueState) -> &'static str {
+    match state {
+        IssueState::Open => "git-forge-open",
+        IssueState::Closed => "git-forge-closed",
+    }
+}
+
+impl Row for Issue {
+    const STATE_COLUMN: usize = 5;
+
+    fn columns(i18n: &I18n) -> Vec<ColumnSpec> {
+        vec![
+            ColumnSpec::new(i18n.t("git-forge-col-number"), 70.0).numeric(),
+            ColumnSpec::new(i18n.t("git-forge-col-title"), 320.0),
+            ColumnSpec::new(i18n.t("git-forge-col-author"), 120.0),
+            ColumnSpec::new(i18n.t("git-forge-col-labels"), 180.0),
+            ColumnSpec::new(i18n.t("git-forge-col-comments"), 100.0).numeric(),
+            ColumnSpec::new(i18n.t("git-forge-col-state"), 90.0),
+            ColumnSpec::new(i18n.t("git-forge-col-updated"), 140.0),
+        ]
+    }
+
+    fn cells(&self, i18n: &I18n) -> Vec<String> {
+        vec![
+            self.number.to_string(),
+            self.title.clone(),
+            self.author.clone(),
+            self.labels.join(", "),
+            self.comments.to_string(),
+            i18n.t(issue_state_key(self.state)),
+            local_stamp(&self.updated),
+        ]
+    }
+
+    fn state_colour(&self, theme: &Theme) -> egui::Color32 {
+        match self.state {
+            IssueState::Open => theme.success,
+            IssueState::Closed => theme.text_muted,
+        }
+    }
+}
+
+/// The names picked in the Labels field, in the order picked, each once.
+fn picked_names(picked: &str) -> Vec<&str> {
+    let mut names: Vec<&str> = Vec::new();
+    for name in picked.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// The labels a new issue is given: each name picked, as the
+/// repository's label of that name. A name the repository does not have
+/// goes by name where the host takes names; Forgejo takes ids, and there
+/// it is the error - the name, which is why Create is disabled.
+pub fn picked_labels(host: Host, picked: &str, known: &[Label]) -> Result<Vec<Label>, String> {
+    picked_names(picked)
+        .into_iter()
+        .map(|name| match known.iter().find(|l| l.name == name) {
+            Some(label) => Ok(label.clone()),
+            None if host == Host::Forgejo => Err(name.to_string()),
+            None => Ok(Label {
+                id: 0,
+                name: name.to_string(),
+            }),
+        })
+        .collect()
+}
+
+/// What a new issue is made of, while it is being written.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct IssueDraft {
+    pub open: bool,
+    title: String,
+    body: String,
+    /// The names picked, separated by commas.
+    labels: String,
+}
+
+/// Everything the Issues view keeps besides its list.
+#[derive(Default)]
+pub struct IssuesView {
+    table: ListTable,
+    pub draft: IssueDraft,
+}
+
+/// The repository's labels, as the forge listed them: what the Labels
+/// field picks from. `names` is `known`'s names, kept beside it so the
+/// field is not handed a new list every frame.
+pub struct Labels<'a> {
+    pub known: &'a [Label],
+    pub names: &'a [String],
+}
+
+/// The items of an issue's menu, in order.
+const ISSUE_OPEN: usize = 0;
+
+/// The Issues view: its head with Refresh and Create Issue, the create
+/// panel while it is open, and the list. `reading` is a read on its way.
+#[allow(clippy::too_many_arguments)] // one call; a struct would only rename them
+pub fn issues_view(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    i18n: &I18n,
+    kind: &Kind,
+    on: &Target<'_>,
+    list: &mut List<Issue>,
+    view: &mut IssuesView,
+    labels: &Labels<'_>,
+    reading: bool,
+) -> Option<ViewPick> {
+    form::pane(ui, |ui| {
+        let mut pick = None;
+        let create = i18n.t("git-forge-create-issue");
+        let refresh = view_head(
+            ui,
+            theme,
+            i18n,
+            kind,
+            "git-forge-issues-sub",
+            reading,
+            |ui| {
+                hs_ui::toolbar::toggle(ui, theme, &mut view.draft.open, ph::PLUS, &create);
+            },
+        );
+        if refresh {
+            pick = Some(ViewPick::Refresh);
+        }
+        if view.draft.open {
+            if let Some(new) = issue_panel(ui, theme, i18n, on, &mut view.draft, labels, &create) {
+                pick = Some(ViewPick::Create(new));
+            }
+            ui.add_space(form::PANE_GAP);
+        }
+        let menu = |issue: &Issue| {
+            let link = web_url(&issue.url).is_some();
+            vec![
+                MenuItem {
+                    icon: ph::ARROW_SQUARE_OUT,
+                    label: i18n.t("git-forge-open-browser"),
+                    enabled: link,
+                },
+                MenuItem {
+                    icon: ph::COPY,
+                    label: i18n.t("git-forge-copy-link"),
+                    enabled: link,
+                },
+            ]
+        };
+        match list_ui(
+            ui,
+            theme,
+            i18n,
+            list,
+            &mut view.table,
+            "forge-issues",
+            "git-forge-issues-none",
+            &menu,
+        ) {
+            ListEvent::Settings => pick = Some(ViewPick::Settings),
+            ListEvent::Item { row, item } => {
+                let link = list
+                    .rows
+                    .get(row)
+                    .and_then(|issue| web_url(&issue.url))
+                    .map(str::to_string);
+                let asked = match item {
+                    ISSUE_OPEN => link.map(ViewPick::OpenUrl),
+                    _ => link.map(ViewPick::CopyUrl),
+                };
+                pick = asked.or(pick);
+            }
+            ListEvent::None => {}
+        }
+        pick
+    })
+}
+
+/// The Create Issue panel: Title and Labels - picked from the
+/// repository's, several of them - then Description, where it will be
+/// created, and Create with the reason under it while it cannot be
+/// pressed.
+fn issue_panel(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    i18n: &I18n,
+    on: &Target<'_>,
+    draft: &mut IssueDraft,
+    labels: &Labels<'_>,
+    title: &str,
+) -> Option<Create> {
+    create_frame(ui, theme, title, |ui| {
+        form::field_grid(ui, "forge-create-issue", |ui| {
+            form::label(ui, &i18n.t("git-forge-f-title"));
+            form::text_field(ui, &mut draft.title, "");
+            ui.end_row();
+            form::label(ui, &i18n.t("git-forge-f-labels"));
+            let width = ui
+                .available_width()
+                .clamp(form::FIELD_MIN_WIDTH, form::FIELD_MAX_WIDTH);
+            form::multi_pick_field_width(
+                ui,
+                theme,
+                &mut draft.labels,
+                labels.names,
+                &i18n.t("git-forge-labels-hint"),
+                width,
+            );
+            ui.end_row();
+        });
+        ui.add_space(form::ROW_GAP);
+        ui.label(i18n.t("git-forge-f-description"));
+        form::code_field(ui, &mut draft.body, 5);
+        ui.add_space(form::ROW_GAP);
+        form::hint(
+            ui,
+            theme,
+            &i18n.t_args(
+                "git-forge-create-where",
+                &[("repo", on.repo), ("host", on.host_name)],
+            ),
+        );
+        ui.add_space(form::ROW_GAP);
+        let picked = picked_labels(on.host, &draft.labels, labels.known);
+        let reason = if draft.title.trim().is_empty() {
+            Some(i18n.t("git-forge-need-title"))
+        } else {
+            picked
+                .as_ref()
+                .err()
+                .map(|name| i18n.t_args("git-forge-unknown-label", &[("label", name)]))
+        };
+        let (create, cancel) =
+            create_buttons(ui, theme, i18n, title, reason.as_deref(), on.creating);
+        if cancel {
+            draft.open = false;
+        }
+        match picked {
+            Ok(labels) if create && reason.is_none() => Some(Create::Issue {
+                title: draft.title.trim().to_string(),
+                body: draft.body.clone(),
+                labels,
             }),
             _ => None,
         }
@@ -1839,6 +2097,293 @@ mod tests {
             }
         });
         asked
+    }
+
+    fn issue(number: u64, title: &str, state: IssueState, labels: &[&str]) -> Issue {
+        Issue {
+            number,
+            title: title.into(),
+            author: "ada".into(),
+            labels: labels.iter().map(|l| l.to_string()).collect(),
+            comments: 3,
+            state,
+            updated: "not a time".into(),
+            url: format!("https://git.example.org/ada/demo/issues/{number}"),
+        }
+    }
+
+    fn label(id: u64, name: &str) -> Label {
+        Label {
+            id,
+            name: name.into(),
+        }
+    }
+
+    /// One frame of the Issues view for `host`, the repository having
+    /// the labels `bug` and `ui`.
+    fn issues_frame(
+        ui: &mut egui::Ui,
+        host: Host,
+        list: &mut List<Issue>,
+        view: &mut IssuesView,
+    ) -> Option<ViewPick> {
+        let known = [label(4, "bug"), label(9, "ui")];
+        let names = ["bug".to_string(), "ui".to_string()];
+        let [_, kind, _] = crate::forge_view::kinds(host);
+        issues_view(
+            ui,
+            &Theme::dark(),
+            &I18n::load("en"),
+            &kind,
+            &target(host),
+            list,
+            view,
+            &Labels {
+                known: &known,
+                names: &names,
+            },
+            false,
+        )
+    }
+
+    fn issue_lines(
+        screen: &mut Screen,
+        list: &mut List<Issue>,
+        view: &mut IssuesView,
+    ) -> Vec<String> {
+        screen
+            .text(|ui| {
+                issues_frame(ui, Host::Forgejo, list, view);
+            })
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn the_issues_view_lists_the_rows_read_and_says_when_there_are_none() {
+        let theme = Theme::dark();
+        let mut screen = Screen::new();
+        let mut view = IssuesView::default();
+        // Nothing answered yet.
+        let mut list: List<Issue> = List::default();
+        let got = issue_lines(&mut screen, &mut list, &mut view);
+        assert!(got.iter().any(|l| l == "Issues"), "{got:?}");
+        assert!(got.iter().any(|l| l == "Asking the forge…"), "{got:?}");
+        assert!(!got.iter().any(|l| l == "Title"), "no table yet: {got:?}");
+        // The empty state, under the table's header.
+        let mut list = List::read(Vec::new(), false);
+        let got = issue_lines(&mut screen, &mut list, &mut view);
+        assert!(
+            got.iter().any(|l| l == "Title"),
+            "the header stays: {got:?}"
+        );
+        assert!(got.iter().any(|l| l == "No issues to show."), "{got:?}");
+        // Rows: every column, the labels as one cell.
+        let mut list = List::read(
+            vec![
+                issue(21, "It crashes", IssueState::Open, &["bug", "ui"]),
+                issue(20, "A typo", IssueState::Closed, &[]),
+            ],
+            false,
+        );
+        let got = issue_lines(&mut screen, &mut list, &mut view);
+        for want in [
+            "#",
+            "Title",
+            "Author",
+            "Labels",
+            "Comments",
+            "State",
+            "Updated",
+            "21",
+            "It crashes",
+            "bug, ui",
+            "3",
+            "Closed",
+            "A typo",
+        ] {
+            assert!(got.iter().any(|l| l == want), "{want}: {got:?}");
+        }
+        for button in ["Refresh", "Create Issue", "Load More"] {
+            let line = got.iter().find(|l| l.ends_with(button));
+            let glyph = line.and_then(|l| l.chars().next()).unwrap_or(' ');
+            assert!(
+                ('\u{E000}'..='\u{F8FF}').contains(&glyph),
+                "{button}: {got:?}"
+            );
+        }
+        let closed = screen.colour_of("Closed", |ui| {
+            issues_frame(ui, Host::Forgejo, &mut list, &mut view);
+        });
+        assert_eq!(closed, Some(theme.text_muted));
+        assert_eq!(
+            issue(1, "x", IssueState::Open, &[]).state_colour(&theme),
+            theme.success
+        );
+        // The filter is over the labels too.
+        view.table.filter = "bug".into();
+        let got = issue_lines(&mut screen, &mut list, &mut view);
+        assert!(got.iter().any(|l| l == "It crashes"), "{got:?}");
+        assert!(!got.iter().any(|l| l == "A typo"), "{got:?}");
+        // A refusal: the sentence and Open Settings.
+        let mut list: List<Issue> = List::refused("not found (404)");
+        view.table.filter.clear();
+        let mut pick = None;
+        screen.click("Open Settings", |ui| {
+            pick = issues_frame(ui, Host::Forgejo, &mut list, &mut view).or(pick.take());
+        });
+        assert_eq!(pick, Some(ViewPick::Settings));
+    }
+
+    #[test]
+    fn an_issues_menu_opens_it_in_the_browser_and_copies_its_link() {
+        let mut screen = Screen::new();
+        let mut view = IssuesView::default();
+        let mut list = List::read(vec![issue(21, "It crashes", IssueState::Open, &[])], false);
+        let mut choose = |item: &str| {
+            screen.right_click("It crashes", |ui| {
+                issues_frame(ui, Host::Forgejo, &mut list, &mut view);
+            });
+            let text = screen.text(|ui| {
+                issues_frame(ui, Host::Forgejo, &mut list, &mut view);
+            });
+            let mut asked = None;
+            screen.click(item, |ui| {
+                if let Some(pick) = issues_frame(ui, Host::Forgejo, &mut list, &mut view) {
+                    asked = Some(pick);
+                }
+            });
+            (text, asked)
+        };
+        let link = "https://git.example.org/ada/demo/issues/21";
+        let (text, asked) = choose("Open in Browser");
+        assert_eq!(asked, Some(ViewPick::OpenUrl(link.into())));
+        // Two items, each with its glyph; an issue is not checked out.
+        let items: Vec<&str> = text
+            .lines()
+            .filter(|l| l.ends_with("Open in Browser") || l.ends_with("Copy Link"))
+            .collect();
+        assert_eq!(items.len(), 2, "{items:?}");
+        for item in &items {
+            let glyph = item.chars().next().unwrap();
+            assert!(('\u{E000}'..='\u{F8FF}').contains(&glyph), "{item:?}");
+        }
+        assert!(!text.contains("Check Out"), "{text}");
+        let (_, asked) = choose("Copy Link");
+        assert_eq!(asked, Some(ViewPick::CopyUrl(link.into())));
+    }
+
+    #[test]
+    fn a_new_issues_labels_are_the_repositorys_by_name_or_by_id_as_the_host_wants() {
+        let known = [label(4, "bug"), label(9, "ui")];
+        // Picked in an order, once each, whatever the spacing.
+        assert_eq!(picked_names(" ui ,bug,, ui"), vec!["ui", "bug"]);
+        let picked = picked_labels(Host::Forgejo, "ui, bug", &known).unwrap();
+        assert_eq!(picked, vec![label(9, "ui"), label(4, "bug")]);
+        assert_eq!(picked_labels(Host::GitHub, "", &known), Ok(Vec::new()));
+        // The body each host is sent: names, one string of names, ids.
+        let body = |host| crate::forge::issue_body(host, "It crashes", "Steps.", &picked);
+        assert_eq!(
+            body(Host::GitHub)["labels"],
+            serde_json::json!(["ui", "bug"])
+        );
+        assert_eq!(body(Host::GitLab)["labels"], serde_json::json!("ui,bug"));
+        assert_eq!(body(Host::Forgejo)["labels"], serde_json::json!([9, 4]));
+        // A name the repository does not have: by name where names are
+        // taken, refused where the host wants an id.
+        assert_eq!(
+            picked_labels(Host::GitHub, "bug, new", &known),
+            Ok(vec![label(4, "bug"), label(0, "new")])
+        );
+        assert_eq!(
+            picked_labels(Host::GitLab, "new", &[]),
+            Ok(vec![label(0, "new")])
+        );
+        assert_eq!(
+            picked_labels(Host::Forgejo, "bug, new", &known),
+            Err("new".to_string())
+        );
+    }
+
+    /// Click the Create Issue panel's own Create: its button has a space
+    /// after its glyph; the toolbar's, which toggles the panel, is laid
+    /// out without one.
+    fn create_issue(
+        screen: &mut Screen,
+        list: &mut List<Issue>,
+        view: &mut IssuesView,
+        host: Host,
+    ) -> Option<ViewPick> {
+        let mut asked = None;
+        screen.click(" Create Issue", |ui| {
+            if let Some(pick) = issues_frame(ui, host, list, view) {
+                asked = Some(pick);
+            }
+        });
+        asked
+    }
+
+    #[test]
+    fn the_create_issue_panel_hands_over_the_title_the_text_and_the_labels_picked() {
+        let mut screen = Screen::new();
+        let mut list: List<Issue> = List::read(Vec::new(), false);
+        let mut view = IssuesView::default();
+        screen.click("Create Issue", |ui| {
+            issues_frame(ui, Host::Forgejo, &mut list, &mut view);
+        });
+        assert!(view.draft.open);
+        let got = issue_lines(&mut screen, &mut list, &mut view);
+        for want in ["Title", "Labels", "Description", "Give it a title."] {
+            assert!(got.iter().any(|l| l == want), "{want}: {got:?}");
+        }
+        assert!(
+            got.iter()
+                .any(|l| l == "It will be created in ada/demo on https://git.example.org."),
+            "{got:?}"
+        );
+        // No title: nothing is created.
+        assert_eq!(
+            create_issue(&mut screen, &mut list, &mut view, Host::Forgejo),
+            None
+        );
+        view.draft.title = " It crashes ".into();
+        view.draft.body = "Steps.".into();
+        view.draft.labels = "bug, ui".into();
+        assert_eq!(
+            create_issue(&mut screen, &mut list, &mut view, Host::Forgejo),
+            Some(ViewPick::Create(Create::Issue {
+                title: "It crashes".into(),
+                body: "Steps.".into(),
+                labels: vec![label(4, "bug"), label(9, "ui")],
+            }))
+        );
+        // A label Forgejo has no id for: the reason, and no create.
+        view.draft.labels = "bug, nope".into();
+        assert_eq!(
+            create_issue(&mut screen, &mut list, &mut view, Host::Forgejo),
+            None
+        );
+        let text = screen.text(|ui| {
+            issues_frame(ui, Host::Forgejo, &mut list, &mut view);
+        });
+        assert!(
+            text.contains("\"nope\" is not a label of this repository."),
+            "{text}"
+        );
+        // GitHub takes the name as it is.
+        let Some(ViewPick::Create(Create::Issue { labels, .. })) =
+            create_issue(&mut screen, &mut list, &mut view, Host::GitHub)
+        else {
+            panic!("created by name");
+        };
+        assert_eq!(labels, vec![label(4, "bug"), label(0, "nope")]);
+        // Cancel closes the panel and keeps what was written.
+        screen.click("Cancel", |ui| {
+            issues_frame(ui, Host::Forgejo, &mut list, &mut view);
+        });
+        assert!(!view.draft.open);
+        assert_eq!(view.draft.body, "Steps.");
     }
 
     fn git(root: &Path, args: &[&str]) -> String {

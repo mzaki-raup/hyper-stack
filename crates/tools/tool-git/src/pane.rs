@@ -194,6 +194,10 @@ impl RepoPane {
                 self.tree.view = View::PullRequests;
                 self.forge.open_create_pull();
             }
+            "git.forge.create_issue" if self.forge.has_place() => {
+                self.tree.view = View::Issues;
+                self.forge.open_create_issue();
+            }
             "git.files.new-file" => {
                 self.tree.view = View::Files;
                 self.files.prompt_new_file();
@@ -867,6 +871,7 @@ impl RepoPane {
                     .t_args("git-forge-confirm-create", &[("target", target)]);
                 let verb = match &create {
                     Create::Pull(_) => self.forge.create_pull_label(&s.i18n),
+                    Create::Issue { .. } => s.t("git-forge-create-issue"),
                 };
                 self.confirm = Some(Confirm::Create { text, verb, create });
             }

@@ -22,9 +22,11 @@ use hs_ui::tip::TipExt;
 use parking_lot::Mutex;
 
 use crate::forge::{
-    Check, CheckState, Forge, Host, Issue, NewPull, Place, PullRequest, combined, place_of,
+    Check, CheckState, Forge, Host, Issue, Label, NewPull, Place, PullRequest, combined, place_of,
 };
-use crate::forge_lists::{self, Checkout, List, PullDraft, PullsView, Repo, Target};
+use crate::forge_lists::{
+    self, Checkout, IssueDraft, IssuesView, Labels, List, PullDraft, PullsView, Repo, Target,
+};
 use crate::tree::View;
 
 type Slot<T> = Arc<Mutex<Option<T>>>;
@@ -217,13 +219,20 @@ pub enum ViewPick {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Create {
     Pull(NewPull),
+    Issue {
+        title: String,
+        body: String,
+        labels: Vec<Label>,
+    },
 }
 
 impl Create {
-    /// The branch the create is onto: a pull request's base.
+    /// The branch the create is onto: a pull request's base. An issue is
+    /// onto no branch.
     fn branch(&self) -> &str {
         match self {
             Create::Pull(new) => &new.base,
+            Create::Issue { .. } => "",
         }
     }
 
@@ -231,6 +240,14 @@ impl Create {
         match self {
             Create::Pull(new) => match forge.create_pull(&new).await {
                 Ok(made) => Notice::Pull(made.number),
+                Err(e) => Notice::Failed(e),
+            },
+            Create::Issue {
+                title,
+                body,
+                labels,
+            } => match forge.create_issue(&title, &body, &labels).await {
+                Ok(made) => Notice::Issue(made.number),
                 Err(e) => Notice::Failed(e),
             },
         }
@@ -261,6 +278,8 @@ pub fn guarded_target<'a>(
 pub enum Notice {
     /// The new pull request's number.
     Pull(u64),
+    /// The new issue's number.
+    Issue(u64),
     Failed(String),
 }
 
@@ -275,6 +294,13 @@ impl Notice {
                 };
                 (i18n.t_args(key, &[("number", &number.to_string())]), false)
             }
+            Notice::Issue(number) => (
+                i18n.t_args(
+                    "git-forge-created-issue",
+                    &[("number", &number.to_string())],
+                ),
+                false,
+            ),
             Notice::Failed(e) => (hs_core::fmt::sentence(e), true),
         }
     }
@@ -435,6 +461,14 @@ pub struct ForgeView {
     pulls: List<PullRequest>,
     pulls_view: PullsView,
     issues: List<Issue>,
+    issues_view: IssuesView,
+    /// The repository's labels, asked for when an issue is first being
+    /// written: what its Labels field picks from. `label_names` is their
+    /// names, kept so the field is not handed a new list every frame.
+    labels: Vec<Label>,
+    label_names: Vec<String>,
+    labels_asked: bool,
+    labels_slot: Slot<Result<Vec<Label>, String>>,
     /// The repository's default branch, asked for when a pull request is
     /// first being written: the base it is offered.
     default_branch: Option<String>,
@@ -486,6 +520,12 @@ impl ForgeView {
         self.issues.refresh();
         self.checks_stale = true;
         self.default_asked = false;
+        self.labels_asked = false;
+    }
+
+    /// Open the Create Issue panel.
+    pub fn open_create_issue(&mut self) {
+        self.issues_view.draft.open = true;
     }
 
     /// What creating a pull request is called on this forge: the name
@@ -559,13 +599,25 @@ impl ForgeView {
         {
             self.default_branch = Some(branch);
         }
+        let labels = self.labels_slot.lock().take();
+        if let Some(Ok(labels)) = labels {
+            self.label_names = labels.iter().map(|l| l.name.clone()).collect();
+            self.labels = labels;
+        }
         let made = self.create_slot.lock().take();
         if let Some(notice) = made {
             self.creating = false;
             // Created: its panel is done with, and its list has a new row.
-            if matches!(notice, Notice::Pull(_)) {
-                self.pulls_view.draft = PullDraft::default();
-                self.pulls.refresh();
+            match notice {
+                Notice::Pull(_) => {
+                    self.pulls_view.draft = PullDraft::default();
+                    self.pulls.refresh();
+                }
+                Notice::Issue(_) => {
+                    self.issues_view.draft = IssueDraft::default();
+                    self.issues.refresh();
+                }
+                Notice::Failed(_) => {}
             }
             self.notice = Some(notice);
         }
@@ -624,7 +676,9 @@ impl ForgeView {
         // first being written.
         let default =
             self.pulls_view.draft.open && self.default_branch.is_none() && !self.default_asked;
-        if reads == Reads::default() && !default && self.send.is_none() {
+        // And the labels, when an issue is.
+        let labels = self.issues_view.draft.open && !self.labels_asked;
+        if reads == Reads::default() && !default && !labels && self.send.is_none() {
             return;
         }
         let (Some(cred), Some(place), Some(root)) = (self.cred.clone(), self.place.clone(), root)
@@ -689,6 +743,18 @@ impl ForgeView {
             runtime.spawn(async move {
                 let answer = match Forge::new(&cred, &token, place) {
                     Ok(forge) => forge.default_branch().await,
+                    Err(e) => Err(e),
+                };
+                *slot.lock() = Some(answer);
+            });
+        }
+        if labels {
+            self.labels_asked = true;
+            let slot = self.labels_slot.clone();
+            let (cred, token, place) = (cred.clone(), token.clone(), place.clone());
+            runtime.spawn(async move {
+                let answer = match Forge::new(&cred, &token, place) {
+                    Ok(forge) => forge.labels().await,
                     Err(e) => Err(e),
                 };
                 *slot.lock() = Some(answer);
@@ -760,19 +826,36 @@ impl ForgeView {
         )
     }
 
-    /// The Issues view. FEAT-0165 builds the list here; until then the
-    /// view says what was read.
+    /// The Issues view (FEAT-0165): the list, a row's menu and the
+    /// create panel, drawn by [`forge_lists::issues_view`].
     pub fn issues_ui(&mut self, ui: &mut egui::Ui, theme: &Theme, i18n: &I18n) -> Option<ViewPick> {
-        let Some(host) = self.host() else {
+        let reading = self.busy();
+        let Some(place) = &self.place else {
             return no_forge(ui, theme, i18n);
         };
-        let [_, kind, _] = kinds(host);
-        let busy = self.busy();
-        let count = self.issues.open().map(|r| r.as_ref().map(|c| *c));
-        form::pane(ui, |ui| {
-            let refresh = view_head(ui, theme, i18n, &kind, "git-forge-issues-sub", busy, |_| {});
-            unbuilt_list(ui, theme, i18n, count).or(refresh.then_some(ViewPick::Refresh))
-        })
+        let [_, kind, _] = kinds(place.host);
+        let on = Target {
+            host: place.host,
+            repo: &place.path,
+            host_name: &self.host_name,
+            default_branch: self.default_branch.as_deref(),
+            creating: self.creating,
+        };
+        let labels = Labels {
+            known: &self.labels,
+            names: &self.label_names,
+        };
+        forge_lists::issues_view(
+            ui,
+            theme,
+            i18n,
+            &kind,
+            &on,
+            &mut self.issues,
+            &mut self.issues_view,
+            &labels,
+            reading,
+        )
     }
 
     /// The Checks view (FEAT-0166): the head commit, named by short hash
@@ -990,30 +1073,6 @@ pub fn failed(ui: &mut egui::Ui, theme: &Theme, i18n: &I18n, error: &str) -> boo
     form::note(ui, theme, ph::WARNING, &hs_core::fmt::sentence(error));
     ui.add_space(form::ROW_GAP);
     form::button(ui, theme, ph::GEAR, &i18n.t("git-forge-open-settings")).clicked()
-}
-
-/// The body of a list view that is not built yet: its loading and error
-/// states, and the count of open rows already read.
-fn unbuilt_list(
-    ui: &mut egui::Ui,
-    theme: &Theme,
-    i18n: &I18n,
-    count: Option<Result<Count, &String>>,
-) -> Option<ViewPick> {
-    match count {
-        None => loading(ui, theme, &i18n.t("git-forge-loading")),
-        Some(Err(e)) => {
-            if failed(ui, theme, i18n, e) {
-                return Some(ViewPick::Settings);
-            }
-        }
-        Some(Ok(count)) => {
-            ui.label(i18n.t_args("git-forge-open-count", &[("count", &count_label(count))]));
-            ui.add_space(form::ROW_GAP);
-            form::hint(ui, theme, &i18n.t("git-forge-view-pending"));
-        }
-    }
-    None
 }
 
 /// What the head's checks add up to - the dot and the word - and the
@@ -1467,7 +1526,6 @@ mod tests {
             "git-forge-pulls-sub",
             "git-forge-issues-sub",
             "git-forge-checks-sub",
-            "git-forge-view-pending",
             "git-forge-checks-unpushed",
             "git-forge-checks-loading",
             "git-forge-col-name",
@@ -1481,10 +1539,6 @@ mod tests {
         for key in keys {
             assert_ne!(i18n.t(key), key, "{key} is missing from en.ftl");
         }
-        assert_eq!(
-            i18n.t_args("git-forge-open-count", &[("count", "50+")]),
-            "Open: 50+"
-        );
         assert_eq!(
             i18n.t_args("git-forge-checks-tip", &[("state", "Running")]),
             "The head commit's checks: Running"
@@ -1517,12 +1571,12 @@ mod tests {
             text.contains("Issues") && text.contains("Asking the forge"),
             "{text}"
         );
-        // Read: the count of open rows.
+        // Read, and empty: the table's header and the sentence under it.
         view.issues = List::read(Vec::new(), false);
         let text = screen.text(|ui| {
             view.issues_ui(ui, &theme, &i18n);
         });
-        assert!(text.contains("Open: 0"), "{text}");
+        assert!(text.contains("No issues to show."), "{text}");
         // Refused: the sentence and Open Settings, which the pane is told of.
         view.issues = List::refused("the server refused the credentials (401)");
         let text = screen.text(|ui| {
@@ -2125,6 +2179,141 @@ mod tests {
             Notice::Pull(9).text(&i18n, Some(Host::GitLab)),
             ("Merge request !9 created.".to_string(), false)
         );
+    }
+
+    #[test]
+    fn an_issue_is_created_with_the_repositorys_labels_and_the_list_is_read_again() {
+        let made = json!({"number": 6, "title": "It crashes", "state": "open"});
+        let mock = Mock::serve(vec![
+            ("/pulls?", 200, json!([])),
+            ("/issues?", 200, json!([])),
+            ("/issues", 201, made),
+            (
+                "/labels",
+                200,
+                json!([{"id": 4, "name": "bug"}, {"id": 9, "name": "ui"}]),
+            ),
+            ("/commits/", 200, json!({"statuses": []})),
+        ]);
+        let cred = cred(HostKind::Forgejo, &mock.base);
+        let origin = format!("{}/ada/demo.git", mock.base);
+        let repo = repo(true);
+        let runtime = AppRuntime::new(Arc::new(NoopWaker)).unwrap();
+        let mut view = ForgeView::default();
+        settle(&mut view, &runtime, 1.0, repo.path(), &cred, &origin);
+        assert_eq!(
+            mock.asked("/labels"),
+            0,
+            "not asked for until they are wanted"
+        );
+
+        // The panel opens: the labels are asked for, once.
+        view.open_create_issue();
+        frames_until(&mut view, &runtime, repo.path(), &cred, &origin, |v| {
+            !v.labels.is_empty()
+        });
+        assert_eq!(view.label_names, vec!["bug", "ui"]);
+        settle(&mut view, &runtime, 2.0, repo.path(), &cred, &origin);
+        assert_eq!(mock.asked("/labels"), 1);
+
+        view.create(Create::Issue {
+            title: "It crashes".into(),
+            body: "Steps.".into(),
+            labels: view.labels.clone(),
+        });
+        frames_until(&mut view, &runtime, repo.path(), &cred, &origin, |v| {
+            !v.creating && !v.busy()
+        });
+        assert_eq!(view.take_notice(), Some(Notice::Issue(6)));
+        assert!(!view.issues_view.draft.open, "the panel is done with");
+        assert_eq!(mock.asked("/issues?"), 2, "the list is read again");
+        assert_eq!(mock.asked("/pulls?"), 1, "and only that list");
+        let i18n = I18n::load("en");
+        assert_eq!(
+            Notice::Issue(6).text(&i18n, Some(Host::Forgejo)),
+            ("Issue #6 created.".to_string(), false)
+        );
+        // An issue is onto no branch: only a protected remote asks first.
+        let create = Create::Issue {
+            title: "x".into(),
+            body: String::new(),
+            labels: Vec::new(),
+        };
+        let patterns = vec!["prod".to_string()];
+        assert_eq!(guarded_target(&patterns, &origin, &create), None);
+        let prod = "https://git.example.org/team/prod-api.git";
+        assert_eq!(guarded_target(&patterns, prod, &create), Some(prod));
+    }
+
+    #[test]
+    fn an_issue_list_holds_no_pull_request_on_any_host() {
+        let issue = json!({
+            "number": 21, "title": "It crashes", "state": "open",
+            "user": {"login": "ada"}, "author": {"username": "ada"}, "iid": 21
+        });
+        let pull_as_issue = json!({
+            "number": 12, "title": "Add the parser", "state": "open", "pull_request": {}
+        });
+        // GitHub lists pull requests among its issues: they are dropped.
+        // Forgejo is asked for issues only; GitLab's issues are a list of
+        // their own.
+        for (kind, origin_path, asked) in [
+            (
+                HostKind::GitHub,
+                "ada/demo",
+                "/repos/ada/demo/issues?state=open",
+            ),
+            (
+                HostKind::Forgejo,
+                "ada/demo",
+                "/issues?state=open&type=issues",
+            ),
+            (
+                HostKind::GitLab,
+                "group/sub/demo",
+                "/projects/group%2Fsub%2Fdemo/issues?",
+            ),
+        ] {
+            let mock = Mock::serve(vec![
+                (
+                    "/issues?",
+                    200,
+                    json!([issue.clone(), pull_as_issue.clone()]),
+                ),
+                ("/pulls?", 200, json!([])),
+                ("/merge_requests?", 200, json!([])),
+                ("/commits/", 200, json!({"statuses": [], "check_runs": []})),
+                ("/pipelines", 200, json!([])),
+            ]);
+            let cred = cred(kind, &mock.base);
+            let origin = format!("{}/{origin_path}.git", mock.base);
+            let repo = repo(true);
+            let runtime = AppRuntime::new(Arc::new(NoopWaker)).unwrap();
+            let mut view = ForgeView::default();
+            settle(&mut view, &runtime, 1.0, repo.path(), &cred, &origin);
+            assert_eq!(
+                mock.asked(asked),
+                1,
+                "{kind:?}: {:?}",
+                mock.seen.lock().unwrap()
+            );
+            if kind == HostKind::GitHub {
+                assert_eq!(
+                    view.issues.open(),
+                    Some(&Ok(Count { n: 1, more: false })),
+                    "the pull request is not counted"
+                );
+            }
+            let i18n = I18n::load("en");
+            let mut screen = Screen::new();
+            let text = screen.text(|ui| {
+                view.issues_ui(ui, &Theme::dark(), &i18n);
+            });
+            assert!(text.contains("It crashes"), "{kind:?}: {text}");
+            if kind == HostKind::GitHub {
+                assert!(!text.contains("Add the parser"), "{text}");
+            }
+        }
     }
 
     #[test]

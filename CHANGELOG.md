@@ -17,6 +17,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ### Docs
 
+- Depth phases J (Forge integration), M (ELK) and I (Cassandra / ScyllaDB) are specified and filed: the Forge section in `docs/tools/git-activity.md`, the new `docs/tools/elk.md`, the Cassandra section in `docs/tools/nosql.md`, and FEAT-0162 to FEAT-0174 under task versions v0.17.0 to v0.19.0
 - The ledger closes the finished items of task versions v0.7.3 to v0.15.0 on the owner's word of 2026-12-02, each with its unmade checks named; CHECKLIST and the depth programme follow (phases K, L, N and Q Completed)
 - README: JSON laid out in every preview and by Format Document (FEAT-0132), and Use Saved Credential on every connection form (FEAT-0125), which also gets its addenda in docs/05 and docs/06
 

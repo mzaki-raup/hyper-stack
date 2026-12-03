@@ -361,3 +361,91 @@ resizable column right of the results instead of under them, so the list
 stays in view while one document is read or edited. The database column
 is a resizable panel that can be hidden from the toolbar's first item
 (palette **NoSQL: Toggle Database Column**).
+
+## Cassandra / ScyllaDB (depth phase I, 2026-12-03)
+
+**Not built yet (FEAT-0172 to FEAT-0174); this section is the design.**
+`kind = "cassandra"` opens in this activity for Apache Cassandra 3.11
+and later and for ScyllaDB, through the `scylla` crate (ADR-008b; pinned,
+with its TLS feature, by an ADR written with FEAT-0172 once `cargo deny`
+has passed with it). A **keyspace** is a database, a **table** is a
+container and a **row** is a document, so the tree, the table / tree /
+JSON views and the guards serve it; three things do not line up, and
+each changes what the pane may do.
+
+**The connection.** The form shows only what this store needs:
+**Contact Points** (one or several `host` or `host:port`, separated by
+commas), **Port** (9042, for the points that name none), **Datacenter**
+(optional: the local datacenter the driver prefers; empty lets it take
+the first contact point's), **Keyspace** (optional: opened first),
+**Username** and **Password** (the password a `secret:<ulid>`), **TLS**
+with **CA File**. Test Connection says the release version and the
+cluster's name from `system.local`. No SSH tunnel in this phase: the
+driver reaches every node it discovers, which one forwarded port does
+not carry.
+
+**There is no skip.** CQL pages forwards with a paging state, never by
+an offset. The page size stays; **Next** asks for the page after the
+state the last one returned, **Previous** shows a page already read
+(the tab keeps the pages it has walked, bounded), and the skip field is
+hidden for this store, as projection and sort are for Qdrant.
+
+**The filter is CQL, not JSON.** The filter box takes what follows
+`WHERE` (`customer_id = 42 AND day >= '2026-12-01'`), with this store's
+own example under it. The driver sends the statement as written; when
+the server refuses a restriction that needs `ALLOW FILTERING`, its
+sentence is shown with the reason - the pane never adds
+`ALLOW FILTERING` by itself, because that is a full scan.
+
+- **The tree**: keyspaces (the `system*` ones after the user's, muted),
+  and under each its tables and materialised views with their kind's
+  icon. A table's tooltip names its partition key and clustering
+  columns.
+- **A row as a document**: every column by name, with the primary key
+  columns first and marked. `text`, the integer and floating types and
+  `boolean` are JSON's own; `uuid` and `timeuuid`, `timestamp` (ISO
+  8601, UTC), `date`, `time`, `duration` and `inet` are strings;
+  `decimal` and `varint` are strings so no digit is lost; a `blob` is
+  its length and its first bytes in hex; `list` and `set` are arrays, a
+  `map` an object (keys as strings), a `tuple` an array and a
+  user-defined type an object; a `counter` is a number and read-only.
+- **Editing**: a row opened as JSON is saved with an `UPDATE … WHERE`
+  on its whole primary key, the statement shown in the review before it
+  runs; **New Row** is an `INSERT`, and the review says in words that
+  CQL's insert overwrites a row with the same key. A primary key column
+  cannot be edited (the row would be a different row), nor can a
+  counter. **Delete** is `DELETE … WHERE` on the whole key, behind a
+  confirmation.
+- **Count** is a separate action, as for every store, with a note that
+  `COUNT(*)` reads the whole table and may time out on a large one.
+- **Delete Matching is not offered**: there is no dry-run count that is
+  not itself a full scan. It is drawn disabled with that reason.
+- **Indexes**: the primary key (partition and clustering columns, in
+  order) and the table's secondary indexes with their target and kind.
+- **The CQL console** (a sub-tab, FEAT-0174): one statement in the
+  editor with completion from the schema - keywords, keyspaces, tables,
+  the columns of the table after `FROM` or `INTO`, functions - **Run**
+  (Ctrl+Enter), the rows in the shared grid, paged by the driver. Before
+  it is sent a statement is classified by its first keyword: `SELECT`,
+  `DESCRIBE` and `LIST` read; `INSERT`, `UPDATE`, `DELETE` and `BATCH`
+  write and ask first; `TRUNCATE`, `DROP`, `ALTER`, `CREATE`, `GRANT`
+  and `REVOKE` ask with a typed confirmation (the keyspace's or the
+  table's name). On a protected environment every write is refused
+  until the tab's Allow Writes, and `TRUNCATE` and `DROP` are refused
+  outright (§12). History keeps the statement and the row count, never
+  the rows.
+- **Work**: every statement runs on the runtime with the page as its
+  bound; Cancel drops the paging in flight.
+- **Testing**: the bench gains a `cassandra` profile (one node, password
+  authentication, a seeded keyspace with every column type above) and
+  `HS_CASSANDRA`; the type mapping and the statement classifier are unit
+  tests; a saved password is grepped clean from the data folder.
+
+## Elasticsearch / OpenSearch (depth phase M, 2026-12-03)
+
+`kind = "elasticsearch"` opens in this activity in a **Search** tab of
+its own shape - indices, mappings, a Query DSL editor, aliases and
+lifecycle - rather than through `DocStore`. Its design, with the
+connection, the Logs source and Kibana, is
+[`docs/tools/elk.md`](elk.md); **not built yet** (FEAT-0167 to
+FEAT-0171).

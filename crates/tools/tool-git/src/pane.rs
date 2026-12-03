@@ -21,7 +21,8 @@ use crate::blame::BlameView;
 use crate::conflict::ConflictView;
 use crate::diffview::{self, HunkPick};
 use crate::files::{self, FilesView};
-use crate::forge_view::{self, ForgeView, ViewPick};
+use crate::forge_lists::{self, Checkout};
+use crate::forge_view::{self, Create, ForgeView, ViewPick};
 use crate::history::{self, HistoryView};
 use crate::tree::{self, Tree, View};
 use crate::verbs::{Facts, Op, Verbs};
@@ -41,6 +42,13 @@ enum Confirm {
     Run {
         text: String,
         op: Op,
+    },
+    /// A guarded create on the forge: the question, the button's verb,
+    /// then what is created (FEAT-0164).
+    Create {
+        text: String,
+        verb: String,
+        create: Create,
     },
 }
 
@@ -182,6 +190,10 @@ impl RepoPane {
             }
             "git.forge.issues" if self.forge.has_place() => self.tree.view = View::Issues,
             "git.forge.checks" if self.forge.has_place() => self.tree.view = View::Checks,
+            "git.forge.create_pull_request" if self.forge.has_place() => {
+                self.tree.view = View::PullRequests;
+                self.forge.open_create_pull();
+            }
             "git.files.new-file" => {
                 self.tree.view = View::Files;
                 self.files.prompt_new_file();
@@ -562,6 +574,17 @@ impl RepoPane {
                     .map(|resolved| resolved.map(|r| r.token).unwrap_or_default())
             },
         );
+        drop(credentials);
+        // A create that ended: its number, or the server's refusal.
+        if let Some(notice) = self.forge.take_notice() {
+            let (text, refused) = notice.text(&s.i18n, self.forge.host());
+            let level = if refused {
+                ToastLevel::Error
+            } else {
+                ToastLevel::Success
+            };
+            cx.toast(level, text);
+        }
     }
 
     pub fn toolbar(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
@@ -783,9 +806,18 @@ impl RepoPane {
     /// A forge view - Pull Requests, Issues or Checks - over the centre
     /// and the right column.
     fn forge_column(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
-        let i18n = &cx.services.i18n;
+        let s = cx.services;
+        let i18n = &s.i18n;
         let pick = match self.tree.view {
-            View::PullRequests => self.forge.pulls_ui(ui, theme, i18n),
+            View::PullRequests => {
+                let repo = forge_lists::Repo {
+                    branches: &self.tree.refs.branches,
+                    rev: self.tree.refs_rev,
+                    remote: forge_remote(&self.tree.refs.remotes, &self.remote_url),
+                    busy: self.busy.is_some(),
+                };
+                self.forge.pulls_ui(ui, theme, i18n, &repo)
+            }
             View::Issues => self.forge.issues_ui(ui, theme, i18n),
             _ => self.forge.checks_ui(ui, theme, i18n),
         };
@@ -801,7 +833,44 @@ impl RepoPane {
                 ui.ctx().copy_text(url);
                 cx.toast(ToastLevel::Info, i18n.t("git-forge-link-copied"));
             }
+            Some(ViewPick::CheckOut(plan)) => self.check_out_pull(cx, plan),
+            Some(ViewPick::Create(create)) => self.create_on_forge(s, create),
+            Some(ViewPick::Refused(why)) => cx.toast(ToastLevel::Error, why),
             None => {}
+        }
+    }
+
+    /// Fetch a pull request's head and switch to it (FEAT-0164): one
+    /// operation at a time on the blocking pool, as Fetch and Pull are,
+    /// with the credential handed to git the same way. When the work
+    /// tree has changes the checkout would overwrite, git's own refusal
+    /// is the sentence shown; nothing is stashed or discarded.
+    fn check_out_pull(&mut self, cx: &mut ToolContext, plan: Checkout) {
+        let s = cx.services;
+        if let Some(auth) = self.auth(cx) {
+            let op = Op::new(s.t("git-menu-checkout"), move |r| {
+                crate::auth::with_env(auth.as_ref(), |env| forge_lists::check_out(r, &plan, env))?
+            });
+            self.exec(s, op);
+        }
+    }
+
+    /// Create on the forge, asking first when what it targets - the base
+    /// branch, the remote - matches a protected pattern, as a push onto
+    /// one asks (Settings -> Git -> Protected Patterns).
+    fn create_on_forge(&mut self, s: &Services, create: Create) {
+        let patterns = s.settings.read().git.protected_patterns.clone();
+        match forge_view::guarded_target(&patterns, &self.remote_url, &create) {
+            Some(target) => {
+                let text = s
+                    .i18n
+                    .t_args("git-forge-confirm-create", &[("target", target)]);
+                let verb = match &create {
+                    Create::Pull(_) => self.forge.create_pull_label(&s.i18n),
+                };
+                self.confirm = Some(Confirm::Create { text, verb, create });
+            }
+            None => self.forge.create(create),
         }
     }
 
@@ -1305,6 +1374,10 @@ impl RepoPane {
                             ui.label(text);
                             op.label.clone()
                         }
+                        Confirm::Create { text, verb, .. } => {
+                            ui.label(text);
+                            verb.clone()
+                        }
                     };
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
@@ -1324,6 +1397,13 @@ impl RepoPane {
             && let Some(Confirm::Run { op, .. }) = self.confirm.take()
         {
             self.exec(s, op);
+            return;
+        }
+        if go
+            && matches!(self.confirm, Some(Confirm::Create { .. }))
+            && let Some(Confirm::Create { create, .. }) = self.confirm.take()
+        {
+            self.forge.create(create);
             return;
         }
         if go && let Some(Confirm::Discard(paths)) = self.confirm.take() {
@@ -1672,6 +1752,15 @@ impl RepoPane {
                 });
             });
     }
+}
+
+/// The name of the remote the forge is behind: the one whose address
+/// the Forge section was worked out from, `origin` when none has it.
+fn forge_remote<'a>(remotes: &'a [hs_git::Remote], url: &str) -> &'a str {
+    remotes
+        .iter()
+        .find(|r| r.url == url)
+        .map_or("origin", |r| r.name.as_str())
 }
 
 /// What the assistant is told: `git status --short`, the staged diff

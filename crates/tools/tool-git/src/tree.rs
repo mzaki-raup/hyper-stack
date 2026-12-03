@@ -86,6 +86,9 @@ pub enum Pick {
 pub struct Tree {
     root: Option<PathBuf>,
     pub refs: Refs,
+    /// Moves when `refs` is read again, so what is built from the refs
+    /// is built once per read (FEAT-0164).
+    pub refs_rev: u64,
     slot: Slot<Result<Refs, String>>,
     pub view: View,
     open_branches: bool,
@@ -132,7 +135,10 @@ impl Tree {
     fn poll(&mut self, cx: &mut ToolContext) {
         let got = self.slot.lock().take();
         match got {
-            Some(Ok(r)) => self.refs = r,
+            Some(Ok(r)) => {
+                self.refs = r;
+                self.refs_rev += 1;
+            }
             Some(Err(e)) => cx.toast(ToastLevel::Error, e),
             None => {}
         }

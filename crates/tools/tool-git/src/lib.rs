@@ -13,6 +13,7 @@ mod conflict;
 mod diffview;
 mod files;
 pub mod forge;
+mod forge_lists;
 mod forge_view;
 mod history;
 pub mod host;
@@ -1134,12 +1135,17 @@ fn forge_commands(host: Option<forge::Host>) -> &'static [(&'static str, &'stati
             ("git.forge.pull_requests", "Git: Merge Requests"),
             ("git.forge.issues", "Git: Issues"),
             ("git.forge.checks", "Git: Checks"),
+            (
+                "git.forge.create_pull_request",
+                "Git: Create Merge Request…",
+            ),
         ],
         Some(forge::Host::GitHub | forge::Host::Forgejo) => &[
             ("git.forge.refresh", "Git: Refresh Forge"),
             ("git.forge.pull_requests", "Git: Pull Requests"),
             ("git.forge.issues", "Git: Issues"),
             ("git.forge.checks", "Git: Checks"),
+            ("git.forge.create_pull_request", "Git: Create Pull Request…"),
         ],
     }
 }
@@ -1188,6 +1194,7 @@ mod tests {
             "git.forge.pull_requests",
             "git.forge.issues",
             "git.forge.checks",
+            "git.forge.create_pull_request",
         ];
         for host in [
             forge::Host::GitHub,
@@ -1282,6 +1289,7 @@ mod tests {
         for src in [
             include_str!("conflict.rs"),
             include_str!("files.rs"),
+            include_str!("forge_lists.rs"),
             include_str!("forge_view.rs"),
             include_str!("history.rs"),
             include_str!("pane.rs"),

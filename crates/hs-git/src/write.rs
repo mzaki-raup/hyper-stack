@@ -329,6 +329,22 @@ pub fn fetch_env(root: &Path, env: &[(String, String)]) -> Result<String> {
         .map(|o| String::from_utf8_lossy(&o).to_string())
 }
 
+/// Fetch one refspec from `remote` with `env`: a branch into its
+/// remote-tracking branch, or a pull request's head - which the host
+/// keeps under a ref of its own - into a local branch. Nothing else is
+/// fetched and nothing is pruned. A refspec without a leading `+` is
+/// refused by git when it would not be a fast-forward, so a local branch
+/// with commits of its own is never overwritten.
+pub fn fetch_ref_env(
+    root: &Path,
+    remote: &str,
+    refspec: &str,
+    env: &[(String, String)],
+) -> Result<String> {
+    crate::git_with_env(root, &["fetch", remote, refspec], &borrowed(env))
+        .map(|o| String::from_utf8_lossy(&o).to_string())
+}
+
 /// [`pull`] with `env`.
 pub fn pull_env(root: &Path, rebase: bool, env: &[(String, String)]) -> Result<String> {
     let args: &[&str] = if rebase {
@@ -1092,6 +1108,76 @@ mod tests {
         assert!(is_protected(&p, "https://host/x.git", "release/2.0"));
         assert!(!is_protected(&p, "https://host/x.git", "feature/one"));
         assert!(!is_protected(&[], "https://host/prod.git", "prod"));
+    }
+
+    /// A host keeps a pull request's head under a ref of its own; one
+    /// refspec brings it into a local branch, and a second fetch that
+    /// would throw local commits away is refused.
+    #[test]
+    fn one_refspec_is_fetched_into_a_local_branch_and_never_over_its_own_commits() {
+        let origin = tempfile::tempdir().unwrap();
+        let o = origin.path();
+        git(o, &["init", "-q", "--initial-branch=main"]).unwrap();
+        git(o, &["config", "user.name", "HyperStack Test"]).unwrap();
+        git(o, &["config", "user.email", "test@example.invalid"]).unwrap();
+        git(o, &["config", "commit.gpgsign", "false"]).unwrap();
+        std::fs::write(
+            o.join("a.txt"),
+            "one
+",
+        )
+        .unwrap();
+        git(o, &["add", "a.txt"]).unwrap();
+        git(o, &["commit", "-q", "-m", "base"]).unwrap();
+        // The pull request's head: a commit no branch of the origin has.
+        std::fs::write(
+            o.join("a.txt"),
+            "two
+",
+        )
+        .unwrap();
+        git(o, &["commit", "-q", "-am", "the change"]).unwrap();
+        git(o, &["update-ref", "refs/pull/7/head", "HEAD"]).unwrap();
+        git(o, &["reset", "-q", "--hard", "HEAD~1"]).unwrap();
+        let head = |root: &Path, rev: &str| {
+            String::from_utf8(git(root, &["rev-parse", rev]).unwrap())
+                .unwrap()
+                .trim()
+                .to_string()
+        };
+        let want = head(o, "refs/pull/7/head");
+
+        let clone = tempfile::tempdir().unwrap();
+        let c = clone.path();
+        git(c, &["init", "-q", "--initial-branch=main"]).unwrap();
+        git(c, &["config", "user.name", "HyperStack Test"]).unwrap();
+        git(c, &["config", "user.email", "test@example.invalid"]).unwrap();
+        git(c, &["config", "commit.gpgsign", "false"]).unwrap();
+        git(c, &["remote", "add", "origin", &o.to_string_lossy()]).unwrap();
+        fetch_ref_env(c, "origin", "refs/pull/7/head:refs/heads/pr-7", &[]).unwrap();
+        assert_eq!(head(c, "refs/heads/pr-7"), want);
+        assert!(
+            git(c, &["show-ref", "--verify", "refs/remotes/origin/main"]).is_err(),
+            "nothing else is fetched"
+        );
+
+        // A commit of the user's own on pr-7, and the pull request moved
+        // somewhere that is not ahead of it: git refuses, the branch stays.
+        git(c, &["switch", "-q", "pr-7"]).unwrap();
+        std::fs::write(
+            c.join("mine.txt"),
+            "mine
+",
+        )
+        .unwrap();
+        git(c, &["add", "mine.txt"]).unwrap();
+        git(c, &["commit", "-q", "-m", "my own"]).unwrap();
+        git(c, &["switch", "-q", "--detach"]).unwrap();
+        let mine = head(c, "refs/heads/pr-7");
+        git(o, &["update-ref", "refs/pull/7/head", "refs/heads/main"]).unwrap();
+        let refused = fetch_ref_env(c, "origin", "refs/pull/7/head:refs/heads/pr-7", &[]);
+        assert!(refused.is_err(), "not a fast-forward");
+        assert_eq!(head(c, "refs/heads/pr-7"), mine);
     }
 
     #[test]

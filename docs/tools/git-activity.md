@@ -488,10 +488,10 @@ repositories (`hs_core::git_repos::icon_generation`), never per frame.
 
 ## Addendum (2026-12-03): the Forge section (depth phase J)
 
-**Built in part: the client, the tree's section and the Checks view
-(FEAT-0162, FEAT-0163, FEAT-0166), each with its *As built* paragraph
-below. Pull requests and issues (FEAT-0164, FEAT-0165) are not built
-yet; for them this section is the design.**
+**Built in part: the client, the tree's section, the Checks view and
+pull requests (FEAT-0162, FEAT-0163, FEAT-0166, FEAT-0164), each with
+its *As built* paragraph below. Issues (FEAT-0165) are not built yet;
+for them this section is the design.**
 The programme's row (`docs/10-depth-programme.md`, phase J): pull / merge
 requests, issues and the CI status of the current branch's head, for a
 repository on GitHub, GitLab or Forgejo / Gitea, in the Git activity.
@@ -619,6 +619,48 @@ glyph: **Open in Browser**, **Check Out**, **Copy Link**.
   Gitea (their default work-in-progress prefix). The answer is a toast
   with the new number and the list read again.
 
+*As built (FEAT-0164, 2026-12-03):* `tool_git::forge_lists` - the list
+(`List`, a page of 50 at a time by state), the table, the filter and a
+row's menu are written once for this view and Issues. The view's
+toolbar has **Refresh** then **Create Pull Request** (**Create Merge
+Request** on GitLab); under its rule, on one row that wraps, the
+**State** dropdown, the filter over the rows read and **Load More**,
+which is disabled when the last page was not full. Open is green, a
+draft muted, merged in the accent and closed red. A double-click opens
+the row in the Browser, as its menu's first item does. Listing Closed
+or All reads the open first page beside it, so the tree's count stays
+the count of open ones.
+
+**Check Out** is an operation of the pane as Fetch and Pull are - on
+the blocking pool, one at a time, the credential handed to git through
+the same helper file - and so, like them, **not a Job and not
+cancellable**: the pane's network verbs are not Jobs yet, and this one
+was not made the exception. `forge_lists::checkout_plan` names what is
+fetched: a branch of the same repository as
+`+refs/heads/<head>:refs/remotes/<remote>/<head>`, then a local branch
+created from it and tracking it, or switched to when it is there
+already; a fork's head as `refs/pull/<n>/head:refs/heads/pr-<n>` on
+GitHub, Forgejo and Gitea and `refs/merge-requests/<n>/head:
+refs/heads/mr-<n>` on GitLab, with no `+`, so a `pr-<n>` with commits
+of its own is refused by git rather than overwritten (and so is a
+fetch into the `pr-<n>` that is checked out). `hs_git::write::
+fetch_ref_env` is new for the one-refspec fetch. The remote is the one
+whose address the Forge section was worked out from. A head branch's
+name is the server's text and reaches a git command line: one git
+would not take as a branch name is refused in words before git is
+run. The item is disabled while another operation runs.
+
+**Create Pull Request** opens under the toolbar: Title, Base and
+Draft in a form grid, Description under it, the line saying where it
+will be created, then Create and Cancel with the reason under them
+while Create is disabled - a detached HEAD, no base, the branch is
+the base, the branch is not on the remote, no title, in that order.
+The base is offered the repository's default branch once, when the
+forge has said which it is; it is asked for the first time the panel
+opens. A branch counts as pushed when the remote has a branch of its
+name, not when it has its latest commit. A refused create keeps the
+panel and what was written.
+
 ### Issues
 
 A `DataTable`: **#**, **Title**, **Author**, **Labels**, **Comments**,
@@ -688,6 +730,14 @@ will be created (`owner/repo` on the host). Check Out is a checkout like
 any other and keeps that verb's guards. Nothing here merges, closes,
 deletes or force-pushes.
 
+*As built (FEAT-0164, 2026-12-03):* the Git activity has no protected
+environment of its own - a repository is not tied to one - and guards
+its writes by the protected patterns of Settings -> Git, as a push
+does. A create is a new write and is put behind the same guard
+(`forge_view::guarded_target`): when the base branch or the remote's
+address matches a pattern, the pane's confirmation bar asks first and
+names what matched. One create runs at a time.
+
 ### Commands
 
 `git.forge.refresh`, `git.forge.pull_requests`, `git.forge.issues`,
@@ -701,6 +751,8 @@ in the palette of a repository that has a forge and of no other, the
 second titled Merge Requests on GitLab. Like the activity's other
 commands they name no shortcut action yet, so they have no default
 chord: that part is still to be built.
+`git.forge.create_pull_request` (FEAT-0164) opens the Pull Requests
+view with its create panel, titled for merge requests on GitLab.
 
 ### Testing
 

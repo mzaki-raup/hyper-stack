@@ -380,6 +380,8 @@ pub fn new_kind_draft(kind: &str) -> ConnectionProfile {
     } else if c::is_analytics_kind(kind) {
         tool_analytics::profile::AnalyticsFields::from_table(kind, &draft.fields)
             .write_into(&mut draft.fields);
+    } else if kind == "elasticsearch" {
+        hs_core::elastic::ElasticFields::default().write_into(&mut draft.fields);
     }
     draft
 }
@@ -5095,6 +5097,7 @@ fn save_draft(
     let is_tracker = hs_core::connections::is_tracker_kind(&draft.kind);
     let is_idm = hs_core::connections::is_idm_kind(&draft.kind);
     let is_analytics = hs_core::connections::is_analytics_kind(&draft.kind);
+    let is_elastic = draft.kind == "elasticsearch";
     let parsed = if is_ssh
         || is_s3
         || is_db
@@ -5107,6 +5110,7 @@ fn save_draft(
         || is_tracker
         || is_idm
         || is_analytics
+        || is_elastic
     {
         // These forms write into `draft.fields` directly,
         // so the text box is a view rather than the truth.
@@ -5226,6 +5230,11 @@ fn save_draft(
                     [("password", &mut f.password), ("API key", &mut f.api_key)],
                     effects,
                 );
+                f.write_into(&mut table);
+                draft.fields = table.clone();
+            } else if is_elastic {
+                let mut f = hs_core::elastic::ElasticFields::from_table(&table);
+                secrets_ok = store_typed_secrets(s, &draft.name, f.secret_fields(), effects);
                 f.write_into(&mut table);
                 draft.fields = table.clone();
             }
@@ -5512,6 +5521,8 @@ fn conn_detail(
         idm_form(ui, theme, s, &realms, draft, fields_text);
     } else if hs_core::connections::is_analytics_kind(&draft.kind) {
         analytics_form(ui, theme, s, draft, fields_text);
+    } else if draft.kind == "elasticsearch" {
+        elastic_form(ui, theme, s, draft, fields_text);
     } else {
         form::section(ui, theme, &s.t("conn-fields"), |ui| {
             form::code_field(ui, fields_text, 8);
@@ -5673,7 +5684,7 @@ fn conn_detail(
     if start_test {
         // Test what is on the form, not what was last saved.
         let mut probe = draft.clone();
-        if !matches!(probe.kind.as_str(), "ssh" | "s3" | "db")
+        if !matches!(probe.kind.as_str(), "ssh" | "s3" | "db" | "elasticsearch")
             && !hs_core::connections::is_queue_kind(&probe.kind)
             && !hs_core::connections::is_automation_kind(&probe.kind)
             && !hs_core::connections::is_tracker_kind(&probe.kind)
@@ -6579,6 +6590,13 @@ fn apply_secret_edit(
                 [("password", &mut f.password), ("API key", &mut f.api_key)],
                 effects,
             );
+            f.write_into(&mut table);
+            ok
+        }
+        "elasticsearch" => {
+            let mut f = hs_core::elastic::ElasticFields::from_table(&table);
+            f.credential.secret = std::mem::take(password);
+            let ok = store_typed_secrets(s, &profile.name, f.secret_fields(), effects);
             f.write_into(&mut table);
             ok
         }
@@ -11843,7 +11861,14 @@ fn idm_form(
             }
         });
     });
-    changed |= idm_tls_section(ui, theme, s, &mut f);
+    changed |= tls_section(
+        ui,
+        theme,
+        s,
+        &mut f.tls_verify,
+        &mut f.ca_file,
+        "conn-idm-verify-tls-off",
+    );
     // Keycloak shows its version only to master-realm admins: an optional
     // second account reads it (CR-0099).
     form::section(ui, theme, &s.t("conn-idm-section-lookup"), |ui| {
@@ -11900,31 +11925,132 @@ fn idm_form(
     }
 }
 
-/// An identity server's Verify TLS and CA File, the same for every kind.
-fn idm_tls_section(
+/// An Elasticsearch or OpenSearch cluster's form (docs/tools/elk.md §3):
+/// where it is, one credential of the four kinds it takes - only that
+/// kind's fields shown, the secret into the vault on save
+/// (`.claude/rules/security.md`) - the certificate checks, and what the
+/// Logs source and the Search tab start from.
+fn elastic_form(
     ui: &mut egui::Ui,
     theme: &Theme,
     s: &Services,
-    f: &mut tool_idm::profile::IdmFields,
+    draft: &mut ConnectionProfile,
+    scratch: &mut String,
+) {
+    use hs_core::elastic::{AUTH_KINDS, ElasticFields};
+    let mut f = ElasticFields::from_table(&draft.fields);
+    let mut changed = false;
+    form::section(ui, theme, &s.t("conn-automation-section-server"), |ui| {
+        form::field_grid(ui, "elastic-server", |ui| {
+            form::label(ui, &s.t("conn-automation-url"));
+            changed |= form::text_field(ui, &mut f.url, "https://es.example.com:9200").changed();
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("conn-elastic-url-hint"));
+        });
+    });
+    form::section(ui, theme, &s.t("conn-ssh-section-auth"), |ui| {
+        form::field_grid(ui, "elastic-auth", |ui| {
+            let auth_key = |a: &str| match a {
+                "password" => "conn-queue-auth-password",
+                "token" => "conn-queue-auth-token",
+                "api-key" => "conn-queue-auth-api-key",
+                _ => "conn-queue-auth-none",
+            };
+            let c = &mut f.credential;
+            form::label(ui, &s.t("conn-queue-credential"));
+            egui::ComboBox::from_id_salt("elastic-auth-kind")
+                .width(form::FIELD_MIN_WIDTH)
+                .selected_text(s.t(auth_key(&c.auth)))
+                .show_ui(ui, |ui| {
+                    for a in AUTH_KINDS {
+                        if form::selectable_label(ui, c.auth == *a, s.t(auth_key(a))).clicked() {
+                            c.auth = (*a).to_string();
+                            changed = true;
+                        }
+                    }
+                });
+            ui.end_row();
+            // Only the chosen kind's fields. The API key has no header
+            // row: it always rides Authorization.
+            let secret_label = match c.auth.as_str() {
+                "password" => {
+                    form::label(ui, &s.t("conn-queue-user"));
+                    changed |= form::text_field(ui, &mut c.user, "elastic").changed();
+                    ui.end_row();
+                    Some("conn-queue-password")
+                }
+                "token" => Some("conn-queue-token"),
+                "api-key" => Some("conn-nosql-api-key"),
+                _ => None,
+            };
+            if let Some(label) = secret_label {
+                form::label(ui, &s.t(label));
+                changed |= secret_field(ui, theme, s, "elastic-secret", &mut c.secret, scratch, 0);
+                ui.end_row();
+            }
+            form::row_hint(
+                ui,
+                theme,
+                &s.t(match c.auth.as_str() {
+                    "password" => "conn-ssh-secret-hint",
+                    "token" => "conn-elastic-hint-token",
+                    "api-key" => "conn-elastic-hint-api-key",
+                    _ => "conn-elastic-hint-none",
+                }),
+            );
+        });
+    });
+    changed |= tls_section(
+        ui,
+        theme,
+        s,
+        &mut f.tls_verify,
+        &mut f.ca_file,
+        "conn-elastic-verify-tls-off",
+    );
+    form::section(ui, theme, &s.t("conn-elastic-section-kibana"), |ui| {
+        form::field_grid(ui, "elastic-kibana", |ui| {
+            form::label(ui, &s.t("conn-elastic-kibana-url"));
+            changed |=
+                form::text_field(ui, &mut f.kibana_url, "https://kibana.example.com").changed();
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("conn-elastic-kibana-url-hint"));
+            form::label(ui, &s.t("conn-elastic-index-pattern"));
+            changed |= form::text_field(ui, &mut f.index_pattern, "logs-*").changed();
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("conn-elastic-index-pattern-hint"));
+        });
+    });
+    if changed {
+        f.write_into(&mut draft.fields);
+    }
+}
+
+/// Verify TLS and CA File, the same rows on every form that has them
+/// (the identity servers', the Elasticsearch one). `off_hint` is the
+/// sentence shown while the certificate is not checked.
+fn tls_section(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    tls_verify: &mut bool,
+    ca_file: &mut String,
+    off_hint: &str,
 ) -> bool {
     let mut changed = false;
     form::section(ui, theme, &s.t("conn-idm-section-tls"), |ui| {
         form::field_grid(ui, "idm-tls", |ui| {
             form::label(ui, &s.t("conn-idm-verify-tls"));
-            changed |= ui.checkbox(&mut f.tls_verify, "").changed();
+            changed |= ui.checkbox(tls_verify, "").changed();
             ui.end_row();
-            if !f.tls_verify {
-                form::row_hint(ui, theme, &s.t("conn-idm-verify-tls-off"));
+            if !*tls_verify {
+                form::row_hint(ui, theme, &s.t(off_hint));
             }
             form::label(ui, &s.t("conn-idm-ca-file"));
             form::centred_row(ui, |ui| {
-                changed |= form::text_field_width(
-                    ui,
-                    &mut f.ca_file,
-                    "company-ca.pem",
-                    form::FIELD_MIN_WIDTH,
-                )
-                .changed();
+                changed |=
+                    form::text_field_width(ui, ca_file, "company-ca.pem", form::FIELD_MIN_WIDTH)
+                        .changed();
                 if form::button(
                     ui,
                     theme,
@@ -11936,7 +12062,7 @@ fn idm_tls_section(
                         .add_filter("PEM", &["pem", "crt", "cer"])
                         .pick_file()
                 {
-                    f.ca_file = p.to_string_lossy().to_string();
+                    *ca_file = p.to_string_lossy().to_string();
                     changed = true;
                 }
             });
@@ -12041,7 +12167,14 @@ fn ldap_form(
             form::row_hint(ui, theme, &s.t("conn-ldap-page-size-hint"));
         });
     });
-    changed |= idm_tls_section(ui, theme, s, &mut f);
+    changed |= tls_section(
+        ui,
+        theme,
+        s,
+        &mut f.tls_verify,
+        &mut f.ca_file,
+        "conn-idm-verify-tls-off",
+    );
     if changed {
         f.write_into(&mut draft.fields);
     }

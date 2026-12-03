@@ -120,6 +120,12 @@ pub fn row(profile: &ConnectionProfile) -> Option<Row> {
             r.user = v.user;
             r.password = Password::read(&v.password);
         }
+        "elasticsearch" => {
+            let v = hs_core::elastic::ElasticFields::from_table(f);
+            r.host = v.url;
+            r.user = v.credential.user;
+            r.password = Password::read(&v.credential.secret);
+        }
         kind if hs_core::connections::is_automation_kind(kind) => {
             let v = tool_automation::profile::AutomationFields::from_table(kind, f);
             r.host = v.url;
@@ -308,6 +314,11 @@ pub fn apply(profile: &mut ConnectionProfile, user: &str, secret: &str) -> bool 
             v.password = secret.to_string();
             v.write_into(f);
         }
+        "elasticsearch" => {
+            let mut v = hs_core::elastic::ElasticFields::from_table(f);
+            set(&mut v.credential);
+            v.write_into(f);
+        }
         kind if hs_core::connections::is_automation_kind(kind) => {
             let mut v = tool_automation::profile::AutomationFields::from_table(kind, f);
             set(&mut v.credential);
@@ -401,8 +412,24 @@ mod tests {
     #[test]
     fn a_reused_credential_lands_where_each_kind_keeps_it() {
         for kind in [
-            "ssh", "db", "redis", "mongodb", "jenkins", "redmine", "keycloak", "rabbitmq", "s3",
-            "webdav", "nexus", "docker", "metabase", "tableau", "sasviya", "superset", "powerbi",
+            "ssh",
+            "db",
+            "redis",
+            "mongodb",
+            "elasticsearch",
+            "jenkins",
+            "redmine",
+            "keycloak",
+            "rabbitmq",
+            "s3",
+            "webdav",
+            "nexus",
+            "docker",
+            "metabase",
+            "tableau",
+            "sasviya",
+            "superset",
+            "powerbi",
         ] {
             assert!(accepts(kind), "{kind} keeps a credential");
             let mut p = profile(kind, "");

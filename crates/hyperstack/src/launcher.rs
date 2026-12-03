@@ -30,7 +30,9 @@ pub fn tool_for_kind(kind: &str) -> Option<&'static str> {
         "s3" | "webdav" | "nexus" => Some("s3"),
         "db" => Some("db"),
         "redis" | "valkey" => Some("redis"),
-        "mongodb" | "couchdb" | "qdrant" => Some("nosql"),
+        // An Elasticsearch or OpenSearch cluster opens in the NoSQL
+        // activity too, in a tab of its own shape (docs/tools/elk.md §6).
+        "mongodb" | "couchdb" | "qdrant" | "elasticsearch" => Some("nosql"),
         // Every container kind opens in the Container activity, so a
         // host pinned to Home or saved from Settings has somewhere to
         // go and its rail entry is un-hidden on save (ADR-026).
@@ -508,9 +510,10 @@ mod tests {
         for k in hs_core::connections::TRACKER_KINDS {
             assert_eq!(tool_for_kind(k), Some("tracker"), "{k}");
         }
-        // No tool opens these kinds yet.
+        // A cluster of indices opens there too (FEAT-0167).
+        assert_eq!(tool_for_kind("elasticsearch"), Some("nosql"));
+        // No tool opens this kind yet.
         assert_eq!(tool_for_kind("cassandra"), None);
-        assert_eq!(tool_for_kind("elasticsearch"), None);
     }
 
     #[test]

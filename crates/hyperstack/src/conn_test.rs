@@ -119,6 +119,15 @@ fn analytics_error(e: tool_analytics::profile::ProfileError) -> Outcome {
     }
 }
 
+fn elastic_error(e: hs_core::service_auth::AuthError) -> Outcome {
+    use hs_core::service_auth::AuthError as E;
+    match e {
+        E::VaultLocked => Outcome::VaultLocked,
+        E::MissingVariables(v) => Outcome::MissingVariables(v.join(", ")),
+        E::Secret(s) => Outcome::Failed(s),
+    }
+}
+
 fn nosql_error(e: tool_nosql::profile::ProfileError) -> Outcome {
     use tool_nosql::profile::ProfileError as E;
     match e {
@@ -197,6 +206,7 @@ pub fn testable(kind: &str) -> bool {
             | "mongodb"
             | "couchdb"
             | "qdrant"
+            | "elasticsearch"
             | "docker"
             | "podman"
             | "wincontainer"
@@ -500,6 +510,20 @@ fn probe(
                 }
             }))
         }
+        // Elasticsearch or OpenSearch: `GET /` says which, its version and
+        // the cluster's name (docs/tools/elk.md §3).
+        "elasticsearch" => {
+            let cfg = hs_core::elastic::ElasticFields::from_table(fields)
+                .resolve(secrets, &lookup)
+                .map_err(elastic_error)?;
+            let client = hs_core::elastic::Elastic::new(cfg).map_err(Outcome::Failed)?;
+            Ok(Box::pin(async move {
+                match client.info().await {
+                    Ok(info) => Outcome::Ok(info.describe()),
+                    Err(e) => Outcome::Failed(e),
+                }
+            }))
+        }
         // An engine answers over its own CLI, which is a blocking process
         // call, so it runs on the blocking pool; the button was disabled
         // for every container kind until 2026-10-29 (owner's report).
@@ -579,6 +603,7 @@ mod tests {
             "mongodb",
             "couchdb",
             "qdrant",
+            "elasticsearch",
             "docker",
             "podman",
             "wincontainer",
@@ -641,6 +666,16 @@ mod tests {
         assert_eq!(
             nosql_error(tool_nosql::profile::ProfileError::UnknownKind("x".into())),
             Outcome::Failed("x is not a document store".into())
+        );
+        assert_eq!(
+            elastic_error(hs_core::service_auth::AuthError::VaultLocked),
+            Outcome::VaultLocked
+        );
+        assert_eq!(
+            elastic_error(hs_core::service_auth::AuthError::MissingVariables(vec![
+                "es_url".into()
+            ])),
+            Outcome::MissingVariables("es_url".into())
         );
     }
 

@@ -5857,3 +5857,15 @@ conn-tracker-email = Account Email
 conn-tracker-hint-cloud-token = Your Atlassian account email and an API token (id.atlassian.com → Security → API tokens), sent as HTTP basic. Stored in the vault.
 conn-tracker-hint-dc-token = A personal access token (profile → Personal Access Tokens), sent as a bearer token. Stored in the vault.
 conn-tracker-hint-redmine-key = Your API key (My account → API access key), sent in the X-Redmine-API-Key header. Stored in the vault.
+
+## Elasticsearch connection form (docs/tools/elk.md §3)
+conn-elastic-url-hint = One node or the load balancer of an Elasticsearch or OpenSearch cluster, starting with http:// or https://. Variables are allowed.
+conn-elastic-hint-none = For a cluster with security turned off: nothing is sent to sign in.
+conn-elastic-hint-token = A bearer token, such as a service-account token. Stored in the vault.
+conn-elastic-hint-api-key = The encoded key the server shows once when the key is made, sent as Authorization: ApiKey. Stored in the vault.
+conn-elastic-verify-tls-off = The server's certificate is not checked. Use a CA file instead where you can.
+conn-elastic-section-kibana = Kibana and Index Pattern
+conn-elastic-kibana-url = Kibana URL
+conn-elastic-kibana-url-hint = Optional: the base of Kibana or OpenSearch Dashboards, with its space path where there is one, such as https://kibana.example.com/s/ops.
+conn-elastic-index-pattern = Default Index Pattern
+conn-elastic-index-pattern-hint = Optional: the index pattern the Logs source form starts with, such as logs-*.

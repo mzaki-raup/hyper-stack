@@ -1,6 +1,6 @@
 # Tool spec — ELK (Elasticsearch, OpenSearch and Kibana)
 
-**Status:** draft, **not built yet** (FEAT-0167 to FEAT-0171) · **Last updated:** 2026-12-03 (corrected the same day after a survey of the code) · **Phase:** M of `docs/10-depth-programme.md`
+**Status:** being built - the connection and the client are (FEAT-0167); the Logs source, the Search tab, Kibana and the health card are not yet (FEAT-0168 to FEAT-0171) · **Last updated:** 2026-12-03 (corrected the same day after a survey of the code) · **Phase:** M of `docs/10-depth-programme.md`
 
 ## 1. Purpose
 
@@ -385,5 +385,81 @@ Where the profile is edited was a third question here; it is answered in
 
 ## What is implemented (2026-12-03)
 
-Nothing yet. The connection kind's name, label and mark exist; no tool
-opens it.
+The connection and the client (FEAT-0167): §3 and §4. The Logs source
+(§5), the Search tab (§6), Kibana (§7) and the health card (§8) are not
+built yet.
+
+### As built (FEAT-0167, 2026-12-03)
+
+The code is `hs_core::elastic` (`ElasticFields`, the `[elasticsearch]`
+table; `ElasticConfig`; `Elastic`, the client) and, in the `hyperstack`
+crate, `settings_ui::elastic_form` with the kind's arms in `save_draft`,
+`apply_secret_edit`, `new_kind_draft`, `credentials`, `conn_test` and
+`launcher::tool_for_kind`. It follows §3 and §4, with these differences
+and additions:
+
+- **`info` is asked once per client** and kept; it is what decides a
+  spelling. `open_pit` answers *none* for Elasticsearch before 7.10 and
+  OpenSearch before 2.4 without asking the server for one, and
+  `lifecycle` asks ILM or ISM by the product. A page inside a point in
+  time is `search_pit`: `POST /_search` with the point in time's id and
+  a keep-alive of a minute in the body. A root answer with no
+  `version.number` is a sentence ("this address answered, but not as
+  Elasticsearch or OpenSearch does"), so a wrong URL is not taken for a
+  cluster.
+- **The sentence of a refusal** is `reason (type)` - the root cause's
+  where there is one, so a bad query says "Failed to parse query
+  [level:(] (query_shard_exception)" and not "all shards failed". A 401
+  is the server's own too ("unable to authenticate user [elastic] for
+  REST request [/] (security_exception)"); a refusal with no such
+  object - a proxy's page, OpenSearch's plain "Unauthorized" - is the
+  status in words.
+- **A certificate that was not accepted is told from a closed port.**
+  Both are connect errors, and `service_http::transport_error` says
+  "nothing answered" for both; this client says the certificate was not
+  accepted and names the two ways out (a CA file, Verify TLS off).
+- **Reads are capped**: an answer over 64 MiB is refused with a
+  sentence rather than held, and a refusal's body is read only as far
+  as 64 KiB.
+- **An index name or pattern is one path segment**: `*` and `,` are
+  kept, everything else that is not a plain character is
+  percent-encoded (date math, a slash), so a name cannot reach another
+  endpoint; an empty one is every index.
+- **A credential half filled in is refused before any request**
+  ("Enter the username.", "Enter the token.", "Enter the API key.");
+  `ntlm` in a hand-written profile reads as no credential.
+- **A page says how many shards answered** (`Page::shards`). A wildcard
+  pattern that matches no index is not a refusal - Elasticsearch
+  answers 200 with no shards and no hits - so a caller that needs "no
+  such index" for a pattern reads it there. `Page::shard_failure` is
+  the first failed shard's reason when some failed and the rest
+  answered.
+- **An index's document count is Lucene's** (`Index::docs`, from
+  `_cat/indices`): each nested object counts as a document, so the
+  bench's `hs-orders` - 60 orders with nested items - reads 185. A
+  search's total is the 60; §6's Overview should say which it shows.
+- **`lifecycle` returns the server's explain answer as it is**, and
+  `aliases` rows are typed; the Search tab (FEAT-0169) shapes the
+  first.
+- **The form** has four sections: Server (URL), Authentication (the
+  credential's kind, then only that kind's rows - an API key has no
+  header row), TLS and *Kibana and Index Pattern*. The TLS rows are the
+  identity forms' (`tls_section`, which was `idm_tls_section` and now
+  takes the sentence shown while Verify TLS is off, because this kind's
+  tab has no TLS Not Verified badge to promise). Test Connection tests
+  what is on the form and answers "Elasticsearch 8.15.3 ·
+  docker-cluster".
+- **Until FEAT-0169 the kind has nowhere to open.** `tool_for_kind`
+  answers `nosql` as §3 asks, so saving a new profile, and Connect,
+  open the NoSQL activity - which says it cannot open the kind until
+  the Search tab is built.
+- **Guards**: nothing in this item writes to a cluster, so a protected
+  environment needs no guard here.
+- **Tests**: `hs-core/tests/elastic_mock.rs` (a mock server over a real
+  socket, with answers recorded from the bench's Elasticsearch 8.15.3;
+  the OpenSearch answers and the older versions are written from the
+  two API references, there being no OpenSearch here),
+  `hs-core/tests/elastic_live.rs` behind `HS_ELASTIC` (and
+  `HS_ELASTIC_API_KEY` for the API key), the module's own unit tests,
+  and `hyperstack`'s `settings_tests` for the form and for a saved
+  password and API key grepped clean from the data folder.

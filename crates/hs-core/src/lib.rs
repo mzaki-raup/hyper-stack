@@ -10,6 +10,7 @@
 //! - [`connections`] / [`environments`] / [`secrets`] — shared profiles, variables, vault
 //! - [`tunnels`] — the SSH port-forward service interface
 //! - [`grafana`] — the Grafana HTTP API the Analytics activity and Logs share
+//! - [`elastic`] — the Elasticsearch / OpenSearch profile and client Logs and NoSQL share
 //! - [`objstore`] — SigV4 and the S3 client
 //! - [`ai`] — the optional AI assistant client (1min.AI, OpenAI-compatible)
 //! - [`tts`] — read-aloud through the OS voice; [`sniff`] — what a blob is
@@ -24,6 +25,7 @@ pub mod archive;
 pub mod clipboard_files;
 pub mod connections;
 pub mod download;
+pub mod elastic;
 pub mod env_path;
 pub mod environments;
 pub mod events;

@@ -21,7 +21,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ### Fixed
 
-- Git: a repository tab restored at start-up has its saved credential again - until its row in the sidebar was clicked, Fetch, Pull and Push ran without the token
+- Git: a repository tab restored at start-up has its saved credential again - until its row in the sidebar was clicked, Fetch, Pull and Push ran without the token (BUG-0102)
+- Git: a saved credential is the one git is given. Git asked the machine's own credential helper first (Git Credential Manager on Windows), which answered with a login of its own or opened a sign-in window, and the saved token was only what came after (BUG-0103)
 
 ## 0.160.0 — 2026-12-03
 

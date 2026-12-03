@@ -269,6 +269,17 @@ is written for one command and deleted after, which is the promise that
 mattered. Fetch Project is covered by fixture tests of each host's
 answer shape, not by a live token. Phase 3 landed earlier the same day.
 
+*Corrected 2026-12-03 (BUG-0103):* the environment's configuration is
+read after the system's, the user's and the repository's, and git asks
+its credential helpers in the order it read them - so the helper above
+came after the machine's own (Git for Windows sets `credential.helper =
+manager`), which answered first with a login of its own or a sign-in
+window. The environment now carries two entries: an empty
+`credential.helper`, which clears the list, and then the one-command
+helper. For that command the saved credential is the only helper asked;
+a repository with no saved credential is given the machine's helpers,
+as plain git would be.
+
 Phase 3 status: **landed 2026-10-29** - the verbs (`tool-git::verbs`:
 Branch, Merge, Rebase and Interactive Rebase, Stash, Tag, Git Flow,
 Rename, Remote panels), the tree's and History's context menus, the

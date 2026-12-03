@@ -306,13 +306,22 @@ pub fn push_branch(root: &Path, remote: &str, branch: &str, set_upstream: bool) 
 /// duration of one command and deletes after (docs/tools/git-activity.md
 /// §2.2). Git runs the helper through its shell, so the file is read by
 /// `cat` and the token never appears on a command line or in a config.
+///
+/// Git asks its helpers in the order it read them, and the environment is
+/// read last: the helper alone would come after the machine's own (Git
+/// for Windows sets `manager`), which then answers with whatever it has
+/// stored, or opens a sign-in window for a host it does not know. An
+/// empty value first clears the list, so the saved credential is the only
+/// helper asked for this one command (BUG-0103).
 pub fn credential_env(file: &Path) -> Vec<(String, String)> {
     let path = file.display().to_string().replace('\\', "/");
     vec![
-        ("GIT_CONFIG_COUNT".into(), "1".into()),
+        ("GIT_CONFIG_COUNT".into(), "2".into()),
         ("GIT_CONFIG_KEY_0".into(), "credential.helper".into()),
+        ("GIT_CONFIG_VALUE_0".into(), String::new()),
+        ("GIT_CONFIG_KEY_1".into(), "credential.helper".into()),
         (
-            "GIT_CONFIG_VALUE_0".into(),
+            "GIT_CONFIG_VALUE_1".into(),
             format!("!f() {{ cat \"{path}\"; }}; f"),
         ),
         ("GIT_TERMINAL_PROMPT".into(), "0".into()),
@@ -968,6 +977,60 @@ pub fn set_repo_config(root: &Path, cfg: &RepoConfig) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The saved credential answers before any helper the machine has.
+    /// Git for Windows ships `credential.helper = manager`, and git asks
+    /// its helpers in the order it read them: a helper added through the
+    /// environment came last, so the machine's own was asked first and
+    /// opened a sign-in window for a host it did not know (BUG-0103).
+    #[test]
+    fn the_saved_credential_is_asked_before_any_other_helper() {
+        use std::io::Write as _;
+        use std::process::Stdio;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q", "--initial-branch=main"]).unwrap();
+        // A helper of the repository's own stands in for the machine's:
+        // it leaves a mark when it is asked, and offers another login.
+        let mark = root.join("asked");
+        let helper = format!(
+            "!f() {{ echo asked > \"{}\"; echo username=other; echo password=wrong; }}; f",
+            mark.display().to_string().replace('\\', "/")
+        );
+        git(root, &["config", "credential.helper", &helper]).unwrap();
+        let file = root.join("cred");
+        std::fs::write(&file, credential_file_text("ada", "tok-123")).unwrap();
+        // The machine's real helpers are kept out of the test itself, so a
+        // failing run cannot open a window of theirs.
+        let no_config = root.join("no-config");
+        std::fs::write(&no_config, "").unwrap();
+        let mut cmd = hs_core::paths::background_command("git");
+        cmd.arg("-C")
+            .arg(root)
+            .args(["credential", "fill"])
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", &no_config)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        for (key, value) in credential_env(&file) {
+            cmd.env(key, value);
+        }
+        let mut child = cmd.spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"protocol=http\nhost=example.invalid\n\n")
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            said.contains("username=ada") && said.contains("password=tok-123"),
+            "{said}"
+        );
+        assert!(!mark.exists(), "another helper was asked first");
+    }
 
     /// The per-project identity is the repository's own, and clearing a
     /// field hands the repository back to the global one rather than

@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.19.0
 Features : FEAT-0174
-Bugs : BUG-0101
+Bugs : BUG-0103
 Change Request : CR-0104
 ```
 
@@ -299,6 +299,32 @@ Change Request : CR-0104
 > the owner's "Start on Phase I,J,M and FEAT-0161". The bench Forgejo is
 > the live server; GitHub and GitLab are verified from recorded answers,
 > there being no token for them here.
+
+### BUG-0102 · Git: a repository tab restored at start-up runs without its saved credential
+- **State:** In-Progress · **Spec:** docs/tools/git-activity.md §2.2
+- **Branch:** feat/depth-j-forge
+- **Source:** found 2026-12-03 while seeding a scratch folder for the Forge section's screen check: `GitTool::new` restored a tab's root and never bound the repository's credential; only a click on its sidebar row (`show_entry`) did
+- **Scope:** a tab restored at start-up for a saved repository ran Fetch, Pull and Push without the saved token - anonymously, or with whatever the machine's own credential helper had - until its row in the sidebar was clicked. The tab binds its entry's credential when it is restored (`bind_credential`, from `refresh_from_entry`)
+- [x] Seen by reading (above); confirmed by the builder of FEAT-0163 before the fix
+- [x] Test: `a_restored_tab_has_its_saved_repositorys_credential` — 2026-12-03
+- [x] Fix: `refresh_from_entry` binds the entry's credential — 2026-12-03, in commit 11bf553 with the review's other fixes
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a repository tab restored at start-up shows its Forge section and pushes with its token, without its row being clicked
+- [x] Docs: CHANGELOG — 2026-12-03
+- **Notes:** older than this branch (the credential was never bound on restore), found here because the Forge section needs the credential to exist at all.
+
+### BUG-0103 · Git: the machine's credential helper is asked before the saved credential
+- **State:** In-Progress · **Spec:** docs/tools/git-activity.md §2.2
+- **Branch:** feat/depth-j-forge
+- **Source:** seen on screen 2026-12-03 while checking FEAT-0163: Push from the app, with a saved token, hung, and a Forgejo sign-in page opened in the owner's browser - Git Credential Manager had been asked first
+- **Scope:** the saved credential reaches git as a `credential.helper` set through the environment, which git reads *after* the system, global and repository configuration; helpers are asked in that order, so on a machine with Git for Windows (`credential.helper = manager`) the manager answered first - with a login it had stored for that host, or with a sign-in window for a host it did not know - and the saved token was only a fallback. An empty `credential.helper` first clears the list, so for the one command the saved credential is the only helper. Every network verb that hands a credential to git is covered: Fetch, Pull, Push, Clone, Check Out of a pull request
+- [x] Seen on screen (above): the push hung on `git-credential-manager.exe` and a browser sign-in page
+- [x] Test: `the_saved_credential_is_asked_before_any_other_helper` (hs-git) - a repository's own helper stands in for the machine's and must not be asked; failed before the fix with the other helper's login — 2026-12-03
+- [x] Fix: `hs_git::write::credential_env` resets the helper list before naming its own — 2026-12-03
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — Push to the bench Forgejo with a saved token on this machine (Git Credential Manager installed): it goes through, no window opens
+- [x] Docs: spec · CHANGELOG · GOTCHAS — 2026-12-03
+- **Notes:** a repository with no saved credential still gets the machine's helpers, as plain git would - that is the user's own set-up, not the app's.
 
 ### FEAT-0162 · Git: the forge client
 - **State:** In-Progress · **Spec:** docs/tools/git-activity.md (Forge: *Which repositories have one*, *The client*) · **Phase:** J

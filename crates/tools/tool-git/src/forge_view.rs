@@ -16,7 +16,9 @@ use hs_core::i18n::I18n;
 use hs_core::runtime::AppRuntime;
 use hs_ui::form;
 use hs_ui::icons::ph;
+use hs_ui::table::{ColumnSpec, DataTable, TableState};
 use hs_ui::theme::Theme;
+use hs_ui::tip::TipExt;
 use parking_lot::Mutex;
 
 use crate::forge::{
@@ -219,6 +221,123 @@ pub enum ViewPick {
     Refresh,
     /// Open Settings → Git, where the credential is.
     Settings,
+    /// Open a web address in the Browser activity: a check's log.
+    OpenUrl(String),
+    /// Put a web address on the clipboard.
+    CopyUrl(String),
+}
+
+/// The web address the server gave for a check, when it is one a browser
+/// is to be sent to: the server's text is data, and only an `http` or
+/// `https` address is opened or copied as a link.
+pub fn web_url(url: &str) -> Option<&str> {
+    let url = url.trim();
+    (url.starts_with("https://") || url.starts_with("http://")).then_some(url)
+}
+
+/// Which column of the Checks table is the state's word, in its colour.
+const STATE_COLUMN: usize = 1;
+
+/// The Checks table as it is drawn (FEAT-0166): built when the checks or
+/// the language change, never per frame.
+#[derive(Default)]
+struct ChecksTable {
+    /// The answer and the language the rows were built from.
+    built: Option<(u64, String)>,
+    columns: Vec<ColumnSpec>,
+    /// Name, state, detail - in the checks' own order.
+    rows: Vec<Vec<String>>,
+    /// Each row's colour for its state.
+    tones: Vec<Tone>,
+    state: TableState,
+    /// A row's right-click menu: the row and where it was opened.
+    menu: Option<(usize, egui::Pos2)>,
+}
+
+impl ChecksTable {
+    /// Build the rows again when answer `rev` or the language is another.
+    fn sync(&mut self, rev: u64, i18n: &I18n, checks: &[Check]) {
+        let same = |(built, locale): &(u64, String)| *built == rev && *locale == i18n.locale;
+        if self.built.as_ref().is_some_and(same) {
+            return;
+        }
+        // A poll replaces the rows every few seconds: the selection
+        // follows its check by name.
+        let selected = self
+            .state
+            .selected
+            .and_then(|i| self.rows.get(i))
+            .and_then(|row| row.first().cloned());
+        self.columns = vec![
+            ColumnSpec::new(i18n.t("git-forge-col-name"), 280.0),
+            ColumnSpec::new(i18n.t("git-forge-col-state"), 120.0),
+            ColumnSpec::new(i18n.t("git-forge-col-detail"), 420.0),
+        ];
+        self.rows = checks
+            .iter()
+            .map(|c| vec![c.name.clone(), i18n.t(state_key(c.state)), c.detail.clone()])
+            .collect();
+        self.tones = checks.iter().map(|c| tone(Some(c.state))).collect();
+        self.state.selected =
+            selected.and_then(|name| self.rows.iter().position(|row| row.first() == Some(&name)));
+        self.menu = None;
+        self.built = Some((rev, i18n.locale.clone()));
+    }
+
+    /// The table, its empty state and a row's menu. A double-click on a
+    /// row opens its log.
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        i18n: &I18n,
+        checks: &[Check],
+        pushed: bool,
+    ) -> Option<ViewPick> {
+        let empty = checks.is_empty().then(|| {
+            i18n.t(if pushed {
+                "git-forge-checks-none"
+            } else {
+                "git-forge-checks-unpushed"
+            })
+        });
+        let tones = &self.tones;
+        let resp = DataTable {
+            theme,
+            columns: &self.columns,
+            rows: &self.rows,
+            row_height: hs_ui::table::ROW_HEIGHT,
+            show_filter: false,
+            copy_row_label: "",
+            // The view has a menu of its own, below.
+            built_in_menu: false,
+            row_icons: None,
+            empty_hint: empty.as_deref(),
+        }
+        .show_coloured(ui, &mut self.state, &|row, column| {
+            let tone = (column == STATE_COLUMN).then(|| tones.get(row)).flatten()?;
+            Some(tone_colour(theme, *tone))
+        });
+        let link = |row: usize| checks.get(row).and_then(|c| web_url(&c.url));
+        let mut pick = None;
+        if let Some(row) = resp.double_clicked
+            && let Some(url) = link(row)
+        {
+            pick = Some(ViewPick::OpenUrl(url.to_string()));
+        }
+        if let Some(row) = resp.secondary {
+            self.state.selected = Some(row);
+            self.menu = ui.input(|i| i.pointer.interact_pos()).map(|at| (row, at));
+        }
+        if let Some((row, at)) = self.menu {
+            let (asked, close) = row_menu(ui, i18n, at, link(row));
+            if close {
+                self.menu = None;
+            }
+            pick = asked.or(pick);
+        }
+        pick
+    }
 }
 
 #[derive(Default)]
@@ -249,6 +368,10 @@ pub struct ForgeView {
     checks_read_at: f64,
     /// After a push: until when a head with no checks is asked again.
     expect_until: f64,
+    /// Counts the checks answers, so what is built from them is built
+    /// once per answer.
+    checks_rev: u64,
+    table: ChecksTable,
 }
 
 impl ForgeView {
@@ -320,6 +443,7 @@ impl ForgeView {
         self.combined = checks.as_ref().ok().and_then(|all| combined(all));
         self.head = head;
         self.checks = Some(checks);
+        self.checks_rev += 1;
     }
 
     /// The head has no checks, as far as the last answer said.
@@ -437,9 +561,8 @@ impl ForgeView {
         let busy = self.busy();
         let count = self.pulls.as_ref().map(|r| r.as_ref().map(Count::of));
         form::pane(ui, |ui| {
-            let mut pick = view_head(ui, theme, i18n, &kind, "git-forge-pulls-sub", busy);
-            pick = pick.or(unbuilt_list(ui, theme, i18n, count));
-            pick
+            let refresh = view_head(ui, theme, i18n, &kind, "git-forge-pulls-sub", busy, |_| {});
+            unbuilt_list(ui, theme, i18n, count).or(refresh.then_some(ViewPick::Refresh))
         })
     }
 
@@ -453,37 +576,73 @@ impl ForgeView {
         let busy = self.busy();
         let count = self.issues.as_ref().map(|r| r.as_ref().map(Count::of));
         form::pane(ui, |ui| {
-            let mut pick = view_head(ui, theme, i18n, &kind, "git-forge-issues-sub", busy);
-            pick = pick.or(unbuilt_list(ui, theme, i18n, count));
-            pick
+            let refresh = view_head(ui, theme, i18n, &kind, "git-forge-issues-sub", busy, |_| {});
+            unbuilt_list(ui, theme, i18n, count).or(refresh.then_some(ViewPick::Refresh))
         })
     }
 
-    /// The Checks view: the head commit and what its checks add up to.
-    /// FEAT-0166 builds the table here.
+    /// The Checks view (FEAT-0166): the head commit, named by short hash
+    /// and subject, and its checks as a table - name, state in its
+    /// colour, detail - with each check's log a click away.
     pub fn checks_ui(&mut self, ui: &mut egui::Ui, theme: &Theme, i18n: &I18n) -> Option<ViewPick> {
         let Some(host) = self.host() else {
             return no_forge(ui, theme, i18n);
         };
         let [_, _, kind] = kinds(host);
         let busy = self.busy();
+        let checks: &[Check] = match &self.checks {
+            Some(Ok(all)) => all,
+            _ => &[],
+        };
+        self.table.sync(self.checks_rev, i18n, checks);
+        // The log the toolbar opens: the selected check's.
+        let selected = self
+            .table
+            .state
+            .selected
+            .and_then(|row| checks.get(row))
+            .and_then(|c| web_url(&c.url));
         form::pane(ui, |ui| {
-            let mut pick = view_head(ui, theme, i18n, &kind, "git-forge-checks-sub", busy);
+            let mut pick = None;
+            let refresh = view_head(ui, theme, i18n, &kind, "git-forge-checks-sub", busy, |ui| {
+                let open = hs_ui::toolbar::btn_enabled(
+                    ui,
+                    theme,
+                    selected.is_some(),
+                    ph::ARROW_SQUARE_OUT,
+                    &i18n.t("git-forge-open-log"),
+                );
+                match selected {
+                    Some(url) if open.clicked() => pick = Some(ViewPick::OpenUrl(url.to_string())),
+                    // Disabled, and the tooltip is what says why.
+                    None if open.contains_pointer() => {
+                        open.tip_disabled(i18n.t("git-forge-open-log-tip"));
+                    }
+                    _ => {}
+                }
+            });
+            if refresh {
+                pick = Some(ViewPick::Refresh);
+            }
             match &self.checks {
-                None => loading(ui, theme, &i18n.t("git-forge-loading")),
+                None => loading(ui, theme, &i18n.t("git-forge-checks-loading")),
                 Some(Err(e)) => {
+                    if self.head.is_some() {
+                        head_row(ui, theme, i18n, self.head.as_ref(), None);
+                        ui.add_space(form::ROW_GAP);
+                    }
                     if failed(ui, theme, i18n, e) {
                         pick = Some(ViewPick::Settings);
                     }
                 }
                 Some(Ok(all)) => {
                     head_row(ui, theme, i18n, self.head.as_ref(), self.combined);
-                    ui.add_space(form::ROW_GAP);
-                    if all.is_empty() {
-                        ui.label(i18n.t("git-forge-checks-none"));
-                        ui.add_space(form::ROW_GAP);
+                    // A repository with no commit yet has no table to show.
+                    if let Some(head) = &self.head {
+                        ui.add_space(form::PANE_GAP);
+                        let asked = self.table.show(ui, theme, i18n, all, head.pushed);
+                        pick = asked.or(pick);
                     }
-                    form::hint(ui, theme, &i18n.t("git-forge-view-pending"));
                 }
             }
             pick
@@ -559,7 +718,9 @@ fn no_forge(ui: &mut egui::Ui, theme: &Theme, i18n: &I18n) -> Option<ViewPick> {
 }
 
 /// A forge view's head: its title led by the mark its row wears in the
-/// tree, what the view is for, then the view's toolbar and a rule.
+/// tree, what the view is for, then the view's toolbar - Refresh, and
+/// what `more` adds after it - and a rule. Returns whether Refresh was
+/// clicked.
 fn view_head(
     ui: &mut egui::Ui,
     theme: &Theme,
@@ -567,7 +728,8 @@ fn view_head(
     kind: &Kind,
     about: &str,
     busy: bool,
-) -> Option<ViewPick> {
+    more: impl FnOnce(&mut egui::Ui),
+) -> bool {
     form::page_title_marked(
         ui,
         theme,
@@ -576,19 +738,64 @@ fn view_head(
         Some(&i18n.t(about)),
     );
     let refresh = hs_ui::toolbar::sub_strip(ui, |ui| {
-        hs_ui::toolbar::btn_enabled(
+        let refresh = hs_ui::toolbar::btn_enabled(
             ui,
             theme,
             !busy,
             ph::ARROWS_CLOCKWISE,
             &i18n.t("git-forge-refresh"),
         )
-        .clicked()
+        .clicked();
+        more(ui);
+        refresh
     });
     ui.add_space(form::PANE_GAP);
     ui.separator();
     ui.add_space(form::PANE_GAP);
-    refresh.then_some(ViewPick::Refresh)
+    refresh
+}
+
+/// A check's right-click menu, each item with its glyph; a check with no
+/// log has the items disabled, not left out. Returns what was asked for
+/// and whether the menu is to close.
+fn row_menu(
+    ui: &egui::Ui,
+    i18n: &I18n,
+    at: egui::Pos2,
+    link: Option<&str>,
+) -> (Option<ViewPick>, bool) {
+    let mut pick = None;
+    let area = egui::Area::new(ui.id().with("git-forge-check-menu"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(at)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::menu(ui.style()).show(ui, |ui| {
+                // Each label whole, whatever room is left beside the pointer.
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                ui.add_enabled_ui(link.is_some(), |ui| {
+                    let url = link.unwrap_or_default();
+                    let open = &i18n.t("git-forge-open-log");
+                    if form::menu_item(ui, ph::ARROW_SQUARE_OUT, open).clicked() {
+                        pick = Some(ViewPick::OpenUrl(url.to_string()));
+                    }
+                    let copy = &i18n.t("git-forge-copy-link");
+                    if form::menu_item(ui, ph::COPY, copy).clicked() {
+                        pick = Some(ViewPick::CopyUrl(url.to_string()));
+                    }
+                });
+            });
+        });
+    // A click anywhere else, or Escape, puts the menu away. The click that
+    // opened it is at the menu's own corner, and so inside it.
+    let away = ui.input(|i| {
+        i.key_pressed(egui::Key::Escape)
+            || (i.pointer.any_click()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| !area.response.rect.contains(p)))
+    });
+    let close = pick.is_some() || away;
+    (pick, close)
 }
 
 /// A view that waits for its first answer.
@@ -670,11 +877,11 @@ fn head_row(
 /// this crate.
 #[cfg(test)]
 pub(crate) mod testing {
-    /// What one frame painted: every piece of text with where it is, and
-    /// the fill of every circle (a state's dot).
+    /// What one frame painted: every piece of text with where it is and
+    /// its colour, and the fill of every circle (a state's dot).
     #[derive(Default)]
     struct Painted {
-        texts: Vec<(String, egui::Rect)>,
+        texts: Vec<(String, egui::Rect, egui::Color32)>,
         dots: Vec<egui::Color32>,
     }
 
@@ -721,9 +928,22 @@ pub(crate) mod testing {
             let texts = self.settled(&mut add).texts;
             texts
                 .into_iter()
-                .map(|(text, _)| text)
+                .map(|(text, ..)| text)
                 .collect::<Vec<_>>()
                 .join("\n")
+        }
+
+        /// The colour of the first text that is exactly `needle`.
+        pub fn colour_of(
+            &mut self,
+            needle: &str,
+            mut add: impl FnMut(&mut egui::Ui),
+        ) -> Option<egui::Color32> {
+            let texts = self.settled(&mut add).texts;
+            texts
+                .into_iter()
+                .find(|(text, ..)| text == needle)
+                .map(|(.., colour)| colour)
         }
 
         /// The colours of the dots on screen, in the order drawn.
@@ -732,31 +952,57 @@ pub(crate) mod testing {
         }
 
         /// Click the middle of the first text that contains `needle`.
-        pub fn click(&mut self, needle: &str, mut add: impl FnMut(&mut egui::Ui)) {
+        pub fn click(&mut self, needle: &str, add: impl FnMut(&mut egui::Ui)) {
+            self.press(egui::PointerButton::Primary, needle, add);
+        }
+
+        /// The same with the secondary button: a row's menu.
+        pub fn right_click(&mut self, needle: &str, add: impl FnMut(&mut egui::Ui)) {
+            self.press(egui::PointerButton::Secondary, needle, add);
+        }
+
+        fn press(
+            &mut self,
+            button: egui::PointerButton,
+            needle: &str,
+            mut add: impl FnMut(&mut egui::Ui),
+        ) {
             let texts = self.settled(&mut add).texts;
             let at = texts
                 .iter()
-                .find(|(text, _)| text.contains(needle))
-                .map(|(_, rect)| rect.center())
+                .find(|(text, ..)| text.contains(needle))
+                .map(|(_, rect, _)| rect.center())
                 .unwrap_or_else(|| panic!("{needle:?} is not on screen: {texts:?}"));
-            let button = |pressed| egui::Event::PointerButton {
+            let event = |pressed| egui::Event::PointerButton {
                 pos: at,
-                button: egui::PointerButton::Primary,
+                button,
                 pressed,
                 modifiers: egui::Modifiers::NONE,
             };
             self.run(vec![egui::Event::PointerMoved(at)], &mut add);
-            self.run(vec![button(true)], &mut add);
-            self.run(vec![button(false)], &mut add);
+            self.run(vec![event(true)], &mut add);
+            self.run(vec![event(false)], &mut add);
         }
     }
 
     fn collect(shape: &egui::Shape, out: &mut Painted) {
         match shape {
-            egui::Shape::Text(text) => out.texts.push((
-                text.galley.text().to_string(),
-                egui::Rect::from_min_size(text.pos, text.galley.size()),
-            )),
+            egui::Shape::Text(text) => {
+                // A galley laid out without a colour takes the shape's.
+                let colour = text
+                    .galley
+                    .job
+                    .sections
+                    .first()
+                    .map(|s| s.format.color)
+                    .filter(|c| *c != egui::Color32::PLACEHOLDER)
+                    .unwrap_or(text.fallback_color);
+                out.texts.push((
+                    text.galley.text().to_string(),
+                    egui::Rect::from_min_size(text.pos, text.galley.size()),
+                    colour,
+                ));
+            }
             egui::Shape::Circle(circle) => out.dots.push(circle.fill),
             egui::Shape::Vec(all) => all.iter().for_each(|s| collect(s, out)),
             _ => {}
@@ -1050,6 +1296,15 @@ mod tests {
             "git-forge-issues-sub",
             "git-forge-checks-sub",
             "git-forge-view-pending",
+            "git-forge-checks-unpushed",
+            "git-forge-checks-loading",
+            "git-forge-col-name",
+            "git-forge-col-state",
+            "git-forge-col-detail",
+            "git-forge-open-log",
+            "git-forge-open-log-tip",
+            "git-forge-copy-link",
+            "git-forge-link-copied",
         ]);
         for key in keys {
             assert_ne!(i18n.t(key), key, "{key} is missing from en.ftl");
@@ -1116,14 +1371,297 @@ mod tests {
             pick = view.pulls_ui(ui, &theme, &i18n).or(pick.take());
         });
         assert_eq!(pick, Some(ViewPick::Refresh));
-        // The Checks view names the head and what its checks add up to.
-        view.set_checks((Some(head()), Ok(vec![check(CheckState::Running)])));
-        let text = screen.text(|ui| {
+    }
+
+    fn named(name: &str, state: CheckState, detail: &str, url: &str) -> Check {
+        Check {
+            name: name.into(),
+            state,
+            detail: detail.into(),
+            url: url.into(),
+        }
+    }
+
+    /// The Checks view's lines once the layout has settled.
+    fn checks_lines(screen: &mut Screen, view: &mut ForgeView) -> Vec<String> {
+        let i18n = I18n::load("en");
+        let theme = Theme::dark();
+        screen
+            .text(|ui| {
+                view.checks_ui(ui, &theme, &i18n);
+            })
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn a_mixed_set_adds_up_to_its_worst_and_a_failure_wins_over_a_running_one() {
+        let mut view = placed();
+        let mut combined_of = |states: &[CheckState]| {
+            view.set_checks((Some(head()), Ok(states.iter().map(|s| check(*s)).collect())));
+            view.combined
+        };
+        use CheckState::*;
+        assert_eq!(combined_of(&[Success, Running, Failed]), Some(Failed));
+        assert_eq!(combined_of(&[Success, Running]), Some(Running));
+        assert_eq!(combined_of(&[Success, Pending, Skipped]), Some(Pending));
+        assert_eq!(combined_of(&[Running, Pending]), Some(Running));
+        assert_eq!(combined_of(&[Success, Cancelled]), Some(Cancelled));
+        assert_eq!(combined_of(&[Success, Skipped]), Some(Success));
+        assert_eq!(combined_of(&[]), None);
+        // A refusal adds up to nothing: the dot is the muted one.
+        view.set_checks((Some(head()), Err("not found (404)".into())));
+        assert_eq!(view.combined, None);
+        assert_eq!(tone(view.combined), Tone::Quiet);
+    }
+
+    #[test]
+    fn the_checks_view_names_the_head_and_lists_each_check_with_its_state_in_its_colour() {
+        let i18n = I18n::load("en");
+        let theme = Theme::dark();
+        let mut screen = Screen::new();
+        let mut view = placed();
+        // Nothing answered yet.
+        let got = checks_lines(&mut screen, &mut view);
+        assert!(got.iter().any(|l| l == "Reading the checks…"), "{got:?}");
+        assert!(!got.iter().any(|l| l == "Name"), "no table yet: {got:?}");
+
+        view.set_checks((
+            Some(head()),
+            Ok(vec![
+                named(
+                    "check / gate",
+                    CheckState::Failed,
+                    "exit 1",
+                    "https://ci.example.org/9",
+                ),
+                named("check / lint", CheckState::Success, "", ""),
+                named(
+                    "deploy",
+                    CheckState::Running,
+                    "stage: deploy",
+                    "https://ci.example.org/10",
+                ),
+            ]),
+        ));
+        let got = checks_lines(&mut screen, &mut view);
+        // The head, by short hash and subject, and what the checks add up to.
+        for want in ["Checks", "a1b2c3d", "Fix the parser"] {
+            assert!(got.iter().any(|l| l == want), "{want}: {got:?}");
+        }
+        // The table: its three titles and every check's three cells.
+        for want in [
+            "Name",
+            "State",
+            "Detail",
+            "check / gate",
+            "exit 1",
+            "check / lint",
+            "Success",
+            "deploy",
+            "Running",
+            "stage: deploy",
+        ] {
+            assert!(got.iter().any(|l| l == want), "{want}: {got:?}");
+        }
+        assert_eq!(
+            got.iter().filter(|l| *l == "Failed").count(),
+            2,
+            "the head's combined state and the failed check's cell: {got:?}"
+        );
+        // The state's word wears the colour its dot would.
+        for (word, colour) in [
+            ("Failed", theme.error),
+            ("Success", theme.success),
+            ("Running", theme.warning),
+        ] {
+            let got = screen.colour_of(word, |ui| {
+                view.checks_ui(ui, &theme, &i18n);
+            });
+            assert_eq!(got, Some(colour), "{word}");
+        }
+        // The head's dot is the combined state's: red.
+        let dots = screen.dots(|ui| {
             view.checks_ui(ui, &theme, &i18n);
         });
-        for part in ["Checks", "a1b2c3d", "Fix the parser", "Running"] {
-            assert!(text.contains(part), "{part}: {text}");
+        assert_eq!(dots, vec![theme.error]);
+    }
+
+    #[test]
+    fn a_commit_nothing_ran_for_says_so_under_the_tables_header() {
+        let mut screen = Screen::new();
+        let mut view = placed();
+        view.set_checks((Some(head()), Ok(Vec::new())));
+        let got = checks_lines(&mut screen, &mut view);
+        assert!(got.iter().any(|l| l == "Name"), "the header stays: {got:?}");
+        assert!(
+            got.iter()
+                .any(|l| l == "No checks have run for this commit."),
+            "{got:?}"
+        );
+        assert!(
+            screen
+                .dots(|ui| {
+                    view.checks_ui(ui, &Theme::dark(), &I18n::load("en"));
+                })
+                .is_empty()
+        );
+        // A head that was never pushed says why nothing ran.
+        let local = Head {
+            pushed: false,
+            ..head()
+        };
+        view.set_checks((Some(local), Ok(Vec::new())));
+        let got = checks_lines(&mut screen, &mut view);
+        assert!(
+            got.iter()
+                .any(|l| l == "This commit has not been pushed, so nothing has run for it yet."),
+            "{got:?}"
+        );
+        // No commit at all: no table.
+        view.set_checks((None, Ok(Vec::new())));
+        let got = checks_lines(&mut screen, &mut view);
+        assert!(got.iter().any(|l| l == "No commits yet."), "{got:?}");
+        assert!(!got.iter().any(|l| l == "Name"), "{got:?}");
+        // A refusal: the head still named, the sentence, Open Settings.
+        view.set_checks((Some(head()), Err("the server answered 502".into())));
+        let got = checks_lines(&mut screen, &mut view);
+        assert!(got.iter().any(|l| l == "a1b2c3d"), "{got:?}");
+        assert!(
+            got.iter().any(|l| l == "The server answered 502"),
+            "{got:?}"
+        );
+        assert!(got.iter().any(|l| l.contains("Open Settings")), "{got:?}");
+        assert!(!got.iter().any(|l| l == "Name"), "{got:?}");
+    }
+
+    #[test]
+    fn a_checks_log_opens_in_the_browser_from_the_toolbar_and_from_its_rows_menu() {
+        let i18n = I18n::load("en");
+        let theme = Theme::dark();
+        let mut screen = Screen::new();
+        let mut view = placed();
+        view.set_checks((
+            Some(head()),
+            Ok(vec![
+                named(
+                    "gate",
+                    CheckState::Failed,
+                    "exit 1",
+                    "https://ci.example.org/9",
+                ),
+                named("lint", CheckState::Success, "no log", ""),
+            ]),
+        ));
+        let mut pick = None;
+        let frame = |view: &mut ForgeView, pick: &mut Option<ViewPick>, ui: &mut egui::Ui| {
+            if let Some(asked) = view.checks_ui(ui, &theme, &i18n) {
+                *pick = Some(asked);
+            }
+        };
+        // Nothing selected: the toolbar's button is there and does nothing.
+        screen.click("Open Log in Browser", |ui| frame(&mut view, &mut pick, ui));
+        assert_eq!(pick, None);
+        // A check selected: its log.
+        screen.click("exit 1", |ui| frame(&mut view, &mut pick, ui));
+        assert_eq!(view.table.state.selected, Some(0));
+        screen.click("Open Log in Browser", |ui| frame(&mut view, &mut pick, ui));
+        assert_eq!(
+            pick.take(),
+            Some(ViewPick::OpenUrl("https://ci.example.org/9".into()))
+        );
+        // The row's menu: Open Log in Browser and Copy Link, each with a glyph.
+        screen.right_click("exit 1", |ui| frame(&mut view, &mut pick, ui));
+        assert!(view.table.menu.is_some());
+        let text = screen.text(|ui| frame(&mut view, &mut pick, ui));
+        let items: Vec<&str> = text
+            .lines()
+            .filter(|l| l.ends_with("Open Log in Browser") || l.ends_with("Copy Link"))
+            .collect();
+        assert_eq!(
+            items.len(),
+            3,
+            "the toolbar's and the menu's two: {items:?}"
+        );
+        for item in &items {
+            let glyph = item.chars().next().unwrap();
+            assert!(('\u{E000}'..='\u{F8FF}').contains(&glyph), "{item:?}");
         }
+        screen.click("Copy Link", |ui| frame(&mut view, &mut pick, ui));
+        assert_eq!(
+            pick.take(),
+            Some(ViewPick::CopyUrl("https://ci.example.org/9".into()))
+        );
+        assert!(view.table.menu.is_none(), "the menu closes on a choice");
+        // A check with no log: the menu's items are there and do nothing,
+        // and a click elsewhere puts it away.
+        screen.right_click("no log", |ui| frame(&mut view, &mut pick, ui));
+        assert_eq!(view.table.state.selected, Some(1));
+        screen.click("Copy Link", |ui| frame(&mut view, &mut pick, ui));
+        assert_eq!(pick, None);
+        screen.click("Fix the parser", |ui| frame(&mut view, &mut pick, ui));
+        assert!(view.table.menu.is_none());
+        screen.click("Open Log in Browser", |ui| frame(&mut view, &mut pick, ui));
+        assert_eq!(pick, None, "nothing to open for a check with no log");
+    }
+
+    #[test]
+    fn only_a_web_address_is_opened_as_a_log() {
+        assert_eq!(
+            web_url("https://ci.example.org/9"),
+            Some("https://ci.example.org/9")
+        );
+        assert_eq!(
+            web_url(" http://127.0.0.1:3000/a/b "),
+            Some("http://127.0.0.1:3000/a/b")
+        );
+        for not in [
+            "",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "/ada/demo/actions/1",
+            "ftp://x",
+        ] {
+            assert_eq!(web_url(not), None, "{not:?}");
+        }
+    }
+
+    #[test]
+    fn the_table_is_built_once_per_answer_and_the_selection_follows_its_check() {
+        let i18n = I18n::load("en");
+        let mut view = placed();
+        let first = vec![
+            named("gate", CheckState::Running, "", ""),
+            named("lint", CheckState::Success, "", ""),
+        ];
+        view.set_checks((Some(head()), Ok(first.clone())));
+        view.table.sync(view.checks_rev, &i18n, &first);
+        assert_eq!(view.table.rows.len(), 2);
+        assert_eq!(view.table.rows[0], vec!["gate", "Running", ""]);
+        assert_eq!(view.table.tones, vec![Tone::Waiting, Tone::Good]);
+        // The same answer: nothing is built again.
+        view.table.rows.push(vec!["kept".into()]);
+        view.table.sync(view.checks_rev, &i18n, &first);
+        assert_eq!(view.table.rows.len(), 3);
+        // The next answer, in another order: built again, and the selected
+        // check is still the selected one.
+        view.table.state.selected = Some(1);
+        let next = vec![
+            named("lint", CheckState::Success, "", ""),
+            named("build", CheckState::Success, "", ""),
+            named("gate", CheckState::Failed, "exit 1", ""),
+        ];
+        view.set_checks((Some(head()), Ok(next.clone())));
+        view.table.sync(view.checks_rev, &i18n, &next);
+        assert_eq!(view.table.rows.len(), 3);
+        assert_eq!(view.table.state.selected, Some(0));
+        assert_eq!(view.table.rows[2], vec!["gate", "Failed", "exit 1"]);
+        // A check that is gone takes the selection with it.
+        view.table.state.selected = Some(1);
+        view.set_checks((Some(head()), Ok(first.clone())));
+        view.table.sync(view.checks_rev, &i18n, &first);
+        assert_eq!(view.table.state.selected, None);
     }
 
     /// A mock forge: answers each request with the first route whose text

@@ -366,7 +366,9 @@ pub fn parse_labels(body: &Value) -> Vec<Label> {
 /// A status word of any of the three hosts as the shared state.
 fn check_state(word: &str) -> CheckState {
     match word {
-        "success" | "neutral" => CheckState::Success,
+        // Forgejo's `warning` is a status that has ended, and not in
+        // failure: read as unfinished it would be polled for ever.
+        "success" | "neutral" | "warning" => CheckState::Success,
         "failure" | "failed" | "error" | "timed_out" | "action_required" | "startup_failure" => {
             CheckState::Failed
         }
@@ -374,7 +376,7 @@ fn check_state(word: &str) -> CheckState {
         "skipped" | "manual" => CheckState::Skipped,
         "in_progress" | "running" => CheckState::Running,
         // queued, pending, created, waiting_for_resource, preparing,
-        // scheduled, warning: not finished, and nothing said yet.
+        // scheduled: not finished, and nothing said yet.
         _ => CheckState::Pending,
     }
 }
@@ -1048,6 +1050,81 @@ mod tests {
         );
         assert_eq!(gl[0].detail, "build");
         assert_eq!(combined(&gl), Some(CheckState::Cancelled));
+    }
+
+    /// FEAT-0166: every word a host has for a check or a status is one of
+    /// the six shared states, read through the host's own answer.
+    #[test]
+    fn each_hosts_words_for_a_check_are_one_of_the_six_states() {
+        use CheckState::*;
+        let states = |checks: Vec<Check>| checks.iter().map(|c| c.state).collect::<Vec<_>>();
+        // GitHub's check runs: `status` while it runs, `conclusion` after.
+        let run = |status: &str, conclusion: Value| json!({"name": "x", "status": status, "conclusion": conclusion});
+        let runs = json!({"check_runs": [
+            run("queued", Value::Null),
+            run("in_progress", Value::Null),
+            run("completed", json!("success")),
+            run("completed", json!("neutral")),
+            run("completed", json!("failure")),
+            run("completed", json!("timed_out")),
+            run("completed", json!("action_required")),
+            run("completed", json!("cancelled")),
+            run("completed", json!("stale")),
+            run("completed", json!("skipped")),
+        ]});
+        assert_eq!(
+            states(parse_check_runs(&runs)),
+            vec![
+                Pending, Running, Success, Success, Failed, Failed, Failed, Cancelled, Cancelled,
+                Skipped
+            ]
+        );
+        // GitHub's commit statuses say `state`.
+        let github = json!({"statuses": [
+            {"context": "a", "state": "pending"},
+            {"context": "b", "state": "success"},
+            {"context": "c", "state": "failure"},
+            {"context": "d", "state": "error"},
+        ]});
+        assert_eq!(
+            states(parse_statuses(&github)),
+            vec![Pending, Success, Failed, Failed]
+        );
+        // Forgejo's and Gitea's say `status`, and have a `warning` that
+        // has ended.
+        let forgejo = json!({"statuses": [
+            {"context": "a", "status": "pending"},
+            {"context": "b", "status": "success"},
+            {"context": "c", "status": "failure"},
+            {"context": "d", "status": "error"},
+            {"context": "e", "status": "warning"},
+        ]});
+        assert_eq!(
+            states(parse_statuses(&forgejo)),
+            vec![Pending, Success, Failed, Failed, Success]
+        );
+        // GitLab's jobs.
+        let job = |status: &str| json!({"name": "x", "status": status, "stage": "test"});
+        let jobs = json!([
+            job("created"),
+            job("waiting_for_resource"),
+            job("preparing"),
+            job("pending"),
+            job("scheduled"),
+            job("running"),
+            job("success"),
+            job("failed"),
+            job("canceled"),
+            job("skipped"),
+            job("manual"),
+        ]);
+        assert_eq!(
+            states(parse_jobs(&jobs)),
+            vec![
+                Pending, Pending, Pending, Pending, Pending, Running, Success, Failed, Cancelled,
+                Skipped, Skipped
+            ]
+        );
     }
 
     #[test]

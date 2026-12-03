@@ -356,13 +356,13 @@ Change Request : CR-0104
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ### FEAT-0166 · Git: the CI status of the head
-- **State:** Pending · **Spec:** docs/tools/git-activity.md (Forge: *Checks*) · **Phase:** J
+- **State:** In-Progress · **Spec:** docs/tools/git-activity.md (Forge: *Checks*) · **Phase:** J
 - **Branch:** feat/depth-j-forge
 - **Depends on:** FEAT-0163
 - **Scope:** the Checks view for the current branch's head commit, named in its head by short hash and subject: a `DataTable` of Name, State (the word in its colour) and Detail, Open Log in Browser on each row, the empty state for a commit nothing has run for; the states' colours shared with the tree's dot
-- [ ] The view and its table
-- [ ] Open Log in Browser
-- [ ] Test: each host's states into the six shared ones; the combined state of a mixed set (a failure wins over a running one, a running one over a success); the empty state
+- [x] The view and its table — 2026-12-03: `ForgeView::checks_ui` on `DataTable`, the rows built once per answer; the head's line carries the combined state as the dot and the word; a head that was never pushed and a repository with no commit each say so
+- [x] Open Log in Browser — 2026-12-03: the view's toolbar for the selected check, a double-click, and the row's menu with Copy Link beside it, each item with its glyph and disabled for a check with no address; only an `http` or `https` address is opened. The pane's hand-over to the Browser (`OpenRequest::Url`) and the double-click are compiled, not tested: they are the App box's
+- [x] Test: each host's states into the six shared ones; the combined state of a mixed set (a failure wins over a running one, a running one over a success); the empty state — 2026-12-03: 7 tests - every status word of GitHub's check runs and statuses, GitLab's jobs and Forgejo's statuses through the host's own answer (which found Forgejo's `warning` read as pending: now Success); the mixed sets; the view drawn on a bare `egui::Context` for loading, rows with each state's word in its colour, the two empty sentences, no commit and a refusal; the toolbar's and the menu's picks by placed clicks. Not `egui_kittest`, for the reason given under FEAT-0163
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the bench Forgejo: a commit with a status set through its API shown, its log address opened in the Browser, a commit with none; this repository's own head against `git.zacx.net` read-only, if the owner's credential is saved
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS

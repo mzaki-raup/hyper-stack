@@ -794,6 +794,13 @@ impl RepoPane {
             Some(ViewPick::Settings) => cx.actions.push(Action::RunCommand {
                 id: forge_view::SETTINGS_COMMAND.into(),
             }),
+            // A check's log is a page on the forge or its CI: the Browser
+            // activity shows it.
+            Some(ViewPick::OpenUrl(url)) => cx.open("browser", Some(OpenRequest::Url { url })),
+            Some(ViewPick::CopyUrl(url)) => {
+                ui.ctx().copy_text(url);
+                cx.toast(ToastLevel::Info, i18n.t("git-forge-link-copied"));
+            }
             None => {}
         }
     }

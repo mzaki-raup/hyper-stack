@@ -15,6 +15,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 - Git: a client for the forge behind a repository - pull / merge requests, issues, labels and a commit's checks on GitHub, GitLab and Forgejo / Gitea, reduced to one shape; nothing on screen yet (FEAT-0162, depth phase J)
 - Git: a Forge section in the tree of a repository whose credential's host its origin is on - Pull Requests (Merge Requests on GitLab) and Issues with their open counts, Checks with the head commit's state as a dot the current branch wears too; read when the tab is shown, on Refresh and after a push, the checks again every 15 seconds while one is running; four `git.forge.*` palette commands (FEAT-0163)
+- Git: the Checks view of a repository's forge - the head commit by short hash and subject, its checks as a table with each state's word in its colour, and a check's log opened in the Browser from the view's toolbar, a double-click or the row's menu, which also copies its link; a Forgejo status of `warning` now reads as ended rather than pending (FEAT-0166)
 
 ## 0.160.0 — 2026-12-03
 

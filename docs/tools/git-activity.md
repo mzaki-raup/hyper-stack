@@ -488,7 +488,10 @@ repositories (`hs_core::git_repos::icon_generation`), never per frame.
 
 ## Addendum (2026-12-03): the Forge section (depth phase J)
 
-**Not built yet (FEAT-0162 to FEAT-0166); this section is the design.**
+**Built in part: the client, the tree's section and the Checks view
+(FEAT-0162, FEAT-0163, FEAT-0166), each with its *As built* paragraph
+below. Pull requests and issues (FEAT-0164, FEAT-0165) are not built
+yet; for them this section is the design.**
 The programme's row (`docs/10-depth-programme.md`, phase J): pull / merge
 requests, issues and the CI status of the current branch's head, for a
 repository on GitHub, GitLab or Forgejo / Gitea, in the Git activity.
@@ -635,6 +638,26 @@ Log in Browser** on each row. GitHub's check runs and commit statuses
 are shown together; GitLab shows the newest pipeline for the commit and
 its jobs; Forgejo and Gitea show the commit's statuses. The empty state:
 "No checks have run for this commit."
+
+*As built (FEAT-0166, 2026-12-03):* `ForgeView::checks_ui`. Under the
+view's title its toolbar has **Refresh** and **Open Log in Browser**,
+which opens the selected check's log and is disabled, with a tooltip
+saying why, while no check with a log is selected; then a rule, the
+head's line - what the checks add up to as the dot and the word, the
+short hash, the subject - and the table. A check's log also opens on a
+double-click of its row, and from the row's right-click menu, which
+has **Open Log in Browser** and **Copy Link**, both disabled for a
+check the server gave no address for. Only an `http` or `https`
+address is opened or copied: the address is the server's text. The
+rows are built once per answer, not per frame, and the selection
+follows its check by name when a poll replaces them. A head that was
+never pushed says "This commit has not been pushed, so nothing has run
+for it yet." under the table's header in place of the empty state's
+sentence, and a repository with no commit has no table. A refusal is
+the sentence with **Open Settings**, the head still named above it.
+Forgejo's `warning` status has ended and is not a failure: it reads as
+Success (`forge::check_state`), where it had been read as pending and
+would have been polled for ever.
 
 ### When it is read
 

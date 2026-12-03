@@ -1,6 +1,6 @@
 # Tool spec — ELK (Elasticsearch, OpenSearch and Kibana)
 
-**Status:** being built - the connection and the client are (FEAT-0167); the Logs source, the Search tab, Kibana and the health card are not yet (FEAT-0168 to FEAT-0171) · **Last updated:** 2026-12-03 (corrected the same day after a survey of the code) · **Phase:** M of `docs/10-depth-programme.md`
+**Status:** being built - the connection and the client (FEAT-0167) and the Logs source (FEAT-0168) are; the Search tab, Kibana and the health card are not yet (FEAT-0169 to FEAT-0171) · **Last updated:** 2026-12-03 (corrected the same day after a survey of the code) · **Phase:** M of `docs/10-depth-programme.md`
 
 ## 1. Purpose
 
@@ -385,9 +385,9 @@ Where the profile is edited was a third question here; it is answered in
 
 ## What is implemented (2026-12-03)
 
-The connection and the client (FEAT-0167): §3 and §4. The Logs source
-(§5), the Search tab (§6), Kibana (§7) and the health card (§8) are not
-built yet.
+The connection and the client (FEAT-0167, §3 and §4) and the Logs
+source (FEAT-0168, §5). The Search tab (§6), Kibana (§7) and the health
+card (§8) are not built yet.
 
 ### As built (FEAT-0167, 2026-12-03)
 
@@ -463,3 +463,92 @@ and additions:
   `HS_ELASTIC_API_KEY` for the API key), the module's own unit tests,
   and `hyperstack`'s `settings_tests` for the form and for a saved
   password and API key grepped clean from the data folder.
+
+### As built (FEAT-0168, 2026-12-03)
+
+The code is `tool_logs::elastic` (the client from a saved profile, the
+`Search` a source reads with, a hit into a record, the three reads and
+Test Connection's count) and, in `tool_logs::engine`, `start_elastic`,
+`follow_elastic` and `older_elastic`, with `Shared::elastic` for what
+Load Older needs. It follows §5, with these differences and additions:
+
+- **The first read is the last 24 hours, and that can be nothing.** An
+  index whose newest document is older opens with an empty window. The
+  pane then says so ("No document of the last 24 hours matches. Load
+  Older reads the ones before them."), and Load Older reads the page
+  that ends where the first read's window started. **The bench's
+  `hs-logs` is such an index**: its 360 lines are dated 2026-11-01 to
+  2026-11-06 by a fixed seed, so on screen it opens empty and is read
+  with Load Older. Test Connection says both figures for this reason:
+  how many documents the query matches, and how many of them are in the
+  last 24 hours.
+- **Follow reads oldest first.** A poll asks for the documents from a
+  millisecond before the newest one read, oldest first, a page of
+  History Lines; a full page is followed by the next at once (20 pages
+  an interval at most), so a burst larger than a page is not cut. The
+  set of documents remembered for the dedupe holds only the newest
+  millisecond and the one before it - all the overlap can bring again -
+  so it stays as small as a burst. Should more documents share that
+  millisecond than a page holds, the page comes back full of documents
+  already read; the next one starts after it (`search_after`) rather
+  than being that page again for ever, at the price of the rest of
+  that one millisecond.
+- **Load Older asks for the oldest millisecond again, whole** (`lt` the
+  oldest time plus one millisecond) and drops what is held of it by
+  `_index` and `_id`: some documents of that millisecond may not be
+  held, and `lt` the oldest would lose them. Inside a point in time
+  the search that came back short for those duplicates is continued
+  with `search_after` from its last hit until History Lines are read;
+  without one it is a single search by time. The point in time is
+  closed when the read ends, and also when it is dropped because its
+  tab stopped. The sort names the time field only: Elasticsearch 7.12
+  and later add their own tiebreaker inside a point in time, and the
+  hit's whole sort array is what `search_after` is given; OpenSearch
+  has no such tiebreaker, so there a continued page can skip documents
+  that share the last hit's millisecond.
+- **Times are epoch milliseconds on the wire** (`"format":
+  "epoch_millis"` on every range), so a `date` and a `date_nanos` field
+  are bounded alike; a hit's time is its sort value, which is
+  milliseconds for the one and nanoseconds for the other.
+- **A pattern that matches no index is an error the tab words itself.**
+  Elasticsearch answers 200 with no shards for it, which would read as
+  an empty log; a plain name that does not exist is the server's 404
+  sentence. Shards that fail while others answer are not an error: in
+  a pattern such as `logs-*` an index without the time field fails its
+  shard, and the others' documents are still the log. A time field no
+  index of the pattern has is refused by the server, in its words.
+- **The query**: a whole search body pasted from elsewhere (`{"query":
+  {...}}`) is read as its query. A text that starts with a brace and is
+  not a JSON object is refused in the tab before anything is sent.
+- **A record's fields**: an object is flattened to dotted paths, an
+  array or a number is its JSON text, a null is left out, and `_index`
+  and `_id` come last. The text is parsed as any plain line is, so a
+  time or a level written in the message is still read when the fields
+  give none.
+- **Errors**: the toolbar's chip says Failed with the sentence as its
+  tooltip, and the pane shows the sentence in place of the list; once
+  lines are in the list a later failure is in the status line, in the
+  error colour - as the HTTP server source does (GOTCHAS, Logs).
+- **The form**: the Index Pattern's list is the cluster's open indices
+  that are not the server's own (`.`-prefixed), read once per
+  connection; the profile's Default Index Pattern starts the field.
+  The Time Field's list is the pattern's `date` and `date_nanos`
+  fields, read when the Index Pattern field is left rather than at
+  every key. History Lines is 1 to 10,000. Editing the source forgets
+  what Test Connection last said.
+- **Names**: the tab is called by its pattern, the header band's facts
+  are Index Pattern and Query, and a source's identity includes its
+  time field, so the same pattern read by two time fields is two
+  sources.
+- **Guards**: the source sends searches and the point in time's open
+  and close, nothing else; a protected environment does not restrict
+  it. The vault is read before the read starts.
+- **Not in this item**: Open in Kibana on the Logs toolbar (FEAT-0170).
+- **Tests**: `tool-logs/tests/elastic_source.rs` on a mock server over
+  a real socket (the first read, the poll's overlap and dedupe, a
+  millisecond fuller than a page, Load Older with and without a point
+  in time and from an empty window, the refusals, Query DSL, a read and
+  a Load Older stopped part-way, the form's count),
+  `tool-logs/tests/elastic_live.rs` behind `HS_ELASTIC` (the bench's
+  `hs-logs` read whole, 360 records, page by page), and the unit tests
+  of `elastic.rs`, `source.rs` and `ui.rs`.

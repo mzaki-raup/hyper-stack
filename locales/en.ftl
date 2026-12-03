@@ -4231,6 +4231,22 @@ logs-http-capped = the first read stopped at 32 MiB with { $n } lines
 logs-http-whole-reads = each read downloads the whole file
 logs-http-too-big = over 32 MiB without byte ranges, so not followed
 logs-http-rotated = The file started again on the server; reading from its beginning.
+logs-kind-elastic = Elasticsearch (Index Pattern)
+logs-elastic-index = Index Pattern
+logs-elastic-time-field = Time Field
+logs-elastic-query-hint = A Lucene query string, such as level:error AND service:orders. Empty matches everything; a text that starts with a brace is sent as Query DSL.
+logs-elastic-lines-hint = How many documents a read brings, 10,000 at most. The first read covers the last 24 hours; Load Older reads further back.
+logs-elastic-test-hits = { $total ->
+    [one] One document matches
+   *[other] { $total } documents match
+}, { $recent } of them in the last 24 hours, which is what the first read covers.
+logs-elastic-test-at-least = At least { $total } documents match, { $recent } of them in the last 24 hours, which is what the first read covers.
+logs-name-hint-elastic = orders errors
+logs-elastic-no-index = No index matches { $pattern }.
+logs-elastic-query-not-json = The query starts with a brace, so it is read as Query DSL, but it is not a JSON object: { $error }
+logs-elastic-older-tip = Read the page of documents before the oldest one here. Follow pauses so the view stays on them.
+logs-elastic-older-wait = The first read has not answered yet.
+logs-elastic-nothing-recent = No document of the last 24 hours matches. Load Older reads the ones before them.
 logs-follow = Follow
 logs-save-to-workspace = Save this source in the workspace
 logs-paste-hint = Paste the log text here (Ctrl+V).

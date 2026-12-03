@@ -10,6 +10,7 @@
 pub mod ansi;
 pub mod browse;
 pub mod chart;
+pub mod elastic;
 pub mod engine;
 pub mod filter;
 pub mod grafana;

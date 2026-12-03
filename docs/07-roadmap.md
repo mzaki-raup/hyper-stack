@@ -170,7 +170,7 @@ requests, issues and CI status) and M (ELK) are pending.
 - [ ] API: gRPC (reflection + proto import), mock server from collection/OpenAPI, OpenAPI export
 - [x] SQL: ER diagram, DDL generator, schema compare, data compare, ClickHouse/DuckDB — depth phase H (2026-10-31) and FEAT-0068 (2026-11-01)
 - [ ] NoSQL: Cassandra/ScyllaDB (CQL), Firestore/Cosmos/Neo4j evaluation
-- [ ] Git forge integration: project listing, clone and avatars done (Git activity phase 4, 2026-10-29); a tab per host with its repositories and the Files view (FEAT-0100 to FEAT-0102, 2026-11-05); PRs, issues and CI status pending (depth phase J)
+- [ ] Git forge integration: project listing, clone and avatars done (Git activity phase 4, 2026-10-29); a tab per host with its repositories and the Files view (FEAT-0100 to FEAT-0102, 2026-11-05); PRs, issues and CI status built 2026-12-03 (depth phase J, FEAT-0162 to FEAT-0166), on-screen checks of the row menus open
 - [ ] Plugin API (WASM via `wasmtime`): devtools utilities and importers first
 - [ ] Detachable tabs (multiple viewports), session audit log, presentation mode
 - [x] Optional AI assistant (bring your own service) in the editor (ADR-019); review-only assistant with Insert in Terminal, SSH, SQL, S3, API client and Graphics (2026-10-15)

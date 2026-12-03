@@ -205,7 +205,7 @@ suggestion.
 | **Git activity** (owner's request 2026-10-29, [spec](tools/git-activity.md)): rail entry after Editor, dashboard with figures, saved repositories per workspace with uploaded icons, SourceTree work pane, Git Flow start/finish from plain git, hosts (Fetch Project for GitHub / GitLab / Forgejo / Gitea / Bitbucket, Clone and Save as a Job, credential Test, avatars as icons), AI Assistant with git prompt buttons, a palette command per verb — done in six phases 2026-10-29/30 (v0.98–v0.103) | P0 | L |
 | Submodules, worktrees, LFS awareness | P2 | M |
 | **Git hosts** (owner's request 2026-11-05): a tab per host with its repositories (anonymous credentials list public ones), the Files view (read, edit, add, rename, delete, upload, a branch picker), shallow clones, clone into a folder the user picks registered as an Editor project, a Saved Hosts card and Add Host on the dashboard — done 2026-11-05/06 (FEAT-0100 to FEAT-0102, CR-0053, CR-0056) | P1 | L |
-| GitHub / GitLab / Forgejo integration: PRs, issues, CI status (token in the vault) — project listing, clone and avatars done 2026-10-29; PRs, issues and CI status pending (depth phase J) | P2 | L |
+| GitHub / GitLab / Forgejo integration: PRs, issues, CI status (token in the vault) — project listing, clone and avatars done 2026-10-29; PRs, issues and CI status in a Forge section of a repository's tree (lists, Create Pull Request, Create Issue, Check Out, the head commit's checks) — built 2026-12-03 (FEAT-0162 to FEAT-0166, depth phase J), on-screen checks of the row menus open | P2 | L |
 
 ## 8. Terminal (suggested) — [spec](tools/terminal.md)
 

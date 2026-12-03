@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Added
+
+- Git: a client for the forge behind a repository - pull / merge requests, issues, labels and a commit's checks on GitHub, GitLab and Forgejo / Gitea, reduced to one shape; nothing on screen yet (FEAT-0162, depth phase J)
 
 ## 0.160.0 — 2026-12-03
 

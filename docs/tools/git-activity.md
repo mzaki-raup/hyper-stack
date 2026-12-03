@@ -534,6 +534,22 @@ state, updated, web address) and `Check` (name, state - pending,
 running, success, failed, cancelled, skipped - a detail line, web
 address). A list is read 50 at a time with **Load More**.
 
+*As built (FEAT-0162, 2026-12-03):* `tool_git::forge` - `place_of` (the
+credential's kind and the origin's host and path; the port is not
+compared, since a host's SSH port is never its HTTPS one, and a forge
+served below a path keeps that path out of the project), `Forge` with
+`pulls`, `issues`, `labels`, `default_branch`, `checks`, `create_pull`
+and `create_issue`, and `combined` for the one state a commit's checks
+add up to (failed, else running, else pending, else cancelled, else
+success; skipped only when every check was). The token is a bearer
+header on GitHub and GitLab and `Authorization: token` on Forgejo and
+Gitea, as their APIs document. GitLab's Closed list asks for merged and
+closed both, because GitLab's "closed" leaves the merged ones out and
+the other two hosts count them in. A label has its id beside its name,
+because Forgejo's create takes ids where the others take names. A
+Forgejo pull request whose title starts `WIP:` or `Draft:` is a draft
+when the server does not say so itself.
+
 ### The tree
 
 A **Forge** section under Stashes and Submodules, its head with
@@ -575,8 +591,9 @@ glyph: **Open in Browser**, **Check Out**, **Copy Link**.
   remote's branches, the repository's default branch chosen) and
   **Draft**. The head is the current branch. Create is disabled, with
   the reason under it, when the branch is the base or has not been
-  pushed to `origin`. Draft is the host's own flag on GitHub and the
-  `Draft:` title prefix GitLab and Forgejo read. The answer is a toast
+  pushed to `origin`. Draft is the host's own flag on GitHub, the
+  `Draft:` title prefix on GitLab and the `WIP:` one on Forgejo and
+  Gitea (their default work-in-progress prefix). The answer is a toast
   with the new number and the list read again.
 
 ### Issues

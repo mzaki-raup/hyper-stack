@@ -12,6 +12,7 @@ mod blame;
 mod conflict;
 mod diffview;
 mod files;
+pub mod forge;
 mod history;
 pub mod host;
 pub mod hosts;

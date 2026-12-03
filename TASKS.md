@@ -301,18 +301,18 @@ Change Request : CR-0104
 > there being no token for them here.
 
 ### FEAT-0162 · Git: the forge client
-- **State:** Pending · **Spec:** docs/tools/git-activity.md (Forge: *Which repositories have one*, *The client*) · **Phase:** J
+- **State:** In-Progress · **Spec:** docs/tools/git-activity.md (Forge: *Which repositories have one*, *The client*) · **Phase:** J
 - **Branch:** feat/depth-j-forge
 - **Source:** owner, 2026-12-03
 - **Scope:** `tool_git::forge` on `hs_core::service_http`, with the API base from `hosts::api_base` and the token from `auth::resolve`: which repository has a forge (its credential's kind and its `origin` on that host) and the project path from the remote URL in its https, scp-like and `ssh://` forms, GitLab subgroups kept; the shared `PullRequest`, `Issue` and `Check` types; for GitHub, GitLab and Forgejo / Gitea - pull requests and issues by state, 50 at a time, the labels, the default branch, the checks of a commit (GitHub's check runs and statuses together, GitLab's newest pipeline and its jobs, Forgejo's statuses) and the combined state; the creates of FEAT-0164 and FEAT-0165 with the body each host wants; a refusal as a sentence; the token in no log line and no URL
-- [ ] The remote-URL parser and the forge of a repository
-- [ ] The three hosts' lists into the shared types
-- [ ] Checks and the combined state
-- [ ] The two creates
-- [ ] Test: the parser on every URL form (a port, `.git`, subgroups, another host refused); each host's recorded answers through a local mock server - the lists, a fork's head, a draft, GitHub's issue list with its pull requests dropped, the checks and their combined state, the creates' bodies, a 401; **the token greps clean from the log**; live against `HS_FORGEJO` (the `demo` repository: lists, a commit's statuses)
+- [x] The remote-URL parser and the forge of a repository — 2026-12-03: `forge::place_of`; the port is not compared (SSH and HTTPS ports differ), and a forge served below a path keeps that path out of the project
+- [x] The three hosts' lists into the shared types — 2026-12-03: GitLab's Closed asks for merged and closed both, as the other two count them
+- [x] Checks and the combined state — 2026-12-03
+- [x] The two creates — 2026-12-03: Forgejo's draft prefix is `WIP:` (its default), not `Draft:` - the spec is corrected; a label carries its id because Forgejo's create takes ids
+- [x] Test: the parser on every URL form (a port, `.git`, subgroups, another host refused); each host's recorded answers through a local mock server - the lists, a fork's head, a draft, GitHub's issue list with its pull requests dropped, the checks and their combined state, the creates' bodies, a 401; **the token greps clean from the log**; live against `HS_FORGEJO` (the `demo` repository: lists, a commit's statuses) — 2026-12-03: 12 unit tests in `forge.rs` and `tests/forge.rs` on a mock server over a real socket (4), where the token is asserted to be in the Authorization header of every request and in no address, body or error sentence - the client writes no log line at all; live against the bench's Forgejo 11.0.16 `demo` repository **anonymously** (the repository, both lists, labels, the default branch's statuses, a wrong token refused in words) - no access token for it is kept in `bench/.state`, so the creates were not made live
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — nothing on screen in this item; its lists are seen with FEAT-0163
-- [ ] Docs: spec · CHANGELOG
+- [x] Docs: spec · CHANGELOG — 2026-12-03
 
 ### FEAT-0163 · Git: the Forge section of the tree
 - **State:** Pending · **Spec:** docs/tools/git-activity.md (Forge: *The tree*, *When it is read*) · **Phase:** J

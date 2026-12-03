@@ -11,6 +11,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+### Fixed
+
+- Logs: **Add Source**, **Open File** and Paste Text started on the dashboard open the source in a tab of its own. They set it on the home tab, which stays the dashboard, so nothing appeared (BUG-0101)
+
 ### Changed
 
 - Bench kit: `bench/.env.example` names every key the live bench uses - `LDAP_BASE_DN`, and three empty keys for a copy of the tokens the seeds generate (CR-0095)

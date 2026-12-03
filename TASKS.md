@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.19.0
 Features : FEAT-0174
-Bugs : BUG-0100
+Bugs : BUG-0101
 Change Request : CR-0104
 ```
 
@@ -415,6 +415,18 @@ Change Request : CR-0104
 - [ ] Docs: CHANGELOG · GOTCHAS
 
 ## v0.15.0 — Done 2026-12-02
+### BUG-0101 · Logs: a source added from the dashboard opens nowhere
+- **State:** Completed · **Spec:** docs/tools/logs.md
+- **Source:** seen on screen 2026-12-03 while checking FEAT-0161: Add Source on the Logs dashboard, Open pressed, and no tab appeared (the source was saved, because Save was ticked, and nothing else happened)
+- **Scope:** the Add Source dialog and Open File… opened the source "in this tab when it is empty", and the dashboard's home tab counts as empty - but the home tab stays the dashboard, so the source was set on a tab that never draws it. Merge already asked `is_home` first; the other two did not. Every place that opens a source asks one function, `opens_in_new_tab`
+- [x] Seen on screen (above), in the build of 2026-12-03 before the fix
+- [x] Test: `a_source_opened_from_the_dashboard_gets_a_tab_of_its_own` - the rule, and that no place opening a tab looks only at whether this tab has a source — 2026-12-03
+- [x] Fix: Add Source (a source and pasted text), Open File… and Merge ask `opens_in_new_tab(is_home, has_source)` — 2026-12-03
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-03: all green on the final tree (107 test binaries, 1,948 tests, none failed; the release build's self-test ok)
+- [x] App: `--data-dir ./tmp-data` — Add Source on the dashboard with nothing else open, and again with tabs open: a new tab each time, the dashboard still the home tab — 2026-12-03, three sources added that way (an HTTP server, one on a closed port, one on a missing folder)
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** Filed under v0.16.0 with the other Logs item; fixed on `feat/logs-http-source` because FEAT-0161's own check starts at that button. Open File… goes through a native file dialog the harness cannot drive, so its path is covered by the test and the shared function, not by a click.
+
 
 > **The holds on the UI thread that the audit of 2026-12-01 found and
 > v0.14.0 did not fix.** Three read-only passes over every activity and

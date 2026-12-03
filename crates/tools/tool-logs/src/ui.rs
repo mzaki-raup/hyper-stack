@@ -670,7 +670,7 @@ impl LogsTool {
         let spec = SourceSpec::LocalFile {
             path: p.to_string_lossy().to_string(),
         };
-        if self.state.spec.is_some() {
+        if opens_in_new_tab(self.is_home, self.state.spec.is_some()) {
             cx.open_new_tab(
                 "logs",
                 Some(OpenRequest::Text {
@@ -5305,7 +5305,8 @@ impl LogsTool {
                         Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
                     }
                 }
-                if a.editing.is_none() && self.state.spec.is_some() && text.is_none() {
+                let elsewhere = opens_in_new_tab(self.is_home, self.state.spec.is_some());
+                if a.editing.is_none() && elsewhere && text.is_none() {
                     cx.open_new_tab(
                         "logs",
                         Some(OpenRequest::Text {
@@ -5313,7 +5314,7 @@ impl LogsTool {
                             body: serde_json::to_string(&saved).unwrap_or_default(),
                         }),
                     );
-                } else if self.state.spec.is_some() {
+                } else if elsewhere {
                     cx.open_new_tab(
                         "logs",
                         Some(OpenRequest::Text {
@@ -5395,7 +5396,7 @@ impl LogsTool {
                 // The home tab stays the dashboard, so a merge started
                 // there gets a tab of its own, like one started from a
                 // tab that already follows something.
-                if self.is_home || self.state.spec.is_some() {
+                if opens_in_new_tab(self.is_home, self.state.spec.is_some()) {
                     cx.open_new_tab(
                         "logs",
                         Some(OpenRequest::Text {
@@ -5893,3 +5894,44 @@ mod tests {
         assert_eq!(human_bytes(1_900_000_000), "1.8 GB");
     }
 }
+/// Whether a source opened from this tab gets a tab of its own. Only an
+/// empty source tab reads it in place: the home tab stays the dashboard
+/// (a source set on it is never drawn), and a tab that already follows
+/// something keeps it (BUG-0101).
+fn opens_in_new_tab(is_home: bool, has_source: bool) -> bool {
+    is_home || has_source
+}
+
+    /// Add Source, Open File and Merge started on the dashboard open a
+    /// tab: the home tab never takes the source itself, where nothing
+    /// would draw it (BUG-0101).
+    #[test]
+    fn a_source_opened_from_the_dashboard_gets_a_tab_of_its_own() {
+        assert!(opens_in_new_tab(true, false));
+        assert!(opens_in_new_tab(true, true));
+        assert!(opens_in_new_tab(false, true));
+        assert!(!opens_in_new_tab(false, false));
+        // Every place that opens a source asks the one function; none
+        // looks only at whether this tab has a source.
+        let src = include_str!("ui.rs");
+        let code = src.split("#[cfg(test)]").next().unwrap_or_default();
+        let lines: Vec<&str> = code.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if !line.contains("cx.open_new_tab(") {
+                continue;
+            }
+            let guard = lines[..i]
+                .iter()
+                .rev()
+                .take(3)
+                .find(|l| l.contains("if ") && l.contains("spec.is_some()"));
+            if let Some(guard) = guard {
+                assert!(
+                    guard.contains("opens_in_new_tab"),
+                    "line {}: {guard}",
+                    i + 1
+                );
+            }
+        }
+    }
+

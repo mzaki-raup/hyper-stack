@@ -1,0 +1,1596 @@
+//! The Search tab's screen (docs/tools/elk.md §6): what an
+//! `elasticsearch` connection opens in the NoSQL activity - the browse
+//! column of indices, aliases and data streams, the Overview, and for a
+//! picked index or pattern the Search, Mappings, Aliases and Lifecycle
+//! views. The model, the reads and the row builders are `crate::search`.
+//!
+//! The tab reads: no control here indexes, deletes or changes a setting.
+//!
+//! Nothing is built in the frame that the frame before already had: the
+//! rows of every table and tree are laid out when a read lands
+//! ([`SearchTab::refresh`]) and drawn from there.
+
+use std::sync::Arc;
+
+use hs_core::Services;
+use hs_core::elastic::{ElasticConfig, Health, Info};
+use hs_core::tool::{CommandDescriptor, Printable, ToolHeader};
+use hs_editor::buffer::Buffer;
+use hs_editor::cursor::Cursors;
+use hs_editor::languages;
+use hs_editor::view::{EditorTheme, EditorView};
+use hs_ui::form;
+use hs_ui::icons::ph;
+use hs_ui::table::{ColumnSpec, DataTable, TableState};
+use hs_ui::theme::Theme;
+use hs_ui::tip::TipExt;
+use hs_ui::tree::TreeIcon;
+use serde_json::Value;
+
+use crate::flatten;
+use crate::runner::Load;
+use crate::search::{
+    self, Answer, BodyError, HitView, NoNext, OutlineRow, RunState, SearchState, Session, Sub,
+};
+
+/// How wide the browse column starts, and the narrowest it is dragged:
+/// its Refresh button and Show Hidden are whole at the minimum.
+const BROWSE_WIDTH: f32 = 250.0;
+const BROWSE_MIN: f32 = 200.0;
+
+/// How tall the body's editor is.
+const BODY_HEIGHT: f32 = 170.0;
+
+/// The colour a health wears: the theme's success, warning and error for
+/// green, yellow and red, and the muted text colour for none.
+pub fn health_colour(theme: &Theme, health: &str) -> egui::Color32 {
+    match health.to_ascii_lowercase().as_str() {
+        "green" => theme.success,
+        "yellow" => theme.warning,
+        "red" => theme.error,
+        _ => theme.text_muted,
+    }
+}
+
+/// A JSON text in the editor engine: the search body, or something to
+/// read (a hit, the hits, a mapping).
+struct JsonPane {
+    buf: Buffer,
+    cursors: Cursors,
+    view: EditorView,
+}
+
+impl JsonPane {
+    fn new(s: &Services, salt: &str, read_only: bool) -> Self {
+        let st = s.settings.read();
+        let dark = Theme::from_settings(&st.appearance).dark;
+        let mut view = EditorView::new(
+            egui::Id::new((salt, hs_core::new_id())),
+            languages::by_extension("json"),
+            dark,
+            st.editor.font_size,
+        );
+        view.right_click_copy_paste = st.editor.right_click_copy_paste;
+        view.read_only = read_only;
+        JsonPane {
+            buf: Buffer::from_text(""),
+            cursors: Cursors::default(),
+            view,
+        }
+    }
+
+    fn set(&mut self, text: &str) {
+        self.buf = Buffer::from_text(text);
+        self.cursors = Cursors::default();
+    }
+
+    fn text(&self) -> String {
+        self.buf.text()
+    }
+
+    /// Draw it; whether the text was edited.
+    fn show(&mut self, ui: &mut egui::Ui, theme: &Theme) -> bool {
+        let ed = EditorTheme::for_theme(theme);
+        self.view
+            .show(ui, &mut self.buf, &mut self.cursors, &ed)
+            .changed
+    }
+}
+
+/// The words `header()` and `commands()` need: both run with no services
+/// at hand, so they are read from the locale when the tab connects.
+struct Words {
+    server: String,
+    version: String,
+    cluster: String,
+    health: String,
+    commands: Vec<CommandDescriptor>,
+}
+
+impl Words {
+    fn read(s: &Services) -> Words {
+        let c = |id: &str, key: &str, shortcut: Option<&str>| CommandDescriptor {
+            id: id.into(),
+            title: s.t(key),
+            shortcut_action: shortcut.map(str::to_string),
+        };
+        Words {
+            server: s.t("nosql-search-fact-server"),
+            version: s.t("nosql-search-fact-version"),
+            cluster: s.t("nosql-search-fact-cluster"),
+            health: s.t("nosql-search-fact-health"),
+            commands: vec![
+                c("nosql.db_column", "nosql-search-cmd-column", None),
+                c("nosql.run", "nosql-search-cmd-run", Some("run")),
+                c("nosql.search.more", "nosql-search-cmd-more", None),
+                c("nosql.search.cancel", "nosql-search-cmd-cancel", None),
+                c("nosql.refresh", "nosql-search-cmd-refresh", None),
+                c("nosql.reconnect", "nosql-search-cmd-reconnect", None),
+                c("nosql.ai", "nosql-search-cmd-ai", None),
+            ],
+        }
+    }
+}
+
+/// Whether a read is on its way, failed or there, without what it read.
+fn state_of<T>(load: &Load<T>) -> Load<()> {
+    match load {
+        Load::Idle => Load::Idle,
+        Load::Loading => Load::Loading,
+        Load::Ready(_) => Load::Ready(()),
+        Load::Failed(e) => Load::Failed(e.clone()),
+    }
+}
+
+/// Everything the views draw, laid out from the session's slots when one
+/// of them changed - never in the frame.
+#[derive(Default)]
+struct Derived {
+    /// The slots' version this was laid out from, and the inputs of the
+    /// tab's own that it depends on.
+    version: u64,
+    show_hidden: bool,
+    filter: String,
+    target: String,
+    built: bool,
+
+    info: Option<Info>,
+    health: Option<Health>,
+    /// The cluster's indices, aliases and data streams: how each read
+    /// stands, and the rows of the browse column.
+    indices: Load<()>,
+    aliases: Load<()>,
+    streams: Load<()>,
+    browse_indices: Vec<(String, TreeIcon)>,
+    browse_aliases: Vec<String>,
+    browse_streams: Vec<(String, TreeIcon)>,
+    /// What the target field offers: the open indices, the aliases and
+    /// the data streams.
+    names: Vec<String>,
+    /// The Overview: its rows, and each row's health for the colour.
+    overview_rows: Vec<Vec<String>>,
+    overview_health: Vec<String>,
+    overview_note: String,
+
+    mapping: Load<()>,
+    mapping_value: Option<Arc<Value>>,
+    field_specs: Vec<ColumnSpec>,
+    field_rows: Vec<Vec<String>>,
+    field_names: Vec<String>,
+
+    alias_rows: Vec<Vec<String>>,
+
+    lifecycle: Load<()>,
+    /// The server has no lifecycle management for the target.
+    lifecycle_none: bool,
+    lifecycle_rows: Vec<Vec<String>>,
+
+    run: RunState,
+    answer: Option<Arc<Answer>>,
+    hit_specs: Vec<ColumnSpec>,
+    hit_rows: Vec<Vec<String>>,
+    hit_tree: Vec<OutlineRow>,
+    aggregations: Vec<OutlineRow>,
+    /// The status line, and what the answer lacks (shards that did not
+    /// answer, a search that timed out).
+    status: String,
+    warnings: Vec<String>,
+}
+
+pub(crate) struct SearchTab {
+    session: Arc<Session>,
+    words: Words,
+    body: JsonPane,
+    /// The picked hit, beside the list.
+    hit: JsonPane,
+    /// The JSON view of the hits, and the answer it was laid out for.
+    hits_json: JsonPane,
+    hits_json_of: Option<Arc<Answer>>,
+    /// The mapping's raw JSON, and the mapping it was laid out for.
+    mapping_json: JsonPane,
+    mapping_json_of: Option<Arc<Value>>,
+    mapping_raw: bool,
+    overview: TableState,
+    hits: TableState,
+    fields: TableState,
+    aliases: TableState,
+    lifecycle: TableState,
+    picked: Option<usize>,
+    /// The target the Mappings, Aliases and Lifecycle views are about:
+    /// the field's text once it is no longer being typed, so a read is
+    /// not sent for every letter.
+    committed: String,
+    job: Option<hs_core::jobs::JobId>,
+    /// Why Run, the quick bar or Load More sent nothing.
+    refusal: Option<String>,
+    derived: Derived,
+}
+
+impl Drop for SearchTab {
+    fn drop(&mut self) {
+        // The tab moved on: what is still on its way is dropped.
+        self.session.stop();
+    }
+}
+
+impl SearchTab {
+    /// A tab for a resolved profile. The client is built by the first
+    /// read, on the runtime; nothing here touches the network or a file.
+    pub fn new(s: &Services, config: ElasticConfig, state: &mut SearchState) -> SearchTab {
+        if state.target.trim().is_empty() {
+            // The profile's Default Index Pattern is what Search starts on.
+            state.target = config.index_pattern.clone();
+        }
+        let mut body = JsonPane::new(s, "hs-nosql-search-body", false);
+        body.set(&state.body);
+        let tab = SearchTab {
+            session: Session::new(config),
+            words: Words::read(s),
+            body,
+            hit: JsonPane::new(s, "hs-nosql-search-hit", true),
+            hits_json: JsonPane::new(s, "hs-nosql-search-hits", true),
+            hits_json_of: None,
+            mapping_json: JsonPane::new(s, "hs-nosql-search-mapping", true),
+            mapping_json_of: None,
+            mapping_raw: false,
+            overview: TableState::default(),
+            hits: TableState::default(),
+            fields: TableState::default(),
+            aliases: TableState::default(),
+            lifecycle: TableState::default(),
+            picked: None,
+            committed: state.target.trim().to_string(),
+            job: None,
+            refusal: None,
+            derived: Derived::default(),
+        };
+        tab.load_cluster(s);
+        tab
+    }
+
+    fn load_cluster(&self, s: &Services) {
+        self.session.cluster_loading();
+        let session = self.session.clone();
+        s.runtime.spawn(async move { session.load_cluster().await });
+    }
+
+    /// Read the cluster again: its indices, aliases and data streams, and
+    /// the mapping and lifecycle the views are showing.
+    pub fn reload(&mut self, s: &Services) {
+        self.session.forget_target();
+        self.load_cluster(s);
+    }
+
+    /// The product's name with its version, once the cluster said.
+    fn product(&self) -> String {
+        self.derived
+            .info
+            .as_ref()
+            .map(|i| format!("{} {}", i.product.name(), i.version))
+            .unwrap_or_default()
+    }
+
+    pub fn subtitle(&self, name: &str) -> String {
+        match &self.derived.info {
+            Some(info) => format!("{} · {name}", info.product.name()),
+            None => name.to_string(),
+        }
+    }
+
+    /// The header band: the Elasticsearch mark, and the product's name,
+    /// its version, the cluster's name and its health as facts.
+    pub fn header(&self, name: &str) -> ToolHeader {
+        let (product, version, cluster) = match &self.derived.info {
+            Some(i) => (
+                i.product.name().to_string(),
+                i.version.clone(),
+                i.cluster.clone(),
+            ),
+            None => Default::default(),
+        };
+        let health = self
+            .derived
+            .health
+            .as_ref()
+            .map(|h| search::capitalised(&h.status))
+            .unwrap_or_default();
+        hs_ui::icons::conn_icon("elasticsearch", "")
+            .header(name)
+            .fact(self.words.server.clone(), product)
+            .fact(self.words.version.clone(), version)
+            .fact(self.words.cluster.clone(), cluster)
+            .fact(self.words.health.clone(), health)
+    }
+
+    pub fn commands(&self) -> Vec<CommandDescriptor> {
+        self.words.commands.clone()
+    }
+
+    /// Run one of the tab's own commands; whether it was one.
+    pub fn run_command(&mut self, id: &str, s: &Services, state: &mut SearchState) -> bool {
+        match id {
+            // Ctrl+Enter arrives as the shortcut's own action.
+            "run" | "nosql.run" => self.run(s, state),
+            "nosql.search.more" => self.load_more(s),
+            "nosql.search.cancel" => self.cancel(s),
+            "nosql.refresh" => self.reload(s),
+            _ => return false,
+        }
+        true
+    }
+
+    /// What the AI Assistant is told: the product, the target, the
+    /// mapping's field names and the body on screen. Never a hit.
+    pub fn assistant_context(&self, name: &str, state: &SearchState) -> String {
+        search::assistant_context(
+            name,
+            &self.product(),
+            &state.target,
+            &self.derived.field_names,
+            &state.body,
+        )
+    }
+
+    /// Put a body in the editor: one the assistant wrote, or the quick
+    /// bar's.
+    pub fn set_body(&mut self, text: &str, state: &mut SearchState) {
+        let text = hs_core::fmt::pretty_json(text).unwrap_or_else(|| text.to_string());
+        self.body.set(&text);
+        state.body = text;
+    }
+
+    /// The hits on screen as a printable table.
+    pub fn printable(&self, name: &str) -> Option<Printable> {
+        let answer = self.derived.answer.as_ref()?;
+        if self.derived.hit_rows.is_empty() {
+            return None;
+        }
+        let columns: Vec<String> = self
+            .derived
+            .hit_specs
+            .iter()
+            .map(|c| c.name.clone())
+            .collect();
+        Some(Printable {
+            title: answer.index.clone(),
+            subtitle: self.subtitle(name),
+            html: hs_core::html::table(&columns, &self.derived.hit_rows),
+        })
+    }
+
+    /// Send the body in the editor to the target's `_search`, as a job
+    /// that can be cancelled.
+    pub fn run(&mut self, s: &Services, state: &mut SearchState) {
+        self.refusal = None;
+        let target = state.target.trim().to_string();
+        if target.is_empty() {
+            self.refusal = Some(s.t("nosql-search-pick-target"));
+            return;
+        }
+        self.committed.clone_from(&target);
+        let body = match search::parse_body(&self.body.text()) {
+            Ok(body) => body,
+            Err(BodyError::NotObject) => {
+                self.refusal = Some(s.t("nosql-search-body-not-object"));
+                return;
+            }
+            Err(BodyError::NotJson(e)) => {
+                self.refusal = Some(s.i18n.t_args("nosql-search-bad-body", &[("error", &e)]));
+                return;
+            }
+        };
+        self.picked = None;
+        self.start(s, target, body, false);
+    }
+
+    fn start(&mut self, s: &Services, index: String, body: Value, next_page: bool) {
+        if let Some(id) = self.job.take() {
+            s.jobs.cancel(id);
+        }
+        let no = self.session.begin_run(next_page);
+        let session = self.session.clone();
+        let title = s.i18n.t_args("nosql-search-job", &[("index", &index)]);
+        let handle = s.jobs.spawn(title, "nosql", move |h| async move {
+            let token = h.cancel_token();
+            tokio::select! {
+                // Dropping the search drops its request with it.
+                _ = token.cancelled() => Err("Cancelled".to_string()),
+                r = session.run(no, index, body, next_page) => r,
+            }
+        });
+        self.job = Some(handle.id());
+    }
+
+    /// Give the running search up: its request is dropped, and the hits
+    /// already on screen stay.
+    pub fn cancel(&mut self, s: &Services) {
+        if let Some(id) = self.job.take() {
+            s.jobs.cancel(id);
+        }
+        if self.session.read(|slots| slots.run == RunState::Running) {
+            self.session.end_run();
+        }
+    }
+
+    /// Read the next page and add it to the hits on screen.
+    pub fn load_more(&mut self, s: &Services) {
+        self.refusal = None;
+        let (running, answer) = self
+            .session
+            .read(|slots| (slots.run == RunState::Running, slots.answer.clone()));
+        let Some(answer) = answer else {
+            return;
+        };
+        if running || !answer.has_more() {
+            return;
+        }
+        let last_sort = answer
+            .hits
+            .last()
+            .map(|h| h.sort.clone())
+            .unwrap_or_default();
+        match search::next_body(&answer.body, answer.hits.len(), &last_sort) {
+            Ok(body) => self.start(s, answer.index.clone(), body, true),
+            Err(NoNext::Window) => self.refusal = Some(s.t("nosql-search-more-window")),
+        }
+    }
+
+    /// Lay out what the views draw, when a read landed or one of the
+    /// tab's own inputs changed since the last frame.
+    fn refresh(&mut self, s: &Services, theme: &Theme, state: &SearchState) {
+        let version = self.session.read(|slots| slots.version);
+        let d = &self.derived;
+        let same_inputs = d.show_hidden == state.show_hidden
+            && d.filter == state.filter
+            && d.target == self.committed;
+        if d.built && d.version == version && same_inputs {
+            return;
+        }
+        let cluster_changed = !d.built
+            || d.version != version
+            || d.show_hidden != state.show_hidden
+            || d.filter != state.filter;
+        // One look under the lock; everything is laid out after it.
+        let (info, health, indices, aliases, streams, mapping, lifecycle, run, answer) =
+            self.session.read(|slots| {
+                (
+                    slots.info.clone(),
+                    slots.health.clone(),
+                    slots.indices.clone(),
+                    slots.aliases.clone(),
+                    slots.streams.clone(),
+                    slots.mapping.clone(),
+                    slots.lifecycle.clone(),
+                    slots.run.clone(),
+                    slots.answer.clone(),
+                )
+            });
+        let (yes, no) = (s.t("yes"), s.t("no"));
+        let d = &mut self.derived;
+        d.built = true;
+        d.version = version;
+        d.show_hidden = state.show_hidden;
+        d.filter.clone_from(&state.filter);
+        d.target.clone_from(&self.committed);
+        d.info = info.ready().cloned();
+        d.health = health.ready().cloned();
+
+        if cluster_changed {
+            d.indices = state_of(&indices);
+            d.aliases = state_of(&aliases);
+            d.streams = state_of(&streams);
+            let all_indices = indices.ready().map(Vec::as_slice).unwrap_or_default();
+            let all_aliases = aliases.ready().map(Vec::as_slice).unwrap_or_default();
+            let all_streams = streams.ready().map(Vec::as_slice).unwrap_or_default();
+            let dot = |health: &str| {
+                TreeIcon::Image(hs_ui::icons::dot_image(health_colour(theme, health)))
+            };
+            d.browse_indices = search::shown_indices(all_indices, state.show_hidden, &state.filter)
+                .into_iter()
+                .map(|i| (i.name.clone(), dot(&i.health)))
+                .collect();
+            d.browse_aliases = search::shown_aliases(all_aliases, state.show_hidden, &state.filter);
+            d.browse_streams = search::shown_streams(all_streams, state.show_hidden, &state.filter)
+                .into_iter()
+                .map(|st| (st.name.clone(), dot(&st.health)))
+                .collect();
+            // The Overview has a filter of its own; it shares Show Hidden.
+            let overview = search::shown_indices(all_indices, state.show_hidden, "");
+            d.overview_rows = overview.iter().map(|i| search::index_row(i)).collect();
+            d.overview_health = overview.iter().map(|i| i.health.clone()).collect();
+            d.overview_note = s.i18n.t_args(
+                "nosql-search-overview-note",
+                &[("n", &overview.len().to_string())],
+            );
+            let mut names: Vec<String> = all_indices
+                .iter()
+                .filter(|i| !i.hidden() && i.status == "open")
+                .map(|i| i.name.clone())
+                .chain(search::shown_aliases(all_aliases, false, ""))
+                .chain(
+                    all_streams
+                        .iter()
+                        .filter(|st| !st.name.starts_with('.'))
+                        .map(|st| st.name.clone()),
+                )
+                .collect();
+            names.sort();
+            names.dedup();
+            d.names = names;
+        }
+
+        // The aliases of the target; every alias while none is picked.
+        let all_aliases = aliases.ready().map(Vec::as_slice).unwrap_or_default();
+        d.alias_rows = if self.committed.is_empty() {
+            all_aliases
+                .iter()
+                .map(|a| search::alias_row(a, &yes, &no))
+                .collect()
+        } else {
+            search::aliases_of(all_aliases, &self.committed)
+                .into_iter()
+                .map(|a| search::alias_row(a, &yes, &no))
+                .collect()
+        };
+
+        // The mapping, laid out when it is another one than last time.
+        let mapping_is_targets = mapping.0 == self.committed;
+        d.mapping = if mapping_is_targets {
+            state_of(&mapping.1)
+        } else {
+            Load::Idle
+        };
+        let mapping_value = mapping.1.ready().filter(|_| mapping_is_targets).cloned();
+        let same_mapping = match (&d.mapping_value, &mapping_value) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_mapping {
+            let fields = mapping_value
+                .as_deref()
+                .map(search::field_rows)
+                .unwrap_or_default();
+            let several = fields
+                .first()
+                .is_some_and(|first| fields.iter().any(|f| f.index != first.index));
+            let mut specs = Vec::with_capacity(5);
+            if several {
+                specs.push(ColumnSpec::new(s.t("nosql-search-col-index"), 200.0));
+            }
+            specs.extend([
+                ColumnSpec::new(s.t("nosql-search-col-field"), 260.0),
+                ColumnSpec::new(s.t("nosql-search-col-type"), 140.0),
+                ColumnSpec::new(s.t("nosql-search-col-analyzer"), 140.0),
+                ColumnSpec::new(s.t("nosql-search-col-options"), 300.0),
+            ]);
+            d.field_specs = specs;
+            d.field_names = fields.iter().map(|f| f.path.clone()).collect();
+            d.field_names.sort();
+            d.field_names.dedup();
+            d.field_rows = fields
+                .into_iter()
+                .map(|f| {
+                    let mut row = Vec::with_capacity(5);
+                    if several {
+                        row.push(f.index);
+                    }
+                    row.extend([f.path, f.ty, f.analyzer, f.options]);
+                    row
+                })
+                .collect();
+            d.mapping_value = mapping_value;
+            self.fields = TableState::default();
+        }
+
+        let lifecycle_is_targets = lifecycle.0 == self.committed;
+        d.lifecycle = if lifecycle_is_targets {
+            state_of(&lifecycle.1)
+        } else {
+            Load::Idle
+        };
+        d.lifecycle_none = false;
+        d.lifecycle_rows.clear();
+        if lifecycle_is_targets && let Some(explained) = lifecycle.1.ready() {
+            match explained {
+                None => d.lifecycle_none = true,
+                Some(v) => {
+                    let product = d.info.as_ref().map(|i| i.product).unwrap_or_default();
+                    d.lifecycle_rows = search::lifecycle_rows(product, v)
+                        .iter()
+                        .map(|r| search::lifecycle_row(r, &yes, &no))
+                        .collect();
+                }
+            }
+        }
+
+        // The hits, laid out when the answer is another one.
+        d.run = run;
+        let same_answer = match (&d.answer, &answer) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_answer {
+            // A next page keeps the sort and the picked hit; a new search
+            // starts the table over.
+            let next_page = matches!((&d.answer, &answer), (Some(old), Some(new))
+                if old.index == new.index && old.body == new.body
+                    && new.hits.len() >= old.hits.len());
+            if !next_page {
+                self.hits = TableState::default();
+                self.picked = None;
+            }
+            match &answer {
+                Some(a) => {
+                    let table = search::hit_table(&a.hits);
+                    d.hit_specs = table
+                        .columns
+                        .iter()
+                        .enumerate()
+                        .map(|(i, c)| {
+                            let spec =
+                                ColumnSpec::new(c.clone(), if i == 0 { 200.0 } else { 160.0 });
+                            if c == "_score" { spec.numeric() } else { spec }
+                        })
+                        .collect();
+                    d.hit_rows = table.rows;
+                    d.hit_tree = search::hits_outline(&a.hits);
+                    d.aggregations = search::outline_of(&a.aggregations);
+                    let shown = search::grouped(a.hits.len() as u64);
+                    let total = search::grouped(a.total);
+                    let ms = a.took_ms.to_string();
+                    d.status = if a.total_is_lower_bound {
+                        s.i18n.t_args(
+                            "nosql-search-status-lower",
+                            &[("shown", &shown), ("total", &total), ("ms", &ms)],
+                        )
+                    } else if a.total == 0 && !a.hits.is_empty() {
+                        s.i18n.t_args(
+                            "nosql-search-status-untracked",
+                            &[("shown", &shown), ("ms", &ms)],
+                        )
+                    } else {
+                        s.i18n.t_args(
+                            "nosql-search-status",
+                            &[("shown", &shown), ("total", &total), ("ms", &ms)],
+                        )
+                    };
+                    d.warnings.clear();
+                    if a.failed_shards > 0 {
+                        d.warnings.push(s.i18n.t_args(
+                            "nosql-search-partial",
+                            &[
+                                ("failed", &a.failed_shards.to_string()),
+                                ("shards", &a.shards.to_string()),
+                                ("reason", a.shard_failure.as_deref().unwrap_or("")),
+                            ],
+                        ));
+                    }
+                    if a.timed_out {
+                        d.warnings.push(s.t("nosql-search-timed-out"));
+                    }
+                }
+                None => {
+                    d.hit_specs.clear();
+                    d.hit_rows.clear();
+                    d.hit_tree.clear();
+                    d.aggregations.clear();
+                    d.status.clear();
+                    d.warnings.clear();
+                }
+            }
+            d.answer = answer;
+        }
+    }
+
+    /// The toolbar's own items: the browse column's toggle first, then
+    /// the views.
+    pub fn toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        s: &Services,
+        state: &mut SearchState,
+        show_column: &mut bool,
+    ) {
+        hs_ui::toolbar::toggle(
+            ui,
+            theme,
+            show_column,
+            ph::SIDEBAR_SIMPLE,
+            &s.t("nosql-search-column"),
+        )
+        .tip(s.t("nosql-search-column-tip"));
+        ui.separator();
+        for (view, icon, key) in [
+            (Sub::Overview, ph::SQUARES_FOUR, "nosql-search-tab-overview"),
+            (Sub::Search, ph::MAGNIFYING_GLASS, "nosql-search-tab-search"),
+            (
+                Sub::Mappings,
+                ph::TREE_STRUCTURE,
+                "nosql-search-tab-mappings",
+            ),
+            (Sub::Aliases, ph::LINK, "nosql-search-tab-aliases"),
+            (
+                Sub::Lifecycle,
+                ph::CLOCK_COUNTER_CLOCKWISE,
+                "nosql-search-tab-lifecycle",
+            ),
+        ] {
+            if hs_ui::toolbar::tab(ui, theme, state.view == view, icon, &s.t(key)).clicked() {
+                state.view = view;
+            }
+        }
+    }
+
+    /// The tab's body: the browse column, the picked hit beside the list,
+    /// and the view in front.
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        s: &Services,
+        state: &mut SearchState,
+        show_column: bool,
+    ) {
+        self.refresh(s, theme, state);
+        if show_column {
+            egui::Panel::left(ui.id().with("nosql-search-column"))
+                .resizable(true)
+                .default_size(BROWSE_WIDTH)
+                .size_range(BROWSE_MIN..=480.0)
+                .show(ui, |ui| self.browse(ui, theme, s, state));
+        }
+        // The picked hit sits in a resizable column right of the hits
+        // (ui.md: picking an item shows it beside the list).
+        if state.view == Sub::Search && self.picked.is_some() {
+            egui::Panel::right(ui.id().with("nosql-search-hit-column"))
+                .resizable(true)
+                .default_size(420.0)
+                .size_range(280.0..=900.0)
+                .show(ui, |ui| self.hit_pane(ui, theme, s));
+        }
+        form::pane(ui, |ui| match state.view {
+            Sub::Overview => self.overview(ui, theme, s, state),
+            Sub::Search => self.search_view(ui, theme, s, state),
+            Sub::Mappings => self.mappings(ui, theme, s, state),
+            Sub::Aliases => self.aliases_view(ui, theme, s, state),
+            Sub::Lifecycle => self.lifecycle_view(ui, theme, s, state),
+        });
+    }
+
+    /// A read that is on its way, on a row of its own.
+    fn loading(ui: &mut egui::Ui, text: &str) {
+        form::centred_row(ui, |ui| {
+            ui.spinner();
+            ui.label(text);
+        });
+    }
+
+    /// Pick `name` as what the views are about; from the Overview that is
+    /// a move to Search.
+    fn pick(&mut self, name: &str, state: &mut SearchState) {
+        state.target = name.to_string();
+        self.committed = name.to_string();
+        if state.view == Sub::Overview {
+            state.view = Sub::Search;
+        }
+    }
+
+    /// The browse column: Refresh, the filter and Show Hidden, then the
+    /// indices with their health, the aliases and the data streams.
+    fn browse(&mut self, ui: &mut egui::Ui, theme: &Theme, s: &Services, state: &mut SearchState) {
+        ui.add_space(form::PANE_GAP);
+        if form::button(
+            ui,
+            theme,
+            ph::ARROWS_CLOCKWISE,
+            &s.t("nosql-search-refresh"),
+        )
+        .tip(s.t("nosql-search-refresh-tip"))
+        .clicked()
+        {
+            self.reload(s);
+        }
+        ui.add_space(form::PANE_GAP);
+        ui.add(
+            form::line_edit(&mut state.filter)
+                .hint_text(s.t("nosql-search-filter-hint"))
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(form::ROW_GAP);
+        ui.checkbox(&mut state.show_hidden, s.t("nosql-search-show-hidden"))
+            .tip(s.t("nosql-search-show-hidden-tip"));
+        ui.add_space(form::PANE_GAP);
+        ui.separator();
+        let mut picked: Option<String> = None;
+        let filtering = !state.filter.trim().is_empty();
+        egui::ScrollArea::vertical()
+            .id_salt("nosql-search-browse")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let d = &self.derived;
+                // A heading set apart from its rows: air above it and
+                // before its first row.
+                let section = |ui: &mut egui::Ui, key: &str, n: usize| {
+                    form::subsection(ui, theme, &s.i18n.t_args(key, &[("n", &n.to_string())]));
+                };
+                // What a section says in place of its rows; `true` when
+                // the rows are to be drawn.
+                let ready =
+                    |ui: &mut egui::Ui, load: &Load<()>, empty: bool, none_key: &str| match load {
+                        Load::Idle | Load::Loading => {
+                            Self::loading(ui, &s.t("nosql-search-loading"));
+                            false
+                        }
+                        Load::Failed(e) => {
+                            form::note(ui, theme, ph::WARNING, e);
+                            false
+                        }
+                        Load::Ready(()) if empty => {
+                            let key = if filtering {
+                                "nosql-search-no-match"
+                            } else {
+                                none_key
+                            };
+                            form::hint(ui, theme, &s.t(key));
+                            false
+                        }
+                        Load::Ready(()) => true,
+                    };
+
+                section(ui, "nosql-search-indices", d.browse_indices.len());
+                if ready(
+                    ui,
+                    &d.indices,
+                    d.browse_indices.is_empty(),
+                    "nosql-search-no-indices",
+                ) {
+                    for (name, icon) in &d.browse_indices {
+                        let selected = state.target == *name;
+                        if form::list_row_icon(ui, theme, selected, icon, name, None).clicked() {
+                            picked = Some(name.clone());
+                        }
+                    }
+                }
+
+                section(ui, "nosql-search-aliases", d.browse_aliases.len());
+                if ready(
+                    ui,
+                    &d.aliases,
+                    d.browse_aliases.is_empty(),
+                    "nosql-search-no-aliases",
+                ) {
+                    for name in &d.browse_aliases {
+                        let selected = state.target == *name;
+                        if form::list_row(ui, theme, selected, ph::LINK, name, None).clicked() {
+                            picked = Some(name.clone());
+                        }
+                    }
+                }
+
+                section(ui, "nosql-search-streams", d.browse_streams.len());
+                if ready(
+                    ui,
+                    &d.streams,
+                    d.browse_streams.is_empty(),
+                    "nosql-search-no-streams",
+                ) {
+                    for (name, icon) in &d.browse_streams {
+                        let selected = state.target == *name;
+                        if form::list_row_icon(ui, theme, selected, icon, name, None).clicked() {
+                            picked = Some(name.clone());
+                        }
+                    }
+                }
+            });
+        if let Some(name) = picked {
+            self.pick(&name, state);
+        }
+    }
+
+    /// The Overview: every index with its health, status and figures.
+    fn overview(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        s: &Services,
+        state: &mut SearchState,
+    ) {
+        match &self.derived.indices {
+            Load::Idle | Load::Loading => {
+                Self::loading(ui, &s.t("nosql-search-loading"));
+                return;
+            }
+            Load::Failed(e) => {
+                form::note(ui, theme, ph::WARNING, e);
+                ui.add_space(form::ROW_GAP);
+                if form::button(ui, theme, ph::ARROW_CLOCKWISE, &s.t("nosql-retry")).clicked() {
+                    self.reload(s);
+                }
+                return;
+            }
+            Load::Ready(()) => {}
+        }
+        let specs = [
+            ColumnSpec::new(s.t("nosql-search-col-health"), 90.0),
+            ColumnSpec::new(s.t("nosql-search-col-status"), 80.0),
+            ColumnSpec::new(s.t("nosql-search-col-name"), 280.0),
+            ColumnSpec::new(s.t("nosql-search-col-docs"), 110.0).numeric(),
+            ColumnSpec::new(s.t("nosql-search-col-deleted"), 90.0).numeric(),
+            ColumnSpec::new(s.t("nosql-search-col-size"), 130.0).numeric(),
+            ColumnSpec::new(s.t("nosql-search-col-primaries"), 90.0).numeric(),
+            ColumnSpec::new(s.t("nosql-search-col-replicas"), 90.0).numeric(),
+        ];
+        // The line under the table keeps its place: the table takes what
+        // is left above it.
+        let note_height = ui.text_style_height(&egui::TextStyle::Body) + form::ROW_GAP;
+        let table_height = (ui.available_height() - note_height).max(120.0);
+        let mut clicked: Option<usize> = None;
+        ui.allocate_ui(egui::vec2(ui.available_width(), table_height), |ui| {
+            let d = &self.derived;
+            let table = DataTable {
+                theme,
+                columns: &specs,
+                rows: &d.overview_rows,
+                row_height: hs_ui::table::ROW_HEIGHT,
+                show_filter: true,
+                copy_row_label: &s.t("nosql-copy-row"),
+                built_in_menu: true,
+                row_icons: None,
+                empty_hint: Some(&s.t("nosql-search-no-indices")),
+            };
+            let resp = table.show_coloured(ui, &mut self.overview, &|row, column| {
+                (column == 0)
+                    .then(|| d.overview_health.get(row))
+                    .flatten()
+                    .map(|h| health_colour(theme, h))
+            });
+            if let Some(text) = resp.copied {
+                ui.ctx().copy_text(text);
+            }
+            clicked = resp.clicked.or(resp.double_clicked);
+        });
+        ui.add_space(form::ROW_GAP);
+        form::hint(ui, theme, &self.derived.overview_note);
+        if let Some(name) = clicked
+            .and_then(|i| self.derived.overview_rows.get(i))
+            .and_then(|row| row.get(2))
+            .cloned()
+        {
+            self.pick(&name, state);
+        }
+    }
+
+    /// The row that says what the view is about: an index, an alias, a
+    /// data stream or a pattern - typed, or chosen from what the cluster
+    /// has.
+    fn target_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        s: &Services,
+        state: &mut SearchState,
+    ) {
+        form::centred_row(ui, |ui| {
+            ui.label(s.t("nosql-search-target"));
+            let r = form::pick_field(
+                ui,
+                theme,
+                &mut state.target,
+                &self.derived.names,
+                &s.t("nosql-search-target-hint"),
+            );
+            // Typing is not a pick yet: the views read for the text once
+            // the field is left, or a name is chosen from its list.
+            if r.lost_focus() || (r.changed() && !r.has_focus()) {
+                self.committed = state.target.trim().to_string();
+            }
+        });
+        ui.add_space(form::ROW_GAP);
+    }
+
+    /// The Search view: the quick bar, the body, Run, and the hits.
+    fn search_view(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        s: &Services,
+        state: &mut SearchState,
+    ) {
+        self.target_row(ui, theme, s, state);
+        let running = self.derived.run == RunState::Running;
+        let mut quick_run = false;
+        form::centred_row_wrapped(ui, |ui| {
+            ui.label(s.t("nosql-search-quick"));
+            let button = form::button_width(ui, ph::LIGHTNING, &s.t("nosql-search-quick-run"));
+            // The field leaves the size and the button their room.
+            let width = (ui.available_width() - button - 190.0)
+                .clamp(form::FIELD_MIN_WIDTH, form::FIELD_MAX_WIDTH);
+            let r = ui.add(
+                form::line_edit(&mut state.quick)
+                    .hint_text(s.t("nosql-search-quick-hint"))
+                    .desired_width(width)
+                    .font(egui::TextStyle::Monospace),
+            );
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                quick_run = true;
+            }
+            ui.label(s.t("nosql-search-size"));
+            ui.add(
+                egui::DragValue::new(&mut state.size).range(1..=search::MAX_RESULT_WINDOW as u32),
+            );
+            if form::button(ui, theme, ph::LIGHTNING, &s.t("nosql-search-quick-run"))
+                .tip(s.t("nosql-search-quick-run-tip"))
+                .clicked()
+            {
+                quick_run = true;
+            }
+        });
+        ui.add_space(form::PANE_GAP);
+        form::well(ui, theme, Some(BODY_HEIGHT), |ui| {
+            if self.body.show(ui, theme) {
+                state.body = self.body.text();
+            }
+        });
+        ui.add_space(form::PANE_GAP);
+        let has_more = self.derived.answer.as_ref().is_some_and(|a| a.has_more());
+        let (mut run, mut cancel, mut more) = (false, false, false);
+        form::centred_row_wrapped(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = form::BUTTON_GAP;
+            let key = s
+                .shortcuts
+                .read()
+                .get("run")
+                .map(|c| c.display())
+                .unwrap_or_default();
+            if form::primary_button(
+                ui,
+                theme,
+                &format!("{} {}", ph::PLAY, s.t("nosql-search-run")),
+            )
+            .tip(s.i18n.t_args("nosql-search-run-tip", &[("key", &key)]))
+            .clicked()
+            {
+                run = true;
+            }
+            ui.add_enabled_ui(running, |ui| {
+                if form::button(ui, theme, ph::STOP, &s.t("nosql-search-cancel"))
+                    .tip_disabled(s.t("nosql-search-cancel-none"))
+                    .clicked()
+                {
+                    cancel = true;
+                }
+            });
+            ui.add_enabled_ui(has_more && !running, |ui| {
+                if form::button(ui, theme, ph::ARROW_LINE_DOWN, &s.t("nosql-search-more"))
+                    .tip(s.t("nosql-search-more-tip"))
+                    .tip_disabled(s.t("nosql-search-more-none"))
+                    .clicked()
+                {
+                    more = true;
+                }
+            });
+        });
+        if quick_run {
+            match search::quick_body(&state.quick, state.size) {
+                Ok(body) => {
+                    self.set_body(&body, state);
+                    run = true;
+                }
+                Err(e) => {
+                    self.refusal = Some(s.i18n.t_args("nosql-search-bad-quick", &[("error", &e)]));
+                }
+            }
+        }
+        if run {
+            self.run(s, state);
+        }
+        if cancel {
+            self.cancel(s);
+        }
+        if more {
+            self.load_more(s);
+        }
+        if let Some(why) = &self.refusal {
+            ui.add_space(form::PANE_GAP);
+            form::note(ui, theme, ph::WARNING, why);
+        }
+        ui.add_space(form::PANE_GAP);
+        ui.separator();
+        ui.add_space(form::PANE_GAP);
+        self.hits_view(ui, theme, s, state);
+    }
+
+    /// The hits: the view switch with the status line, then the table,
+    /// the tree, the JSON or the aggregations.
+    fn hits_view(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        s: &Services,
+        state: &mut SearchState,
+    ) {
+        let running = self.derived.run == RunState::Running;
+        hs_ui::toolbar::sub_strip(ui, |ui| {
+            for (view, icon, key) in [
+                (HitView::Table, ph::TABLE, "nosql-view-table"),
+                (HitView::Tree, ph::TREE_STRUCTURE, "nosql-view-tree"),
+                (HitView::Json, ph::BRACKETS_CURLY, "nosql-view-json"),
+                (
+                    HitView::Aggregations,
+                    ph::CHART_BAR,
+                    "nosql-search-view-aggregations",
+                ),
+            ] {
+                if hs_ui::toolbar::tab(ui, theme, state.hits == view, icon, &s.t(key)).clicked() {
+                    state.hits = view;
+                }
+            }
+            if running {
+                ui.spinner();
+                ui.label(egui::RichText::new(s.t("nosql-search-running")).color(theme.text_muted));
+            } else if !self.derived.status.is_empty() {
+                ui.label(egui::RichText::new(&self.derived.status).color(theme.text_muted));
+            }
+        });
+        ui.add_space(form::PANE_GAP);
+        if let RunState::Failed(e) = &self.derived.run {
+            form::note(ui, theme, ph::WARNING, e);
+            ui.add_space(form::PANE_GAP);
+        }
+        for warning in &self.derived.warnings {
+            ui.label(egui::RichText::new(warning).color(theme.warning));
+            ui.add_space(form::PANE_GAP);
+        }
+        let Some(answer) = self.derived.answer.clone() else {
+            if !running && !matches!(self.derived.run, RunState::Failed(_)) {
+                form::hint(ui, theme, &s.t("nosql-search-not-run"));
+            }
+            return;
+        };
+        let mut pick: Option<usize> = None;
+        match state.hits {
+            HitView::Table => {
+                let d = &self.derived;
+                let table = DataTable {
+                    theme,
+                    columns: &d.hit_specs,
+                    rows: &d.hit_rows,
+                    row_height: hs_ui::table::ROW_HEIGHT,
+                    show_filter: false,
+                    copy_row_label: &s.t("nosql-copy-row"),
+                    built_in_menu: true,
+                    row_icons: None,
+                    empty_hint: Some(&s.t("nosql-search-no-hits")),
+                };
+                let resp = table.show(ui, &mut self.hits);
+                if let Some(text) = resp.copied {
+                    ui.ctx().copy_text(text);
+                }
+                pick = resp.clicked.or(resp.double_clicked);
+            }
+            HitView::Tree => {
+                if self.derived.hit_tree.is_empty() {
+                    form::hint(ui, theme, &s.t("nosql-search-no-hits"));
+                } else {
+                    pick = outline(
+                        ui,
+                        theme,
+                        "nosql-search-tree",
+                        &self.derived.hit_tree,
+                        self.picked,
+                    );
+                }
+            }
+            HitView::Json => {
+                if answer.hits.is_empty() {
+                    form::hint(ui, theme, &s.t("nosql-search-no-hits"));
+                } else {
+                    // Laid out when the view is first shown for an answer,
+                    // not for every answer: ten thousand hits are megabytes.
+                    let stale = self
+                        .hits_json_of
+                        .as_ref()
+                        .is_none_or(|of| !Arc::ptr_eq(of, &answer));
+                    if stale {
+                        let all: Vec<Value> = answer.hits.iter().map(search::hit_json).collect();
+                        self.hits_json.set(&flatten::pretty(&Value::Array(all)));
+                        self.hits_json_of = Some(answer.clone());
+                    }
+                    form::well(ui, theme, None, |ui| {
+                        self.hits_json.show(ui, theme);
+                    });
+                }
+            }
+            HitView::Aggregations => {
+                if self.derived.aggregations.is_empty() {
+                    form::hint(ui, theme, &s.t("nosql-search-no-aggregations"));
+                } else {
+                    outline(
+                        ui,
+                        theme,
+                        "nosql-search-aggregations",
+                        &self.derived.aggregations,
+                        None,
+                    );
+                }
+            }
+        }
+        if let Some(i) = pick
+            && let Some(hit) = answer.hits.get(i)
+        {
+            self.picked = Some(i);
+            self.hit.set(&flatten::pretty(&search::hit_json(hit)));
+        }
+    }
+
+    /// The picked hit's JSON, in the column right of the hits: the
+    /// heading, a rule, the document's id with its picture, a rule, then
+    /// the JSON.
+    fn hit_pane(&mut self, ui: &mut egui::Ui, theme: &Theme, s: &Services) {
+        let Some((id, index)) = self.picked.and_then(|i| {
+            self.derived
+                .answer
+                .as_ref()
+                .and_then(|a| a.hits.get(i))
+                .map(|h| (h.id.clone(), h.index.clone()))
+        }) else {
+            self.picked = None;
+            return;
+        };
+        let mut close = false;
+        ui.add_space(form::PANE_GAP);
+        form::centred_row(ui, |ui| {
+            ui.label(egui::RichText::new(s.t("nosql-search-hit")).strong());
+            if form::button(ui, theme, ph::X, &s.t("close")).clicked() {
+                close = true;
+            }
+        });
+        ui.add_space(form::PANE_GAP);
+        ui.separator();
+        ui.add_space(form::PANE_GAP);
+        let material = s.settings.read().appearance.material_icons("nosql");
+        form::centred_row(ui, |ui| {
+            match hs_ui::fileicons::item_icon(material, "document", ph::FILE_TEXT) {
+                TreeIcon::Image(src) => {
+                    ui.add(egui::Image::new(src).fit_to_exact_size(egui::Vec2::splat(16.0)));
+                }
+                TreeIcon::Glyph(g) => {
+                    ui.label(egui::RichText::new(g).color(theme.accent));
+                }
+            }
+            ui.add(egui::Label::new(egui::RichText::new(&id).strong()).truncate());
+            ui.label(egui::RichText::new(&index).color(theme.text_muted));
+        });
+        ui.add_space(form::PANE_GAP);
+        ui.separator();
+        ui.add_space(form::PANE_GAP);
+        form::well(ui, theme, None, |ui| {
+            self.hit.show(ui, theme);
+        });
+        if close {
+            self.picked = None;
+        }
+    }
+
+    /// What a view of the target says before there is anything to draw;
+    /// `true` when the rows are to be drawn.
+    fn target_ready(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        s: &Services,
+        load: &Load<()>,
+        loading_key: &str,
+    ) -> bool {
+        if self.committed.is_empty() {
+            form::note(ui, theme, ph::INFO, &s.t("nosql-search-pick-target"));
+            return false;
+        }
+        match load {
+            Load::Idle | Load::Loading => {
+                Self::loading(ui, &s.t(loading_key));
+                false
+            }
+            Load::Failed(e) => {
+                form::note(ui, theme, ph::WARNING, e);
+                ui.add_space(form::ROW_GAP);
+                if form::button(ui, theme, ph::ARROW_CLOCKWISE, &s.t("nosql-retry")).clicked() {
+                    self.reload(s);
+                }
+                false
+            }
+            Load::Ready(()) => true,
+        }
+    }
+
+    /// The Mappings view: the fields as a table with a filter, or the
+    /// mapping's own JSON.
+    fn mappings(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        s: &Services,
+        state: &mut SearchState,
+    ) {
+        self.target_row(ui, theme, s, state);
+        if !self.committed.is_empty() && self.session.want_mapping(&self.committed) {
+            let (session, target) = (self.session.clone(), self.committed.clone());
+            s.runtime
+                .spawn(async move { session.load_mapping(target).await });
+        }
+        hs_ui::toolbar::sub_strip(ui, |ui| {
+            if hs_ui::toolbar::tab(
+                ui,
+                theme,
+                !self.mapping_raw,
+                ph::LIST_BULLETS,
+                &s.t("nosql-search-mapping-fields"),
+            )
+            .clicked()
+            {
+                self.mapping_raw = false;
+            }
+            if hs_ui::toolbar::tab(
+                ui,
+                theme,
+                self.mapping_raw,
+                ph::BRACKETS_CURLY,
+                &s.t("nosql-view-json"),
+            )
+            .clicked()
+            {
+                self.mapping_raw = true;
+            }
+        });
+        ui.add_space(form::PANE_GAP);
+        let load = self.derived.mapping.clone();
+        if !self.target_ready(ui, theme, s, &load, "nosql-search-reading-mapping") {
+            return;
+        }
+        if self.mapping_raw {
+            let Some(mapping) = self.derived.mapping_value.clone() else {
+                return;
+            };
+            let stale = self
+                .mapping_json_of
+                .as_ref()
+                .is_none_or(|of| !Arc::ptr_eq(of, &mapping));
+            if stale {
+                self.mapping_json.set(&flatten::pretty(&mapping));
+                self.mapping_json_of = Some(mapping);
+            }
+            form::well(ui, theme, None, |ui| {
+                self.mapping_json.show(ui, theme);
+            });
+            return;
+        }
+        let d = &self.derived;
+        let table = DataTable {
+            theme,
+            columns: &d.field_specs,
+            rows: &d.field_rows,
+            row_height: hs_ui::table::ROW_HEIGHT,
+            show_filter: true,
+            copy_row_label: &s.t("nosql-copy-row"),
+            built_in_menu: true,
+            row_icons: None,
+            empty_hint: Some(&s.t("nosql-search-no-fields")),
+        };
+        if let Some(text) = table.show(ui, &mut self.fields).copied {
+            ui.ctx().copy_text(text);
+        }
+    }
+
+    /// The Aliases view: the aliases of the target, each with its filter,
+    /// its routing and whether it is the write index.
+    fn aliases_view(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        s: &Services,
+        state: &mut SearchState,
+    ) {
+        self.target_row(ui, theme, s, state);
+        match &self.derived.aliases {
+            Load::Idle | Load::Loading => {
+                Self::loading(ui, &s.t("nosql-search-loading"));
+                return;
+            }
+            Load::Failed(e) => {
+                form::note(ui, theme, ph::WARNING, e);
+                ui.add_space(form::ROW_GAP);
+                if form::button(ui, theme, ph::ARROW_CLOCKWISE, &s.t("nosql-retry")).clicked() {
+                    self.reload(s);
+                }
+                return;
+            }
+            Load::Ready(()) => {}
+        }
+        let specs = [
+            ColumnSpec::new(s.t("nosql-search-col-alias"), 220.0),
+            ColumnSpec::new(s.t("nosql-search-col-index"), 240.0),
+            ColumnSpec::new(s.t("nosql-search-col-filter"), 80.0),
+            ColumnSpec::new(s.t("nosql-search-col-routing-index"), 140.0),
+            ColumnSpec::new(s.t("nosql-search-col-routing-search"), 140.0),
+            ColumnSpec::new(s.t("nosql-search-col-write"), 110.0),
+        ];
+        let empty = if self.committed.is_empty() {
+            s.t("nosql-search-no-aliases")
+        } else {
+            s.i18n
+                .t_args("nosql-search-no-aliases-of", &[("target", &self.committed)])
+        };
+        let table = DataTable {
+            theme,
+            columns: &specs,
+            rows: &self.derived.alias_rows,
+            row_height: hs_ui::table::ROW_HEIGHT,
+            show_filter: false,
+            copy_row_label: &s.t("nosql-copy-row"),
+            built_in_menu: true,
+            row_icons: None,
+            empty_hint: Some(&empty),
+        };
+        if let Some(text) = table.show(ui, &mut self.aliases).copied {
+            ui.ctx().copy_text(text);
+        }
+    }
+
+    /// The Lifecycle view: what manages each index of the target, the
+    /// phase, action and step it is in, its age and a failed step's
+    /// reason. It reads; a policy is changed elsewhere.
+    fn lifecycle_view(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        s: &Services,
+        state: &mut SearchState,
+    ) {
+        self.target_row(ui, theme, s, state);
+        if !self.committed.is_empty() && self.session.want_lifecycle(&self.committed) {
+            let (session, target) = (self.session.clone(), self.committed.clone());
+            s.runtime
+                .spawn(async move { session.load_lifecycle(target).await });
+        }
+        let load = self.derived.lifecycle.clone();
+        if !self.target_ready(ui, theme, s, &load, "nosql-search-reading-lifecycle") {
+            return;
+        }
+        if self.derived.lifecycle_none {
+            form::note(
+                ui,
+                theme,
+                ph::INFO,
+                &s.i18n
+                    .t_args("nosql-search-no-lifecycle", &[("target", &self.committed)]),
+            );
+            return;
+        }
+        let specs = [
+            ColumnSpec::new(s.t("nosql-search-col-index"), 240.0),
+            ColumnSpec::new(s.t("nosql-search-col-managed"), 90.0),
+            ColumnSpec::new(s.t("nosql-search-col-policy"), 160.0),
+            ColumnSpec::new(s.t("nosql-search-col-phase"), 90.0),
+            ColumnSpec::new(s.t("nosql-search-col-action"), 120.0),
+            ColumnSpec::new(s.t("nosql-search-col-step"), 160.0),
+            ColumnSpec::new(s.t("nosql-search-col-age"), 80.0),
+            ColumnSpec::new(s.t("nosql-search-col-error"), 280.0),
+        ];
+        let note_height = ui.text_style_height(&egui::TextStyle::Body) + form::ROW_GAP;
+        let table_height = (ui.available_height() - note_height).max(120.0);
+        ui.allocate_ui(egui::vec2(ui.available_width(), table_height), |ui| {
+            let table = DataTable {
+                theme,
+                columns: &specs,
+                rows: &self.derived.lifecycle_rows,
+                row_height: hs_ui::table::ROW_HEIGHT,
+                show_filter: false,
+                copy_row_label: &s.t("nosql-copy-row"),
+                built_in_menu: true,
+                row_icons: None,
+                empty_hint: Some(&s.t("nosql-search-no-lifecycle-rows")),
+            };
+            if let Some(text) = table.show(ui, &mut self.lifecycle).copied {
+                ui.ctx().copy_text(text);
+            }
+        });
+        ui.add_space(form::ROW_GAP);
+        form::hint(ui, theme, &s.t("nosql-search-lifecycle-note"));
+    }
+}
+
+/// An indented tree drawn a screenful at a time: the key muted, the value
+/// in the code font. A line that stands for a hit is a button; the hit
+/// clicked is returned.
+fn outline(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    salt: &str,
+    rows: &[OutlineRow],
+    picked: Option<usize>,
+) -> Option<usize> {
+    const INDENT: f32 = 16.0;
+    let row_height = hs_ui::table::ROW_HEIGHT;
+    let mut clicked = None;
+    egui::ScrollArea::both()
+        .id_salt(salt)
+        .auto_shrink([false, false])
+        .show_rows(ui, row_height, rows.len(), |ui, range| {
+            for row in &rows[range] {
+                let saved = ui.spacing().interact_size.y;
+                ui.spacing_mut().interact_size.y = row_height;
+                ui.horizontal(|ui| {
+                    ui.set_min_height(row_height);
+                    ui.add_space(INDENT * row.depth as f32);
+                    match row.hit {
+                        Some(i) => {
+                            let button = egui::Button::selectable(
+                                picked == Some(i),
+                                format!("{} {}", ph::FILE_TEXT, row.key),
+                            );
+                            if form::add_selectable(ui, button).clicked() {
+                                clicked = Some(i);
+                            }
+                            ui.label(egui::RichText::new(&row.value).color(theme.text_muted));
+                        }
+                        None => {
+                            ui.label(egui::RichText::new(&row.key).color(theme.text_muted));
+                            ui.label(egui::RichText::new(&row.value).monospace());
+                        }
+                    }
+                });
+                ui.spacing_mut().interact_size.y = saved;
+            }
+        });
+    clicked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_health_wears_the_themes_own_colour() {
+        let theme = Theme::dark();
+        assert_eq!(health_colour(&theme, "green"), theme.success);
+        assert_eq!(health_colour(&theme, "YELLOW"), theme.warning);
+        assert_eq!(health_colour(&theme, "red"), theme.error);
+        // A closed index has none, and neither has a read on its way.
+        assert_eq!(health_colour(&theme, ""), theme.text_muted);
+        assert_eq!(health_colour(&theme, "unknown"), theme.text_muted);
+    }
+
+    #[test]
+    fn a_reads_state_is_kept_without_what_it_read() {
+        assert_eq!(state_of(&Load::<u8>::Idle), Load::Idle);
+        assert_eq!(state_of(&Load::<u8>::Loading), Load::Loading);
+        assert_eq!(state_of(&Load::Ready(7u8)), Load::Ready(()));
+        assert_eq!(
+            state_of(&Load::<u8>::Failed("No.".into())),
+            Load::Failed("No.".into())
+        );
+    }
+}

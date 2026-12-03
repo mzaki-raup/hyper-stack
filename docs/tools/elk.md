@@ -76,9 +76,8 @@ itself.
 - Cloud id, several node URLs, client certificates and an SSH tunnel
   (listed in nosql.md §11) are not in this phase.
 - The saved profile appears in Settings → Security → Credentials, and the
-  launcher opens the kind in the NoSQL activity once that activity has
-  its Search tab (FEAT-0169); before that it opens nowhere, and Connect
-  says so.
+  launcher opens the kind in the NoSQL activity, in its Search tab
+  (since FEAT-0169, 2026-12-04; before that it opened nowhere).
 
 **What the kind joins.** The kind's name, label, glyph and logo exist
 (`hs_core::connections::KINDS` and `kind_label`, `hs_ui::icons`); no
@@ -92,7 +91,7 @@ profile a working one:
 | `hyperstack/src/settings_ui.rs` | `new_kind_draft` (the kind's defaults); the form's branch in `conn_detail`, before the raw-fields fallback; `save_draft` - the kind joins the forms that write `draft.fields` themselves, and its secret goes through `store_typed_secrets`, which must succeed before the profile is written (a locked vault is an error, never a dropped value); `apply_secret_edit`, so Settings → Security can change the secret. It does **not** join `is_nosql` or the `mongodb`, `couchdb`, `qdrant` arms, which read `NoSqlFields` |
 | `hyperstack/src/credentials.rs` | a read arm in `row` and a write arm in `apply`; `accepts` follows from `apply`, and that is what offers Use Saved Credential on the form |
 | `hyperstack/src/conn_test.rs` | `testable`, an arm in `probe`, and the kind in the test's list |
-| `hyperstack/src/launcher.rs` | `tool_for_kind` answers `nosql` **once the NoSQL activity can open the kind** - with FEAT-0169, not before: until then it answers nothing, as its test asserts, so Connect and a new profile's save lead to no tab that cannot open it |
+| `hyperstack/src/launcher.rs` | `tool_for_kind` answers `nosql` **once the NoSQL activity can open the kind** - with FEAT-0169, not before: until then it answered nothing, so Connect and a new profile's save led to no tab that could not open it. Its test now holds the two together: every kind `tool_nosql::ui::KINDS` lists is sent to `nosql` |
 | `tool-nosql/src/ui.rs` | `KINDS` (§6, §10) |
 | `locales/en.ftl` | the form's labels and hints |
 
@@ -436,11 +435,11 @@ hits; the Logs window is the engine's 200 k records.
 Where the profile is edited was a third question here; it is answered in
 §3: Settings → Connections, one form.
 
-## What is implemented (2026-12-03)
+## What is implemented (2026-12-04)
 
-The connection and the client (FEAT-0167, §3 and §4) and the Logs
-source (FEAT-0168, §5). The Search tab (§6), Kibana (§7) and the health
-card (§8) are not built yet.
+The connection and the client (FEAT-0167, §3 and §4), the Logs source
+(FEAT-0168, §5) and the Search tab (FEAT-0169, §6). Kibana (§7) and the
+health card (§8) are not built yet.
 
 ### As built (FEAT-0167, 2026-12-03)
 
@@ -664,3 +663,131 @@ Load Older needs. It follows §5, with these differences and additions:
   `tool-logs/tests/elastic_live.rs` behind `HS_ELASTIC` reads the
   bench's `hs-logs` whole, 360 records, page by page; the unit tests
   are in `elastic.rs`, `source.rs` and `ui.rs`.
+
+### As built (FEAT-0169, 2026-12-04)
+
+The code is `tool_nosql::search` (the session - the client, the slots
+its reads land in, the search on screen - and the pure functions that
+turn the cluster's answers into rows) and `tool_nosql::search_ui` (the
+tab). `NoSqlTool::connect` opens the tab for a profile of kind
+`elasticsearch`; `tool_nosql::ui::KINDS` lists the kind and
+`launcher::tool_for_kind` sends it to `nosql`, so Connect, Home's pinned
+chip and a new profile's Save all land in it. `hs_core::elastic` gained
+`data_streams`, `ElasticFields::host`, and `user_query` with
+`SEARCH_BODY_KEYS` - moved there from `tool_logs::elastic`, so the Logs
+source's query and the quick bar are read by one function - and
+`indices` now asks for hidden indices too (`expand_wildcards=all`).
+`hs_ui::icons::dot_image` is the coloured dot a row leads with. It
+follows §6, with these differences and additions:
+
+- **The views are five toolbar tabs, not sub-tabs of a picked index**:
+  Overview, Search, Mappings, Aliases, Lifecycle. The last four start
+  with an **Index or Pattern** field (`form::pick_field`: typed, or
+  chosen from the open indices, the aliases and the data streams), so a
+  pattern such as `hs-*` can be searched and mapped, which a click on
+  one index cannot say. A click on a row of the browse column or of the
+  Overview fills the field, and from the Overview moves to Search. The
+  profile's Default Index Pattern is what the field starts with. The
+  text is taken as the target once the field is left or a name is
+  chosen, so Mappings and Lifecycle are not asked for every letter.
+- **The browse column** is three headed sections with their counts -
+  Indices, Aliases, Data Streams - not folders that open and close. An
+  index and a data stream lead with a dot in their health's colour
+  (green, yellow and red in the theme's success, warning and error; a
+  closed index, which has none, muted); an alias with a link glyph.
+  Above them: Refresh, the filter, Show Hidden. Each section has its
+  own loading, empty and error state, so a cluster that refuses data
+  streams still lists its indices.
+- **Which document count the Overview shows.** Documents is
+  `docs.count` of `_cat/indices`: the index's own count, in which
+  **every nested object is a document of its own**. The bench's
+  `hs-orders` reads 185 for 60 orders. It is the number Kibana's Index
+  Management shows and the only one the cluster gives for every index
+  in one request; counting each index as a search counts it would be a
+  request an index. The line under the table says so, and a search's
+  status line gives the other number. Size is in bytes with the
+  thousands apart, so the column sorts as numbers; a closed index has
+  no health and empty figures, not zeros. The table has its own filter
+  and shares Show Hidden with the column.
+- **Search.** The quick bar has a **Size** (1 to 10,000) and a
+  **Search** button: it writes the body - `{"query": …, "size": n}`,
+  the query read exactly as the Logs source reads its query - and runs
+  it; Enter in the bar does the same. **Run** sends whatever the editor
+  holds and is on the rebindable Run key (Ctrl+Enter). A search is a
+  Job: **Cancel** drops its request. An empty editor is the empty body.
+- **Load More, not Next**: the next page is added to the hits on screen
+  rather than replacing them, so the table can be sorted and read as
+  one list. It goes on by `search_after` from the last hit's sort
+  values when the body has a `sort`, and by `from` when it has none;
+  without a sort it stops at `from` + `size` = 10,000 and says to add a
+  sort. The aggregations are asked for once, with the first page. It is
+  offered while the last page was full and the total is not reached.
+  Two limits: 10,000 is the server's default `max_result_window`, not
+  read from the index's settings; and a sort whose last value several
+  documents share can skip some of them between pages - add a unique
+  field or `_doc` to the sort. No point in time is opened here.
+- **The hits** are a `DataTable` with `_id` and `_score` first, `_index`
+  after them when the hits come from more than one index, then the
+  `_source` flattened as the document stores' results are; Tree is an
+  indented list (each hit's id, its fields under it) and Aggregations an
+  indented list of the answer's aggregations, both laid out once per
+  answer and drawn a screenful at a time, neither folding; JSON is the
+  hits with `_index`, `_id`, `_score`, `_source` and `sort`. An array
+  longer than 200 items is counted, not listed. A click on a hit opens
+  it in the column to the right under its heading and its id. The
+  status line says `50 of 360 hits · 3 ms`, `of at least 10,000` when
+  the server stopped counting, shards that did not answer and a search
+  that timed out.
+- **Mappings** is a table - Field (the dotted path, a multi-field as
+  `title.keyword`), Type (`object` where the mapping names none),
+  Analyzer, Options (every other key the mapping sets, which is what
+  differs from the defaults) - with a filter, an Index column when the
+  target matched several indices, and the raw JSON beside it.
+  **Aliases** lists the aliases of the target's indices and the alias
+  of that very name, every alias while no target is given.
+  **Lifecycle** is one row an index: Managed, Policy, Phase, Action,
+  Step, Age and a failed step's reason, from `_ilm/explain`; OpenSearch's
+  `_plugins/_ism/explain` is read into the same columns from its API
+  reference, there being no OpenSearch on the bench. A server that
+  manages no lifecycle says so in a sentence.
+- **It reads.** The client has no index, delete, update or settings
+  call. The body goes to `<target>/_search` and nowhere else, and the
+  target is checked as an index pattern before it is put in a path, so
+  `hs-orders/_delete_by_query` never leaves the machine. A protected
+  environment has nothing to lock here, and the toolbar shows no
+  Protected chip.
+- **The header band** has four facts: Server (Elasticsearch or
+  OpenSearch), Version, Cluster and Health. **The assistant** is told
+  the connection, the product, the target, the mapping's field names
+  (once Mappings has read them) and the body; a block it writes lands in
+  the editor, formatted, for the user to run.
+- **Palette**: `nosql.db_column` (Toggle Index Column), `nosql.run`
+  (Run the Search, on the Run key), `nosql.search.more`,
+  `nosql.search.cancel`, `nosql.refresh` (Refresh Indices),
+  `nosql.reconnect`, `nosql.ai`.
+- **The dashboard and the sidebar** show an Elasticsearch profile by
+  its address's host and port, and both have **Add Elasticsearch**
+  beside Add NoSQL.
+- **Threads.** Every request runs on the runtime and lands in the
+  session's slots under their lock; the client is built by the first
+  read. Closing the tab or reconnecting stops the session: reads still
+  on their way are dropped with their connections, and nothing is
+  written after it. A mapping that answers for a target the tab has
+  left is dropped, and so is a search that was cancelled or overtaken.
+  The rows of every table and tree are laid out when a read lands, not
+  in the frame.
+- **Saved with the workspace**: the target, the body, the quick line,
+  its size, the views in front, Show Hidden and the filter. Never a hit.
+- **Not built**: completion in the body editor, `_sql`, KQL (§11), and
+  Saved Objects and Open in Kibana, which are FEAT-0170.
+- **Tests**: `tool_nosql::search`'s unit tests (the Overview's rows, the
+  filter and Show Hidden, a mapping with a nested field and a
+  multi-field, the quick bar's body, the next page's body, the hits'
+  table and tree, the lifecycle rows); `tool-nosql/tests/search_mock.rs`
+  on a mock cluster over a real socket (the slots filled, a body sent
+  to `_search` only, both ways of paging on the wire, a refusal, a
+  cancelled and an overtaken search, a read dropped when the tab moves
+  on); `hyperstack`'s `nosql_tests` through `egui_kittest` (the
+  loading, empty and error states, the header band, the commands, the
+  Overview and the column, a locked vault);
+  `tool-nosql/tests/search_live.rs` behind `HS_ELASTIC`.

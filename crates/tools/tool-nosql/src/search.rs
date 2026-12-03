@@ -1,0 +1,1549 @@
+//! The Search tab's model (docs/tools/elk.md §6): an `elasticsearch`
+//! connection's session - the client, what it read and the search on
+//! screen - and the pure functions that turn the cluster's answers into
+//! the rows the tab draws. Nothing here draws, and nothing here writes to
+//! the cluster: every request is a `GET`, or a search body sent to
+//! `_search`.
+//!
+//! Every read runs on the runtime and lands in [`Slots`] under its lock.
+//! A tab that moved on - closed, reconnected - stops its session, and a
+//! read that answers after that is dropped, not written.
+
+use std::sync::Arc;
+
+use hs_core::elastic::{
+    Alias, DataStream, Elastic, ElasticConfig, Health, Hit, Index, Info, Product,
+};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::flatten;
+use crate::runner::Load;
+
+/// How many hits the body a new tab starts with asks for.
+pub const DEFAULT_SIZE: u32 = 50;
+
+/// How many hits a search body that names no `size` gets: the server's
+/// own default.
+const SERVER_SIZE: usize = 10;
+
+/// The most `from` + `size` a search may ask for: the server's default
+/// `index.max_result_window`. Paging without a sort stops there.
+pub const MAX_RESULT_WINDOW: usize = 10_000;
+
+/// The body a new tab starts with.
+pub fn default_body() -> String {
+    flatten::pretty(&json!({ "query": { "match_all": {} }, "size": DEFAULT_SIZE }))
+}
+
+/// Which of the tab's views is in front.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sub {
+    #[default]
+    Overview,
+    Search,
+    Mappings,
+    Aliases,
+    Lifecycle,
+}
+
+/// How the hits are shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HitView {
+    #[default]
+    Table,
+    Tree,
+    Json,
+    Aggregations,
+}
+
+/// What the workspace restores of a Search tab. Never a secret, and never
+/// a hit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SearchState {
+    pub view: Sub,
+    /// The index, alias, data stream or pattern the views are about.
+    pub target: String,
+    /// The Query DSL body in the editor.
+    pub body: String,
+    /// The quick bar's Lucene line.
+    pub quick: String,
+    /// How many hits the quick bar's body asks for.
+    pub size: u32,
+    pub hits: HitView,
+    pub show_hidden: bool,
+    /// The browse column's filter.
+    pub filter: String,
+}
+
+impl Default for SearchState {
+    fn default() -> Self {
+        SearchState {
+            view: Sub::default(),
+            target: String::new(),
+            body: default_body(),
+            quick: String::new(),
+            size: DEFAULT_SIZE,
+            hits: HitView::default(),
+            show_hidden: false,
+            filter: String::new(),
+        }
+    }
+}
+
+/// What a search answered: every page loaded so far.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Answer {
+    /// What was searched.
+    pub index: String,
+    /// The first page's body, as it was sent.
+    pub body: Value,
+    pub hits: Vec<Hit>,
+    pub total: u64,
+    /// The server stopped counting: there are at least `total`.
+    pub total_is_lower_bound: bool,
+    /// The last page's time.
+    pub took_ms: u64,
+    /// The first page's aggregations; `Null` when the body asked for none.
+    pub aggregations: Value,
+    pub shards: u64,
+    pub failed_shards: u64,
+    pub shard_failure: Option<String>,
+    pub timed_out: bool,
+    /// How many hits the last page brought.
+    pub last_page: usize,
+}
+
+impl Answer {
+    /// Whether the server may hold another page: the last one was full,
+    /// and the total - where the server counted to it - is not reached.
+    pub fn has_more(&self) -> bool {
+        let size = body_size(&self.body);
+        size > 0
+            && self.last_page >= size
+            && (self.total_is_lower_bound
+                || self.total == 0
+                || (self.hits.len() as u64) < self.total)
+    }
+}
+
+/// Where the search on screen stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RunState {
+    #[default]
+    Idle,
+    Running,
+    Done,
+    /// The server's refusal, or the transport's, as a sentence.
+    Failed(String),
+}
+
+/// What the session has read. The tab copies out of it at frame start.
+#[derive(Debug, Default)]
+pub struct Slots {
+    pub info: Load<Info>,
+    pub health: Load<Health>,
+    pub indices: Load<Vec<Index>>,
+    pub aliases: Load<Vec<Alias>>,
+    pub streams: Load<Vec<DataStream>>,
+    /// The mapping of the target it was asked for. Shared, so the tab
+    /// can tell a new one from the one it already laid out.
+    pub mapping: (String, Load<Arc<Value>>),
+    /// The lifecycle of the target it was asked for; `None` on a server
+    /// that manages none.
+    pub lifecycle: (String, Load<Option<Value>>),
+    /// The search on screen: its number, its state and its answer.
+    pub run_no: u64,
+    pub run: RunState,
+    pub answer: Option<Arc<Answer>>,
+    /// Bumped by every write, so the tab rebuilds what it derived from
+    /// these only when one of them changed.
+    pub version: u64,
+}
+
+/// A failed read as the tab shows it.
+fn loaded<T>(r: Result<T, String>) -> Load<T> {
+    match r {
+        Ok(v) => Load::Ready(v),
+        Err(e) => Load::Failed(hs_core::fmt::sentence(&e)),
+    }
+}
+
+/// One connection's client and what it read.
+pub struct Session {
+    config: ElasticConfig,
+    /// Built by the first read, on the runtime: building it opens the
+    /// profile's CA file.
+    client: tokio::sync::OnceCell<Arc<Elastic>>,
+    slots: Mutex<Slots>,
+    /// Set when the tab moved on. Every read races it, and every write
+    /// reads it again under the slots' lock.
+    stop: tokio::sync::watch::Sender<bool>,
+}
+
+impl Session {
+    pub fn new(config: ElasticConfig) -> Arc<Session> {
+        Arc::new(Session {
+            config,
+            client: tokio::sync::OnceCell::new(),
+            slots: Mutex::new(Slots::default()),
+            stop: tokio::sync::watch::Sender::new(false),
+        })
+    }
+
+    /// The tab moved on: reads still on their way are dropped.
+    pub fn stop(&self) {
+        // Under the lock, so no write is half-way past its own check.
+        let _slots = self.slots.lock();
+        self.stop.send_replace(true);
+    }
+
+    pub fn stopped(&self) -> bool {
+        *self.stop.borrow()
+    }
+
+    /// Look at what was read.
+    pub fn read<R>(&self, f: impl FnOnce(&Slots) -> R) -> R {
+        f(&self.slots.lock())
+    }
+
+    /// Write what a read brought, unless the tab moved on meanwhile.
+    fn put(&self, f: impl FnOnce(&mut Slots)) {
+        let mut slots = self.slots.lock();
+        if self.stopped() {
+            return;
+        }
+        f(&mut slots);
+        slots.version += 1;
+    }
+
+    /// A read, given up as soon as the tab moves on: `None` then, and the
+    /// request is dropped with its connection.
+    async fn or_stop<T>(&self, read: impl Future<Output = T>) -> Option<T> {
+        let mut stopped = self.stop.subscribe();
+        tokio::select! {
+            // The stop first: a read that is ready too is still dropped.
+            biased;
+            _ = async { let _ = stopped.wait_for(|s| *s).await; } => None,
+            r = read => Some(r),
+        }
+    }
+
+    async fn client(&self) -> Result<Arc<Elastic>, String> {
+        self.client
+            .get_or_try_init(|| async { Elastic::new(self.config.clone()).map(Arc::new) })
+            .await
+            .cloned()
+    }
+
+    /// Show the cluster's reads as on their way. Called by the tab before
+    /// it spawns [`Session::load_cluster`], so the first frame already
+    /// shows the loading state.
+    pub fn cluster_loading(&self) {
+        self.put(|s| {
+            s.info = Load::Loading;
+            s.health = Load::Loading;
+            s.indices = Load::Loading;
+            s.aliases = Load::Loading;
+            s.streams = Load::Loading;
+        });
+    }
+
+    /// What the cluster is and what it holds: `GET /`, its health, its
+    /// indices, aliases and data streams. Each lands as it answers.
+    pub async fn load_cluster(&self) {
+        let client = match self.or_stop(self.client()).await {
+            None => return,
+            Some(Ok(c)) => c,
+            Some(Err(e)) => {
+                let e = hs_core::fmt::sentence(&e);
+                self.put(|s| {
+                    s.info = Load::Failed(e.clone());
+                    s.health = Load::Failed(e.clone());
+                    s.indices = Load::Failed(e.clone());
+                    s.aliases = Load::Failed(e.clone());
+                    s.streams = Load::Failed(e);
+                });
+                return;
+            }
+        };
+        tokio::join!(
+            async {
+                if let Some(r) = self.or_stop(client.info()).await {
+                    self.put(|s| s.info = loaded(r));
+                }
+            },
+            async {
+                if let Some(r) = self.or_stop(client.health()).await {
+                    self.put(|s| s.health = loaded(r));
+                }
+            },
+            async {
+                if let Some(r) = self.or_stop(client.indices()).await {
+                    self.put(|s| s.indices = loaded(r));
+                }
+            },
+            async {
+                if let Some(r) = self.or_stop(client.aliases()).await {
+                    self.put(|s| s.aliases = loaded(r));
+                }
+            },
+            async {
+                if let Some(r) = self.or_stop(client.data_streams()).await {
+                    self.put(|s| s.streams = loaded(r));
+                }
+            },
+        );
+    }
+
+    /// Whether the mapping of `target` has to be asked for; marks it as on
+    /// its way when it does. The tab then spawns [`Session::load_mapping`].
+    pub fn want_mapping(&self, target: &str) -> bool {
+        let mut slots = self.slots.lock();
+        if self.stopped() || (slots.mapping.0 == target && slots.mapping.1 != Load::Idle) {
+            return false;
+        }
+        slots.mapping = (target.to_string(), Load::Loading);
+        slots.version += 1;
+        true
+    }
+
+    /// `GET /<target>/_mapping`, kept only while the tab is still on that
+    /// target.
+    pub async fn load_mapping(&self, target: String) {
+        let read = async { self.client().await?.mapping(&target).await };
+        if let Some(r) = self.or_stop(read).await {
+            self.put(|s| {
+                if s.mapping.0 == target {
+                    s.mapping.1 = loaded(r.map(Arc::new));
+                }
+            });
+        }
+    }
+
+    /// As [`Session::want_mapping`], for the lifecycle.
+    pub fn want_lifecycle(&self, target: &str) -> bool {
+        let mut slots = self.slots.lock();
+        if self.stopped() || (slots.lifecycle.0 == target && slots.lifecycle.1 != Load::Idle) {
+            return false;
+        }
+        slots.lifecycle = (target.to_string(), Load::Loading);
+        slots.version += 1;
+        true
+    }
+
+    /// What manages the target's lifecycle, as the server explains it.
+    pub async fn load_lifecycle(&self, target: String) {
+        let read = async { self.client().await?.lifecycle(&target).await };
+        if let Some(r) = self.or_stop(read).await {
+            self.put(|s| {
+                if s.lifecycle.0 == target {
+                    s.lifecycle.1 = loaded(r);
+                }
+            });
+        }
+    }
+
+    /// Forget the mapping and the lifecycle, so the views ask again.
+    pub fn forget_target(&self) {
+        self.put(|s| {
+            s.mapping = (String::new(), Load::Idle);
+            s.lifecycle = (String::new(), Load::Idle);
+        });
+    }
+
+    /// A search is about to run: its number. A new search drops the
+    /// answer on screen; a next page keeps it.
+    pub fn begin_run(&self, next_page: bool) -> u64 {
+        let mut slots = self.slots.lock();
+        slots.run_no += 1;
+        slots.run = RunState::Running;
+        if !next_page {
+            slots.answer = None;
+        }
+        slots.version += 1;
+        slots.run_no
+    }
+
+    /// The search on screen was given up: whatever it answers is dropped,
+    /// and the hits already shown stay.
+    pub fn end_run(&self) {
+        let mut slots = self.slots.lock();
+        slots.run_no += 1;
+        slots.run = match slots.answer {
+            Some(_) => RunState::Done,
+            None => RunState::Idle,
+        };
+        slots.version += 1;
+    }
+
+    /// One page: `body` sent to `<index>/_search` and nowhere else,
+    /// whatever it says, so it cannot write. `next_page` adds the hits to
+    /// the answer on screen; otherwise they replace it. The error is the
+    /// refusal, for the job that ran it.
+    pub async fn run(
+        &self,
+        no: u64,
+        index: String,
+        body: Value,
+        next_page: bool,
+    ) -> Result<(), String> {
+        let read = async { self.client().await?.search(&index, &body).await };
+        let Some(r) = self.or_stop(read).await else {
+            // The tab was closed: nothing failed, there is just nobody
+            // left to show the answer to.
+            return Ok(());
+        };
+        let outcome = r.as_ref().map(|_| ()).map_err(Clone::clone);
+        self.put(|s| {
+            if s.run_no != no {
+                return;
+            }
+            match r {
+                Ok(page) => {
+                    let mut answer = match (&s.answer, next_page) {
+                        (Some(held), true) => Answer::clone(held),
+                        _ => Answer {
+                            index,
+                            body,
+                            aggregations: page.aggregations,
+                            ..Default::default()
+                        },
+                    };
+                    answer.last_page = page.hits.len();
+                    answer.hits.extend(page.hits);
+                    answer.total = page.total;
+                    answer.total_is_lower_bound = page.total_is_lower_bound;
+                    answer.took_ms = page.took_ms;
+                    answer.shards = page.shards;
+                    answer.failed_shards = page.failed_shards;
+                    answer.shard_failure = page.shard_failure;
+                    answer.timed_out = page.timed_out;
+                    s.answer = Some(Arc::new(answer));
+                    s.run = RunState::Done;
+                }
+                Err(e) => s.run = RunState::Failed(hs_core::fmt::sentence(&e)),
+            }
+        });
+        outcome
+    }
+}
+
+/// Why the editor's text is not a search body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BodyError {
+    /// Not JSON, with the parser's reason.
+    NotJson(String),
+    /// JSON, but not an object.
+    NotObject,
+}
+
+/// The editor's text as a search body. Nothing is the empty body, which
+/// the server reads as "everything, ten at a time".
+pub fn parse_body(text: &str) -> Result<Value, BodyError> {
+    if text.trim().is_empty() {
+        return Ok(json!({}));
+    }
+    match serde_json::from_str::<Value>(text) {
+        Ok(v @ Value::Object(_)) => Ok(v),
+        Ok(_) => Err(BodyError::NotObject),
+        Err(e) => Err(BodyError::NotJson(e.to_string())),
+    }
+}
+
+/// The body the quick bar writes for its line: a Lucene query string as
+/// `query_string`, nothing as `match_all`, a Query DSL clause as it is -
+/// the same reading as the Logs source's query
+/// (`hs_core::elastic::user_query`). The error is why a line that starts
+/// with `{` is not JSON.
+pub fn quick_body(line: &str, size: u32) -> Result<String, String> {
+    let query = hs_core::elastic::user_query(line)?;
+    Ok(flatten::pretty(&json!({ "query": query, "size": size })))
+}
+
+/// How many hits a body asks for a page.
+pub fn body_size(body: &Value) -> usize {
+    body.get("size")
+        .and_then(Value::as_u64)
+        .map_or(SERVER_SIZE, |n| n as usize)
+}
+
+/// Whether a body sorts its hits, so the next page can go on from the
+/// last hit's sort values.
+fn sorted(body: &Value) -> bool {
+    match body.get("sort") {
+        None | Some(Value::Null) => false,
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::Object(o)) => !o.is_empty(),
+        Some(_) => true,
+    }
+}
+
+/// Why there is no next page to ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoNext {
+    /// Paging by `from` reached the result window: only a sorted search
+    /// goes further.
+    Window,
+}
+
+/// The body of the page after the `held` hits already loaded: the first
+/// page's body going on from the last hit's sort values (`search_after`)
+/// when it sorts, and from `from` when it does not - which the server
+/// bounds at its result window. The aggregations are not asked for
+/// again; the first page's are on screen.
+pub fn next_body(body: &Value, held: usize, last_sort: &[Value]) -> Result<Value, NoNext> {
+    let mut next: Map<String, Value> = body.as_object().cloned().unwrap_or_default();
+    next.remove("aggs");
+    next.remove("aggregations");
+    if sorted(body) && !last_sort.is_empty() {
+        next.remove("from");
+        next.insert("search_after".into(), Value::Array(last_sort.to_vec()));
+    } else {
+        let from = body.get("from").and_then(Value::as_u64).unwrap_or(0) as usize + held;
+        if from + body_size(body) > MAX_RESULT_WINDOW {
+            return Err(NoNext::Window);
+        }
+        next.insert("from".into(), json!(from));
+    }
+    Ok(Value::Object(next))
+}
+
+/// A count with its thousands apart: `49,135`.
+pub fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A health or a status as a table shows it: `green` as `Green`.
+pub fn capitalised(word: &str) -> String {
+    hs_core::fmt::sentence(word)
+}
+
+/// Whether `name` holds the browse column's filter, whatever the case.
+fn holds(name: &str, filter: &str) -> bool {
+    let filter = filter.trim();
+    filter.is_empty() || name.to_lowercase().contains(&filter.to_lowercase())
+}
+
+/// The indices the browse column and the Overview list: by name, the
+/// hidden ones (a name that starts with a dot) only when asked for, and
+/// only those whose name holds the filter.
+pub fn shown_indices<'a>(indices: &'a [Index], show_hidden: bool, filter: &str) -> Vec<&'a Index> {
+    indices
+        .iter()
+        .filter(|i| (show_hidden || !i.hidden()) && holds(&i.name, filter))
+        .collect()
+}
+
+/// The alias names the browse column lists: each once, by name, hidden
+/// ones as the indices are.
+pub fn shown_aliases(aliases: &[Alias], show_hidden: bool, filter: &str) -> Vec<String> {
+    let mut names: Vec<String> = aliases
+        .iter()
+        .map(|a| a.alias.clone())
+        .filter(|n| (show_hidden || !n.starts_with('.')) && holds(n, filter))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The data streams the browse column lists.
+pub fn shown_streams<'a>(
+    streams: &'a [DataStream],
+    show_hidden: bool,
+    filter: &str,
+) -> Vec<&'a DataStream> {
+    streams
+        .iter()
+        .filter(|d| (show_hidden || !d.name.starts_with('.')) && holds(&d.name, filter))
+        .collect()
+}
+
+/// How many columns [`index_row`] fills.
+pub const INDEX_COLUMNS: usize = 8;
+
+/// One index as the Overview's row: Health, Status, Name, Documents,
+/// Deleted, Size in bytes, Primaries, Replicas. A closed index has no
+/// health and no figures the server knows, so those cells are empty
+/// rather than zero.
+pub fn index_row(i: &Index) -> Vec<String> {
+    let open = i.status != "close";
+    let figure = |n: u64| if open { grouped(n) } else { String::new() };
+    vec![
+        capitalised(&i.health),
+        capitalised(&i.status),
+        i.name.clone(),
+        figure(i.docs),
+        figure(i.deleted),
+        figure(i.size_bytes),
+        i.primaries.to_string(),
+        i.replicas.to_string(),
+    ]
+}
+
+/// One field of a mapping.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FieldRow {
+    /// The index whose mapping it is.
+    pub index: String,
+    /// The dotted path: `items.sku`, and `name.keyword` for a multi-field.
+    pub path: String,
+    /// The field's type; `object` where the mapping names none.
+    pub ty: String,
+    pub analyzer: String,
+    /// The options that were set: `format: yyyy-MM-dd, ignore_above: 256`.
+    pub options: String,
+}
+
+/// The keys of a field's definition that are not options: what it is,
+/// and what it holds.
+const NOT_OPTIONS: [&str; 4] = ["type", "analyzer", "properties", "fields"];
+
+fn walk_fields(index: &str, prefix: &str, properties: &Value, out: &mut Vec<FieldRow>) {
+    let Some(map) = properties.as_object() else {
+        return;
+    };
+    for (name, def) in map {
+        let path = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}.{name}")
+        };
+        let text = |k: &str| def.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let options: Vec<String> = def
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(k, _)| !NOT_OPTIONS.contains(&k.as_str()))
+            .map(|(k, v)| match v {
+                Value::String(s) => format!("{k}: {s}"),
+                other => format!("{k}: {other}"),
+            })
+            .collect();
+        let ty = text("type");
+        out.push(FieldRow {
+            index: index.to_string(),
+            path: path.clone(),
+            ty: if ty.is_empty() { "object".into() } else { ty },
+            analyzer: text("analyzer"),
+            options: options.join(", "),
+        });
+        if let Some(children) = def.get("properties") {
+            walk_fields(index, &path, children, out);
+        }
+        // A multi-field is the same value indexed another way; it is
+        // addressed as a child of the field.
+        if let Some(multi) = def.get("fields") {
+            walk_fields(index, &path, multi, out);
+        }
+    }
+}
+
+/// The fields of a `_mapping` answer - every index it holds, by name -
+/// each object's and nested field's children and each field's
+/// multi-fields under it, by path.
+pub fn field_rows(mapping: &Value) -> Vec<FieldRow> {
+    let mut out = Vec::new();
+    for (index, body) in mapping.as_object().into_iter().flatten() {
+        if let Some(properties) = body.pointer("/mappings/properties") {
+            walk_fields(index, "", properties, &mut out);
+        }
+    }
+    out
+}
+
+/// A hit as the JSON view and the column beside the list show it.
+pub fn hit_json(hit: &Hit) -> Value {
+    let mut out = Map::new();
+    out.insert("_index".into(), json!(hit.index));
+    out.insert("_id".into(), json!(hit.id));
+    out.insert("_score".into(), json!(hit.score));
+    out.insert("_source".into(), hit.source.clone());
+    if !hit.sort.is_empty() {
+        out.insert("sort".into(), Value::Array(hit.sort.clone()));
+    }
+    Value::Object(out)
+}
+
+/// The hits as a table.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HitTable {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
+/// The hits as a table: `_id` and `_score` first, `_index` after them
+/// when the hits come from more than one index, then each hit's `_source`
+/// flattened to dotted paths as the document stores' results are.
+pub fn hit_table(hits: &[Hit]) -> HitTable {
+    let several = hits
+        .first()
+        .is_some_and(|first| hits.iter().any(|h| h.index != first.index));
+    let sources: Vec<Value> = hits.iter().map(|h| h.source.clone()).collect();
+    let source_columns = flatten::columns(&sources);
+    let mut columns = vec!["_id".to_string(), "_score".to_string()];
+    if several {
+        columns.push("_index".into());
+    }
+    // A `_source` cannot hold `_id`; one that does is the hit's own id.
+    columns.extend(source_columns.iter().filter(|c| *c != "_id").cloned());
+    let rows = flatten::rows(&sources, &source_columns)
+        .into_iter()
+        .zip(hits)
+        .map(|(cells, hit)| {
+            let mut row = Vec::with_capacity(columns.len());
+            row.push(hit.id.clone());
+            row.push(hit.score.map(|s| json!(s).to_string()).unwrap_or_default());
+            if several {
+                row.push(hit.index.clone());
+            }
+            row.extend(
+                cells
+                    .into_iter()
+                    .zip(&source_columns)
+                    .filter(|(_, c)| *c != "_id")
+                    .map(|(cell, _)| {
+                        if cell.missing {
+                            String::new()
+                        } else {
+                            cell.text
+                        }
+                    }),
+            );
+            row
+        })
+        .collect();
+    HitTable { columns, rows }
+}
+
+/// One line of an indented tree: the Tree view of the hits, and the
+/// Aggregations view. Laid out once per answer and drawn a screenful at a
+/// time, so ten thousand hits cost what fifty do.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutlineRow {
+    pub depth: usize,
+    pub key: String,
+    /// The value beside the key; empty on a line that only opens a level.
+    pub value: String,
+    /// The hit this line stands for, on a hit's own line.
+    pub hit: Option<usize>,
+}
+
+/// How many items of one array the outline lays out; the rest are
+/// counted on a line of their own.
+pub const OUTLINE_ITEMS: usize = 200;
+
+fn outline_into(depth: usize, key: String, value: &Value, out: &mut Vec<OutlineRow>) {
+    let open = |key: String, out: &mut Vec<OutlineRow>| {
+        out.push(OutlineRow {
+            depth,
+            key,
+            ..Default::default()
+        })
+    };
+    match value {
+        Value::Object(map) if !map.is_empty() => {
+            open(key, out);
+            for (k, v) in map {
+                outline_into(depth + 1, k.clone(), v, out);
+            }
+        }
+        Value::Array(items) if !items.is_empty() => {
+            open(format!("{key} [{}]", items.len()), out);
+            for (i, v) in items.iter().take(OUTLINE_ITEMS).enumerate() {
+                outline_into(depth + 1, i.to_string(), v, out);
+            }
+            if items.len() > OUTLINE_ITEMS {
+                out.push(OutlineRow {
+                    depth: depth + 1,
+                    key: "…".into(),
+                    value: format!("+{}", items.len() - OUTLINE_ITEMS),
+                    hit: None,
+                });
+            }
+        }
+        Value::String(s) => out.push(OutlineRow {
+            depth,
+            key,
+            value: s.clone(),
+            hit: None,
+        }),
+        other => out.push(OutlineRow {
+            depth,
+            key,
+            value: other.to_string(),
+            hit: None,
+        }),
+    }
+}
+
+/// A JSON value as an indented tree: an answer's aggregations.
+pub fn outline_of(value: &Value) -> Vec<OutlineRow> {
+    let mut out = Vec::new();
+    for (k, v) in value.as_object().into_iter().flatten() {
+        outline_into(0, k.clone(), v, &mut out);
+    }
+    out
+}
+
+/// The hits as an indented tree: each hit's id on a line of its own, its
+/// index beside it, and its `_source` under it by dotted path.
+pub fn hits_outline(hits: &[Hit]) -> Vec<OutlineRow> {
+    let mut out = Vec::new();
+    for (i, hit) in hits.iter().enumerate() {
+        out.push(OutlineRow {
+            depth: 0,
+            key: if hit.id.is_empty() {
+                format!("#{}", i + 1)
+            } else {
+                hit.id.clone()
+            },
+            value: hit.index.clone(),
+            hit: Some(i),
+        });
+        out.extend(
+            flatten::flatten(&hit.source)
+                .into_iter()
+                .map(|(key, value)| OutlineRow {
+                    depth: 1,
+                    key,
+                    value,
+                    hit: None,
+                }),
+        );
+    }
+    out
+}
+
+/// Whether an index name is one a target names: the name itself, or a
+/// pattern with `*`, or one of a comma-separated list of either.
+pub fn target_matches(target: &str, name: &str) -> bool {
+    fn glob(pattern: &str, name: &str) -> bool {
+        let mut parts = pattern.split('*');
+        let first = parts.next().unwrap_or("");
+        let Some(mut rest) = name.strip_prefix(first) else {
+            return false;
+        };
+        let mut parts: Vec<&str> = parts.collect();
+        let Some(last) = parts.pop() else {
+            // No `*` at all: the whole name.
+            return rest.is_empty();
+        };
+        for part in parts {
+            match rest.find(part) {
+                Some(at) => rest = &rest[at + part.len()..],
+                None => return false,
+            }
+        }
+        rest.ends_with(last)
+    }
+    target
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .any(|p| glob(p, name))
+}
+
+/// The aliases that are about a target: those of the indices it names,
+/// and the alias of that very name.
+pub fn aliases_of<'a>(aliases: &'a [Alias], target: &str) -> Vec<&'a Alias> {
+    aliases
+        .iter()
+        .filter(|a| target_matches(target, &a.index) || target_matches(target, &a.alias))
+        .collect()
+}
+
+/// How many columns [`alias_row`] fills.
+pub const ALIAS_COLUMNS: usize = 6;
+
+/// One alias as its table's row: Alias, Index, Filter, Index Routing,
+/// Search Routing, Write Index. `yes` and `no` are the words for the two
+/// flags, in the reader's language.
+pub fn alias_row(a: &Alias, yes: &str, no: &str) -> Vec<String> {
+    let flag = |on: bool| if on { yes } else { no }.to_string();
+    vec![
+        a.alias.clone(),
+        a.index.clone(),
+        flag(a.filtered),
+        a.routing_index.clone(),
+        a.routing_search.clone(),
+        flag(a.is_write_index),
+    ]
+}
+
+/// What manages one index's lifecycle.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LifecycleRow {
+    pub index: String,
+    pub managed: bool,
+    pub policy: String,
+    pub phase: String,
+    pub action: String,
+    pub step: String,
+    pub age: String,
+    /// The step that failed and why; empty when none did.
+    pub error: String,
+}
+
+/// An object's text under a key, or nothing.
+fn text_at(v: &Value, key: &str) -> String {
+    v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// The text at a JSON pointer, or nothing.
+fn text_under(v: &Value, pointer: &str) -> String {
+    v.pointer(pointer)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+/// The rows of a lifecycle explanation, by index: Elasticsearch's
+/// `_ilm/explain` (`indices.<name>`), or OpenSearch's
+/// `_plugins/_ism/explain` (one key an index beside
+/// `total_managed_indices`).
+pub fn lifecycle_rows(product: Product, explained: &Value) -> Vec<LifecycleRow> {
+    match product {
+        Product::Elasticsearch => explained
+            .get("indices")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .map(|(name, i)| {
+                let failed = text_at(i, "failed_step");
+                let why = i
+                    .get("step_info")
+                    .map(|info| {
+                        let reason = text_at(info, "reason");
+                        if reason.is_empty() {
+                            text_at(info, "message")
+                        } else {
+                            reason
+                        }
+                    })
+                    .unwrap_or_default();
+                LifecycleRow {
+                    index: name.clone(),
+                    managed: i.get("managed").and_then(Value::as_bool).unwrap_or(false),
+                    policy: text_at(i, "policy"),
+                    phase: text_at(i, "phase"),
+                    action: text_at(i, "action"),
+                    step: text_at(i, "step"),
+                    age: text_at(i, "age"),
+                    error: match (failed.is_empty(), why.is_empty()) {
+                        (true, _) => String::new(),
+                        (false, true) => failed,
+                        (false, false) => format!("{failed}: {why}"),
+                    },
+                }
+            })
+            .collect(),
+        Product::OpenSearch => explained
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, i)| i.is_object())
+            .map(|(name, i)| {
+                let policy = text_at(i, "policy_id");
+                let failed = i
+                    .pointer("/action/failed")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                LifecycleRow {
+                    index: name.clone(),
+                    managed: !policy.is_empty(),
+                    policy,
+                    phase: text_under(i, "/state/name"),
+                    action: text_under(i, "/action/name"),
+                    step: text_under(i, "/step/name"),
+                    age: String::new(),
+                    error: if failed {
+                        text_under(i, "/info/message")
+                    } else {
+                        String::new()
+                    },
+                }
+            })
+            .collect(),
+    }
+}
+
+/// How many columns [`lifecycle_row`] fills.
+pub const LIFECYCLE_COLUMNS: usize = 8;
+
+/// One index's lifecycle as its table's row: Index, Managed, Policy,
+/// Phase, Action, Step, Age, Error.
+pub fn lifecycle_row(r: &LifecycleRow, yes: &str, no: &str) -> Vec<String> {
+    vec![
+        r.index.clone(),
+        if r.managed { yes } else { no }.to_string(),
+        r.policy.clone(),
+        r.phase.clone(),
+        r.action.clone(),
+        r.step.clone(),
+        r.age.clone(),
+        r.error.clone(),
+    ]
+}
+
+/// What the AI Assistant is told about the tab: the product, the target,
+/// the mapping's field names and the body on screen. Never a hit.
+pub fn assistant_context(
+    connection: &str,
+    product: &str,
+    target: &str,
+    fields: &[String],
+    body: &str,
+) -> String {
+    format!(
+        "Connection: {connection}\nServer: {product}\nIndex: {}\nFields: {}\n\nSearch body \
+         (Query DSL):\n{body}",
+        if target.is_empty() { "(none)" } else { target },
+        if fields.is_empty() {
+            "(not read yet)".to_string()
+        } else {
+            fields.join(", ")
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hs_core::elastic::{parse_aliases, parse_indices, parse_page};
+
+    /// The bench's three seeded indices and one of the server's own, as
+    /// `_cat/indices?format=json&bytes=b` gave them, with a closed one
+    /// written beside them: the server gives a closed index no figures.
+    const INDICES: &str = r#"[
+        {"health":"green","status":"open","index":"hs-logs","uuid":"dT-ChXlDTliTGHEGozNVCA","pri":"1","rep":"0","docs.count":"360","docs.deleted":"0","store.size":"49135","pri.store.size":"49135"},
+        {"health":"yellow","status":"open","index":"hs-orders","uuid":"u2","pri":"1","rep":"1","docs.count":"185","docs.deleted":"3","store.size":"14839","pri.store.size":"14839"},
+        {"health":"green","status":"open","index":"hs-products","uuid":"u3","pri":"1","rep":"0","docs.count":"24","docs.deleted":"0","store.size":"9584","pri.store.size":"9584"},
+        {"health":"green","status":"open","index":".kibana_8.15.3_001","uuid":"u4","pri":"1","rep":"0","docs.count":"107","docs.deleted":"0","store.size":"1064695","pri.store.size":"1064695"},
+        {"health":null,"status":"close","index":"archive-2025","uuid":"u5","pri":"1","rep":"1","docs.count":null,"docs.deleted":null,"store.size":null,"pri.store.size":null}
+    ]"#;
+
+    fn indices() -> Vec<Index> {
+        parse_indices(&serde_json::from_str(INDICES).unwrap())
+    }
+
+    #[test]
+    fn indices_become_the_overviews_rows() {
+        let all = indices();
+        let shown = shown_indices(&all, false, "");
+        let names: Vec<&str> = shown.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["archive-2025", "hs-logs", "hs-orders", "hs-products"],
+            "by name, the server's own left out"
+        );
+        let logs = index_row(shown[1]);
+        assert_eq!(logs.len(), INDEX_COLUMNS);
+        assert_eq!(
+            logs,
+            ["Green", "Open", "hs-logs", "360", "0", "49,135", "1", "0"],
+            "the size in bytes, its thousands apart"
+        );
+        assert_eq!(
+            index_row(shown[2]),
+            [
+                "Yellow",
+                "Open",
+                "hs-orders",
+                "185",
+                "3",
+                "14,839",
+                "1",
+                "1"
+            ]
+        );
+        // A closed index has no health and no figures: empty, not zero.
+        assert_eq!(
+            index_row(shown[0]),
+            ["", "Close", "archive-2025", "", "", "", "1", "1"]
+        );
+        // The figures sort as numbers in the table, separators and all.
+        assert_eq!(hs_ui::table::numeric_cell("1,064,695"), 1_064_695.0);
+        assert_eq!(grouped(0), "0");
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(1_000), "1,000");
+        assert_eq!(grouped(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn the_browse_column_filters_and_hides() {
+        let all = indices();
+        let names = |show_hidden: bool, filter: &str| -> Vec<String> {
+            shown_indices(&all, show_hidden, filter)
+                .iter()
+                .map(|i| i.name.clone())
+                .collect()
+        };
+        assert_eq!(names(false, "").len(), 4);
+        assert_eq!(
+            names(true, "").len(),
+            5,
+            "Show Hidden brings the server's own"
+        );
+        assert_eq!(
+            names(true, "").first().map(String::as_str),
+            Some(".kibana_8.15.3_001")
+        );
+        assert_eq!(names(false, " ORD "), ["hs-orders"], "any case, trimmed");
+        assert_eq!(names(false, "kibana"), Vec::<String>::new());
+        assert_eq!(names(true, "kibana"), [".kibana_8.15.3_001"]);
+
+        let aliases = parse_aliases(&json!([
+            { "alias": "orders", "index": "hs-orders", "filter": "-",
+              "routing.index": "-", "routing.search": "-", "is_write_index": "true" },
+            { "alias": "orders", "index": "hs-orders-old", "filter": "*",
+              "routing.index": "1", "routing.search": "1,2", "is_write_index": "false" },
+            { "alias": ".kibana", "index": ".kibana_8.15.3_001", "filter": "-",
+              "routing.index": "-", "routing.search": "-", "is_write_index": "-" }
+        ]));
+        assert_eq!(shown_aliases(&aliases, false, ""), ["orders"], "each once");
+        assert_eq!(shown_aliases(&aliases, true, ""), [".kibana", "orders"]);
+        assert!(shown_aliases(&aliases, false, "logs").is_empty());
+
+        let streams = vec![
+            DataStream {
+                name: "logs-web".into(),
+                health: "green".into(),
+                backing: 2,
+            },
+            DataStream {
+                name: ".logs-deprecation".into(),
+                health: "green".into(),
+                backing: 1,
+            },
+        ];
+        assert_eq!(shown_streams(&streams, false, "").len(), 1);
+        assert_eq!(shown_streams(&streams, true, "web").len(), 1);
+
+        // The aliases of a target: its indices', and the alias of its name.
+        let of = |target: &str| -> Vec<(String, String)> {
+            aliases_of(&aliases, target)
+                .iter()
+                .map(|a| (a.alias.clone(), a.index.clone()))
+                .collect()
+        };
+        assert_eq!(
+            of("hs-orders"),
+            [("orders".to_string(), "hs-orders".to_string())]
+        );
+        assert_eq!(of("hs-*").len(), 2);
+        assert_eq!(of("orders").len(), 2, "the alias by its own name");
+        assert!(of("hs-logs").is_empty());
+        let row = alias_row(&aliases[2], "Yes", "No");
+        assert_eq!(row.len(), ALIAS_COLUMNS);
+        assert_eq!(row, ["orders", "hs-orders-old", "Yes", "1", "1,2", "No"]);
+    }
+
+    #[test]
+    fn a_target_names_an_index_a_pattern_or_a_list() {
+        assert!(target_matches("hs-logs", "hs-logs"));
+        assert!(!target_matches("hs-logs", "hs-logs-2"));
+        assert!(target_matches("hs-*", "hs-logs"));
+        assert!(target_matches("*", "anything"));
+        assert!(target_matches("*-logs", "hs-logs"));
+        assert!(target_matches("hs-*-2026.*", "hs-web-2026.11.01"));
+        assert!(!target_matches("hs-*-2026.*", "hs-web-2025.11.01"));
+        assert!(target_matches("a, hs-l*", "hs-logs"));
+        assert!(!target_matches("", "hs-logs"));
+        assert!(!target_matches("logs", "hs-logs"));
+    }
+
+    /// The bench's `hs-orders` mapping (a nested field), and a mapping
+    /// with a multi-field, an analyser, an object and a second index.
+    #[test]
+    fn a_mapping_becomes_its_fields() {
+        let orders: Value = serde_json::from_str(
+            r#"{"hs-orders":{"mappings":{"properties":{"created":{"type":"date","format":"yyyy-MM-dd"},"customer":{"type":"keyword"},"items":{"type":"nested","properties":{"qty":{"type":"integer"},"sku":{"type":"keyword"}}},"order_id":{"type":"integer"},"status":{"type":"keyword"},"total":{"type":"double"}}}}}"#,
+        )
+        .unwrap();
+        let rows = field_rows(&orders);
+        let brief: Vec<(&str, &str, &str)> = rows
+            .iter()
+            .map(|r| (r.path.as_str(), r.ty.as_str(), r.options.as_str()))
+            .collect();
+        assert_eq!(
+            brief,
+            [
+                ("created", "date", "format: yyyy-MM-dd"),
+                ("customer", "keyword", ""),
+                ("items", "nested", ""),
+                ("items.qty", "integer", ""),
+                ("items.sku", "keyword", ""),
+                ("order_id", "integer", ""),
+                ("status", "keyword", ""),
+                ("total", "double", ""),
+            ]
+        );
+        assert!(rows.iter().all(|r| r.index == "hs-orders"));
+
+        let two = json!({
+            "articles": { "mappings": { "properties": {
+                "title": { "type": "text", "analyzer": "english",
+                    "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+                "author": { "properties": { "name": { "type": "text" } } },
+                "body": { "type": "text", "index": false, "store": true }
+            } } },
+            "empty": { "mappings": {} }
+        });
+        let rows = field_rows(&two);
+        let find = |path: &str| rows.iter().find(|r| r.path == path).expect(path);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(find("title").analyzer, "english");
+        assert_eq!(
+            find("title").options,
+            "",
+            "its multi-field is a row, not an option"
+        );
+        assert_eq!(
+            (
+                find("title.keyword").ty.as_str(),
+                find("title.keyword").options.as_str()
+            ),
+            ("keyword", "ignore_above: 256")
+        );
+        assert_eq!(find("author").ty, "object", "no type named: an object");
+        assert_eq!(find("author.name").ty, "text");
+        assert_eq!(find("body").options, "index: false, store: true");
+        assert!(field_rows(&json!(null)).is_empty());
+    }
+
+    #[test]
+    fn the_quick_bar_writes_a_body() {
+        let body = |line: &str| -> Value {
+            serde_json::from_str(&quick_body(line, 25).expect("a body")).expect("JSON")
+        };
+        assert_eq!(
+            body("status:paid AND total:>50"),
+            json!({ "query": { "query_string": { "query": "status:paid AND total:>50" } },
+                    "size": 25 })
+        );
+        assert_eq!(
+            body("  "),
+            json!({ "query": { "match_all": {} }, "size": 25 })
+        );
+        // A clause, and a body pasted whole: its query, with the bar's size.
+        assert_eq!(
+            body(r#"{"term": {"status": "paid"}}"#),
+            json!({ "query": { "term": { "status": "paid" } }, "size": 25 })
+        );
+        assert_eq!(
+            body(r#"{"size": 500, "query": {"match": {"customer": "Linus"}}}"#),
+            json!({ "query": { "match": { "customer": "Linus" } }, "size": 25 })
+        );
+        assert!(quick_body(r#"{"term": "#, 25).is_err());
+        // The body a new tab starts with is the spec's.
+        assert_eq!(
+            parse_body(&default_body()),
+            Ok(json!({ "query": { "match_all": {} }, "size": 50 }))
+        );
+        assert_eq!(SearchState::default().body, default_body());
+    }
+
+    #[test]
+    fn the_editors_text_is_a_body_or_a_reason() {
+        assert_eq!(parse_body("  "), Ok(json!({})));
+        assert_eq!(parse_body(r#"{"size": 1}"#), Ok(json!({ "size": 1 })));
+        assert_eq!(parse_body("[1]"), Err(BodyError::NotObject));
+        assert!(matches!(
+            parse_body("{\"size\": "),
+            Err(BodyError::NotJson(_))
+        ));
+        assert_eq!(body_size(&json!({ "size": 3 })), 3);
+        assert_eq!(body_size(&json!({})), 10, "the server's own default");
+    }
+
+    #[test]
+    fn the_next_page_goes_on_by_search_after_or_by_from() {
+        // With a sort: from the last hit's sort values, and no `from`.
+        let sorted = json!({ "query": { "match_all": {} }, "size": 2, "from": 4,
+            "sort": [{ "order_id": "asc" }], "aggs": { "by_status": {} } });
+        assert_eq!(
+            next_body(&sorted, 2, &[json!(1001)]),
+            Ok(json!({ "query": { "match_all": {} }, "size": 2,
+                "sort": [{ "order_id": "asc" }], "search_after": [1001] })),
+            "and the aggregations are not asked for again"
+        );
+        // Without one: by `from`, on from what is held.
+        let plain = json!({ "query": { "match_all": {} }, "size": 2 });
+        assert_eq!(
+            next_body(&plain, 2, &[]),
+            Ok(json!({ "query": { "match_all": {} }, "size": 2, "from": 2 }))
+        );
+        assert_eq!(
+            next_body(&json!({ "size": 2, "from": 10 }), 4, &[]),
+            Ok(json!({ "size": 2, "from": 14 })),
+            "a body that starts further in goes on from there"
+        );
+        // An empty sort is no sort; and no size is the server's ten.
+        assert_eq!(
+            next_body(&json!({ "sort": [] }), 10, &[]),
+            Ok(json!({ "sort": [], "from": 10 }))
+        );
+        // The result window bounds `from`: 10,000 is the last hit.
+        assert_eq!(
+            next_body(&json!({ "size": 50 }), 9_950, &[]),
+            Ok(json!({ "size": 50, "from": 9_950 }))
+        );
+        assert_eq!(
+            next_body(&json!({ "size": 50 }), 9_951, &[]),
+            Err(NoNext::Window)
+        );
+        // A sorted search has no such bound.
+        assert!(
+            next_body(
+                &json!({ "size": 50, "sort": ["_doc"] }),
+                20_000,
+                &[json!(7)]
+            )
+            .is_ok()
+        );
+    }
+
+    /// The bench's answer to a search of `hs-orders` with an aggregation.
+    const AGGS: &str = r#"{"took":1,"timed_out":false,"_shards":{"total":1,"successful":1,"skipped":0,"failed":0},"hits":{"total":{"value":60,"relation":"eq"},"max_score":1.0,"hits":[{"_index":"hs-orders","_id":"o-0000","_score":1.0,"_source":{"order_id": 1000, "customer": "Linus", "items": [{"sku": "HS-1003", "qty": 2}], "total": 75.19, "status": "paid", "created": "2026-11-01"}},{"_index":"hs-orders","_id":"o-0001","_score":1.0,"_source":{"order_id": 1001, "customer": "Barbara", "items": [{"sku": "HS-1003", "qty": 3}], "total": 57.77, "status": "paid", "created": "2026-11-01"}}]},"aggregations":{"by_status":{"doc_count_error_upper_bound":0,"sum_other_doc_count":0,"buckets":[{"key":"paid","doc_count":33},{"key":"shipped","doc_count":15},{"key":"pending","doc_count":7},{"key":"cancelled","doc_count":5}]}}}"#;
+
+    #[test]
+    fn hits_become_a_table_with_the_id_and_the_score_first() {
+        let page = parse_page(&serde_json::from_str(AGGS).unwrap());
+        let table = hit_table(&page.hits);
+        assert_eq!(
+            table.columns,
+            [
+                "_id", "_score", "created", "customer", "items", "order_id", "status", "total"
+            ]
+        );
+        assert_eq!(
+            table.rows[0],
+            [
+                "o-0000",
+                "1.0",
+                "2026-11-01",
+                "Linus",
+                "[1 item]",
+                "1000",
+                "paid",
+                "75.19"
+            ]
+        );
+        assert_eq!(table.rows.len(), 2);
+
+        // Hits of several indices say which, and a missing field is empty.
+        let mut hits = page.hits.clone();
+        hits.push(Hit {
+            index: "hs-products".into(),
+            id: "p-1".into(),
+            score: None,
+            source: json!({ "name": "Lamp", "price": { "amount": 12.5 } }),
+            sort: vec![json!(3)],
+        });
+        let table = hit_table(&hits);
+        assert_eq!(&table.columns[..3], ["_id", "_score", "_index"]);
+        assert!(table.columns.contains(&"price.amount".to_string()));
+        let lamp = &table.rows[2];
+        assert_eq!(&lamp[..3], ["p-1", "", "hs-products"]);
+        assert_eq!(lamp.len(), table.columns.len());
+        assert!(lamp.contains(&"12.5".to_string()));
+        assert_eq!(
+            hit_json(&hits[2]),
+            json!({ "_index": "hs-products", "_id": "p-1", "_score": null,
+                "_source": { "name": "Lamp", "price": { "amount": 12.5 } }, "sort": [3] })
+        );
+        assert!(hit_json(&hits[0]).get("sort").is_none());
+        assert_eq!(
+            hit_table(&[]),
+            HitTable {
+                columns: vec!["_id".into(), "_score".into()],
+                rows: Vec::new()
+            }
+        );
+    }
+
+    #[test]
+    fn aggregations_and_hits_are_laid_out_as_an_indented_tree() {
+        let page = parse_page(&serde_json::from_str(AGGS).unwrap());
+        let rows = outline_of(&page.aggregations);
+        let line = |r: &OutlineRow| format!("{}{} = {}", "  ".repeat(r.depth), r.key, r.value);
+        let lines: Vec<String> = rows.iter().map(line).collect();
+        assert_eq!(
+            &lines[..7],
+            [
+                "by_status = ",
+                "  buckets [4] = ",
+                "    0 = ",
+                "      doc_count = 33",
+                "      key = paid",
+                "    1 = ",
+                "      doc_count = 15",
+            ]
+        );
+        assert!(lines.contains(&"  sum_other_doc_count = 0".to_string()));
+        assert!(
+            outline_of(&Value::Null).is_empty(),
+            "no aggregations asked for"
+        );
+
+        // A long array is counted past what is laid out.
+        let long = json!({ "buckets": (0..OUTLINE_ITEMS + 5).collect::<Vec<usize>>() });
+        let rows = outline_of(&long);
+        assert_eq!(rows.len(), 1 + OUTLINE_ITEMS + 1);
+        assert_eq!(rows.last().map(|r| r.value.as_str()), Some("+5"));
+
+        let rows = hits_outline(&page.hits);
+        assert_eq!(rows[0].key, "o-0000");
+        assert_eq!(
+            (rows[0].value.as_str(), rows[0].hit),
+            ("hs-orders", Some(0))
+        );
+        assert_eq!(line(&rows[1]), "  created = 2026-11-01");
+        assert!(
+            rows.iter()
+                .any(|r| r.key == "items" && r.value == "[1 item]")
+        );
+        let heads: Vec<Option<usize>> = rows
+            .iter()
+            .filter(|r| r.depth == 0)
+            .map(|r| r.hit)
+            .collect();
+        assert_eq!(heads, [Some(0), Some(1)]);
+    }
+
+    #[test]
+    fn an_answer_knows_whether_there_is_more() {
+        let answer = |held: usize, last: usize, total: u64, lower: bool| Answer {
+            body: json!({ "size": 2 }),
+            hits: vec![Hit::default(); held],
+            last_page: last,
+            total,
+            total_is_lower_bound: lower,
+            ..Default::default()
+        };
+        assert!(answer(2, 2, 60, false).has_more());
+        assert!(!answer(60, 2, 60, false).has_more(), "the total is reached");
+        assert!(
+            !answer(3, 1, 60, false).has_more(),
+            "a short page is the last"
+        );
+        assert!(
+            answer(10_000, 2, 10_000, true).has_more(),
+            "a lower bound is no end"
+        );
+        assert!(
+            answer(2, 2, 0, false).has_more(),
+            "a total the body turned off"
+        );
+        assert!(!answer(0, 0, 0, false).has_more());
+    }
+
+    /// The bench's `_ilm/explain` (nothing managed there), a managed
+    /// index and a failed step from Elasticsearch's reference, and
+    /// OpenSearch's ISM explanation from its own.
+    #[test]
+    fn a_lifecycle_explanation_becomes_rows() {
+        let bench: Value = serde_json::from_str(
+            r#"{"indices":{"hs-logs":{"index":"hs-logs","managed":false},"hs-orders":{"index":"hs-orders","managed":false}}}"#,
+        )
+        .unwrap();
+        let rows = lifecycle_rows(Product::Elasticsearch, &bench);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            lifecycle_row(&rows[0], "Yes", "No"),
+            ["hs-logs", "No", "", "", "", "", "", ""]
+        );
+        assert_eq!(
+            lifecycle_row(&rows[0], "Yes", "No").len(),
+            LIFECYCLE_COLUMNS
+        );
+
+        let managed = json!({ "indices": {
+            "logs-000002": { "index": "logs-000002", "managed": true, "policy": "logs-30d",
+                "age": "3.2d", "phase": "hot", "action": "rollover",
+                "step": "check-rollover-ready" },
+            "logs-000001": { "index": "logs-000001", "managed": true, "policy": "logs-30d",
+                "age": "33d", "phase": "warm", "action": "shrink", "step": "ERROR",
+                "failed_step": "shrink",
+                "step_info": { "type": "illegal_argument_exception",
+                    "reason": "the number of target shards [4] must be less than [2]" } }
+        } });
+        let rows = lifecycle_rows(Product::Elasticsearch, &managed);
+        assert_eq!(
+            lifecycle_row(&rows[1], "Yes", "No"),
+            [
+                "logs-000002",
+                "Yes",
+                "logs-30d",
+                "hot",
+                "rollover",
+                "check-rollover-ready",
+                "3.2d",
+                ""
+            ]
+        );
+        assert_eq!(
+            rows[0].error,
+            "shrink: the number of target shards [4] must be less than [2]"
+        );
+
+        let ism = json!({
+            "logs-a": { "index.plugins.index_state_management.policy_id": "hot-warm",
+                "index": "logs-a", "policy_id": "hot-warm",
+                "state": { "name": "warm" }, "action": { "name": "force_merge", "failed": true },
+                "step": { "name": "attempt_call_force_merge" },
+                "info": { "message": "Failed to start force merge" } },
+            "logs-b": { "index.plugins.index_state_management.policy_id": null,
+                "index": "logs-b", "policy_id": null },
+            "total_managed_indices": 1
+        });
+        let rows = lifecycle_rows(Product::OpenSearch, &ism);
+        assert_eq!(rows.len(), 2, "the count beside them is not an index");
+        assert_eq!(
+            lifecycle_row(&rows[0], "Yes", "No"),
+            [
+                "logs-a",
+                "Yes",
+                "hot-warm",
+                "warm",
+                "force_merge",
+                "attempt_call_force_merge",
+                "",
+                "Failed to start force merge"
+            ]
+        );
+        assert!(!rows[1].managed);
+        assert!(lifecycle_rows(Product::Elasticsearch, &json!(null)).is_empty());
+    }
+
+    #[test]
+    fn the_assistant_is_told_the_index_the_fields_and_the_body_never_a_hit() {
+        let said = assistant_context(
+            "Bench",
+            "Elasticsearch 8.15.3",
+            "hs-orders",
+            &["customer".into(), "items.sku".into()],
+            r#"{"size": 1}"#,
+        );
+        assert!(said.contains("Index: hs-orders"));
+        assert!(said.contains("Fields: customer, items.sku"));
+        assert!(said.contains(r#"{"size": 1}"#));
+        assert!(said.contains("Elasticsearch 8.15.3"));
+        let nothing = assistant_context("Bench", "", "", &[], "");
+        assert!(nothing.contains("Index: (none)") && nothing.contains("(not read yet)"));
+    }
+}

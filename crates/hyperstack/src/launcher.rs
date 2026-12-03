@@ -30,12 +30,11 @@ pub fn tool_for_kind(kind: &str) -> Option<&'static str> {
         "s3" | "webdav" | "nexus" => Some("s3"),
         "db" => Some("db"),
         "redis" | "valkey" => Some("redis"),
-        // Not `elasticsearch` yet: the NoSQL activity opens it once its
-        // Search tab is built (FEAT-0169, docs/tools/elk.md §6). Until
-        // then no activity takes the profile as a connection - the Logs
-        // activity picks it in Add Source - and an answer here would send
-        // Connect to a tab that cannot open it.
-        "mongodb" | "couchdb" | "qdrant" => Some("nosql"),
+        // `elasticsearch` opens there too, in the activity's Search tab
+        // (FEAT-0169, docs/tools/elk.md §6). The arm follows
+        // `tool_nosql::ui::KINDS`: a kind listed here that the activity
+        // cannot open sends Connect to a tab with nothing to show.
+        "mongodb" | "couchdb" | "qdrant" | "elasticsearch" => Some("nosql"),
         // Every container kind opens in the Container activity, so a
         // host pinned to Home or saved from Settings has somewhere to
         // go and its rail entry is un-hidden on save (ADR-026).
@@ -513,16 +512,16 @@ mod tests {
         for k in hs_core::connections::TRACKER_KINDS {
             assert_eq!(tool_for_kind(k), Some("tracker"), "{k}");
         }
-        // No tool opens these kinds as a connection yet. An Elasticsearch
-        // profile is read by the Logs activity's Add Source; the NoSQL
-        // activity opens it with FEAT-0169, and nothing may send Connect
-        // there before it can.
+        // The launcher sends a kind to the NoSQL activity exactly when
+        // that activity lists it - Elasticsearch among them, since its
+        // Search tab (FEAT-0169). Neither may get ahead of the other:
+        // Connect would land in a tab that cannot open the profile.
+        for k in tool_nosql::ui::KINDS {
+            assert_eq!(tool_for_kind(k), Some("nosql"), "{k}");
+        }
+        assert_eq!(tool_for_kind("elasticsearch"), Some("nosql"));
+        // No tool opens this kind as a connection yet.
         assert_eq!(tool_for_kind("cassandra"), None);
-        assert_eq!(tool_for_kind("elasticsearch"), None);
-        assert!(
-            !tool_nosql::ui::KINDS.contains(&"elasticsearch"),
-            "the NoSQL activity lists the kind: the launcher's arm moves to it"
-        );
     }
 
     #[test]

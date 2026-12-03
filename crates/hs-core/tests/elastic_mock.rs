@@ -103,7 +103,7 @@ fn the_cluster_says_what_it_is_and_how_it_is() {
     let mock = serve(Arc::new(|r: &Seen| match r.path.as_str() {
         "/" => reply(200, INFO_ES),
         "/_cluster/health" => reply(200, HEALTH),
-        "/_cat/indices?format=json&bytes=b&expand_wildcards=open,closed" => reply(200, INDICES),
+        "/_cat/indices?format=json&bytes=b&expand_wildcards=all" => reply(200, INDICES),
         "/hs-logs/_mapping" => reply(200, MAPPING),
         "/_cat/aliases?format=json" => reply(200, ALIASES),
         _ => reply(404, NO_INDEX),
@@ -170,7 +170,7 @@ fn the_cluster_says_what_it_is_and_how_it_is() {
         [
             "GET /",
             "GET /_cluster/health",
-            "GET /_cat/indices?format=json&bytes=b&expand_wildcards=open,closed",
+            "GET /_cat/indices?format=json&bytes=b&expand_wildcards=all",
             "GET /hs-logs/_mapping",
             "GET /_cat/aliases?format=json",
         ]
@@ -596,5 +596,53 @@ fn a_cluster_that_is_not_there_is_named() {
     assert_eq!(
         run(es.info()).unwrap_err(),
         "nothing answered at 127.0.0.1:9: is the server running, and is the URL right?"
+    );
+}
+
+/// Data streams are read where the server has them; a server without the
+/// API has none rather than an error, and a refusal is still a sentence.
+#[test]
+fn data_streams_are_read_where_the_server_has_them() {
+    let mock = serve(Arc::new(|r: &Seen| match r.path.as_str() {
+        "/_data_stream" => reply(
+            200,
+            r#"{"data_streams":[{"name":"logs-web","status":"GREEN","indices":[{"index_name":".ds-logs-web-2026.11.27-000001"}]}]}"#,
+        ),
+        _ => reply(404, NO_INDEX),
+    }));
+    let streams = run(client(&mock.base, Auth::None).data_streams()).expect("streams");
+    assert_eq!(streams.len(), 1);
+    assert_eq!(
+        (
+            streams[0].name.as_str(),
+            streams[0].health.as_str(),
+            streams[0].backing
+        ),
+        ("logs-web", "green", 1)
+    );
+    assert_eq!(asked(&mock.seen.lock().unwrap()), ["GET /_data_stream"]);
+
+    // The bench's own answer: it has none.
+    let none = serve(Arc::new(|_: &Seen| reply(200, r#"{"data_streams":[]}"#)));
+    assert!(
+        run(client(&none.base, Auth::None).data_streams())
+            .expect("none")
+            .is_empty()
+    );
+
+    // A server with no such API.
+    let old = serve(Arc::new(|_: &Seen| {
+        reply(405, r#"{"error":"Incorrect HTTP method","status":405}"#)
+    }));
+    assert!(
+        run(client(&old.base, Auth::None).data_streams())
+            .expect("no API")
+            .is_empty()
+    );
+
+    let refused = serve(Arc::new(|_: &Seen| reply(401, UNAUTHORIZED)));
+    assert_eq!(
+        run(client(&refused.base, Auth::None).data_streams()).unwrap_err(),
+        "unable to authenticate user [elastic] for REST request [/] (security_exception)"
     );
 }

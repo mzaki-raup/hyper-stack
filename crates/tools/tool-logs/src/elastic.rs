@@ -141,68 +141,13 @@ impl Failure {
     }
 }
 
-/// The top-level keys of a search body that are not its query: with only
-/// these beside a `query`, an object is a body, not a clause.
-const BODY_KEYS: &[&str] = &[
-    "_source",
-    "aggregations",
-    "aggs",
-    "collapse",
-    "docvalue_fields",
-    "explain",
-    "fields",
-    "from",
-    "highlight",
-    "indices_boost",
-    "min_score",
-    "pit",
-    "post_filter",
-    "profile",
-    "rescore",
-    "runtime_mappings",
-    "script_fields",
-    "search_after",
-    "seq_no_primary_term",
-    "size",
-    "sort",
-    "stats",
-    "stored_fields",
-    "suggest",
-    "terminate_after",
-    "timeout",
-    "track_scores",
-    "track_total_hits",
-    "version",
-    "knn",
-];
-
-/// The query a source's text stands for: a Lucene query string, sent as
-/// `query_string`; nothing, which matches everything; or, when it starts
-/// with `{`, a Query DSL object sent as it is.
-///
-/// A whole search body pasted from elsewhere - Kibana's Inspect copies
-/// `size`, `sort`, `aggs` and more beside the `query` - is read as its
-/// query: an object with a top-level `query` that is an object, and
-/// nothing else at the top but a search body's own keys. The rest of the
-/// body is left out; the source sets its own size, sort and time range.
+/// The query a source's text stands for, read as the Search tab's quick
+/// bar reads it (`hs_core::elastic::user_query`): a Lucene query string,
+/// nothing, a Query DSL object, or a whole search body pasted from
+/// elsewhere, which is read as its query - the source sets its own size,
+/// sort and time range.
 pub fn user_query(text: &str) -> Result<Value, Failure> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Ok(json!({ "match_all": {} }));
-    }
-    if !text.starts_with('{') {
-        return Ok(json!({ "query_string": { "query": text } }));
-    }
-    let mut object = serde_json::from_str::<Map<String, Value>>(text)
-        .map_err(|e| Failure::QueryNotJson(e.to_string()))?;
-    let is_body = matches!(object.get("query"), Some(Value::Object(_)))
-        && object
-            .keys()
-            .all(|k| k == "query" || BODY_KEYS.contains(&k.as_str()));
-    if is_body {
-        return Ok(object.remove("query").unwrap_or_default());
-    }
-    Ok(Value::Object(object))
+    hs_core::elastic::user_query(text).map_err(Failure::QueryNotJson)
 }
 
 /// One key and its value as a JSON object: a field's name is data, not a

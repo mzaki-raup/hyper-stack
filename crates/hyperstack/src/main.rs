@@ -21,6 +21,8 @@ mod graphics_tests;
 #[cfg(test)]
 mod idm_tests;
 mod launcher;
+#[cfg(test)]
+mod nosql_tests;
 mod saver;
 mod self_test;
 mod settings_ai;

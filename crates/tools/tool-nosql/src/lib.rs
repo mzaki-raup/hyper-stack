@@ -1,5 +1,7 @@
 //! NoSQL tool (docs/tools/nosql.md): one tab per document-store connection,
-//! with its own session owned by a task on the runtime.
+//! with its own session owned by a task on the runtime. An Elasticsearch
+//! or OpenSearch connection opens in a tab of its own shape, the Search
+//! tab (docs/tools/elk.md §6), which reads and never writes.
 //!
 //! Safety (docs/06-security.md §3-4): a read-only profile, and a protected
 //! environment until the tab unlocks writes, refuse every write; deleting
@@ -11,6 +13,8 @@ pub mod mongo;
 pub mod profile;
 pub mod qdrant;
 pub mod runner;
+pub mod search;
+mod search_ui;
 pub mod store;
 pub mod ui;
 

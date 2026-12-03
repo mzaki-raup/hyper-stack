@@ -354,14 +354,15 @@ fn a_saved_elasticsearch_secret_is_in_the_vault_and_nowhere_else() {
         h.get_by_label("Save").click();
         h.run();
         let saved = s.connections.read().by_id(&id).cloned().expect("saved");
-        // No activity opens the kind as a connection yet (the NoSQL one
-        // will, with its Search tab): the save leads nowhere it cannot go.
+        // A new profile's save opens it where the kind opens: the NoSQL
+        // activity, in its Search tab (FEAT-0169).
         assert!(
-            !h.state()
-                .effects
-                .iter()
-                .any(|e| matches!(e, SettingsEffect::OpenConnection { .. })),
-            "{auth}: nothing is opened"
+            h.state().effects.iter().any(|e| matches!(
+                e,
+                SettingsEffect::OpenConnection { tool, id: opened }
+                    if tool == "nosql" && *opened == id
+            )),
+            "{auth}: Save asked to open the new profile in NoSQL"
         );
         let f = ElasticFields::from_table(&saved.fields);
         let reference = hs_core::secrets::SecretRef::parse(&f.credential.secret)

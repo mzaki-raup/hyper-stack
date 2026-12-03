@@ -952,6 +952,21 @@ pub fn branded(glyph: &'static str, rgb: [u8; 3]) -> ConnIcon {
     }
 }
 
+/// A filled dot in `colour` as a picture: a status mark - a cluster's or
+/// an index's health - for a row that leads with a picture. The same
+/// colour is the same picture, so a list of many shares a handful.
+pub fn dot_image(colour: egui::Color32) -> egui::ImageSource<'static> {
+    let [r, g, b, _] = colour.to_array();
+    let hex = format!("{r:02x}{g:02x}{b:02x}");
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.5" fill="#{hex}"/></svg>"##
+    );
+    egui::ImageSource::Bytes {
+        uri: format!("bytes://dot/{hex}.svg").into(),
+        bytes: svg.into_bytes().into(),
+    }
+}
+
 /// `glyph` in the theme's text colour: a product whose logo is black.
 pub fn plain_mark(glyph: &'static str) -> ConnIcon {
     ConnIcon {
@@ -1605,6 +1620,26 @@ mod tests {
     /// CR-0046: the object-store kinds with no logo wear a colour of
     /// their own, so the S3 sidebar and its tabs never show a plain glyph
     /// (S3 itself gained a mark in CR-0052 and is checked with the logos).
+    /// A status dot is a picture in the colour asked for, and one colour
+    /// is one picture however many rows wear it.
+    #[test]
+    fn a_status_dot_is_a_picture_in_its_colour() {
+        let parts = |src: egui::ImageSource<'static>| match src {
+            egui::ImageSource::Bytes { uri, bytes } => (
+                uri.to_string(),
+                String::from_utf8_lossy(bytes.as_ref()).into_owned(),
+            ),
+            _ => panic!("a dot is embedded bytes"),
+        };
+        let (uri, svg) = parts(dot_image(egui::Color32::from_rgb(0x2e, 0xa0, 0x43)));
+        assert_eq!(uri, "bytes://dot/2ea043.svg");
+        assert!(svg.contains(r##"fill="#2ea043""##), "{svg}");
+        let (again, _) = parts(dot_image(egui::Color32::from_rgb(0x2e, 0xa0, 0x43)));
+        let (other, _) = parts(dot_image(egui::Color32::from_rgb(0xd2, 0x99, 0x22)));
+        assert_eq!(uri, again);
+        assert_ne!(uri, other);
+    }
+
     #[test]
     fn nexus_keeps_its_green_box_and_webdav_wears_the_shared_folder() {
         // Nexus: the green package glyph (owner, 2026-11-06: "use the

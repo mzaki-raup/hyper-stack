@@ -14,7 +14,7 @@
 use std::time::Duration;
 
 use reqwest::{Method, RequestBuilder, StatusCode};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::secrets::SecretStore;
 use crate::service_auth::{Auth, AuthError, Credential, TokenAs};
@@ -157,6 +157,15 @@ impl ElasticFields {
     /// form holds them: such a profile is not saved.
     pub fn address_has_sign_in(&self) -> bool {
         has_sign_in(&self.url) || has_sign_in(&self.kibana_url)
+    }
+
+    /// The address's host and port, for a list row or a dashboard card:
+    /// no scheme, no sign-in, no path. Read from the text as the profile
+    /// holds it, so a variable in it is shown by its name.
+    pub fn host(&self) -> String {
+        let url = without_sign_in(self.url.trim());
+        let rest = url.split_once("://").map_or(url.as_str(), |(_, r)| r);
+        rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())].to_string()
     }
 
     /// An address with its variables put in, trimmed, without a trailing
@@ -359,6 +368,16 @@ pub struct Alias {
     pub is_write_index: bool,
 }
 
+/// One row of `GET /_data_stream`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DataStream {
+    pub name: String,
+    /// `green`, `yellow` or `red`; empty where the server gives none.
+    pub health: String,
+    /// How many backing indices it has.
+    pub backing: u64,
+}
+
 /// One hit of a search.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Hit {
@@ -508,12 +527,31 @@ impl Elastic {
         Ok(parse_health(&self.get("/_cluster/health").await?))
     }
 
-    /// Every index, open and closed, by name.
+    /// Every index - open, closed and hidden - by name. The hidden ones
+    /// are asked for too (the backing indices of a data stream are
+    /// hidden): a list that wants none drops them by [`Index::hidden`].
     pub async fn indices(&self) -> Result<Vec<Index>> {
         let v = self
-            .get("/_cat/indices?format=json&bytes=b&expand_wildcards=open,closed")
+            .get("/_cat/indices?format=json&bytes=b&expand_wildcards=all")
             .await?;
         Ok(parse_indices(&v))
+    }
+
+    /// Every data stream, by name. None on a server that has no such API
+    /// (it answers 400, 404 or 405).
+    pub async fn data_streams(&self) -> Result<Vec<DataStream>> {
+        let (status, text) = self
+            .call(self.http.request(Method::GET, "/_data_stream"))
+            .await?;
+        if matches!(status.as_u16(), 400 | 404 | 405) {
+            return Ok(Vec::new());
+        }
+        if !status.is_success() {
+            return Err(error_sentence(status, &text));
+        }
+        let v: Value = serde_json::from_str(&text)
+            .map_err(|e| format!("the server's answer was not JSON: {e}"))?;
+        Ok(parse_data_streams(&v))
     }
 
     /// `GET /<index>/_mapping`: each index the name or pattern matches,
@@ -817,6 +855,93 @@ pub fn parse_aliases(v: &Value) -> Vec<Alias> {
         .collect();
     out.sort_by(|a, b| (&a.alias, &a.index).cmp(&(&b.alias, &b.index)));
     out
+}
+
+/// The answer of `GET /_data_stream`, by name.
+pub fn parse_data_streams(v: &Value) -> Vec<DataStream> {
+    let mut out: Vec<DataStream> = v
+        .get("data_streams")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|d| DataStream {
+            name: s(d, "name"),
+            health: s(d, "status").to_ascii_lowercase(),
+            backing: d
+                .get("indices")
+                .and_then(Value::as_array)
+                .map_or(0, |i| i.len() as u64),
+        })
+        .filter(|d| !d.name.is_empty())
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// The top-level keys of a search body that are not its query: with only
+/// these beside a `query`, an object is a body, not a clause.
+pub const SEARCH_BODY_KEYS: &[&str] = &[
+    "_source",
+    "aggregations",
+    "aggs",
+    "collapse",
+    "docvalue_fields",
+    "explain",
+    "fields",
+    "from",
+    "highlight",
+    "indices_boost",
+    "min_score",
+    "pit",
+    "post_filter",
+    "profile",
+    "rescore",
+    "runtime_mappings",
+    "script_fields",
+    "search_after",
+    "seq_no_primary_term",
+    "size",
+    "sort",
+    "stats",
+    "stored_fields",
+    "suggest",
+    "terminate_after",
+    "timeout",
+    "track_scores",
+    "track_total_hits",
+    "version",
+    "knn",
+];
+
+/// The query a line of text stands for, as the Logs source and the Search
+/// tab's quick bar both read it: a Lucene query string, sent as
+/// `query_string`; nothing, which matches everything; or, when it starts
+/// with `{`, a Query DSL object sent as it is. The error is why the text
+/// is not JSON.
+///
+/// A whole search body pasted from elsewhere - Kibana's Inspect copies
+/// `size`, `sort`, `aggs` and more beside the `query` - is read as its
+/// query: an object with a top-level `query` that is an object, and
+/// nothing else at the top but a search body's own keys. The rest of the
+/// body is left out; the caller sets its own size, sort and range.
+pub fn user_query(text: &str) -> Result<Value> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(json!({ "match_all": {} }));
+    }
+    if !text.starts_with('{') {
+        return Ok(json!({ "query_string": { "query": text } }));
+    }
+    let mut object = serde_json::from_str::<Map<String, Value>>(text).map_err(|e| e.to_string())?;
+    let is_body = matches!(object.get("query"), Some(Value::Object(_)))
+        && object
+            .keys()
+            .all(|k| k == "query" || SEARCH_BODY_KEYS.contains(&k.as_str()));
+    if is_body {
+        return Ok(object.remove("query").unwrap_or_default());
+    }
+    Ok(Value::Object(object))
 }
 
 /// One page out of a `_search` answer.
@@ -1299,5 +1424,80 @@ mod tests {
         let old = parse_page(&json!({ "hits": { "total": 7, "hits": [] } }));
         assert_eq!((old.total, old.total_is_lower_bound), (7, false));
         assert_eq!(parse_page(&json!({})), Page::default());
+    }
+
+    /// A card and a list row show where the cluster is, and nothing of a
+    /// sign-in a hand-written profile holds.
+    #[test]
+    fn a_profile_is_shown_by_its_host() {
+        let host = |url: &str| {
+            ElasticFields {
+                url: url.into(),
+                ..Default::default()
+            }
+            .host()
+        };
+        assert_eq!(host("https://es.example.com:9200"), "es.example.com:9200");
+        assert_eq!(host(" http://127.0.0.1:9200/ "), "127.0.0.1:9200");
+        assert_eq!(host("https://es.example.com/prefix?x=1"), "es.example.com");
+        assert_eq!(
+            host("https://bob:pw@es.example.com:9243/"),
+            "es.example.com:9243"
+        );
+        assert_eq!(host("{{es}}"), "{{es}}");
+        assert_eq!(host(""), "");
+    }
+
+    /// One reading of a query line for the Logs source and the Search
+    /// tab: Lucene, nothing, a clause, or a pasted body's query.
+    #[test]
+    fn a_query_line_is_lucene_a_clause_or_a_pasted_body() {
+        assert_eq!(user_query("  "), Ok(json!({ "match_all": {} })));
+        assert_eq!(
+            user_query("status:paid AND total:>50"),
+            Ok(json!({ "query_string": { "query": "status:paid AND total:>50" } }))
+        );
+        assert_eq!(
+            user_query(r#" {"term": {"status": "paid"}} "#),
+            Ok(json!({ "term": { "status": "paid" } }))
+        );
+        assert_eq!(
+            user_query(r#"{"size": 5, "query": {"match": {"name": "lamp"}}, "aggs": {}}"#),
+            Ok(json!({ "match": { "name": "lamp" } }))
+        );
+        // A clause that happens to be called `query` beside a key no body
+        // has is left as it is.
+        let odd = json!({ "query": { "match_all": {} }, "bool": {} });
+        assert_eq!(user_query(&odd.to_string()), Ok(odd));
+        assert!(user_query(r#"{"term": "#).is_err());
+    }
+
+    #[test]
+    fn data_streams_are_read_by_name_with_their_backing_indices() {
+        let streams = parse_data_streams(&json!({ "data_streams": [
+            { "name": "logs-web", "status": "YELLOW",
+              "indices": [{ "index_name": ".ds-logs-web-000001" },
+                          { "index_name": ".ds-logs-web-000002" }] },
+            { "name": "logs-app", "status": "GREEN", "indices": [] },
+            { "status": "GREEN" }
+        ] }));
+        assert_eq!(
+            streams,
+            vec![
+                DataStream {
+                    name: "logs-app".into(),
+                    health: "green".into(),
+                    backing: 0
+                },
+                DataStream {
+                    name: "logs-web".into(),
+                    health: "yellow".into(),
+                    backing: 2
+                },
+            ]
+        );
+        // The bench's answer, which has none, and an answer that is not one.
+        assert!(parse_data_streams(&json!({ "data_streams": [] })).is_empty());
+        assert!(parse_data_streams(&json!(null)).is_empty());
     }
 }

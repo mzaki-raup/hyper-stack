@@ -7,7 +7,7 @@
 #   docker compose --profile core --profile queue up -d
 #   ./seed/seed-all.sh
 #
-# Profiles: core, queue, ci, k8s, idm, bi, elk, etl, heavy (see README.md for RAM per profile).
+# Profiles: core, queue, ci, k8s, idm, bi, elk, cassandra, etl, heavy (see README.md for RAM per profile).
 # Everything a service stores lives in a named volume (hs-bench_<name>).
 
 x-defaults: &defaults
@@ -806,6 +806,45 @@ services:
     depends_on: [elasticsearch]
     mem_limit: 1400m
 
+  # ============================================================== cassandra
+  # Cassandra for the NoSQL activity's CQL driver (docs/10-depth-programme.md,
+  # phase I; FEAT-0172): one node, a 512 MB heap, in a profile of its own
+  # because it holds about 0.8 GB. The image has no switch for authentication,
+  # so the command turns PasswordAuthenticator and CassandraAuthorizer on in
+  # cassandra.yaml before the image's own entrypoint runs. The first start
+  # creates the superuser cassandra/cassandra; seed/seed-cassandra.sh changes
+  # that password and creates the roles, so the healthcheck asks with the new
+  # password first and with the image's default until the seed has run.
+  cassandra:
+    <<: *defaults
+    image: cassandra:5.0
+    profiles: [cassandra]
+    environment:
+      CASSANDRA_CLUSTER_NAME: hs-bench
+      CASSANDRA_DC: dc1
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 128M
+      HS_CASSANDRA_ADMIN_PASSWORD: ${CASSANDRA_ADMIN_PASSWORD}
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        sed -i -e 's/^authenticator:.*/authenticator: PasswordAuthenticator/' \
+               -e 's/^authorizer:.*/authorizer: CassandraAuthorizer/' /etc/cassandra/cassandra.yaml
+        exec docker-entrypoint.sh cassandra -f
+    ports: ["${CASSANDRA_PORT:-9042}:9042"]
+    volumes: [cassandra-data:/var/lib/cassandra, ./seed/data/cassandra:/hs-seed:ro]
+    mem_limit: 1536m
+    healthcheck:
+      # A real CQL query, signed in: the port opens before the roles are there.
+      test: ["CMD-SHELL", "cqlsh -u cassandra -p \"$$HS_CASSANDRA_ADMIN_PASSWORD\" -e 'SELECT release_version FROM system.local' >/dev/null 2>&1 || cqlsh -u cassandra -p cassandra -e 'SELECT release_version FROM system.local' >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 30s
+      retries: 20
+      start_period: 180s
+
   # ============================================================== etl
   # Apache Hop for the ETL activity (docs/tools/etl.md §8.4). The image's
   # entrypoint runs one pipeline and exits, so this keeps it alive for
@@ -861,3 +900,4 @@ volumes:
   ldap-data:
   ldap-config:
   elastic-data:
+  cassandra-data:

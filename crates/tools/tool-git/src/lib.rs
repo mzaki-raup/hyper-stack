@@ -12,6 +12,9 @@ mod blame;
 mod conflict;
 mod diffview;
 mod files;
+pub mod forge;
+mod forge_lists;
+mod forge_view;
 mod history;
 pub mod host;
 pub mod hosts;
@@ -308,6 +311,7 @@ impl GitTool {
                 self.state.language = e.language.clone();
             }
         }
+        bind_credential(&mut self.pane, &repos, &self.state.repo_id);
         drop(repos);
         self.refresh_picture(s);
     }
@@ -850,6 +854,7 @@ impl Tool for GitTool {
         if self.is_home() || self.root().is_none() {
             return Vec::new();
         }
+        let forge = forge_commands(self.pane.forge_host());
         [
             ("git.ai", "Git: Toggle AI Assistant"),
             ("git.tree", "Git: Toggle Tree Column"),
@@ -874,12 +879,28 @@ impl Tool for GitTool {
             ("git.terminal", "Git: Open Terminal Here"),
         ]
         .into_iter()
+        .chain(forge.iter().copied())
         .map(|(id, title)| hs_core::tool::CommandDescriptor {
             id: id.into(),
             title: title.into(),
             shortcut_action: None,
         })
         .collect()
+    }
+
+    /// The vault was unlocked: every repository pane of this tab asks
+    /// its forge again for what the locked vault refused - when the tab
+    /// is next in front, which is the only time a forge is asked.
+    fn on_event(&mut self, ev: &hs_core::events::Event, _cx: &mut ToolContext) {
+        if !matches!(ev, hs_core::events::Event::VaultUnlocked) {
+            return;
+        }
+        self.pane.vault_unlocked();
+        if let Some(h) = self.host.as_mut() {
+            for tab in &mut h.tabs {
+                tab.pane.vault_unlocked();
+            }
+        }
     }
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
@@ -1119,6 +1140,48 @@ impl Tool for GitTool {
     }
 }
 
+/// Hand `pane` the credential the saved repository `repo_id` names
+/// (BUG: a tab restored at start-up had none until its row was clicked -
+/// no Forge section, and Fetch, Pull and Push without the token). An
+/// entry that is no longer in the list leaves the pane as it is.
+fn bind_credential(pane: &mut pane::RepoPane, repos: &hs_core::git_repos::GitRepos, repo_id: &str) {
+    if let Some(entry) = repos.by_id(repo_id) {
+        pane.set_credential(&entry.credential);
+    }
+}
+
+/// The forge's palette commands, for a repository that has one
+/// (FEAT-0163): nothing is offered that could not be filled. GitLab
+/// calls a pull request a merge request; the command's id is the same.
+fn forge_commands(host: Option<forge::Host>) -> &'static [(&'static str, &'static str)] {
+    match host {
+        None => &[],
+        Some(forge::Host::GitLab) => &[
+            ("git.forge.refresh", "Git: Refresh Forge"),
+            ("git.forge.pull_requests", "Git: Merge Requests"),
+            ("git.forge.issues", "Git: Issues"),
+            ("git.forge.checks", "Git: Checks"),
+            (
+                "git.forge.create_pull_request",
+                "Git: Create Merge Request…",
+            ),
+            ("git.forge.create_issue", "Git: Create Issue…"),
+            ("git.forge.open_log", "Git: Open Selected in Browser"),
+            ("git.forge.copy_link", "Git: Copy Selected Link"),
+        ],
+        Some(forge::Host::GitHub | forge::Host::Forgejo) => &[
+            ("git.forge.refresh", "Git: Refresh Forge"),
+            ("git.forge.pull_requests", "Git: Pull Requests"),
+            ("git.forge.issues", "Git: Issues"),
+            ("git.forge.checks", "Git: Checks"),
+            ("git.forge.create_pull_request", "Git: Create Pull Request…"),
+            ("git.forge.create_issue", "Git: Create Issue…"),
+            ("git.forge.open_log", "Git: Open Selected in Browser"),
+            ("git.forge.copy_link", "Git: Copy Selected Link"),
+        ],
+    }
+}
+
 /// Whether `path` is a Git repository (it has a `.git`), from memory.
 ///
 /// The dashboard asked for every saved repository without one, and a
@@ -1145,6 +1208,79 @@ fn is_repo_at(path: &Path, now: std::time::Instant) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FEAT-0163: a repository with a forge has the four forge commands in
+    /// the palette, one without has none, and GitLab's list is named for
+    /// merge requests under the same id.
+    #[test]
+    fn the_forge_commands_are_offered_only_where_there_is_a_forge() {
+        assert!(forge_commands(None).is_empty());
+        let ids = |host| -> Vec<&str> {
+            forge_commands(Some(host))
+                .iter()
+                .map(|(id, _)| *id)
+                .collect()
+        };
+        let want = [
+            "git.forge.refresh",
+            "git.forge.pull_requests",
+            "git.forge.issues",
+            "git.forge.checks",
+            "git.forge.create_pull_request",
+            "git.forge.create_issue",
+            "git.forge.open_log",
+            "git.forge.copy_link",
+        ];
+        for host in [
+            forge::Host::GitHub,
+            forge::Host::GitLab,
+            forge::Host::Forgejo,
+        ] {
+            assert_eq!(ids(host), want, "{host:?}");
+        }
+        assert_eq!(
+            forge_commands(Some(forge::Host::GitLab))[1].1,
+            "Git: Merge Requests"
+        );
+        assert_eq!(
+            forge_commands(Some(forge::Host::Forgejo))[1].1,
+            "Git: Pull Requests"
+        );
+        // Every one of them is a command the pane answers.
+        let pane = include_str!("pane.rs");
+        for id in want {
+            assert!(
+                pane.contains(&format!("\"{id}\" if")) || pane.contains(&format!("\"{id}\" |")),
+                "{id}"
+            );
+        }
+    }
+
+    /// A tab restored at start-up shows a saved repository without its
+    /// row having been clicked: it is handed the entry's credential all
+    /// the same, and again when the entry is given another.
+    #[test]
+    fn a_restored_tab_has_its_saved_repositorys_credential() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut repos = hs_core::git_repos::GitRepos::load(&dir.path().join("git-repos.toml"));
+        let mut entry = hs_core::git_repos::RepoEntry::for_path(dir.path().join("demo"));
+        entry.credential = "01CRED".into();
+        let id = entry.id.clone();
+        repos.upsert(entry.clone()).unwrap();
+
+        let mut pane = pane::RepoPane::default();
+        assert_eq!(pane.credential(), "", "a restored pane starts with none");
+        bind_credential(&mut pane, &repos, &id);
+        assert_eq!(pane.credential(), "01CRED");
+        // The entry is given another credential in Settings.
+        entry.credential = "01OTHER".into();
+        repos.upsert(entry).unwrap();
+        bind_credential(&mut pane, &repos, &id);
+        assert_eq!(pane.credential(), "01OTHER");
+        // An entry that left the list leaves the pane as it is.
+        bind_credential(&mut pane, &repos, "01GONE");
+        assert_eq!(pane.credential(), "01OTHER");
+    }
 
     /// BUG-0089: the second frame does not ask the disk - a `.git` made
     /// inside the second is not seen until the second is over.
@@ -1217,6 +1353,8 @@ mod tests {
         for src in [
             include_str!("conflict.rs"),
             include_str!("files.rs"),
+            include_str!("forge_lists.rs"),
+            include_str!("forge_view.rs"),
             include_str!("history.rs"),
             include_str!("pane.rs"),
             include_str!("tree.rs"),

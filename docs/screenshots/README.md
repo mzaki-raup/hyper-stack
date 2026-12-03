@@ -37,6 +37,23 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-03: the Forge section of the Git activity (FEAT-0163 to FEAT-0166)
+
+Taken from the `feat/depth-j-forge` debug build on the scratch data
+folder at 1736 x 900, against the bench's Forgejo and its `demo`
+repository. The data on screen is made up: among it a pull request and
+an issue created from the app during the check.
+
+- `git-forge.png` - a repository tab on a Forgejo repository: the Forge
+  section in the tree (Pull Requests 1, Issues 2, Checks with an amber
+  dot, the same dot on the current branch's row) and the Issues view
+  open - its toolbar with Refresh and Create Issue, the State dropdown,
+  the filter field, Load More and a table of two issues.
+
+Like the Logs HTTP Server screenshot below (FEAT-0161), this one was not
+taken with `gui-smoke.ps1`: the window was driven from behind the others
+and captured the way that entry describes.
+
 ## 2026-12-03: the Logs HTTP Server source (FEAT-0161)
 
 Taken from the `feat/logs-http-source` debug build on the scratch data

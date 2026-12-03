@@ -89,6 +89,11 @@ pub fn numeric_cell(text: &str) -> f64 {
     }
 }
 
+/// What draws a caller's items in a row's right-click menu
+/// ([`DataTable::show_with_menu`]): given the menu's `Ui` and the row, as
+/// an index into `rows`.
+pub type RowMenu<'a> = &'a mut dyn FnMut(&mut egui::Ui, usize);
+
 pub struct DataTable<'a> {
     pub theme: &'a Theme,
     pub columns: &'a [ColumnSpec],
@@ -170,6 +175,31 @@ impl DataTable<'_> {
         ui: &mut egui::Ui,
         state: &mut TableState,
         cell_colour: &dyn Fn(usize, usize) -> Option<egui::Color32>,
+    ) -> TableResponse {
+        self.show_rows(ui, state, cell_colour, None)
+    }
+
+    /// [`DataTable::show_coloured`] with the caller's items in each row's
+    /// right-click menu, in place of the built-in Copy Row: `row_menu`
+    /// draws them for the row it is given (an index into `rows`) inside
+    /// the row's own `context_menu`, so the menu opens, closes and takes
+    /// the keyboard as every other menu does.
+    pub fn show_with_menu(
+        &self,
+        ui: &mut egui::Ui,
+        state: &mut TableState,
+        cell_colour: &dyn Fn(usize, usize) -> Option<egui::Color32>,
+        row_menu: RowMenu<'_>,
+    ) -> TableResponse {
+        self.show_rows(ui, state, cell_colour, Some(row_menu))
+    }
+
+    fn show_rows(
+        &self,
+        ui: &mut egui::Ui,
+        state: &mut TableState,
+        cell_colour: &dyn Fn(usize, usize) -> Option<egui::Color32>,
+        mut row_menu: Option<RowMenu<'_>>,
     ) -> TableResponse {
         let mut resp = TableResponse::default();
         // No columns is no table: a header band with no titles reads as a
@@ -345,7 +375,9 @@ impl DataTable<'_> {
                             if r.secondary_clicked() {
                                 resp.secondary = Some(data_idx);
                             }
-                            if self.built_in_menu {
+                            if let Some(menu) = row_menu.as_deref_mut() {
+                                r.context_menu(|ui| menu(ui, data_idx));
+                            } else if self.built_in_menu {
                                 r.context_menu(|ui| {
                                     if ui.button(self.copy_row_label).clicked() {
                                         copy_row = Some(data_idx);
@@ -662,6 +694,94 @@ mod tests {
         assert_ne!(normal, accent);
         assert_eq!(text_colour(&shapes, "picked"), Some(normal));
         assert_eq!(text_colour(&shapes, "other"), Some(normal));
+    }
+
+    /// A caller's row menu is the row's own context menu: a right-click
+    /// on a row opens it for that row, and a click on an item reaches the
+    /// caller with the row's index.
+    #[test]
+    fn a_callers_row_menu_opens_on_the_row_that_was_right_clicked() {
+        let theme = Theme::dark();
+        let cols = [ColumnSpec::new("name", 120.0)];
+        let rows = vec![vec!["first".to_string()], vec!["second".to_string()]];
+        let t = DataTable {
+            theme: &theme,
+            columns: &cols,
+            rows: &rows,
+            row_height: 18.0,
+            show_filter: false,
+            copy_row_label: "Copy Row",
+            built_in_menu: false,
+            row_icons: None,
+            empty_hint: None,
+        };
+        let ctx = egui::Context::default();
+        let mut st = TableState::default();
+        let mut chosen = None;
+        let mut frame = 0;
+        let mut run = |events: Vec<egui::Event>, chosen: &mut Option<usize>| {
+            frame += 1;
+            let input = egui::RawInput {
+                time: Some(f64::from(frame) / 60.0),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                t.show_with_menu(ui, &mut st, &|_, _| None, &mut |ui, row| {
+                    if ui.button("Open It").clicked() {
+                        *chosen = Some(row);
+                        ui.close();
+                    }
+                });
+            })
+            .shapes
+        };
+        let place = |shapes: &[egui::epaint::ClippedShape], text: &str| {
+            fn find(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
+                match shape {
+                    egui::Shape::Text(t) if t.galley.text() == text => {
+                        Some(egui::Rect::from_min_size(t.pos, t.galley.size()).center())
+                    }
+                    egui::Shape::Vec(all) => all.iter().find_map(|s| find(s, text)),
+                    _ => None,
+                }
+            }
+            shapes.iter().find_map(|c| find(&c.shape, text))
+        };
+        let click = |at: egui::Pos2, button: egui::PointerButton| {
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            [
+                vec![egui::Event::PointerMoved(at)],
+                vec![press(true)],
+                vec![press(false)],
+            ]
+        };
+        run(Vec::new(), &mut chosen);
+        let shapes = run(Vec::new(), &mut chosen);
+        assert!(place(&shapes, "Open It").is_none(), "no menu yet");
+        let second = place(&shapes, "second").expect("the row is drawn");
+        for events in click(second, egui::PointerButton::Secondary) {
+            run(events, &mut chosen);
+        }
+        let shapes = run(Vec::new(), &mut chosen);
+        let item = place(&shapes, "Open It").expect("the menu is open");
+        assert_eq!(chosen, None, "opening it chooses nothing");
+        for events in click(item, egui::PointerButton::Primary) {
+            run(events, &mut chosen);
+        }
+        assert_eq!(chosen, Some(1), "the row that was right-clicked");
+        let shapes = run(Vec::new(), &mut chosen);
+        let shapes = if place(&shapes, "Open It").is_some() {
+            run(Vec::new(), &mut chosen)
+        } else {
+            shapes
+        };
+        assert!(place(&shapes, "Open It").is_none(), "a choice closes it");
     }
 
     /// A header band inside a card stops at the card's edge; it never

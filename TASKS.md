@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.19.0
 Features : FEAT-0174
-Bugs : BUG-0101
+Bugs : BUG-0103
 Change Request : CR-0104
 ```
 
@@ -169,7 +169,7 @@ Change Request : CR-0104
 > yet.
 
 ### FEAT-0172 · NoSQL: a Cassandra / ScyllaDB connection
-- **State:** Pending · **Spec:** docs/tools/nosql.md (*Cassandra / ScyllaDB*: the connection) · **Phase:** I
+- **State:** In-Progress · **Spec:** docs/tools/nosql.md (*Cassandra / ScyllaDB*: the connection) · **Phase:** I
 - **Branch:** feat/depth-i-cassandra
 - **Source:** owner, 2026-12-03
 - **Scope:** the `scylla` crate behind an ADR and `cargo deny`, its TLS feature chosen so that neither OpenSSL nor a second rustls crypto provider enters the tree (GOTCHAS, *Build and Dependency*: the ring / aws-lc double-provider panic); `StoreKind::Cassandra` and every match on it (`store.rs`, `profile.rs`, the tab's factory); profile kind `cassandra` (already in `hs_core::connections::KINDS`) with its fields - Contact Points, Port (9042), Datacenter, Keyspace, Username, Password in the vault, TLS, CA File; the Settings → NoSQL form showing only those; Test Connection (release version and cluster name from `system.local`); `launcher::tool_for_kind` and its test, the sidebar and dashboard lists, the product's mark and brand colour, Settings → Security → Credentials; the bench's `cassandra` profile with a seed (a keyspace with every CQL type the spec maps) and `HS_CASSANDRA`
@@ -177,7 +177,7 @@ Change Request : CR-0104
 - [ ] `StoreKind::Cassandra`, the profile fields and their resolve, the connect arm
 - [ ] The Settings → NoSQL form for the kind; Test Connection
 - [ ] Launcher, lists, mark, Credentials page
-- [ ] Bench: the `cassandra` profile, the seed, `HS_CASSANDRA`; bench/README and `.env.example`
+- [x] Bench: the `cassandra` profile, the seed, `HS_CASSANDRA`; bench/README and `.env.example` — 2026-12-03: its own `cassandra` profile (Cassandra 5.0.9, password authentication on), the seed and `HS_CASSANDRA` - commit 82e77e0; seeded counts read back as `dev`
 - [ ] Test: the profile's round trip; contact points parsed (one, several, with and without a port); a saved password greps clean from the data folder; a live connect gated on `HS_CASSANDRA`
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the bench Cassandra: add the connection, Test Connection, the tab opens and names the version; the form through *Checking a screen*
@@ -217,8 +217,10 @@ Change Request : CR-0104
 > **ELK**: Elasticsearch and OpenSearch as a Logs source and a NoSQL
 > Search tab, with Kibana deep links - depth-programme phase M. Spec
 > `docs/tools/elk.md`. Specified 2026-12-03 on the owner's "Start on
-> Phase I,J,M and FEAT-0161"; the spec's §11 holds three questions for
-> the owner (KQL, OpenSearch Dashboards, where the profile is edited).
+> Phase I,J,M and FEAT-0161"; the spec's §11 holds two questions for
+> the owner (KQL, OpenSearch Dashboards); the profile is edited in
+> Settings → Connections, as the other NoSQL kinds are (the spec was
+> corrected against the code the same day).
 > The bench's `elk` profile (Elasticsearch 8.15.3, Kibana) is the live
 > server; OpenSearch has none here.
 
@@ -226,7 +228,7 @@ Change Request : CR-0104
 - **State:** Pending · **Spec:** docs/tools/elk.md §3, §4 · **Phase:** M
 - **Branch:** feat/depth-m-elk
 - **Source:** owner, 2026-12-03
-- **Scope:** `hs_core::elastic` on `hs_core::service_http` - info (product, version, cluster name), cluster health, indices, mapping, aliases, lifecycle, search, the point in time in both products' spellings - with the server's own error as the sentence; the `elasticsearch` profile's fields (URL, Credential through `hs_core::service_auth`: None, Username and Password, Token, API Key as `Authorization: ApiKey`; Verify TLS, CA File, Kibana URL, Default Index Pattern) with `from_table`, `write_into`, `secret_fields` and `resolve`; the Settings → NoSQL form for the kind with Use Saved Credential; Test Connection naming the product, version and cluster; `launcher::tool_for_kind` (and its test, which asserts today that no tool opens the kind), Settings → Security → Credentials, the product's mark for Elasticsearch and for OpenSearch
+- **Scope:** `hs_core::elastic` on `hs_core::service_http` - info (product, version, cluster name), cluster health, indices, mapping, aliases, lifecycle, search, the point in time in both products' spellings - with the server's own error as the sentence; the `elasticsearch` profile's fields (URL, Credential through `hs_core::service_auth`: None, Username and Password, Token, API Key as `Authorization: ApiKey`; Verify TLS, CA File, Kibana URL, Default Index Pattern) with `from_table`, `write_into`, `secret_fields` and `resolve`; the kind's own form in Settings → Connections with Use Saved Credential; Test Connection naming the product, version and cluster; `launcher::tool_for_kind` (and its test, which asserts today that no tool opens the kind), Settings → Security → Credentials, the Elasticsearch mark for both products, no new logo
 - [ ] The client and its types; both products' spellings chosen from `info`
 - [ ] The profile's fields, resolve and the vault
 - [ ] The Settings form; Test Connection
@@ -240,7 +242,7 @@ Change Request : CR-0104
 - **State:** Pending · **Spec:** docs/tools/elk.md §5 (and the source row in docs/tools/logs.md §4) · **Phase:** M
 - **Branch:** feat/depth-m-elk
 - **Depends on:** FEAT-0167
-- **Scope:** `SourceSpec::Elasticsearch { conn_id, index, query, time_field, follow_secs }` with its label, describe, icon, uri and the workspace round trip; the Add Source form's kind - the connection picked with its mark, Index Pattern and Time Field as `form::pick_field`s filled from the server, Query, Follow with its interval, History Lines (1 to 10,000), Test Connection with the hit count; the reader on the runtime - newest first by the time field, the last 24 hours on the first read, a Lucene query string or a Query DSL object; a hit into a record (text, time, level, the `_source` flattened into fields with `_index` and `_id`); Follow by polling with a one-millisecond overlap and the dedupe by `_index` and `_id`; Load Older by `search_after` inside a point in time, by time where the server has none; the errors in the tab's error state; the product's mark and the rotating colour on the row, tab, header band and dashboard card
+- **Scope:** `SourceSpec::Elasticsearch { conn_id, index, query, time_field, follow_secs }` with its label, describe, icon, uri and the workspace round trip; the Add Source form's kind - the connection picked with its mark, Index Pattern and Time Field as `form::pick_field`s filled from the server, Query, Follow with its interval, History Lines (1 to 10,000), Test Connection with the hit count; the reader on the runtime - newest first by the time field, the last 24 hours on the first read, a Lucene query string or a Query DSL object; a hit into a record (text, time, level, the `_source` flattened into fields with `_index` and `_id`); Follow by polling with a one-millisecond overlap and the dedupe by `_index` and `_id`; Load Older by `search_after` inside a point in time, by time where the server has none; the errors in the tab's error state; the Elasticsearch mark and the rotating colour on the row, tab, header band and dashboard card
 - [ ] The source spec and its round trip
 - [ ] The form's kind with its pick fields and Test Connection
 - [ ] The reader: first read, the record mapping, Follow
@@ -254,7 +256,7 @@ Change Request : CR-0104
 - **State:** Pending · **Spec:** docs/tools/elk.md §6 · **Phase:** M
 - **Branch:** feat/depth-m-elk
 - **Depends on:** FEAT-0167
-- **Scope:** an `elasticsearch` connection opened in the NoSQL activity as a tab of its own shape beside the `DocStore` tab: the browse column (Indices with the health dot, a filter and Show Hidden; Aliases; Data Streams; Refresh; hidden by the toolbar's first toggle, resizable); the Overview `DataTable` of the indices; for a picked index the sub-tabs Search (the Query DSL body in `hs-editor`, the Lucene quick bar, Run on Ctrl+Enter, the hits in the table / tree / JSON views with `_id` and `_score` first, the picked hit beside the list, the status line, Next by `search_after` or `from`, the Aggregations view), Mappings (the field tree with a filter, and the raw JSON), Aliases and Lifecycle (read-only); the header band with the product's mark, version and health; the AI Assistant told the index, the field names and the body, never the hits; the palette commands; nothing in the tab writes
+- **Scope:** an `elasticsearch` connection opened in the NoSQL activity as a tab of its own shape beside the `DocStore` tab: the browse column (Indices with the health dot, a filter and Show Hidden; Aliases; Data Streams; Refresh; hidden by the toolbar's first toggle, resizable); the Overview `DataTable` of the indices; for a picked index the sub-tabs Search (the Query DSL body in `hs-editor`, the Lucene quick bar, Run on Ctrl+Enter, the hits in the table / tree / JSON views with `_id` and `_score` first, the picked hit beside the list, the status line, Next by `search_after` or `from`, the Aggregations view), Mappings (the field tree with a filter, and the raw JSON), Aliases and Lifecycle (read-only); the header band with the Elasticsearch mark, the product's name, version and health; the AI Assistant told the index, the field names and the body, never the hits; the palette commands; nothing in the tab writes
 - [ ] The tab's shape and the browse column
 - [ ] Overview
 - [ ] Search: editor, quick bar, hits, paging, aggregations
@@ -283,7 +285,7 @@ Change Request : CR-0104
 - **Branch:** feat/depth-m-elk
 - **Depends on:** FEAT-0167
 - **Scope:** the NoSQL dashboard's Saved Connections card for an `elasticsearch` profile shows the cluster's health (the word with its coloured dot), nodes and unassigned shards, asked once when the dashboard is shown and on Refresh, never on a timer and never in the frame; an unreachable cluster says so on its card
-- [ ] The health read and its pending shape
+- [ ] The health read, asked once per showing
 - [ ] The card
 - [ ] Test: green, yellow, red and unreachable into the card's line; the dashboard asks once per showing
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
@@ -300,72 +302,102 @@ Change Request : CR-0104
 > the live server; GitHub and GitLab are verified from recorded answers,
 > there being no token for them here.
 
+### BUG-0102 · Git: a repository tab restored at start-up runs without its saved credential
+- **State:** Completed · **Spec:** docs/tools/git-activity.md §2.2
+- **Branch:** feat/depth-j-forge
+- **Source:** found 2026-12-03 while seeding a scratch folder for the Forge section's screen check: `GitTool::new` restored a tab's root and never bound the repository's credential; only a click on its sidebar row (`show_entry`) did
+- **Scope:** a tab restored at start-up for a saved repository ran Fetch, Pull and Push without the saved token - anonymously, or with whatever the machine's own credential helper had - until its row in the sidebar was clicked. The tab binds its entry's credential when it is restored (`bind_credential`, from `refresh_from_entry`)
+- [x] Seen by reading (above); confirmed by the builder of FEAT-0163 before the fix
+- [x] Test: `a_restored_tab_has_its_saved_repositorys_credential` — 2026-12-03
+- [x] Fix: `refresh_from_entry` binds the entry's credential — 2026-12-03, in commit 11bf553 with the review's other fixes
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-03: all green at a74ebe8 (108 test binaries, 2,035 tests, none failed; deny ok; the release build's self-test ok)
+- [x] App: `--data-dir ./tmp-data` — a repository tab restored at start-up shows its Forge section and pushes with its token, without its row being clicked — 2026-12-03: the tab came back at start-up with its Forge section and counts, and Push from it went through with the saved token, its sidebar row never clicked
+- [x] Docs: CHANGELOG — 2026-12-03
+- **Notes:** older than this branch (the credential was never bound on restore), found here because the Forge section needs the credential to exist at all.
+
+### BUG-0103 · Git: the machine's credential helper is asked before the saved credential
+- **State:** Completed · **Spec:** docs/tools/git-activity.md §2.2
+- **Branch:** feat/depth-j-forge
+- **Source:** seen on screen 2026-12-03 while checking FEAT-0163: Push from the app, with a saved token, hung, and a Forgejo sign-in page opened in the owner's browser - Git Credential Manager had been asked first
+- **Scope:** the saved credential reaches git as a `credential.helper` set through the environment, which git reads *after* the system, global and repository configuration; helpers are asked in that order, so on a machine with Git for Windows (`credential.helper = manager`) the manager answered first - with a login it had stored for that host, or with a sign-in window for a host it did not know - and the saved token was only a fallback. An empty `credential.helper` first clears the list, so for the one command the saved credential is the only helper. Every network verb that hands a credential to git is covered: Fetch, Pull, Push, Clone, Check Out of a pull request
+- [x] Seen on screen (above): the push hung on `git-credential-manager.exe` and a browser sign-in page
+- [x] Test: `the_saved_credential_is_asked_before_any_other_helper` (hs-git) - a repository's own helper stands in for the machine's and must not be asked; failed before the fix with the other helper's login — 2026-12-03
+- [x] Fix: `hs_git::write::credential_env` resets the helper list before naming its own — 2026-12-03
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-03: all green at a74ebe8 (108 test binaries, 2,035 tests, none failed; deny ok; the release build's self-test ok)
+- [x] App: `--data-dir ./tmp-data` — Push to the bench Forgejo with a saved token on this machine (Git Credential Manager installed): it goes through, no window opens — 2026-12-03: Push and Set Upstream to the bench Forgejo with the saved token: `branch 'forge-check' set up to track 'origin/forge-check'`, no `git-credential-manager` process and no window (before the fix the same push hung on it and a sign-in page opened)
+- [x] Docs: spec · CHANGELOG · GOTCHAS — 2026-12-03
+- **Notes:** a repository with no saved credential still gets the machine's helpers, as plain git would - that is the user's own set-up, not the app's.
+
 ### FEAT-0162 · Git: the forge client
-- **State:** Pending · **Spec:** docs/tools/git-activity.md (Forge: *Which repositories have one*, *The client*) · **Phase:** J
+- **State:** Completed · **Spec:** docs/tools/git-activity.md (Forge: *Which repositories have one*, *The client*) · **Phase:** J
 - **Branch:** feat/depth-j-forge
 - **Source:** owner, 2026-12-03
 - **Scope:** `tool_git::forge` on `hs_core::service_http`, with the API base from `hosts::api_base` and the token from `auth::resolve`: which repository has a forge (its credential's kind and its `origin` on that host) and the project path from the remote URL in its https, scp-like and `ssh://` forms, GitLab subgroups kept; the shared `PullRequest`, `Issue` and `Check` types; for GitHub, GitLab and Forgejo / Gitea - pull requests and issues by state, 50 at a time, the labels, the default branch, the checks of a commit (GitHub's check runs and statuses together, GitLab's newest pipeline and its jobs, Forgejo's statuses) and the combined state; the creates of FEAT-0164 and FEAT-0165 with the body each host wants; a refusal as a sentence; the token in no log line and no URL
-- [ ] The remote-URL parser and the forge of a repository
-- [ ] The three hosts' lists into the shared types
-- [ ] Checks and the combined state
-- [ ] The two creates
-- [ ] Test: the parser on every URL form (a port, `.git`, subgroups, another host refused); each host's recorded answers through a local mock server - the lists, a fork's head, a draft, GitHub's issue list with its pull requests dropped, the checks and their combined state, the creates' bodies, a 401; **the token greps clean from the log**; live against `HS_FORGEJO` (the `demo` repository: lists, a commit's statuses)
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — nothing on screen in this item; its lists are seen with FEAT-0163
-- [ ] Docs: spec · CHANGELOG
+- [x] The remote-URL parser and the forge of a repository — 2026-12-03: `forge::place_of`; the port is not compared (SSH and HTTPS ports differ), and a forge served below a path keeps that path out of the project
+- [x] The three hosts' lists into the shared types — 2026-12-03: GitLab's Closed asks for merged and closed both, as the other two count them
+- [x] Checks and the combined state — 2026-12-03
+- [x] The two creates — 2026-12-03: Forgejo's draft prefix is `WIP:` (its default), not `Draft:` - the spec is corrected; a label carries its id because Forgejo's create takes ids
+- [x] Test: the parser on every URL form (a port, `.git`, subgroups, another host refused); each host's recorded answers through a local mock server - the lists, a fork's head, a draft, GitHub's issue list with its pull requests dropped, the checks and their combined state, the creates' bodies, a 401; **the token greps clean from the log**; live against `HS_FORGEJO` (the `demo` repository: lists, a commit's statuses) — 2026-12-03: 12 unit tests in `forge.rs` and `tests/forge.rs` on a mock server over a real socket (4), where the token is asserted to be in the Authorization header of every request and in no address, body or error sentence - the client writes no log line at all; live against the bench's Forgejo 11.0.16 `demo` repository **anonymously** (the repository, both lists, labels, the default branch's statuses, a wrong token refused in words) - no access token for it is kept in `bench/.state`, so the creates were not made live
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-03: all green at a74ebe8 (108 test binaries, 2,035 tests, none failed; deny ok; the release build's self-test ok)
+- [x] App: `--data-dir ./tmp-data` — nothing on screen in this item; its lists are seen with FEAT-0163 — 2026-12-03: its lists, counts and checks seen through FEAT-0163 to FEAT-0166 against the bench Forgejo; with a token, the two creates too (pull request #2 as a draft by its `WIP:` title - Forgejo's own `draft` field said true - and issue #3)
+- [x] Docs: spec · CHANGELOG — 2026-12-03
 
 ### FEAT-0163 · Git: the Forge section of the tree
-- **State:** Pending · **Spec:** docs/tools/git-activity.md (Forge: *The tree*, *When it is read*) · **Phase:** J
+- **State:** In-Progress · **Spec:** docs/tools/git-activity.md (Forge: *The tree*, *When it is read*) · **Phase:** J
 - **Branch:** feat/depth-j-forge
 - **Depends on:** FEAT-0162
 - **Scope:** a Forge section under Stashes and Submodules for a repository that has a forge, its head with Refresh: Pull Requests (Merge Requests on GitLab) and Issues with their open counts, Checks with the head's combined state as a coloured dot, the same dot on the current branch's row; each row opening its view in the centre column; read when the tab is first shown, on Refresh and after a push that succeeded, Checks then polled every 15 s while one is pending or running and the tab is in front; the loading state and the error state with the server's refusal and Open Settings; `git.forge.refresh` and the three view commands in the palette
-- [ ] The section, its rows and counts
-- [ ] The read on show, on Refresh and after push; the Checks poll and where it stops
-- [ ] Loading and error states
-- [ ] Palette commands
-- [ ] Test: a repository without a credential, with a Generic one and with an origin on another host draws no section; the counts from the lists; the poll stops when every check has ended and when the tab is not in front; `egui_kittest` over the section's states
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] The section, its rows and counts — 2026-12-03: `forge_view::ForgeView` and `tree::forge_section`, under Stashes (the tree has no Submodules section); a full first page reads `50+`; the three rows wear a coloured glyph, no Material picture being bundled for these kinds
+- [x] The read on show, on Refresh and after push; the Checks poll and where it stops — 2026-12-03: `ForgeView::tick`, run from the pane's `ui` and so only for the tab in front; a head with no checks is asked again for two minutes after a push, a CI registering its first check a moment later; a head that was never pushed is not asked about. The pane's step from a finished push to the read is compiled, not tested: it is the App box's "a push moving the dot"
+- [x] Loading and error states — 2026-12-03: the error state when both lists are refused or the vault is locked; a list refused on its own keeps its row without a count
+- [x] Palette commands — 2026-12-03: `git.forge.refresh`, `git.forge.pull_requests`, `git.forge.issues`, `git.forge.checks`, only for a repository with a forge; no default chords - the activity's commands name no shortcut action, and the spec's "rebindable, with free default chords" is not built
+- [x] Test: a repository without a credential, with a Generic one and with an origin on another host draws no section; the counts from the lists; the poll stops when every check has ended and when the tab is not in front; `egui_kittest` over the section's states — 2026-12-03: 18 tests in `forge_view.rs`, `tree.rs` and `lib.rs`, four of them through `ForgeView::tick` on a real runtime against a mock forge over a socket and a temporary repository (the counts, the poll asked for only by a frame, an unpushed head, a 401 and a locked vault). **Not `egui_kittest`**: it is not a dependency of `tool-git` and adding one was outside this change, so the section's and the views' states are drawn on a bare `egui::Context` and read back from the painted text and dots, with clicks placed on that text (`forge_view::testing::Screen`). "Not in front" is `tick` not being called; the poll's pace and its end are tested on the pure `poll_every` and `due` (after the review of 2026-12-03)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-03: all green at a74ebe8 (108 test binaries, 2,035 tests, none failed; deny ok; the release build's self-test ok)
 - [ ] App: `--data-dir ./tmp-data` — the bench Forgejo's `demo` clone: the section with its counts and the Checks dot, Refresh, a push moving the dot, a wrong token's error state and Open Settings; a local-only repository with no section; the tree through *Checking a screen*
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS — 2026-12-03
+- **Notes:** **Seen on screen 2026-12-03** (the scratch data folder with a Forgejo credential and a clone of the bench Forgejo's `demo`; the window driven from behind the others (GOTCHAS, Headless and GUI Testing), which cannot show a right-click menu or a tooltip): the Forge section under Stashes with Pull Requests 0 then 1, Issues 1 then 2 and the Checks dot muted, then amber after a push from the app (on the current branch's row too); its Refresh pressed with the counts staying right; a wrong token's refusal, wrapped whole after a fix (it had been one row cut with an ellipsis), with Open Settings landing on Settings → Git; a repository with no credential and no remote drawing no section; a restored tab drawing it without a click. **Not seen, so the App box is open:** the tooltips (the dot's words, the Refresh hint), the Refresh's disabled look while reading, and the tree column dragged down to its new minimum.
 
 ### FEAT-0164 · Git: pull and merge requests
-- **State:** Pending · **Spec:** docs/tools/git-activity.md (Forge: *Pull requests*, *Guards*) · **Phase:** J
+- **State:** In-Progress · **Spec:** docs/tools/git-activity.md (Forge: *Pull requests*, *Guards*) · **Phase:** J
 - **Branch:** feat/depth-j-forge
 - **Depends on:** FEAT-0163
 - **Scope:** the Pull Requests view - a `DataTable` (#, Title, Author, Branches, State, Updated), the State dropdown, the filter, Load More, Refresh; a row's menu with glyphs: Open in Browser (`OpenRequest::Url`), Check Out, Copy Link; Check Out as a Job with cancel - a same-repository head fetched from `origin` and checked out tracking it, a fork's through `pull/<n>/head` into `pr-<n>` or `merge-requests/<n>/head` into `mr-<n>`, git's own refusal shown when the work tree would be overwritten; Create Pull Request as an inline panel - Title from the last commit subject, Description, Base as a `form::pick_field` of the remote's branches with the default branch chosen, Draft (the host's flag on GitHub, the `Draft:` prefix elsewhere), disabled with the reason when the branch is the base or is not pushed, saying where it will be created; the toast with the number and the list read again
-- [ ] The view and its table, filter and paging
-- [ ] Open in Browser, Copy Link
-- [ ] Check Out, same repository and fork
-- [ ] Create Pull Request
-- [ ] Test: the fetch ref for each host and for a fork; the create body per host with and without Draft; Create disabled for the base branch and for an unpushed one; the row menu's items each with a glyph; a checkout over local changes leaves the work tree as it was
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] The view and its table, filter and paging — 2026-12-03: `forge_lists::pulls_view` on the list, table, filter and row menu written once for this view and Issues (`List`, `ListTable`, `list_ui`); the rows built when the list, the language or the filter change; Closed and All read the open first page beside them so the tree's count stays the open rows'
+- [x] Open in Browser, Copy Link — 2026-12-03: the row's menu and a double-click; only an `http` or `https` address. The pane's hand-over to the Browser and the clipboard is compiled, not tested: the App box's
+- [x] Check Out, same repository and fork — 2026-12-03: `forge_lists::checkout_plan` and `check_out`, run as an operation of the pane with the credential as Fetch has it - **not a Job with cancel**, the pane's network verbs not being Jobs; `hs_git::write::fetch_ref_env` added for the one-refspec fetch; a head branch name git would not take is refused before git runs
+- [x] Create Pull Request — 2026-12-03: the panel, `pull_blocked` for the reason under Create, the default branch offered once as the base; a create onto a protected pattern asks first (`forge_view::guarded_target`, the pane's confirmation bar) - the activity has no protected environment of its own. The confirmation bar's step is compiled, not tested
+- [x] Test: the fetch ref for each host and for a fork; the create body per host with and without Draft; Create disabled for the base branch and for an unpushed one; the row menu's items each with a glyph; a checkout over local changes leaves the work tree as it was — 2026-12-03: 21 tests in `forge_lists.rs` and `forge_view.rs` and one in `hs-git` - the refspecs and branch names per host; the panel's Create handing over a `NewPull` with and without Draft (the bodies per host are FEAT-0162's `a_new_pull_request_is_written_the_way_each_host_reads_it`); the five reasons; the menu's three items read off the painted text, each led by a glyph, and their picks by placed clicks; three checkouts on temporary repositories with a real origin - tracking `origin/topic`, a fork's `refs/pull/7/head` into `pr-7`, and one over an uncommitted change refused with git's sentence, the file, an untracked file and the branch as they were and nothing stashed; a create, a refused one and a locked vault through `ForgeView::tick` against a mock forge. Drawn on a bare `egui::Context`, not `egui_kittest`, as under FEAT-0163. Found by them: a menu at the pointer closing in the frame it opened (GOTCHAS), which the Checks menu of FEAT-0166 had too
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-03: all green at a74ebe8 (108 test binaries, 2,035 tests, none failed; deny ok; the release build's self-test ok)
 - [ ] App: `--data-dir ./tmp-data` — the bench Forgejo's `demo` clone: a branch pushed, a pull request created from it and listed, opened in the Browser, checked out from another clone, a draft; the empty state on a repository with none; the view and the panel through *Checking a screen*, at the default size and a narrow window
-- [ ] Docs: spec · README (feature text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README (feature text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS — 2026-12-03
+- **Notes:** **Seen on screen 2026-12-03** (same set-up as FEAT-0163): the empty state; a branch pushed from the app; Create Pull Request with the title from the last commit, Base filled with `main`, Draft ticked - created as #2, the toast, the list read again with its row (`forge-check → main`, Draft) and the tree's count; the filter row and table at the default size. **Not seen, so the App box is open:** the row menu and so Open in Browser, Copy Link and Check Out (the background driver cannot show a menu - an existing branch menu does not show either), a checkout from another clone and of a fork, Closed and All, and the panel in a short window.
 
 ### FEAT-0165 · Git: issues
-- **State:** Pending · **Spec:** docs/tools/git-activity.md (Forge: *Issues*) · **Phase:** J
+- **State:** In-Progress · **Spec:** docs/tools/git-activity.md (Forge: *Issues*) · **Phase:** J
 - **Branch:** feat/depth-j-forge
 - **Depends on:** FEAT-0163
 - **Scope:** the Issues view - a `DataTable` (#, Title, Author, Labels, Comments, Updated), the State dropdown, the filter, Load More, Refresh; Open in Browser and Copy Link on a row; Create Issue as an inline panel - Title, Description, Labels as a `form::pick_field` from the repository's labels, one per pick - saying where it will be created; the toast with the number and the list read again; editing, commenting and transitions left to the Tracker activity
-- [ ] The view and its table
-- [ ] Open in Browser, Copy Link
-- [ ] Create Issue with labels
-- [ ] Test: the create body per host (label names on GitHub and GitLab, label ids on Forgejo); an issue list holds no pull request on any host; the empty state
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] The view and its table — 2026-12-03: `forge_lists::issues_view` on FEAT-0164's list, table, filter and paging; a State column beside the spec's six, which Closed and All need
+- [x] Open in Browser, Copy Link — 2026-12-03: the row's menu and a double-click; the pane's hand-over is FEAT-0164's, compiled and left to the App box
+- [x] Create Issue with labels — 2026-12-03: the panel with Labels as `form::multi_pick_field_width` from `Forge::labels`, read when the panel first opens; `picked_labels` gives each host what it takes and is the reason under Create for a label Forgejo has no id for; only a protected remote asks first
+- [x] Test: the create body per host (label names on GitHub and GitLab, label ids on Forgejo); an issue list holds no pull request on any host; the empty state — 2026-12-03: 6 tests - the labels picked into each host's body (names, one string of names, ids) through `forge::issue_body`; the three hosts' issue lists through `ForgeView::tick` against a mock forge, GitHub's with a pull request in the answer that is neither listed nor counted, Forgejo asked for `type=issues`, GitLab for its project's issues; the view drawn on a bare `egui::Context` for loading, the empty sentence under the header, rows, the filter over labels and a refusal; the menu's two items and the panel's Create by placed clicks; a create through `tick` with the labels read once and only the issues list read again
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-03: all green at a74ebe8 (108 test binaries, 2,035 tests, none failed; deny ok; the release build's self-test ok)
 - [ ] App: `--data-dir ./tmp-data` — the bench Forgejo's `demo`: the issues listed, one created with a label and opened in the Browser, Closed and All; the view through *Checking a screen*
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS — 2026-12-03
+- **Notes:** **Seen on screen 2026-12-03** (same set-up): the open issue listed; Create Issue with its disabled Create and the reason under it until a title is typed, the Labels field plain because the repository has no labels; created as #3, the list read again and the tree's count at 2. **Seen later the same day:** State set to Closed - the empty state, the tree's count still the open ones' - and to All. **Not seen, so the App box is open:** an issue created with a label (the bench repository has none) and the row menu, so Open in Browser and Copy Link.
 
 ### FEAT-0166 · Git: the CI status of the head
-- **State:** Pending · **Spec:** docs/tools/git-activity.md (Forge: *Checks*) · **Phase:** J
+- **State:** In-Progress · **Spec:** docs/tools/git-activity.md (Forge: *Checks*) · **Phase:** J
 - **Branch:** feat/depth-j-forge
 - **Depends on:** FEAT-0163
 - **Scope:** the Checks view for the current branch's head commit, named in its head by short hash and subject: a `DataTable` of Name, State (the word in its colour) and Detail, Open Log in Browser on each row, the empty state for a commit nothing has run for; the states' colours shared with the tree's dot
-- [ ] The view and its table
-- [ ] Open Log in Browser
-- [ ] Test: each host's states into the six shared ones; the combined state of a mixed set (a failure wins over a running one, a running one over a success); the empty state
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] The view and its table — 2026-12-03: `ForgeView::checks_ui` on `DataTable`, the rows built once per answer; the head's line carries the combined state as the dot and the word; a head that was never pushed and a repository with no commit each say so
+- [x] Open Log in Browser — 2026-12-03: the view's toolbar for the selected check, a double-click, and the row's menu with Copy Link beside it, each item with its glyph and disabled for a check with no address; only an `http` or `https` address is opened. The pane's hand-over to the Browser (`OpenRequest::Url`) and the double-click are compiled, not tested: they are the App box's
+- [x] Test: each host's states into the six shared ones; the combined state of a mixed set (a failure wins over a running one, a running one over a success); the empty state — 2026-12-03: 7 tests - every status word of GitHub's check runs and statuses, GitLab's jobs and Forgejo's statuses through the host's own answer (which found Forgejo's `warning` read as pending: after the review a state of its own, Warning); the mixed sets; the view drawn on a bare `egui::Context` for loading, rows with each state's word in its colour, the two empty sentences, no commit and a refusal; the toolbar's and the menu's picks by placed clicks. Not `egui_kittest`, for the reason given under FEAT-0163
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-03: all green at a74ebe8 (108 test binaries, 2,035 tests, none failed; deny ok; the release build's self-test ok)
 - [ ] App: `--data-dir ./tmp-data` — the bench Forgejo: a commit with a status set through its API shown, its log address opened in the Browser, a commit with none; this repository's own head against `git.zacx.net` read-only, if the owner's credential is saved
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS — 2026-12-03
+- **Notes:** **Seen on screen 2026-12-03** (same set-up): a head not yet pushed ("This commit has not been pushed, so nothing has run for it yet."); after the push, the workflow's status as a row (`/ build (push)`, Pending, "Waiting to run") with the head line and the amber dot in the view, on the Checks row and on the branch row. **Seen later the same day:** three statuses set on the head through Forgejo's API - a success, a warning and a failure - listed with their details, each state in its colour, the head line and both dots red (failed wins); the failed row selected and **Open Log in Browser** opening its address in the Browser activity. **Not seen, so the App box is open:** the row's right-click menu, a commit with no status at all after a push (the bench workflow always leaves one pending), and this repository's own head on the owner's forge.
 
 ## v0.16.0 — Planned
 

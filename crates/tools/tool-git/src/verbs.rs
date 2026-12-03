@@ -25,6 +25,9 @@ pub struct Op {
     pub label: String,
     /// Whether it deserves a toast when it ends.
     pub notify: bool,
+    /// It pushes the current branch: when it ends well, the forge's
+    /// checks are read again (FEAT-0163).
+    pub pushes: bool,
     pub run: Run,
 }
 
@@ -36,8 +39,15 @@ impl Op {
         Self {
             label: label.into(),
             notify: true,
+            pushes: false,
             run: Box::new(run),
         }
+    }
+
+    /// Mark the operation as a push of a branch.
+    pub fn pushing(mut self) -> Self {
+        self.pushes = true;
+        self
     }
 }
 

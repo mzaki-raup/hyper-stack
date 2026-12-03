@@ -112,7 +112,7 @@ the fixtures behind them.
 | [Shell and workspaces](#shell-and-workspaces) | Home, launcher, palette, tabs, dock, workspaces, environments |
 | [Vault and connections](#vault-and-connections) | First-run vault, unlock, profiles and secrets |
 | [Editor](#editor) | Projects, files, Markdown and Mermaid, LSP, debugger, AI assistant |
-| [Git](#git) | Git in the editor, and the **Git activity**: dashboard, File Status, History graph, blame, conflicts, Git Flow, hosts with a tab per host and its repositories, assistant |
+| [Git](#git) | Git in the editor, and the **Git activity**: dashboard, File Status, History graph, blame, conflicts, Git Flow, hosts with a tab per host and its repositories, pull / merge requests, issues and CI checks for GitHub, GitLab and Forgejo / Gitea, assistant |
 | [Terminal](#terminal) | Shells, search, links |
 | [SSH and SFTP](#ssh-and-sftp) | Host keys, dual pane, tunnels kept per host, broadcast input, server monitor, remote editing |
 | [S3](#s3-and-s3-compatible-storage) | Buckets, profiles, object details with tags and versions, folder sync, presigned URLs, guards; **WebDAV** and **Nexus** too |
@@ -255,7 +255,7 @@ whatever the editor has open.
 | ![Branch menu](docs/screenshots/git-branch-menu.png) | ![AI Assistant](docs/screenshots/git-assistant.png) |
 | **Right-click menus** - a branch: Check Out, Merge into Current, Rebase Current onto, Push, Set Upstream, Rename, Delete; a remote branch, a remote, a tag, a stash and a History row have theirs (cherry-pick, create branch here, tag here…); deletions and pushes onto a protected branch ask first | **AI Assistant** - the repository as context (branch, upstream, remote, status, a bounded staged diff, recent commits) and six prompt buttons; a `commit` block's Insert fills the commit box, a command block's Insert and Run runs it in a terminal opened in the repository root |
 | ![Settings → Git](docs/screenshots/settings-git.png) | ![Credential](docs/screenshots/settings-git-credential.png) |
-| **Settings → Git** - the repository list (drag to reorder) and a master/detail form: Local Folder, Localhost or Remote Host source, name, an **uploaded icon** or a glyph, URL, credential, **Fetch Project** (a fuzzy-searchable list of everything the token can see; the host's avatar becomes the icon), path and language; **Clone and Save** clones a folder that does not exist yet as a cancellable Job; Save stays disabled until the mandatory fields hold | **Git Credentials** - GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps or generic; host URL, username and a token that goes to the **vault** and reaches git for one command at a time through a helper file deleted afterwards; **Test** asks the host who the token belongs to. The General card below holds protected patterns, pull with rebase, sign-off, stash untracked, the default clone folder, the terminal profile and the Git Flow names |
+| **Settings → Git** - the repository list (drag to reorder) and a master/detail form: Local Folder, Localhost or Remote Host source, name, an **uploaded icon** or a glyph, URL, credential, **Fetch Project** (a fuzzy-searchable list of everything the token can see; the host's avatar becomes the icon), path and language; **Clone and Save** clones a folder that does not exist yet as a cancellable Job; Save stays disabled until the mandatory fields hold | **Git Credentials** - GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps or generic; host URL, username and a token that goes to the **vault** and reaches git for one command at a time through a helper file deleted afterwards; a saved credential is the one git is given for Fetch, Pull, Push, Clone and Check Out - the machine's own credential helper (Git Credential Manager on Windows) is not asked for that command - and a repository tab restored at start-up has its credential without its row being clicked; **Test** asks the host who the token belongs to. The General card below holds protected patterns, pull with rebase, sign-off, stash untracked, the default clone folder, the terminal profile and the Git Flow names |
 
 Removing a repository from the list closes its tabs and **never touches
 the folder**; every verb is also a palette command, and Up / Down walk
@@ -271,6 +271,67 @@ Saved Hosts card and Add Host. Hosts wear their forge's logo (GitHub,
 GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps), and the tag target, the
 rebase base and the merge source are picked from the repository's own
 refs.
+
+![The Forge section in a repository's tree - Pull Requests, Issues and Checks - with the Issues view open beside it](docs/screenshots/git-forge.png)
+
+**Forge** (2026-12-03, depth phase J) - pull / merge requests, issues and
+CI checks inside a repository's tab. A saved repository has a **Forge**
+section in its tree, under Stashes, when it names a Git credential of
+kind GitHub, GitLab, Forgejo or Gitea and its `origin` is on that
+credential's host; a repository with no credential, a Bitbucket, Azure
+DevOps or generic one, or an origin on another host has no section. The
+section's head has Refresh, and its three rows each open a view in the
+work pane: **Pull Requests** (**Merge Requests** on GitLab) and
+**Issues** with the count of open ones, and **Checks** with a coloured
+dot for the head commit, which the current branch's row in Branches
+wears too. The dot is green for success, red for failed, amber while a
+check is pending or running, the warning colour when the checks ended
+with warnings, and muted when nothing ran; when the server refused the
+read, a warning mark stands in its place with the refusal in its tooltip.
+
+The **Pull Requests** view is a table of number, title, author, branches
+(`head → base`), state and last update, with a State dropdown (Open,
+Closed, All), a filter over the rows read and **Load More**, 50 rows at
+a time. A row's right-click menu has **Open in Browser** (the Browser
+activity; a double-click does the same), **Check Out** and **Copy
+Link**. Check Out fetches a branch of the same repository and checks it
+out as a local branch tracking it; a fork's head comes through the
+host's own ref into `pr-<n>` (GitHub, Forgejo, Gitea) or `mr-<n>`
+(GitLab). When local changes are in the way, git's own refusal is the
+sentence shown, and nothing is stashed or discarded. **Create Pull
+Request** opens a panel under the view's toolbar: the title starts as
+the branch's last commit subject, the base is picked from the remote's
+branches with the repository's default branch chosen, and **Draft** is
+GitHub's own flag, a `Draft:` title on GitLab and a `WIP:` title on
+Forgejo and Gitea. The head is the current branch, and Create stays
+disabled, with the reason under it, while that branch is the base or is
+not on the remote.
+
+The **Issues** view is the same kind of table with labels and comment
+counts, Open in Browser and Copy Link on a row, and **Create Issue**
+with a title, a description and labels picked from the repository's own.
+Editing, commenting and status changes stay in the [Tracker](#tracker)
+activity. The **Checks** view names the head commit by short hash and
+subject and lists its checks - name, state in its colour, detail - with
+**Open Log in Browser** and Copy Link for a check: GitHub's check runs
+and commit statuses together, GitLab's newest pipeline for the commit
+and its jobs, Forgejo's and Gitea's commit statuses. A commit that was
+never pushed is not asked about, and the view says so.
+
+The forge is read when the tab is first shown, on Refresh, after a push
+from the app that succeeded and when the head becomes another commit.
+While a check is pending or running and the tab is in front, Checks is
+read again every 15 seconds, every 60 seconds once the checks have not
+changed for ten minutes, and not at all once an hour has passed without
+a change; it stops when every check has ended, and a tab that is not in
+front reads nothing. The token comes from the vault and is sent only as
+a request header - in no address and no log line. A create says where it
+will be created (`owner/repo` on the host) and asks first when the base
+branch or the remote matches one of Settings → Git's protected patterns;
+nothing here merges, closes or deletes. The views, Refresh and the two
+creates are palette commands, with no default shortcut yet. Exercised
+against a Forgejo server; GitHub and GitLab are verified from recorded
+answers only.
 
 ### Terminal
 
@@ -767,7 +828,7 @@ Full reasoning in [docs/08-decisions.md](docs/08-decisions.md).
 | Graphics diagrams (editor and generator) | [tools/diagrams.md](docs/tools/diagrams.md) | Planned (R1: flowchart, architecture) |
 | Scratchpad | [tools/scratchpad.md](docs/tools/scratchpad.md) | Yes |
 | Browser | [tools/browser.md](docs/tools/browser.md) | Windows |
-| Git activity (dashboard, File Status, History, hosts) | [tools/git-activity.md](docs/tools/git-activity.md) | Built |
+| Git activity (dashboard, File Status, History, Files, hosts, the Forge section) | [tools/git-activity.md](docs/tools/git-activity.md) | Built; the Forge section's row menus not yet seen on screen |
 | Queue (RabbitMQ, Kafka, Redis Streams, NATS, MQTT) | [tools/queue.md](docs/tools/queue.md) | Built (Kafka TLS and OAUTHBEARER open) |
 | Automation (Jenkins, TeamCity, GitHub Actions, GitLab CI, Forgejo Actions, AWX, Puppet) | [tools/automation.md](docs/tools/automation.md) | Built (AWX not yet against a live server) |
 | Tracker (Jira, Redmine, GitHub, GitLab, Forgejo, Confluence) | [tools/tracker.md](docs/tools/tracker.md) | Built (Jira and Confluence against a mock only) |

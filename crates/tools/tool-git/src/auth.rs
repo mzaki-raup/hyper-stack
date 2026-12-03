@@ -135,12 +135,17 @@ mod tests {
             tmp: dir.path().to_path_buf(),
         };
         let seen = with_env(Some(&r), |env| {
-            let file = env
-                .iter()
-                .find(|(k, _)| k == "GIT_CONFIG_VALUE_0")
-                .map(|(_, v)| v.clone())
-                .unwrap();
-            assert!(file.contains("git-cred-"));
+            let value = |key: &str| {
+                env.iter()
+                    .find(|(k, _)| k == key)
+                    .map(|(_, v)| v.clone())
+                    .unwrap()
+            };
+            // The first entry clears git's helper list, so the machine's
+            // own helper is not asked before this one (BUG-0103); the
+            // second is the helper that reads the file.
+            assert_eq!(value("GIT_CONFIG_VALUE_0"), "");
+            assert!(value("GIT_CONFIG_VALUE_1").contains("git-cred-"));
             let on_disk: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().collect();
             assert_eq!(on_disk.len(), 1);
             std::fs::read_to_string(on_disk[0].path()).unwrap()

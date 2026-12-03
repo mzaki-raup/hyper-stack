@@ -63,7 +63,7 @@ pub fn page_url(cred: &GitCredential, token: &str, base: &str, page: u32) -> Opt
 }
 
 /// GitHub's API lives on a different host than its pages.
-fn api_base(cred: &GitCredential) -> String {
+pub(crate) fn api_base(cred: &GitCredential) -> String {
     let host = cred.host();
     match cred.kind {
         HostKind::GitHub if host == "https://github.com" => "https://api.github.com".into(),

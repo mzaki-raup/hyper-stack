@@ -54,6 +54,19 @@ pub enum SourceSpec {
         #[serde(default = "default_follow")]
         follow_secs: u32,
     },
+    /// The log files a web server serves (docs/tools/logs.md §22): a
+    /// static file server with a directory listing, browsed as a browser
+    /// does and read by byte ranges. It has no connection profile.
+    Http {
+        /// The folder the browse column starts at; ends with `/`.
+        url: String,
+        /// The file being read, as its path below `url`; empty for none.
+        #[serde(default)]
+        file: String,
+        /// Seconds between Follow reads; 0 reads once.
+        #[serde(default = "default_follow")]
+        follow_secs: u32,
+    },
     /// Text pasted from the clipboard, kept with the tab.
     Text { title: String },
     /// Several sources in one view, merged by timestamp with a source
@@ -100,6 +113,8 @@ impl SourceSpec {
                 .join(" "),
             SourceSpec::K8sPod { pod, .. } => pod.clone(),
             SourceSpec::Grafana { query, .. } => query.chars().take(48).collect(),
+            // The server, not the file: a tab moves from file to file.
+            SourceSpec::Http { url, .. } => crate::http::host_port(url),
             SourceSpec::Text { title } => title.clone(),
             SourceSpec::Merge { parts } => parts
                 .iter()
@@ -139,6 +154,7 @@ impl SourceSpec {
                     format!("Grafana · {datasource_type} · {datasource} · {query}")
                 }
             }
+            SourceSpec::Http { url, file, .. } => format!("{url}{file}"),
             SourceSpec::Text { title } => title.clone(),
             SourceSpec::Merge { parts } => parts
                 .iter()
@@ -158,6 +174,7 @@ impl SourceSpec {
             SourceSpec::Command { .. } => ph::TERMINAL,
             SourceSpec::K8sPod { .. } => ph::SHIPPING_CONTAINER,
             SourceSpec::Grafana { .. } => ph::CHART_LINE,
+            SourceSpec::Http { .. } => ph::GLOBE,
             SourceSpec::Text { .. } => ph::CLIPBOARD_TEXT,
             SourceSpec::Merge { .. } => ph::ROWS,
         }
@@ -197,6 +214,7 @@ impl SourceSpec {
                 query,
                 ..
             } => format!("logs://grafana/{conn_id}/{datasource}/{query}"),
+            SourceSpec::Http { url, file, .. } => format!("logs://http/{url}{file}"),
             SourceSpec::Text { title } => format!("logs://text/{title}"),
             SourceSpec::Merge { parts } => format!(
                 "logs://merge/{}",
@@ -206,6 +224,17 @@ impl SourceSpec {
                     .collect::<Vec<_>>()
                     .join("+")
             ),
+        }
+    }
+
+    /// What a saved source is recognised by while its tab is open. An
+    /// HTTP server's tab moves from file to file and is still that
+    /// server's tab, so its file is left out; every other source is its
+    /// [`SourceSpec::uri`].
+    pub fn saved_uri(&self) -> String {
+        match self {
+            SourceSpec::Http { url, .. } => format!("logs://http/{url}"),
+            other => other.uri(),
         }
     }
 }
@@ -403,5 +432,56 @@ mod tests {
         }))
         .expect("the saved shape");
         assert!(matches!(old, SourceSpec::Grafana { follow_secs: 5, .. }));
+    }
+
+    /// An HTTP server source keeps its folder, its file and its Follow
+    /// interval through the workspace file; it is named by its host and
+    /// port, and two servers - or two files of one - are two sources.
+    #[test]
+    fn an_http_source_round_trips_and_is_named_by_its_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = SavedSource {
+            name: "Orders".into(),
+            spec: SourceSpec::Http {
+                url: "http://10.0.0.5:9000/app/".into(),
+                file: "logs/app.log".into(),
+                follow_secs: 5,
+            },
+            tail_lines: 10_000,
+            ..Default::default()
+        };
+        s.save(dir.path()).unwrap();
+        assert_eq!(SavedSource::load_all(dir.path()), vec![s.clone()]);
+        assert_eq!(s.spec.label(), "10.0.0.5:9000");
+        assert_eq!(s.spec.describe(), "http://10.0.0.5:9000/app/logs/app.log");
+        assert_eq!(s.spec.conn_id(), None);
+        let other_file = SourceSpec::Http {
+            url: "http://10.0.0.5:9000/app/".into(),
+            file: "logs/gc.log".into(),
+            follow_secs: 5,
+        };
+        let other_server = SourceSpec::Http {
+            url: "http://10.0.0.6:8080/app/".into(),
+            file: "logs/app.log".into(),
+            follow_secs: 5,
+        };
+        assert_ne!(s.spec.uri(), other_file.uri());
+        assert_ne!(s.spec.uri(), other_server.uri());
+        // Another file of the same server is still that saved server.
+        assert_eq!(s.spec.saved_uri(), other_file.saved_uri());
+        assert_ne!(s.spec.saved_uri(), other_server.saved_uri());
+        // A server saved with no file picked, and before Follow was set.
+        let bare: SourceSpec = serde_json::from_value(serde_json::json!({
+            "kind": "http", "url": "http://10.0.0.5:9000/"
+        }))
+        .expect("the saved shape");
+        assert_eq!(
+            bare,
+            SourceSpec::Http {
+                url: "http://10.0.0.5:9000/".into(),
+                file: String::new(),
+                follow_secs: 5,
+            }
+        );
     }
 }

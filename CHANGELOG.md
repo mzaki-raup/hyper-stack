@@ -11,9 +11,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+### Added
+
+- Logs: an **HTTP Server** source reads the log files a web server publishes, by its URL - any host, port and path. The tab is two columns: the server's folders and files in a browse column (read from the page's links, whatever server wrote it; Refresh; hidden by the toolbar's first toggle), and the picked file's log beside it. The first read is the file's tail by a byte-range request (History Lines, 2,000 by default, up to 100,000 and 32 MiB), Follow polls for the bytes added since, Load Older reads back to the file's start, a file that started again is noticed, and a server without byte ranges is read whole with conditional requests. Only text is read; a URL carrying a sign-in is refused; Test Connection says what answered; a file the server sends as `application/octet-stream` is read when its first bytes are text; the status chip says No file picked or Failed, with the sentence in the pane (FEAT-0161)
+- Logs: a record's **JSON trailer** - an object written on the line after it, with the next record running straight on from its closing brace - gives its keys to that record as fields, in every source; a file of JSON lines is read as before (FEAT-0161)
+
 ### Fixed
 
 - Logs: **Add Source**, **Open File** and Paste Text started on the dashboard open the source in a tab of its own. They set it on the home tab, which stays the dashboard, so nothing appeared (BUG-0101)
+- Logs: **Load Older** no longer counts the older lines it brought as "new lines" in the badge above the list (the Grafana source too) (FEAT-0161)
+- Logs: the Add Source dialog keeps a size per source kind, so a short form does not open in the box a taller one left (FEAT-0161)
 
 ### Changed
 

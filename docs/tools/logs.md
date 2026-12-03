@@ -958,7 +958,8 @@ with updates"). Some teams publish an application's folder through a web
 server - a static file server with a directory listing - and that page is
 the only way in: no SSH, no agent, no log system. The source browses such
 a server as a browser does, and reads and follows the log files on it.
-**Not built yet (FEAT-0161)**; this section is the design.
+**Built 2026-12-03 (FEAT-0161)**; the *As built* note at the end of this
+section says where the code differs from the design below.
 
 It was designed against one such server (Apache httpd 2.4, the folder
 served as static files with `mod_autoindex`, no sign-in, plain HTTP), but
@@ -1026,8 +1027,11 @@ URL.
 - **What may be read**: text only. Before a file's first read its
   headers are checked: a content type that is not `text/*` (a `.jar`, a
   `.gz`) is refused with a sentence, and a file with no content type is
-  refused when its first bytes hold a NUL. Compressed rotated files are
-  not read.
+  refused when its first bytes hold a NUL. `application/octet-stream`
+  counts as no content type: it is how a server says it does not know,
+  and nginx sends it for a `.log` out of the box, so refusing it would
+  refuse every log on such a server. Compressed rotated files are not
+  read.
 - **How many lines**: **History Lines** is what the first read brings,
   **2,000 by default** (as for every source) and **1 to 100,000** (as
   for an SSH file). Lines cost bytes on this source, so the first read
@@ -1113,4 +1117,74 @@ URL.
 - Testing: a local mock server in the crate's tests - an Apache and an
   nginx listing kept as fixtures, a file that grows, a file that
   shrinks, a server with ranges and one without.
+
+### As built (2026-12-03)
+
+The code is `tool_logs::http` (the URL, the listing parser, the reads),
+`tool_logs::browse` (the browse column) and `engine::follow_http` /
+`older_http`. It follows the design above, with these differences and
+additions:
+
+- **Any sign-in in the URL is refused**, a user name alone included
+  (`http://ada@host/`), not only one with a password: the saved file is
+  plain text either way, and a user name is half a sign-in.
+- **A URL typed without its scheme** (`10.0.0.5:9000/app/`) is read as
+  `http://`; a query string and a fragment are dropped.
+- **Size and Modified are a row's badge**, at its right edge, where the
+  listing gives them; a row too narrow for the name and the badge keeps
+  the name and shows the badge as its tooltip.
+- **Where the facts are shown**: the header band has Server, File and
+  Size. The status line under the time strip says when the 32 MiB cap
+  stopped the first read short (with the number of lines that came),
+  that each read downloads the whole file (a server without ranges) and
+  that the file is too large to follow that way.
+- **The status chip** says *No file picked* before a file is picked and
+  *Failed* when a read fails, with the sentence in its tooltip; the
+  sentence itself is the right column's error state. A server whose own
+  page cannot be listed (nothing answering, 403, 404) shows the sentence
+  wrapped in the browse column and in the right column, in place of
+  "Pick a log file".
+- **A tab that opens already reading a file** (a restored session, a
+  saved source with a `file`, a file's URL typed in the form) opens the
+  tree down to that file, so its marked row is in sight.
+- **Load Older on a server without ranges** downloads the file again and
+  keeps the lines before the oldest one held; over 32 MiB it is
+  disabled, as designed.
+- **A server without ranges, in bytes**: the first read streams the
+  whole file once, whatever its size, and holds only the last History
+  Lines of it - at most 32 MiB of them, a single longer line cut there.
+  Whole-file polls stop once the file is past 32 MiB, also when it grows
+  past it, or loses its byte ranges, while being followed.
+- **A sign-in never rides along**: a user name or password in a listed
+  link, in a redirect's address or in an address kept from an older save
+  is dropped before the address is used, shown or saved.
+- **Stopping**: a read that comes back after its tab stopped or picked
+  another file is dropped; Load Older stops with its tab too. A refusal's
+  body is read only as far as its sentence quotes it (4 KiB).
+- **Load Older checks its answer**: a range other than the one asked for
+  (a proxy's) is a sentence, not lines put in front.
+- **A read that fails after lines came** says so in the status line
+  under the time strip, in the error colour; the chip says Failed.
+- **The JSON trailer** applies to every format but JSON lines, journald
+  and the Windows Event Log. A line that is only an object is the
+  trailer of the record before it wherever it stands, not only as the
+  last line. While following, an object waiting for its line break is
+  given to its record at once, so the newest record shows its fields
+  without waiting for the next one to be written.
+- **A tail cut between a line and its trailer** starts with the trailer
+  alone, as a record of its own with its own number. When Load Older
+  reads the line it belongs to, the trailer goes back to that line as
+  its fields and the lone record is gone.
+- **Auto** samples such a log by what follows the brace, so a Spring Boot
+  log with trailers is not taken for JSON lines.
+- **Commands**: `logs.load_older`, `logs.toggle_folders` and
+  `logs.refresh_folders`, in the palette with the tool's other commands.
+- **The Add Source dialog** keeps a size per source kind, so the short
+  Local File form does not open in the box the taller HTTP Server form
+  left.
+- **Not checked on the owner's server**: built and checked against a
+  local Apache-style listing with byte ranges and Python's `http.server`
+  without them, both serving a generated Spring Boot log with trailers.
+  The line limits (2,000 by default, up to 100,000, 32 MiB) are still
+  the suggestion the owner asked for, to be confirmed.
 

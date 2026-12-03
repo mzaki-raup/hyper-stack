@@ -73,6 +73,31 @@ pub struct Shared {
     /// this is all it needs to allocate a width wide enough to scroll to
     /// the end of the longest line rather than clipping it.
     pub max_chars: usize,
+    /// What an HTTP server source knows about the file it reads (§22).
+    pub http: Option<HttpInfo>,
+}
+
+/// The file an HTTP server source is reading (docs/tools/logs.md §22).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HttpInfo {
+    /// The file's address, after redirects.
+    pub url: String,
+    /// The file's length at the last read.
+    pub size: u64,
+    /// The offset of the oldest byte the window holds: where Load Older
+    /// reads back from, and 0 once the file's start is held.
+    pub oldest: u64,
+    /// The server serves byte ranges; without them every read downloads
+    /// the whole file.
+    pub ranges: bool,
+    /// The 32 MiB cap stopped the first read: how many lines came.
+    pub capped: Option<usize>,
+    /// The file is over 32 MiB on a server without byte ranges, so it is
+    /// not followed and older lines cannot be asked for.
+    pub too_big: bool,
+    /// The address picked is a page, not a file: the browse column opens
+    /// it as a folder (a folder linked without its slash).
+    pub folder: Option<String>,
 }
 
 impl Shared {
@@ -85,6 +110,31 @@ impl Shared {
         // which is almost every line of almost every log.
         let line: &str = &crate::ansi::strip(line);
         self.lines += 1;
+        // A JSON trailer (§22): in a log that is not JSON lines, an
+        // object that starts a line belongs to the record before it, and
+        // whatever follows its closing brace starts the next record.
+        let mut line = line;
+        if !matches!(format, Format::Json | Format::Journal | Format::EventLog)
+            && let Some(end) = parse::leading_object(line)
+        {
+            let (object, rest) = line.split_at(end);
+            let more = !rest.trim().is_empty();
+            if let Some(last) = self.records.last_mut() {
+                parse::absorb_trailer(last, object);
+                self.version += 1;
+                if !more {
+                    return;
+                }
+                line = rest;
+            } else if more {
+                // Nothing before it to give its fields to. The rest of
+                // the line is a record too, and each has its own number.
+                let rec = parse::parse(format, self.lines, object);
+                self.push_record(rec);
+                self.lines += 1;
+                line = rest;
+            }
+        }
         if let Some(last) = self.records.last_mut()
             && parse::is_continuation(format, line)
         {
@@ -127,15 +177,39 @@ impl Shared {
         self.version += 1;
     }
 
+    /// Where a tail was cut, the window's first record may be nothing but
+    /// the JSON trailer of the line before it (§22). Once that line is
+    /// read, as the last of `older`, the trailer goes back to it.
+    fn heal_seam(&mut self, format: Format, older: &mut [Record]) {
+        if matches!(format, Format::Json | Format::Journal | Format::EventLog) {
+            return;
+        }
+        let orphan = self
+            .records
+            .first()
+            .is_some_and(|r| parse::leading_object(&r.raw) == Some(r.raw.len()));
+        if orphan && let Some(last) = older.last_mut() {
+            let trailer = self.records.remove(0);
+            parse::absorb_trailer(last, &trailer.raw);
+        }
+    }
+
     /// Put older lines before the window, oldest first, and renumber the
     /// whole window so the line column still reads in order. The mapping
     /// from each old line number to its new one is left in `renumber` for
     /// the bookmarks, which are the one thing keyed by that number.
     pub fn prepend(&mut self, mut older: Vec<Record>) {
+        older.sort_by_key(|r| r.ts);
+        self.prepend_in_order(older);
+    }
+
+    /// [`Shared::prepend`] for lines that are already in the order they
+    /// are read in: a file's older lines, where a record without a time
+    /// of its own must stay where the file has it.
+    pub fn prepend_in_order(&mut self, older: Vec<Record>) {
         if older.is_empty() {
             return;
         }
-        older.sort_by_key(|r| r.ts);
         let current = std::mem::take(&mut self.records);
         let mut all: Vec<Record> = older.into_iter().chain(current).collect();
         if all.len() > WINDOW {
@@ -215,6 +289,11 @@ impl LineSplitter {
         out
     }
 
+    /// The bytes after the last line break, still waiting for theirs.
+    pub fn pending(&self) -> &[u8] {
+        &self.pending
+    }
+
     /// Whatever is left (the last line of a file without a newline).
     pub fn flush(&mut self) -> Option<String> {
         if self.pending.is_empty() {
@@ -225,7 +304,7 @@ impl LineSplitter {
     }
 }
 
-fn line_text(bytes: &[u8]) -> String {
+pub(crate) fn line_text(bytes: &[u8]) -> String {
     let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -371,9 +450,16 @@ fn pick_format(saved: Format, sample: &[String]) -> Format {
     // Detection reads the same text the records will hold, escapes
     // already gone: a JSON line behind a colour code does not start
     // with `{`, and the sample would be read as plain.
+    // A record's JSON trailer with the next record after its brace is
+    // read as that record: such a log is not JSON lines, though most of
+    // its lines start with `{` (§22).
     let clean: Vec<String> = sample
         .iter()
         .map(|l| crate::ansi::strip(l).into_owned())
+        .map(|l| match parse::leading_object(&l) {
+            Some(end) if !l[end..].trim().is_empty() => l[end..].to_string(),
+            _ => l,
+        })
         .collect();
     let refs: Vec<&str> = clean.iter().map(String::as_str).collect();
     parse::detect(&refs)
@@ -577,6 +663,23 @@ pub fn start(
                 datasource_type,
                 query,
                 *follow_secs,
+                tail_lines,
+                shared,
+                stop,
+                wake,
+            );
+        }
+        SourceSpec::Http {
+            url,
+            file,
+            follow_secs,
+        } => {
+            start_http(
+                services,
+                url,
+                file,
+                *follow_secs,
+                saved_format,
                 tail_lines,
                 shared,
                 stop,
@@ -1049,7 +1152,11 @@ pub async fn older_page(
     spec: &SourceSpec,
     shared: Arc<Mutex<Shared>>,
     max_lines: usize,
+    stop: &AtomicBool,
 ) -> Result<usize, String> {
+    if let SourceSpec::Http { url, file, .. } = spec {
+        return older_http(url, file, shared, max_lines, stop).await;
+    }
     let SourceSpec::Grafana {
         conn_id,
         datasource,
@@ -1112,6 +1219,317 @@ pub async fn older_page(
     let added = records.len();
     if added > 0 {
         shared.lock().prepend(records);
+    }
+    Ok(added)
+}
+
+/// `fut`, unless the tab stops first: the flag is looked at five times a
+/// second, and dropping the future drops the request in flight. An answer
+/// that arrives after the stop is dropped too - the window it was read
+/// for may already hold another file.
+async fn or_stop<T>(stop: &AtomicBool, fut: impl std::future::Future<Output = T>) -> Option<T> {
+    tokio::pin!(fut);
+    loop {
+        tokio::select! {
+            out = &mut fut => return (!stop.load(Ordering::Relaxed)).then_some(out),
+            _ = tokio::time::sleep(Duration::from_millis(200)) => {
+                if stop.load(Ordering::Relaxed) {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+/// Read and follow one file of an HTTP server (docs/tools/logs.md §22).
+/// With no file picked there is nothing to read yet: the tab shows the
+/// browse column and waits.
+// The same nine every source's starter takes, as `start_grafana` does.
+#[allow(clippy::too_many_arguments)]
+fn start_http(
+    services: &Services,
+    url: &str,
+    file: &str,
+    follow_secs: u32,
+    saved_format: Format,
+    tail_lines: u32,
+    shared: Arc<Mutex<Shared>>,
+    stop: Arc<AtomicBool>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+) {
+    if file.is_empty() {
+        set_status(&shared, Status::Idle);
+        wake();
+        return;
+    }
+    let target = match crate::http::file_url(url, file) {
+        Ok(u) => u,
+        Err(e) => {
+            set_status(&shared, Status::Failed(e));
+            wake();
+            return;
+        }
+    };
+    let history = tail_lines.clamp(1, 100_000) as usize;
+    let rotated = services.t("logs-http-rotated");
+    services.runtime.spawn(async move {
+        let out = follow_http(
+            target,
+            follow_secs,
+            saved_format,
+            history,
+            rotated,
+            &shared,
+            &stop,
+            &wake,
+        )
+        .await;
+        if let Err(e) = out
+            && !stop.load(Ordering::Relaxed)
+        {
+            set_status(&shared, Status::Failed(e));
+        }
+        wake();
+    });
+}
+
+/// The first read (the tail, by a suffix range) and then the poll: each
+/// interval asks for the bytes added since. `Ok` is a source that ended
+/// or was stopped; `Err` is the sentence for the tab's error state.
+// What `start_http` was given, less the services it has finished with.
+#[allow(clippy::too_many_arguments)]
+async fn follow_http(
+    target: reqwest::Url,
+    follow_secs: u32,
+    saved_format: Format,
+    history: usize,
+    rotated: String,
+    shared: &Mutex<Shared>,
+    stop: &AtomicBool,
+    wake: &Arc<dyn Fn() + Send + Sync>,
+) -> Result<(), String> {
+    use crate::http::{self, Kind, Poll, WholePoll};
+    let client = http::client()?;
+    let Some(probe) = or_stop(stop, http::probe(&client, &target)).await else {
+        return Ok(());
+    };
+    let probe = probe?;
+    let Some(kind) = or_stop(stop, http::kind_of(&client, &probe)).await else {
+        return Ok(());
+    };
+    match kind? {
+        Kind::Text => {}
+        Kind::Refused(why) => return Err(why),
+        Kind::Folder => {
+            let mut sh = shared.lock();
+            if stop.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            sh.http = Some(HttpInfo {
+                folder: Some(probe.url.to_string()),
+                ..Default::default()
+            });
+            sh.status = Status::Idle;
+            sh.version += 1;
+            return Ok(());
+        }
+    }
+    set_status(shared, Status::Reading);
+    wake();
+    let url = probe.url;
+    let Some(tail) = or_stop(stop, http::read_tail(&client, &url, history)).await else {
+        return Ok(());
+    };
+    let tail = tail?;
+    let mut ranges = tail.ranges;
+    let mut offset = tail.end;
+    let (mut etag, mut modified) = (tail.etag.clone(), tail.modified.clone());
+    let too_big = !ranges && offset > http::READ_CAP;
+    {
+        // The stop flag is set before the window is given to another
+        // file, so reading it under the window's lock keeps this file's
+        // facts out of that one's window.
+        let mut sh = shared.lock();
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        sh.http = Some(HttpInfo {
+            url: url.to_string(),
+            size: offset,
+            oldest: tail.start,
+            ranges,
+            capped: tail.capped.then_some(tail.lines.len()),
+            too_big,
+            folder: None,
+        });
+    }
+    let mut format = None;
+    let mut sample = Vec::new();
+    let mut tailer = http::Tailer::default();
+    ingest(
+        &mut format,
+        &mut sample,
+        saved_format,
+        shared,
+        &tail.lines,
+        offset.saturating_sub(tail.start),
+    );
+    let last = tailer.push(&tail.pending);
+    ingest(&mut format, &mut sample, saved_format, shared, &last, 0);
+    if follow_secs == 0 || too_big {
+        settle(&mut format, &mut sample, saved_format, shared);
+        set_status(shared, Status::Done);
+        return Ok(());
+    }
+    set_status(shared, Status::Following);
+    wake();
+    loop {
+        let pause = tokio::time::sleep(Duration::from_secs(u64::from(follow_secs.max(1))));
+        if or_stop(stop, pause).await.is_none() {
+            return Ok(());
+        }
+        // What this read added, and whether the file started again.
+        let (bytes, restarted) = if ranges {
+            let Some(answer) = or_stop(stop, http::poll(&client, &url, offset)).await else {
+                return Ok(());
+            };
+            match answer? {
+                Poll::Bytes(b) => (b, false),
+                Poll::Nothing => continue,
+                Poll::Rotated => (Vec::new(), true),
+                Poll::NoRanges => {
+                    ranges = false;
+                    if let Some(h) = shared.lock().http.as_mut() {
+                        h.ranges = false;
+                    }
+                    continue;
+                }
+            }
+        } else {
+            // Each of these reads is the whole file: past the cap they
+            // stop (§22), whether the file was that large when it was
+            // opened, grew to it, or lost its byte ranges on the way.
+            if offset > http::READ_CAP {
+                if let Some(h) = shared.lock().http.as_mut() {
+                    h.too_big = true;
+                }
+                settle(&mut format, &mut sample, saved_format, shared);
+                set_status(shared, Status::Done);
+                return Ok(());
+            }
+            let read = http::poll_whole(&client, &url, offset, &etag, &modified);
+            let Some(answer) = or_stop(stop, read).await else {
+                return Ok(());
+            };
+            match answer? {
+                WholePoll::NotModified => continue,
+                WholePoll::Read {
+                    data,
+                    total,
+                    rotated,
+                    etag: e,
+                    modified: m,
+                } => {
+                    (etag, modified) = (e, m);
+                    if rotated {
+                        // Read from its start already: put the marker in
+                        // and take the bytes as the new file's.
+                        offset = total - data.len() as u64;
+                    }
+                    (data, rotated)
+                }
+            }
+        };
+        if restarted {
+            // The window keeps what it has; a line says where the file
+            // started again, and reading resumes from byte 0.
+            tailer = http::Tailer::default();
+            ingest(
+                &mut format,
+                &mut sample,
+                saved_format,
+                shared,
+                std::slice::from_ref(&rotated),
+                0,
+            );
+            let mut sh = shared.lock();
+            sh.rotations += 1;
+            if ranges {
+                offset = 0;
+            }
+            if let Some(h) = sh.http.as_mut() {
+                // Nothing older than the new file's first byte.
+                h.oldest = 0;
+            }
+        }
+        offset += bytes.len() as u64;
+        let lines = tailer.push(&bytes);
+        ingest(
+            &mut format,
+            &mut sample,
+            saved_format,
+            shared,
+            &lines,
+            bytes.len() as u64,
+        );
+        if let Some(h) = shared.lock().http.as_mut() {
+            h.size = offset;
+        }
+        wake();
+    }
+}
+
+/// The lines before the oldest one an HTTP source's window holds (§22):
+/// the range that ends at the oldest byte held, read into records with
+/// the tab's parser and put in front in the file's own order. Returns how
+/// many records were added.
+async fn older_http(
+    url: &str,
+    file: &str,
+    shared: Arc<Mutex<Shared>>,
+    max_lines: usize,
+    stop: &AtomicBool,
+) -> Result<usize, String> {
+    let (oldest, ranges, format) = {
+        let sh = shared.lock();
+        let (oldest, ranges) = sh.http.as_ref().map_or((0, true), |h| (h.oldest, h.ranges));
+        (oldest, ranges, sh.format)
+    };
+    if oldest == 0 {
+        return Ok(0);
+    }
+    let target = crate::http::file_url(url, file)?;
+    let client = crate::http::client()?;
+    // The tab closing, or reading another file, drops the request.
+    let read = async {
+        if ranges {
+            crate::http::read_older(&client, &target, oldest, max_lines).await
+        } else {
+            crate::http::read_older_whole(&client, &target, oldest, max_lines).await
+        }
+    };
+    let Some(older) = or_stop(stop, read).await else {
+        return Ok(0);
+    };
+    let older = older?;
+    // Parsed apart from the window, so continuation lines fold and
+    // trailers attach among the older lines themselves.
+    let mut scratch = Shared::default();
+    for line in &older.lines {
+        scratch.push_line(format, line);
+    }
+    let added = scratch.records.len();
+    let mut sh = shared.lock();
+    // A file that started again while this was read has nothing older,
+    // and a window given to another file is not this read's to change.
+    if stop.load(Ordering::Relaxed) || sh.http.as_ref().map(|h| h.oldest) != Some(oldest) {
+        return Ok(0);
+    }
+    sh.heal_seam(format, &mut scratch.records);
+    sh.prepend_in_order(scratch.records);
+    sh.bytes += oldest.saturating_sub(older.start);
+    if let Some(h) = sh.http.as_mut() {
+        h.oldest = older.start;
     }
     Ok(added)
 }
@@ -1653,6 +2071,173 @@ mod tests {
         assert_eq!(sh.records.len(), 1);
         assert_eq!(sh.records[0].line, 1);
         assert!(sh.renumber.is_empty());
+    }
+
+    /// The layout the HTTP source was designed against (§22): each record
+    /// is a Spring Boot line, a line break and a JSON object with no line
+    /// break after it, so the next record's time runs straight on from
+    /// the closing brace.
+    const SPRING_WITH_TRAILERS: [&str; 4] = [
+        "2026-12-02T16:11:16.246+08:00  WARN 429685 --- [nio-8001-exec-4] o.s.a.Converter : Could not convert",
+        r#"{"app_name": "orders", "app_version": "4.0.0", "hostname": "app-01"}2026-12-02T16:11:16.426+08:00 ERROR 429685 --- [nio-8001-exec-5] o.s.a.Handler : Refused"#,
+        "\tat com.example.Handler.handle(Handler.java:42)",
+        r#"{"app_name": "orders", "app_version": "4.0.0", "hostname": "app-02", "attempt": 3}"#,
+    ];
+
+    #[test]
+    fn a_json_trailer_gives_its_keys_to_the_record_before_it() {
+        let lines: Vec<String> = SPRING_WITH_TRAILERS.iter().map(|l| l.to_string()).collect();
+        // Most of its lines start with `{`, and it is still not JSON lines.
+        let format = pick_format(Format::Auto, &lines);
+        assert_eq!(format, Format::Plain);
+        let mut sh = Shared::default();
+        for l in &lines {
+            sh.push_line(format, l);
+        }
+        // Two records, not four: the trailers are not records.
+        assert_eq!(sh.records.len(), 2);
+        let (one, two) = (&sh.records[0], &sh.records[1]);
+        assert_eq!(one.level, Some(parse::Level::Warn));
+        assert_eq!(
+            one.ts.map(|t| t.to_rfc3339()).as_deref(),
+            Some("2026-12-02T08:11:16.246+00:00")
+        );
+        assert_eq!(one.field("app_name"), Some("orders"));
+        assert_eq!(one.field("hostname"), Some("app-01"));
+        // The second record starts after the brace: its own time and
+        // level, its stack frame folded in, and the last line's object -
+        // which nothing follows - as its trailer.
+        assert_eq!(two.level, Some(parse::Level::Error));
+        assert_eq!(
+            two.ts.map(|t| t.to_rfc3339()).as_deref(),
+            Some("2026-12-02T08:11:16.426+00:00")
+        );
+        assert!(two.message.contains("Refused"));
+        assert!(two.raw.contains("Handler.java:42"));
+        assert_eq!(two.field("hostname"), Some("app-02"));
+        assert_eq!(two.field("attempt"), Some("3"));
+        // The text keeps every line the file has.
+        assert!(one.raw.ends_with(r#""hostname": "app-01"}"#));
+        assert_eq!(sh.lines, 4);
+        assert_eq!((one.line, two.line), (1, 2));
+    }
+
+    #[test]
+    fn a_file_of_json_lines_is_left_alone() {
+        let lines: Vec<String> = [
+            r#"{"ts": "2026-12-02T08:11:16Z", "level": "warn", "msg": "one"}"#,
+            r#"{"ts": "2026-12-02T08:11:17Z", "level": "error", "msg": "two"}"#,
+        ]
+        .iter()
+        .map(|l| l.to_string())
+        .collect();
+        let format = pick_format(Format::Auto, &lines);
+        assert_eq!(format, Format::Json);
+        let mut sh = Shared::default();
+        for l in &lines {
+            sh.push_line(format, l);
+        }
+        assert_eq!(sh.records.len(), 2);
+        assert_eq!(sh.records[1].message, "two");
+        assert_eq!(sh.records[0].field("msg"), Some("one"));
+    }
+
+    #[test]
+    fn an_object_with_nothing_before_it_is_a_record_of_its_own() {
+        let mut sh = Shared::default();
+        // The tail of a file can start on a trailer: there is no record
+        // above to give its fields to.
+        sh.push_line(
+            Format::Plain,
+            r#"{"hostname": "app-01"}2026-12-02T16:11:16.426+08:00  INFO started"#,
+        );
+        assert_eq!(sh.records.len(), 2);
+        assert_eq!(sh.records[0].raw, r#"{"hostname": "app-01"}"#);
+        assert_eq!(sh.records[1].level, Some(parse::Level::Info));
+        // A brace that opens no whole object is ordinary text.
+        sh.push_line(Format::Plain, "{not json} 2026-12-02 plain text");
+        assert_eq!(sh.records.len(), 3);
+        assert_eq!(parse::leading_object(r#"{"a": "}"}tail"#), Some(10));
+        assert_eq!(parse::leading_object(r#"{"a": {"b": 1}}"#), Some(15));
+        assert_eq!(parse::leading_object(r#"{"a": 1"#), None);
+        assert_eq!(parse::leading_object("plain"), None);
+    }
+
+    /// Older lines of a file go in front in the file's own order: a line
+    /// without a time stays where the file has it (a Grafana page is
+    /// sorted by time instead).
+    #[test]
+    fn older_file_lines_keep_their_order() {
+        let mut sh = Shared::default();
+        sh.push_line(Format::Plain, "2026-12-02T16:11:18Z INFO newest");
+        let mut scratch = Shared::default();
+        for l in [
+            "2026-12-02T16:11:16Z INFO first",
+            "logback status line without a time",
+            "2026-12-02T16:11:17Z INFO third",
+        ] {
+            scratch.push_line(Format::Plain, l);
+        }
+        sh.prepend_in_order(scratch.records);
+        let order: Vec<&str> = sh.records.iter().map(|r| r.message.as_str()).collect();
+        assert_eq!(
+            order,
+            vec![
+                "INFO first",
+                "logback status line without a time",
+                "INFO third",
+                "INFO newest"
+            ]
+        );
+        let numbers: Vec<u64> = sh.records.iter().map(|r| r.line).collect();
+        assert_eq!(numbers, vec![1, 2, 3, 4]);
+        assert_eq!(sh.renumber, vec![(1, 4)]);
+    }
+
+    /// A read that comes back after its tab stopped is dropped: the
+    /// window may hold another file by then.
+    #[test]
+    fn an_answer_that_arrives_after_the_stop_is_not_handed_on() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let stop = AtomicBool::new(false);
+        assert_eq!(rt.block_on(or_stop(&stop, async { 7 })), Some(7));
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(rt.block_on(or_stop(&stop, async { 7 })), None);
+    }
+
+    /// A tail cut between a line and its trailer starts with the trailer
+    /// alone. It is a record of its own, numbered apart from the line
+    /// that shares its row, until Load Older reads the line it belongs
+    /// to; then it is that line's fields, and no record.
+    #[test]
+    fn a_trailer_cut_from_its_line_goes_back_when_the_line_is_read() {
+        let mut sh = Shared::default();
+        sh.push_line(
+            Format::Plain,
+            r#"{"order": 7}2026-12-02T16:11:18Z INFO newest"#,
+        );
+        let numbers: Vec<u64> = sh.records.iter().map(|r| r.line).collect();
+        assert_eq!(numbers, vec![1, 2]);
+        let mut scratch = Shared::default();
+        scratch.push_line(Format::Plain, "2026-12-02T16:11:17Z INFO older");
+        sh.heal_seam(Format::Plain, &mut scratch.records);
+        sh.prepend_in_order(scratch.records);
+        let order: Vec<&str> = sh.records.iter().map(|r| r.message.as_str()).collect();
+        assert_eq!(order, vec!["INFO older", "INFO newest"]);
+        assert!(
+            sh.records[0]
+                .fields
+                .iter()
+                .any(|(k, v)| k == "order" && v == "7")
+        );
+        // A window that starts with an ordinary line is left alone.
+        let mut scratch = Shared::default();
+        scratch.push_line(Format::Plain, "2026-12-02T16:11:16Z INFO oldest");
+        sh.heal_seam(Format::Plain, &mut scratch.records);
+        assert_eq!(sh.records.len(), 2);
     }
 }
 

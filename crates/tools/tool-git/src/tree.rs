@@ -648,7 +648,7 @@ fn forge_section(
         }
         SectionState::Failed(error) => {
             let sentence = hs_core::fmt::sentence(error);
-            note_row(ui, theme, ph::WARNING, theme.warning, &sentence).tip(sentence.as_str());
+            note_wrapped(ui, theme, ph::WARNING, theme.warning, &sentence);
             ui.add_space(hs_ui::form::PANE_GAP);
             hs_ui::form::centred_row(ui, |ui| {
                 ui.add_space(hs_ui::form::PANE_MARGIN);
@@ -924,6 +924,41 @@ fn paint_trailing(
 /// A line of a section that is not a row to click: the forge being
 /// asked, or its refusal. One line, cut with an ellipsis where the
 /// column is narrower than the sentence.
+/// A note whose sentence is shown whole, wrapped at the column's width:
+/// a refusal cut to one row with an ellipsis does not say what went wrong
+/// (seen on screen, 2026-12-03: "The server refused the cre…").
+fn note_wrapped(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    icon: &str,
+    icon_colour: egui::Color32,
+    text: &str,
+) {
+    let font = egui::FontId::proportional(13.0);
+    let width = (ui.available_width() - 40.0).max(0.0);
+    let galley = ui
+        .painter()
+        .layout(text.to_string(), font.clone(), theme.text_muted, width);
+    let height = (galley.size().y + 8.0).max(24.0);
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
+    let p = ui.painter().with_clip_rect(rect);
+    p.text(
+        egui::pos2(rect.left() + 12.0, rect.top() + 12.0),
+        egui::Align2::LEFT_CENTER,
+        icon,
+        font,
+        icon_colour,
+    );
+    p.galley(
+        egui::pos2(rect.left() + 32.0, rect.top() + 4.0),
+        galley,
+        theme.text_muted,
+    );
+}
+
 fn note_row(
     ui: &mut egui::Ui,
     theme: &Theme,

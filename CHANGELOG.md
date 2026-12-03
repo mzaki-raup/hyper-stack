@@ -14,10 +14,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 ### Added
 
 - Git: a client for the forge behind a repository - pull / merge requests, issues, labels and a commit's checks on GitHub, GitLab and Forgejo / Gitea, reduced to one shape; nothing on screen yet (FEAT-0162, depth phase J)
-- Git: a Forge section in the tree of a repository whose credential's host its origin is on - Pull Requests (Merge Requests on GitLab) and Issues with their open counts, Checks with the head commit's state as a dot the current branch wears too; read when the tab is shown, on Refresh and after a push, the checks again every 15 seconds while one is running; four `git.forge.*` palette commands (FEAT-0163)
-- Git: the Checks view of a repository's forge - the head commit by short hash and subject, its checks as a table with each state's word in its colour, and a check's log opened in the Browser from the view's toolbar, a double-click or the row's menu, which also copies its link; a Forgejo status of `warning` now reads as ended rather than pending (FEAT-0166)
+- Git: a Forge section in the tree of a repository whose credential's host its origin is on - Pull Requests (Merge Requests on GitLab) and Issues with their open counts, Checks with the head commit's state as a dot the current branch wears too; read when the tab is shown, on Refresh, after a push and when the head is another commit, the checks again while one is running - every 15 seconds, more slowly once they stop changing, not at all after an hour; four `git.forge.*` palette commands (FEAT-0163)
+- Git: the Checks view of a repository's forge - the head commit by short hash and subject, its checks as a table with each state's word in its colour, and a check's log opened in the Browser from the view's toolbar, a double-click or the row's menu, which also copies its link; a Forgejo status of `warning`, and a GitLab job allowed to fail, read as a state of their own, Warning; `git.forge.open_log` and `git.forge.copy_link` in the palette act on the selected row (FEAT-0166)
 - Git: the Pull Requests view (Merge Requests on GitLab) - the list by state with a filter and Load More, each state's word in its colour; a row's menu opens it in the Browser, copies its link or checks it out, a fork's head through the host's own ref into `pr-<n>` or `mr-<n>`; Create Pull Request as a panel with the title from the last commit, the default branch as the base and Draft, asking first onto a protected pattern; `git.forge.create_pull_request` in the palette (FEAT-0164)
 - Git: the Issues view - the list by state with its labels and comment counts, a filter and Load More; a row's menu opens it in the Browser or copies its link; Create Issue as a panel with labels picked from the repository's, asking first on a protected remote; `git.forge.create_issue` in the palette (FEAT-0165)
+
+### Fixed
+
+- Git: a repository tab restored at start-up has its saved credential again - until its row in the sidebar was clicked, Fetch, Pull and Push ran without the token
 
 ## 0.160.0 — 2026-12-03
 

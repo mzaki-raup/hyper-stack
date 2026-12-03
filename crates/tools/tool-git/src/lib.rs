@@ -311,6 +311,7 @@ impl GitTool {
                 self.state.language = e.language.clone();
             }
         }
+        bind_credential(&mut self.pane, &repos, &self.state.repo_id);
         drop(repos);
         self.refresh_picture(s);
     }
@@ -887,6 +888,21 @@ impl Tool for GitTool {
         .collect()
     }
 
+    /// The vault was unlocked: every repository pane of this tab asks
+    /// its forge again for what the locked vault refused - when the tab
+    /// is next in front, which is the only time a forge is asked.
+    fn on_event(&mut self, ev: &hs_core::events::Event, _cx: &mut ToolContext) {
+        if !matches!(ev, hs_core::events::Event::VaultUnlocked) {
+            return;
+        }
+        self.pane.vault_unlocked();
+        if let Some(h) = self.host.as_mut() {
+            for tab in &mut h.tabs {
+                tab.pane.vault_unlocked();
+            }
+        }
+    }
+
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
         if let Some(h) = self.host.as_mut() {
             return h.active_pane_mut().is_some_and(|p| p.run_command(id, cx));
@@ -1124,6 +1140,16 @@ impl Tool for GitTool {
     }
 }
 
+/// Hand `pane` the credential the saved repository `repo_id` names
+/// (BUG: a tab restored at start-up had none until its row was clicked -
+/// no Forge section, and Fetch, Pull and Push without the token). An
+/// entry that is no longer in the list leaves the pane as it is.
+fn bind_credential(pane: &mut pane::RepoPane, repos: &hs_core::git_repos::GitRepos, repo_id: &str) {
+    if let Some(entry) = repos.by_id(repo_id) {
+        pane.set_credential(&entry.credential);
+    }
+}
+
 /// The forge's palette commands, for a repository that has one
 /// (FEAT-0163): nothing is offered that could not be filled. GitLab
 /// calls a pull request a merge request; the command's id is the same.
@@ -1140,6 +1166,8 @@ fn forge_commands(host: Option<forge::Host>) -> &'static [(&'static str, &'stati
                 "Git: Create Merge Request…",
             ),
             ("git.forge.create_issue", "Git: Create Issue…"),
+            ("git.forge.open_log", "Git: Open Selected in Browser"),
+            ("git.forge.copy_link", "Git: Copy Selected Link"),
         ],
         Some(forge::Host::GitHub | forge::Host::Forgejo) => &[
             ("git.forge.refresh", "Git: Refresh Forge"),
@@ -1148,6 +1176,8 @@ fn forge_commands(host: Option<forge::Host>) -> &'static [(&'static str, &'stati
             ("git.forge.checks", "Git: Checks"),
             ("git.forge.create_pull_request", "Git: Create Pull Request…"),
             ("git.forge.create_issue", "Git: Create Issue…"),
+            ("git.forge.open_log", "Git: Open Selected in Browser"),
+            ("git.forge.copy_link", "Git: Copy Selected Link"),
         ],
     }
 }
@@ -1198,6 +1228,8 @@ mod tests {
             "git.forge.checks",
             "git.forge.create_pull_request",
             "git.forge.create_issue",
+            "git.forge.open_log",
+            "git.forge.copy_link",
         ];
         for host in [
             forge::Host::GitHub,
@@ -1217,8 +1249,37 @@ mod tests {
         // Every one of them is a command the pane answers.
         let pane = include_str!("pane.rs");
         for id in want {
-            assert!(pane.contains(&format!("\"{id}\" if")), "{id}");
+            assert!(
+                pane.contains(&format!("\"{id}\" if")) || pane.contains(&format!("\"{id}\" |")),
+                "{id}"
+            );
         }
+    }
+
+    /// A tab restored at start-up shows a saved repository without its
+    /// row having been clicked: it is handed the entry's credential all
+    /// the same, and again when the entry is given another.
+    #[test]
+    fn a_restored_tab_has_its_saved_repositorys_credential() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut repos = hs_core::git_repos::GitRepos::load(&dir.path().join("git-repos.toml"));
+        let mut entry = hs_core::git_repos::RepoEntry::for_path(dir.path().join("demo"));
+        entry.credential = "01CRED".into();
+        let id = entry.id.clone();
+        repos.upsert(entry.clone()).unwrap();
+
+        let mut pane = pane::RepoPane::default();
+        assert_eq!(pane.credential(), "", "a restored pane starts with none");
+        bind_credential(&mut pane, &repos, &id);
+        assert_eq!(pane.credential(), "01CRED");
+        // The entry is given another credential in Settings.
+        entry.credential = "01OTHER".into();
+        repos.upsert(entry).unwrap();
+        bind_credential(&mut pane, &repos, &id);
+        assert_eq!(pane.credential(), "01OTHER");
+        // An entry that left the list leaves the pane as it is.
+        bind_credential(&mut pane, &repos, "01GONE");
+        assert_eq!(pane.credential(), "01OTHER");
     }
 
     /// BUG-0089: the second frame does not ask the disk - a `.git` made

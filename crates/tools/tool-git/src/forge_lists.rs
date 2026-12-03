@@ -22,7 +22,7 @@ use parking_lot::Mutex;
 
 use crate::forge::{Host, Issue, IssueState, Label, ListState, NewPull, PrState, PullRequest};
 use crate::forge_view::{
-    Count, Create, Kind, MenuItem, ViewPick, failed, loading, row_menu, view_head, web_url,
+    Count, Create, Kind, MenuItem, ViewPick, failed, loading, menu_items, view_head, web_url,
 };
 
 type Slot<T> = Arc<Mutex<Option<T>>>;
@@ -130,7 +130,7 @@ impl<T> Default for List<T> {
     }
 }
 
-impl<T> List<T> {
+impl<T: Row> List<T> {
     /// The count of open rows, or why it could not be read; `None`
     /// before the first answer.
     pub fn open(&self) -> Option<&Result<Count, String>> {
@@ -229,6 +229,7 @@ impl<T> List<T> {
                     self.rows = rows;
                 } else {
                     self.rows.extend(rows);
+                    T::after_more(&mut self.rows);
                 }
                 self.more = more;
                 self.pages = ask.page;
@@ -261,7 +262,7 @@ impl<T> List<T> {
 
 /// A list in a given state, for this crate's tests.
 #[cfg(test)]
-impl<T> List<T> {
+impl<T: Row> List<T> {
     /// One page of open rows, read.
     pub fn read(rows: Vec<T>, more: bool) -> Self {
         let mut list = Self::default();
@@ -306,6 +307,16 @@ pub trait Row {
     /// One cell a column, in the columns' order.
     fn cells(&self, i18n: &I18n) -> Vec<String>;
     fn state_colour(&self, theme: &Theme) -> egui::Color32;
+    /// Its page on the forge, as the server gave it.
+    fn url(&self) -> &str;
+    /// Put the rows in order again after a later page was added to them.
+    /// Most lists are one list on the server, and a later page follows
+    /// the pages before it; one read as two lists does not.
+    fn after_more(_rows: &mut [Self])
+    where
+        Self: Sized,
+    {
+    }
 }
 
 /// Whether a row's cells hold `needle`, which is already lower case.
@@ -348,8 +359,6 @@ pub struct ListTable {
     index: Vec<usize>,
     filter: String,
     state: TableState,
-    /// A row's right-click menu: the list's row and where it was opened.
-    menu: Option<(usize, egui::Pos2)>,
 }
 
 impl ListTable {
@@ -371,10 +380,16 @@ impl ListTable {
                 self.index.push(i);
             }
         }
-        // The rows under the selection and the menu are other rows now.
+        // The rows under the selection are other rows now.
         self.state.selected = None;
-        self.menu = None;
         self.built = Some((rev, i18n.locale.clone(), self.filter.clone()));
+    }
+
+    /// The web address of the row selected in the table, when it has one
+    /// a browser is sent to: what the palette's Open and Copy Link act on.
+    pub fn selected_link<'a, T: Row>(&self, list: &'a List<T>) -> Option<&'a str> {
+        let row = *self.index.get(self.state.selected?)?;
+        web_url(list.rows.get(row)?.url())
     }
 }
 
@@ -469,38 +484,42 @@ pub fn list_ui<T: Row>(
         row_height: hs_ui::table::ROW_HEIGHT,
         show_filter: false,
         copy_row_label: "",
-        // The view has a menu of its own, below.
+        // The row's menu is the view's own items, not Copy Row.
         built_in_menu: false,
         row_icons: None,
         empty_hint: empty.as_deref(),
     }
-    .show_coloured(ui, &mut table.state, &|row, column| {
-        if column != T::STATE_COLUMN {
-            return None;
-        }
-        Some(rows.get(*index.get(row)?)?.state_colour(theme))
-    });
-    let listed = |shown: usize| index.get(shown).copied();
-    if let Some(row) = resp.double_clicked.and_then(listed) {
+    .show_with_menu(
+        ui,
+        &mut table.state,
+        &|row, column| {
+            if column != T::STATE_COLUMN {
+                return None;
+            }
+            Some(rows.get(*index.get(row)?)?.state_colour(theme))
+        },
+        // The row's own context menu, as every other menu in the crate.
+        &mut |ui, shown| {
+            let Some(row) = index.get(shown).copied() else {
+                return;
+            };
+            let Some(listed) = rows.get(row) else {
+                return;
+            };
+            if let Some(item) = menu_items(ui, &menu(listed)) {
+                event = ListEvent::Item { row, item };
+            }
+        },
+    );
+    if let Some(row) = resp
+        .double_clicked
+        .and_then(|shown| index.get(shown).copied())
+    {
         event = ListEvent::Item { row, item: 0 };
     }
-    if let Some(shown) = resp.secondary
-        && let Some(row) = listed(shown)
-    {
+    // A right-click selects the row its menu is of.
+    if let Some(shown) = resp.secondary {
         table.state.selected = Some(shown);
-        table.menu = ui.input(|i| i.pointer.interact_pos()).map(|at| (row, at));
-    }
-    if let Some((row, at)) = table.menu {
-        let asked = match list.rows.get(row) {
-            Some(listed) => row_menu(ui, at, &menu(listed), resp.secondary.is_some()),
-            None => (None, true),
-        };
-        if asked.1 {
-            table.menu = None;
-        }
-        if let Some(item) = asked.0 {
-            event = ListEvent::Item { row, item };
-        }
     }
     event
 }
@@ -737,6 +756,19 @@ impl Row for PullRequest {
             PrState::Closed => theme.error,
         }
     }
+
+    fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// Every host is asked for pull requests newest change first, so
+    /// that order is kept across pages. It matters on GitLab, whose
+    /// Closed list is two lists - merged and closed - read page by page:
+    /// a second page of one can hold a row newer than the first page of
+    /// the other. RFC 3339 in one zone sorts as text.
+    fn after_more(rows: &mut [Self]) {
+        rows.sort_by(|a, b| b.updated.cmp(&a.updated));
+    }
 }
 
 /// The items of a pull request's menu, in order.
@@ -807,7 +839,7 @@ impl PullDraft {
 /// Everything the Pull Requests view keeps besides its list.
 #[derive(Default)]
 pub struct PullsView {
-    table: ListTable,
+    pub table: ListTable,
     pub draft: PullDraft,
     /// Create was asked for: the panel opens on the next frame drawn,
     /// when the branch's subject is at hand.
@@ -1082,6 +1114,10 @@ impl Row for Issue {
             IssueState::Closed => theme.text_muted,
         }
     }
+
+    fn url(&self) -> &str {
+        &self.url
+    }
 }
 
 /// The names picked in the Labels field, in the order picked, each once.
@@ -1126,7 +1162,7 @@ pub struct IssueDraft {
 /// Everything the Issues view keeps besides its list.
 #[derive(Default)]
 pub struct IssuesView {
-    table: ListTable,
+    pub table: ListTable,
     pub draft: IssueDraft,
 }
 
@@ -1502,6 +1538,51 @@ mod tests {
         assert!(seen > 40, "the scan found the keys: {seen}");
     }
 
+    /// GitLab's Closed list is two lists read page by page: the second
+    /// page of one can hold a row newer than the first page of the other,
+    /// and the rows read stay newest change first all the same.
+    #[test]
+    fn a_later_page_is_put_in_order_with_the_rows_already_read() {
+        let at = |number, updated: &str| PullRequest {
+            updated: updated.into(),
+            ..pull(number, "x", PrState::Merged)
+        };
+        let mut list: List<PullRequest> = List::default();
+        list.set_state(ListState::Closed);
+        let (first, _) = list.begin().unwrap();
+        // Page 1: the newest merged ones and the newest closed ones.
+        list.apply(answer(
+            first,
+            vec![
+                at(9, "2026-12-03T10:00:00Z"),
+                at(4, "2026-11-20T10:00:00Z"),
+                at(2, "2026-11-01T10:00:00Z"),
+            ],
+            true,
+        ));
+        list.load_more();
+        let (second, _) = list.begin().unwrap();
+        assert_eq!(second.page, 2);
+        // Page 2 of the merged ones is newer than page 1's closed ones.
+        list.apply(answer(
+            second,
+            vec![at(7, "2026-11-25T10:00:00Z"), at(1, "2026-10-01T10:00:00Z")],
+            false,
+        ));
+        let order: Vec<u64> = list.rows.iter().map(|p| p.number).collect();
+        assert_eq!(order, vec![9, 7, 4, 2, 1]);
+        // An issue list is one list on the server: its pages are left
+        // as they came.
+        let mut issues: List<Issue> = List::read(vec![issue(5, "a", IssueState::Open, &[])], true);
+        issues.load_more();
+        let (next, _) = issues.begin().unwrap();
+        let mut later = issue(9, "b", IssueState::Open, &[]);
+        later.updated = "2099-01-01T00:00:00Z".into();
+        issues.apply(answer(next, vec![later], false));
+        let order: Vec<u64> = issues.rows.iter().map(|i| i.number).collect();
+        assert_eq!(order, vec![5, 9]);
+    }
+
     #[test]
     fn a_time_is_shown_to_the_minute_and_anything_else_as_the_host_wrote_it() {
         let shown = local_stamp("2026-12-01T10:00:00Z");
@@ -1548,6 +1629,14 @@ mod tests {
                 "{host:?}"
             );
         }
+    }
+
+    /// A pull request's head branch is the server's text, and for a
+    /// branch of the same repository it reaches a git command line: a
+    /// name that could be read as an option, a range, a refspec or
+    /// anything but a branch is refused before git is run.
+    #[test]
+    fn a_head_name_that_is_not_a_plain_branch_name_is_refused_before_git_runs() {
         // A fork's branch name never reaches git, whatever it is.
         assert!(checkout_plan(Host::GitHub, "origin", 7, "--upload-pack=x", true).is_some());
         // The same repository's does, so it has to be a branch's name.
@@ -1572,6 +1661,14 @@ mod tests {
             "a.lock",
             "a@{1}",
             "a\nb",
+            "a\tb",
+            "a\u{7f}b",
+            "-",
+            "..",
+            "main..topic",
+            "main:refs/heads/x",
+            "HEAD~1",
+            "HEAD^",
         ] {
             assert!(!plain_branch(bad), "{bad:?}");
             assert_eq!(
@@ -1916,7 +2013,7 @@ mod tests {
             }
         });
         assert_eq!(asked, None);
-        assert!(view.table.menu.is_some());
+        assert_eq!(view.table.state.selected, Some(0), "its row is selected");
         let text = screen.text(|ui| {
             frame(ui, Host::Forgejo, &mut list, &mut view, true);
         });
@@ -1933,6 +2030,14 @@ mod tests {
             let glyph = item.chars().next().unwrap();
             assert!(('\u{E000}'..='\u{F8FF}').contains(&glyph), "{item:?}");
         }
+        // A click anywhere else puts the menu away.
+        screen.click("The changes proposed", |ui| {
+            frame(ui, Host::Forgejo, &mut list, &mut view, true);
+        });
+        let text = screen.text(|ui| {
+            frame(ui, Host::Forgejo, &mut list, &mut view, true);
+        });
+        assert!(!text.contains("Copy Link"), "{text}");
         let link = "https://git.example.org/ada/demo/pulls/7";
         assert_eq!(
             choose(
@@ -1944,7 +2049,16 @@ mod tests {
             ),
             Some(ViewPick::OpenUrl(link.into()))
         );
-        assert!(view.table.menu.is_none(), "the menu closes on a choice");
+        let text = screen.text(|ui| {
+            frame(ui, Host::Forgejo, &mut list, &mut view, true);
+        });
+        assert!(
+            !text.contains("Copy Link"),
+            "a choice closes the menu: {text}"
+        );
+        // The row the menu was of stays selected: the palette's Open in
+        // Browser and Copy Link act on it.
+        assert_eq!(view.table.selected_link(&list), Some(link));
         assert_eq!(
             choose(
                 &mut screen,
@@ -2027,7 +2141,7 @@ mod tests {
             frame(ui, Host::Forgejo, &mut list, &mut view, false);
         });
         assert!(
-            text.contains("Push this branch first: the forge does not have it yet."),
+            text.contains("Push this branch first: the remote has no branch of this name yet."),
             "{text}"
         );
         // The base is the branch itself.

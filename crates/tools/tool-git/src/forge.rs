@@ -93,12 +93,20 @@ pub fn place_of(cred: &GitCredential, origin: &str) -> Option<Place> {
     {
         path = rest.to_string();
     }
-    let parts = path.split('/').filter(|p| !p.is_empty()).count();
+    // Every part is a name: the path goes into the API's address, where
+    // `..` would walk out of the repository and `?` or `#` would end it.
+    let named = |part: &str| {
+        !matches!(part, "" | "." | "..")
+            && !part
+                .chars()
+                .any(|c| matches!(c, '?' | '#' | '%') || c.is_whitespace())
+    };
+    let parts = path.split('/').count();
     let fits = match host {
         Host::GitLab => parts >= 2,
         Host::GitHub | Host::Forgejo => parts == 2,
     };
-    fits.then_some(Place { host, path })
+    (fits && path.split('/').all(named)).then_some(Place { host, path })
 }
 
 /// Which rows a list is asked for.
@@ -169,6 +177,9 @@ pub enum CheckState {
     Pending,
     Running,
     Success,
+    /// Ended, and not cleanly: Forgejo's `warning` status, a GitLab job
+    /// that failed where failing is allowed ("passed with warnings").
+    Warning,
     Failed,
     Cancelled,
     Skipped,
@@ -186,8 +197,9 @@ pub struct Check {
 }
 
 /// The one state a commit's checks add up to: failed if any failed, else
-/// running, else pending, else cancelled, else success - and skipped
-/// only when every check was. `None` when the commit has no checks.
+/// running, else pending, else cancelled, else warning if any ended with
+/// one, else success - and skipped only when every check was. `None`
+/// when the commit has no checks.
 pub fn combined(checks: &[Check]) -> Option<CheckState> {
     if checks.is_empty() {
         return None;
@@ -201,6 +213,8 @@ pub fn combined(checks: &[Check]) -> Option<CheckState> {
         CheckState::Pending
     } else if any(CheckState::Cancelled) {
         CheckState::Cancelled
+    } else if any(CheckState::Warning) {
+        CheckState::Warning
     } else if checks.iter().all(|c| c.state == CheckState::Skipped) {
         CheckState::Skipped
     } else {
@@ -366,9 +380,10 @@ pub fn parse_labels(body: &Value) -> Vec<Label> {
 /// A status word of any of the three hosts as the shared state.
 fn check_state(word: &str) -> CheckState {
     match word {
-        // Forgejo's `warning` is a status that has ended, and not in
-        // failure: read as unfinished it would be polled for ever.
-        "success" | "neutral" | "warning" => CheckState::Success,
+        "success" | "neutral" => CheckState::Success,
+        // Forgejo's `warning` has ended, and not in failure: read as
+        // unfinished it would be polled for ever, and it is not a pass.
+        "warning" => CheckState::Warning,
         "failure" | "failed" | "error" | "timed_out" | "action_required" | "startup_failure" => {
             CheckState::Failed
         }
@@ -434,11 +449,19 @@ pub fn parse_statuses(body: &Value) -> Vec<Check> {
 pub fn parse_jobs(body: &Value) -> Vec<Check> {
     rows(body)
         .iter()
-        .map(|v| Check {
-            name: text(v, "name"),
-            state: check_state(&text(v, "status")),
-            detail: text(v, "stage"),
-            url: text(v, "web_url"),
+        .map(|v| {
+            // A job that failed where failing is allowed does not fail
+            // its pipeline: GitLab calls that "passed with warnings".
+            let state = match check_state(&text(v, "status")) {
+                CheckState::Failed if flag(v, "allow_failure") => CheckState::Warning,
+                state => state,
+            };
+            Check {
+                name: text(v, "name"),
+                state,
+                detail: text(v, "stage"),
+                url: text(v, "web_url"),
+            }
         })
         .collect()
 }
@@ -549,10 +572,20 @@ impl Forge {
 
     /// The repository's own path in the host's API.
     fn repo(&self) -> String {
+        // Owner and repository each as one encoded segment: nothing in
+        // either name can be read as part of the address.
+        let named = || {
+            self.place
+                .path
+                .split('/')
+                .map(seg)
+                .collect::<Vec<_>>()
+                .join("/")
+        };
         match self.place.host {
-            Host::GitHub => format!("/repos/{}", self.place.path),
+            Host::GitHub => format!("/repos/{}", named()),
             Host::GitLab => format!("/api/v4/projects/{}", seg(&self.place.path)),
-            Host::Forgejo => format!("/api/v1/repos/{}", self.place.path),
+            Host::Forgejo => format!("/api/v1/repos/{}", named()),
         }
     }
 
@@ -690,14 +723,22 @@ impl Forge {
                 let runs = self
                     .http
                     .get_json(&format!("{repo}/commits/{sha}/check-runs?per_page=100"))
-                    .await?;
+                    .await;
                 let status = self
                     .http
                     .get_json(&format!("{repo}/commits/{sha}/status?per_page=100"))
-                    .await?;
-                let mut all = parse_check_runs(&runs);
-                all.extend(parse_statuses(&status));
-                Ok(all)
+                    .await;
+                // A token may read one and not the other (statuses without
+                // the Checks permission): what answered is kept, and the
+                // read is refused only when both were.
+                match (runs, status) {
+                    (Err(e), Err(_)) => Err(e),
+                    (runs, status) => {
+                        let mut all = runs.map(|r| parse_check_runs(&r)).unwrap_or_default();
+                        all.extend(status.map(|s| parse_statuses(&s)).unwrap_or_default());
+                        Ok(all)
+                    }
+                }
             }
             Host::Forgejo => {
                 let status = self
@@ -839,6 +880,23 @@ mod tests {
         assert_eq!(place_of(&gh, r"C:\repos\engine"), None);
         assert_eq!(place_of(&gh, "../engine"), None);
         assert_eq!(place_of(&gh, ""), None);
+        // A path that is not two names would be another address in the
+        // API: `/repos/../x` is `/x`.
+        for odd in [
+            "git@github.com:../x",
+            "git@github.com:ada/..",
+            "git@github.com:./x.git",
+            "git@github.com:ada//engine",
+            "git@github.com:ada/eng ine",
+            "git@github.com:ada/engine?ref=x",
+            "git@github.com:ada/eng%2Fine",
+            "git@github.com:ada/engine#frag",
+        ] {
+            assert_eq!(place_of(&gh, odd), None, "{odd}");
+        }
+        let gl = cred(HostKind::GitLab, "https://gitlab.com");
+        assert_eq!(place_of(&gl, "git@gitlab.com:group/../repo.git"), None);
+        assert_eq!(place_of(&gl, "git@gitlab.com:group/./sub/repo.git"), None);
         for kind in [HostKind::Bitbucket, HostKind::Azure, HostKind::Generic] {
             let c = cred(kind, "https://github.com");
             assert_eq!(place_of(&c, "https://github.com/ada/engine.git"), None);
@@ -1091,7 +1149,7 @@ mod tests {
             vec![Pending, Success, Failed, Failed]
         );
         // Forgejo's and Gitea's say `status`, and have a `warning` that
-        // has ended.
+        // has ended and is a state of its own.
         let forgejo = json!({"statuses": [
             {"context": "a", "status": "pending"},
             {"context": "b", "status": "success"},
@@ -1101,7 +1159,7 @@ mod tests {
         ]});
         assert_eq!(
             states(parse_statuses(&forgejo)),
-            vec![Pending, Success, Failed, Failed, Success]
+            vec![Pending, Success, Failed, Failed, Warning]
         );
         // GitLab's jobs.
         let job = |status: &str| json!({"name": "x", "status": status, "stage": "test"});
@@ -1117,14 +1175,42 @@ mod tests {
             job("canceled"),
             job("skipped"),
             job("manual"),
+            json!({"name": "lint", "status": "failed", "allow_failure": true}),
+            json!({"name": "unit", "status": "failed", "allow_failure": false}),
+            json!({"name": "docs", "status": "success", "allow_failure": true}),
         ]);
         assert_eq!(
             states(parse_jobs(&jobs)),
             vec![
                 Pending, Pending, Pending, Pending, Pending, Running, Success, Failed, Cancelled,
-                Skipped, Skipped
+                Skipped, Skipped, Warning, Failed, Success
             ]
         );
+    }
+
+    /// A warning has ended and is neither a pass nor a failure: it shows
+    /// over a success, and under everything that is worse or unfinished.
+    #[test]
+    fn a_warning_adds_up_over_a_success_and_under_the_rest() {
+        use CheckState::*;
+        let of = |states: &[CheckState]| {
+            let checks: Vec<Check> = states
+                .iter()
+                .map(|s| Check {
+                    name: "x".into(),
+                    state: *s,
+                    detail: String::new(),
+                    url: String::new(),
+                })
+                .collect();
+            combined(&checks)
+        };
+        assert_eq!(of(&[Success, Warning, Skipped]), Some(Warning));
+        assert_eq!(of(&[Warning]), Some(Warning));
+        assert_eq!(of(&[Warning, Cancelled]), Some(Cancelled));
+        assert_eq!(of(&[Warning, Pending]), Some(Pending));
+        assert_eq!(of(&[Warning, Running]), Some(Running));
+        assert_eq!(of(&[Warning, Failed]), Some(Failed));
     }
 
     #[test]

@@ -30,6 +30,11 @@ use crate::verbs::{Facts, Op, Verbs};
 /// A result on its way back from the blocking pool.
 type Slot<T> = Arc<Mutex<Option<T>>>;
 
+/// How narrow and how wide the tree's column can be dragged. A
+/// repository with a forge holds it wider when its rows need it.
+const TREE_MIN_WIDTH: f32 = 160.0;
+const TREE_MAX_WIDTH: f32 = 360.0;
+
 /// How often the status is re-read while the tab is on screen and idle:
 /// often enough that an edit in the editor shows up, rare enough that
 /// `git status` is not what the machine spends its time on.
@@ -147,8 +152,24 @@ impl RepoPane {
         self.tree.refresh(s);
     }
 
+    /// The saved credential the repository's entry names. Asked every
+    /// frame by a tab of a saved repository, so a comparison unless it
+    /// changed.
     pub fn set_credential(&mut self, id: &str) {
-        self.credential = id.to_string();
+        if self.credential != id {
+            self.credential = id.to_string();
+        }
+    }
+
+    #[cfg(test)]
+    pub fn credential(&self) -> &str {
+        &self.credential
+    }
+
+    /// The vault was unlocked: the forge is asked again for what its
+    /// being locked refused.
+    pub fn vault_unlocked(&mut self) {
+        self.forge.vault_unlocked();
     }
 
     /// The credential for a network verb, out of the vault; a toast and
@@ -197,6 +218,18 @@ impl RepoPane {
             "git.forge.create_issue" if self.forge.has_place() => {
                 self.tree.view = View::Issues;
                 self.forge.open_create_issue();
+            }
+            // On the row selected in the forge view in front - a check,
+            // a pull request or an issue; nothing when none is.
+            "git.forge.open_log" | "git.forge.copy_link" if self.forge.has_place() => {
+                if let Some(url) = self.forge.selected_link(self.tree.view) {
+                    let url = url.to_string();
+                    self.forge.ask(if id == "git.forge.open_log" {
+                        ViewPick::OpenUrl(url)
+                    } else {
+                        ViewPick::CopyUrl(url)
+                    });
+                }
             }
             "git.files.new-file" => {
                 self.tree.view = View::Files;
@@ -357,7 +390,7 @@ impl RepoPane {
         label: String,
         f: impl FnOnce(&Path) -> Result<String, String> + Send + 'static,
     ) {
-        self.start(s, label, true, f);
+        self.start(s, label, true, false, f);
     }
 
     /// [`run`] for the quick verbs (stage, unstage): no toast, the list
@@ -368,32 +401,54 @@ impl RepoPane {
         label: String,
         f: impl FnOnce(&Path) -> Result<String, String> + Send + 'static,
     ) {
-        self.start(s, label, false, f);
+        self.start(s, label, false, false, f);
     }
 
-    /// Returns whether the operation was started: one runs at a time.
+    /// Take the pane for a new operation; `false` while one is running.
+    /// What the operation is - its toast, whether it pushes - is noted
+    /// only when it does begin: a verb refused because another is running
+    /// changes nothing of what is known of the one in flight.
+    fn begin(&mut self, label: &str, notify: bool, pushes: bool) -> bool {
+        if self.busy.is_some() {
+            return false;
+        }
+        self.busy = Some(label.to_string());
+        self.notify = notify;
+        self.pushes = pushes;
+        true
+    }
+
+    /// The operation in flight ended. A push that went through moved the
+    /// head on the forge: its checks are read again.
+    fn ended(&mut self, ok: bool, now: f64) {
+        self.busy = None;
+        if ok && self.pushes {
+            self.forge.pushed(now);
+        }
+        self.pushes = false;
+    }
+
+    /// Start `f` as the pane's one operation; `pushes` when it pushes
+    /// the current branch.
     fn start(
         &mut self,
         s: &Services,
         label: String,
         notify: bool,
+        pushes: bool,
         f: impl FnOnce(&Path) -> Result<String, String> + Send + 'static,
-    ) -> bool {
-        if self.busy.is_some() {
-            return false;
-        }
+    ) {
         let Some(root) = self.root.clone() else {
-            return false;
+            return;
         };
-        self.busy = Some(label.clone());
-        self.notify = notify;
-        self.pushes = false;
+        if !self.begin(&label, notify, pushes) {
+            return;
+        }
         let slot = self.op_slot.clone();
         s.runtime.spawn_blocking(move || {
             let out = f(&root);
             *slot.lock() = Some((label, out));
         });
-        true
     }
 
     /// Run a verb's operation.
@@ -404,7 +459,7 @@ impl RepoPane {
             pushes,
             run,
         } = op;
-        self.pushes = self.start(s, label, notify, run) && pushes;
+        self.start(s, label, notify, pushes, run);
     }
 
     /// Run `op`, or ask `question` first when there is one (a delete, a
@@ -524,15 +579,12 @@ impl RepoPane {
         }
         let finished = self.op_slot.lock().take();
         if let Some((label, out)) = finished {
-            self.busy = None;
+            self.ended(out.is_ok(), now);
             // A verb may have changed the work tree (a checkout, a pull):
             // the Files view lists again and re-reads its open file.
             self.files.reload(cx.services);
             match out {
                 Ok(text) => {
-                    if self.pushes {
-                        self.forge.pushed(now);
-                    }
                     let text = text.trim().to_string();
                     self.output = (!text.is_empty()).then_some(text);
                     if self.notify {
@@ -567,17 +619,18 @@ impl RepoPane {
         // asks its forge nothing (FEAT-0163).
         let s = cx.services;
         let credentials = s.git_credentials.read();
-        self.forge.tick(
-            &s.runtime,
-            now,
-            self.root.as_deref(),
-            credentials.by_id(&self.credential),
-            &self.remote_url,
-            &|cred| {
-                crate::auth::resolve_cred(s, cred)
-                    .map(|resolved| resolved.map(|r| r.token).unwrap_or_default())
-            },
-        );
+        let seen = forge_view::Seen {
+            root: self.root.as_deref(),
+            cred: credentials.by_id(&self.credential),
+            origin: &self.remote_url,
+            // A checkout, a pull or a commit moves it, and the checks
+            // read are then another commit's.
+            head: self.status.as_ref().and_then(|st| st.head.as_deref()),
+        };
+        self.forge.tick(&s.runtime, now, &seen, &|cred| {
+            crate::auth::resolve_cred(s, cred)
+                .map(|resolved| resolved.map(|r| r.token).unwrap_or_default())
+        });
         drop(credentials);
         // A create that ended: its number, or the server's refusal.
         if let Some(notice) = self.forge.take_notice() {
@@ -739,16 +792,23 @@ impl RepoPane {
         let full = ui.available_width();
         // The tree, narrow and resizable.
         let mut tree_pick: Option<tree::Pick> = None;
-        let column = egui::Panel::left(ui.id().with("git-tree-col"))
-            .resizable(true)
-            .default_size(220.0)
-            .size_range(160.0..=360.0);
         // Hidden from the toolbar, as the Editor's column (CR-0069).
         if !self.hide_tree {
             let forge = self.forge.section();
-            column.show(ui, |ui| {
-                tree_pick = self.tree.ui(ui, theme, cx, forge.as_ref());
+            // Never narrower than its Forge rows, each label whole beside
+            // its count or its dot (a label is shown whole).
+            let narrowest = forge.as_ref().map_or(TREE_MIN_WIDTH, |forge| {
+                let rows = self.tree.forge_min_width(ui, &cx.services.i18n, forge);
+                let frame = egui::Frame::side_top_panel(ui.style()).inner_margin.sum().x;
+                (rows + frame).max(TREE_MIN_WIDTH)
             });
+            egui::Panel::left(ui.id().with("git-tree-col"))
+                .resizable(true)
+                .default_size(220.0)
+                .size_range(narrowest..=TREE_MAX_WIDTH.max(narrowest))
+                .show(ui, |ui| {
+                    tree_pick = self.tree.ui(ui, theme, cx, forge.as_ref());
+                });
         }
         if let Some(p) = tree_pick {
             self.tree_pick(cx.services, p);
@@ -825,6 +885,9 @@ impl RepoPane {
             View::Issues => self.forge.issues_ui(ui, theme, i18n),
             _ => self.forge.checks_ui(ui, theme, i18n),
         };
+        // What a palette command asked of the view, now that it has a
+        // frame to do it in.
+        let pick = self.forge.take_asked().or(pick);
         match pick {
             Some(ViewPick::Refresh) => self.forge.refresh(),
             Some(ViewPick::Settings) => cx.actions.push(Action::RunCommand {
@@ -1736,7 +1799,7 @@ impl RepoPane {
                             };
                             self.message.clear();
                             self.amend = false;
-                            let started = self.start(s, s.t("git-commit"), true, move |r| {
+                            self.start(s, s.t("git-commit"), true, push_after, move |r| {
                                 hs_git::write::commit(r, &message, &opts)
                                     .map_err(|e| e.to_string())?;
                                 if push_after {
@@ -1751,7 +1814,6 @@ impl RepoPane {
                                 }
                                 Ok(String::new())
                             });
-                            self.pushes = started && push_after;
                         }
                     });
                 });
@@ -1997,4 +2059,64 @@ fn file_row(
         }
     }
     action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A verb refused because an operation is already running changes
+    /// nothing of the one in flight: a push stays a push, and when it
+    /// ends well the forge's checks are read again.
+    #[test]
+    fn a_refused_verb_does_not_make_the_push_in_flight_forget_it_pushes() {
+        let mut pane = RepoPane::default();
+        assert!(pane.begin("Push", true, true));
+        // Fetch from the palette while the push runs: refused.
+        assert!(!pane.begin("Fetch", false, false));
+        assert!(pane.pushes && pane.notify, "the push is as it was");
+        assert_eq!(pane.busy.as_deref(), Some("Push"));
+        // The push went through: the forge is told the head moved.
+        pane.ended(true, 100.0);
+        assert!(pane.busy.is_none() && !pane.pushes);
+        assert!(pane.forge.awaits_push(101.0));
+    }
+
+    #[test]
+    fn only_a_push_that_went_through_has_the_forge_read_again() {
+        // A push that failed moved nothing.
+        let mut pane = RepoPane::default();
+        assert!(pane.begin("Push", true, true));
+        pane.ended(false, 100.0);
+        assert!(!pane.forge.awaits_push(101.0));
+        // Another verb that ended well is not a push.
+        assert!(pane.begin("Fetch", true, false));
+        pane.ended(true, 200.0);
+        assert!(!pane.forge.awaits_push(201.0));
+        // A commit with Push After Commit is one, and the verb after it
+        // is not one because the last was.
+        assert!(pane.begin("Commit", true, true));
+        pane.ended(true, 300.0);
+        assert!(pane.forge.awaits_push(301.0));
+        assert!(pane.begin("Stage", false, false));
+        assert!(!pane.pushes);
+    }
+
+    #[test]
+    fn the_forge_is_behind_the_remote_its_address_was_read_from() {
+        let remote = |name: &str, url: &str| hs_git::Remote {
+            name: name.into(),
+            url: url.into(),
+        };
+        let remotes = [
+            remote("upstream", "https://git.example.org/ada/demo.git"),
+            remote("fork", "https://git.example.org/grace/demo.git"),
+        ];
+        assert_eq!(
+            forge_remote(&remotes, "https://git.example.org/grace/demo.git"),
+            "fork"
+        );
+        assert_eq!(forge_remote(&remotes, "https://elsewhere/x.git"), "origin");
+        assert_eq!(forge_remote(&[], ""), "origin");
+    }
 }

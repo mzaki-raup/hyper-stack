@@ -533,8 +533,8 @@ The shared types: `PullRequest` (number, title, author, head branch and
 whether it is a fork's, base branch, open / draft / merged / closed,
 updated, web address), `Issue` (number, title, author, labels, comments,
 state, updated, web address) and `Check` (name, state - pending,
-running, success, failed, cancelled, skipped - a detail line, web
-address). A list is read 50 at a time with **Load More**.
+running, success, warning, failed, cancelled, skipped - a detail line,
+web address). A list is read 50 at a time with **Load More**.
 
 *As built (FEAT-0162, 2026-12-03):* `tool_git::forge` - `place_of` (the
 credential's kind and the origin's host and path; the port is not
@@ -543,7 +543,8 @@ served below a path keeps that path out of the project), `Forge` with
 `pulls`, `issues`, `labels`, `default_branch`, `checks`, `create_pull`
 and `create_issue`, and `combined` for the one state a commit's checks
 add up to (failed, else running, else pending, else cancelled, else
-success; skipped only when every check was). The token is a bearer
+warning, else success; skipped only when every check was). The token is
+a bearer
 header on GitHub and GitLab and `Authorization: token` on Forgejo and
 Gitea, as their APIs document. GitLab's Closed list asks for merged and
 closed both, because GitLab's "closed" leaves the merged ones out and
@@ -551,6 +552,19 @@ the other two hosts count them in. A label has its id beside its name,
 because Forgejo's create takes ids where the others take names. A
 Forgejo pull request whose title starts `WIP:` or `Draft:` is a draft
 when the server does not say so itself.
+
+*After the review of 2026-12-03:* a check has a seventh state,
+**warning** - ended, and neither a pass nor a failure: Forgejo's
+`warning` status, and a GitLab job that failed where failing is allowed
+("passed with warnings"). It is drawn in the warning colour with its own
+word and adds up over a success and under everything worse or
+unfinished. `place_of` refuses a path that is not names - a `.` or `..`
+part, an empty one, or one holding `?`, `#`, `%` or white space - and
+the client percent-encodes owner and repository each as one segment of
+the address, so nothing in a remote URL can point the API somewhere
+else. On GitHub the check runs and the statuses are read apart: a token
+that may read one and not the other shows what answered, and the read
+is refused only when both were.
 
 ### The tree
 
@@ -588,6 +602,16 @@ beside it; in a repository with no forge it says what gives one. A head
 commit no remote-tracking branch holds was never pushed: it is not
 asked about, and has no checks.
 
+*After the review of 2026-12-03:* a refused read of the checks is not
+"nothing ran": the Checks row and the current branch's row wear the
+warning mark in place of the dot, and their tooltip is the refusal.
+Before the first answer for a head the dot is the muted one and the
+tooltip says the checks are being read. The current branch's row says
+its dot in words too, under the commit's subject. The tree's column is
+never dragged narrower than the width that shows every Forge row's
+label whole beside its count or dot (`Tree::forge_min_width`, measured
+when the language, the forge, a count or the font changes).
+
 ### Pull requests
 
 A `DataTable`: **#**, **Title**, **Author**, **Branches** (`head →
@@ -598,9 +622,10 @@ glyph: **Open in Browser**, **Check Out**, **Copy Link**.
 
 - **Open in Browser** hands the pull request's web address to the
   Browser activity (`OpenRequest::Url`).
-- **Check Out** fetches the head and switches to it, as a Job with
-  cancel like any fetch: a branch of the same repository is fetched from
-  `origin` and checked out as a local branch tracking it; a fork's is
+- **Check Out** fetches the head and switches to it, as an operation
+  of the pane, one at a time, like Fetch: a branch of the same
+  repository is fetched from `origin` and checked out as a local
+  branch tracking it; a fork's is
   fetched through the host's own ref - `pull/<n>/head` into `pr-<n>`
   (GitHub, Forgejo, Gitea), `merge-requests/<n>/head` into `mr-<n>`
   (GitLab). When the work tree has changes the checkout would overwrite,
@@ -612,7 +637,8 @@ glyph: **Open in Browser**, **Check Out**, **Copy Link**.
   remote's branches, the repository's default branch chosen) and
   **Draft**. The head is the current branch. Create is disabled, with
   the reason under it, when the branch is the base or has not been
-  pushed to `origin`. Draft is the host's own flag on GitHub, the
+  pushed to `origin` - the remote has no branch of its name. Draft is
+  the host's own flag on GitHub, the
   `Draft:` title prefix on GitLab and the `WIP:` one on Forgejo and
   Gitea (their default work-in-progress prefix). The answer is a toast
   with the new number and the list read again.
@@ -631,9 +657,8 @@ the count of open ones.
 
 **Check Out** is an operation of the pane as Fetch and Pull are - on
 the blocking pool, one at a time, the credential handed to git through
-the same helper file - and so, like them, **not a Job and not
-cancellable**: the pane's network verbs are not Jobs yet, and this one
-was not made the exception. `forge_lists::checkout_plan` names what is
+the same helper file; like them it is not a Job and has no cancel.
+`forge_lists::checkout_plan` names what is
 fetched: a branch of the same repository as
 `+refs/heads/<head>:refs/remotes/<remote>/<head>`, then a local branch
 created from it and tracking it, or switched to when it is there
@@ -656,8 +681,18 @@ the base, the branch is not on the remote, no title, in that order.
 The base is offered the repository's default branch once, when the
 forge has said which it is; it is asked for the first time the panel
 opens. A branch counts as pushed when the remote has a branch of its
-name, not when it has its latest commit. A refused create keeps the
-panel and what was written.
+name, not when it has its latest commit, and the reason under a
+disabled Create says so. A refused create keeps the panel and what was
+written.
+
+*After the review of 2026-12-03:* a row's menu is the row's own context
+menu (`DataTable::show_with_menu`, new in `hs_ui::table`), as every
+other menu of the activity is; the hand-made popup of the first cut is
+gone. GitLab's Closed list is two lists, merged and closed, read page
+by page: after **Load More** all the rows read are put newest change
+first again, so a second page of one never sits under older rows of
+the other; a page there can hold up to 100 rows, and there may be more
+while either list had a full page.
 
 ### Issues
 
@@ -711,17 +746,23 @@ never pushed says "This commit has not been pushed, so nothing has run
 for it yet." under the table's header in place of the empty state's
 sentence, and a repository with no commit has no table. A refusal is
 the sentence with **Open Settings**, the head still named above it.
-Forgejo's `warning` status has ended and is not a failure: it reads as
-Success (`forge::check_state`), where it had been read as pending and
-would have been polled for ever.
+Forgejo's `warning` status has ended and is not a failure: it had been
+read as pending and would have been polled for ever. It is the state
+**Warning** (see the client's note above), in the warning colour. The
+row's menu is its own context menu, as in the two lists.
 
 ### When it is read
 
-When the repository's tab is first shown, on **Refresh**, and after a
-push that succeeded - the head moved, so Checks is read again and then
-polled every 15 seconds while a check is pending or running and the tab
-is in front, stopping when all have ended. Nothing is read for a tab
-that is not in front.
+When the repository's tab is first shown, on **Refresh**, after a push
+that succeeded and when the head is another commit (a checkout, a pull,
+a commit) - the head moved, so Checks is read again and then polled
+while a check is pending or running and the tab is in front: every 15
+seconds while the checks are changing and for ten minutes after their
+last change, every 60 seconds after that, and not at all once an hour
+has passed without a change - a check that never ends is not asked
+about for ever. Refresh, a push or a new head starts the watch again;
+it stops when all have ended. Nothing is read for a tab that is not in
+front.
 
 *As built (FEAT-0163, 2026-12-03):* the view has no timer of its own.
 `ForgeView::tick` runs from the repository pane's `ui`, which the shell
@@ -735,6 +776,21 @@ CI registers its first check a moment after the push, a head with no
 checks is asked again every 15 seconds for two minutes after a push,
 then left. A refused read ends the poll until Refresh. The activity's
 own Refresh (`git.refresh`) reads the repository, not the forge.
+
+*After the review of 2026-12-03:* the pane hands the forge view the
+head its status reads (`forge_view::Seen`); when it is not the commit
+the checks were read for, they are dropped at once - the old dot is
+never shown for the new head - and read again, once per change of
+head. The poll's pace is `forge_view::poll_every`: 15 s, then 60 s
+from ten minutes after the last change, then nothing after an hour;
+a read that was asked for begins the count again. One HTTP client is
+built for a place and its credential and kept (`forge_view::Client`),
+not one per read; Refresh builds it again, so a token changed in
+Settings is taken up. The two git commands that read the head run
+with a checks read and at no other time. A read the locked vault
+refused is asked again when the vault is unlocked (`Event::
+VaultUnlocked`), the next time the tab is in front. A push still
+running is not forgotten when a second verb is refused meanwhile.
 
 ### Guards
 
@@ -768,6 +824,9 @@ chord: that part is still to be built.
 `git.forge.create_pull_request` (FEAT-0164) opens the Pull Requests
 view with its create panel, titled for merge requests on GitLab, and
 `git.forge.create_issue` (FEAT-0165) the Issues view with its.
+`git.forge.open_log` and `git.forge.copy_link` act on the row selected
+in the forge view in front - a check, a pull request or an issue - and
+do nothing when none is, or when it has no web address.
 
 ### Testing
 

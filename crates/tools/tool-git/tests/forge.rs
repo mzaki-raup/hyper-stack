@@ -416,6 +416,71 @@ fn forgejo_sends_its_own_token_form_and_reads_statuses() {
     );
 }
 
+/// A token may read a commit's statuses and not its check runs: what
+/// answered is shown, and the read is refused only when neither did.
+#[test]
+fn github_keeps_the_checks_that_answered_when_the_other_read_is_refused() {
+    let status =
+        json!({"state": "success", "statuses": [{"context": "ci/deploy", "state": "success"}]});
+    let runs = json!({"check_runs": [{"name": "build", "status": "in_progress"}]});
+    let refused = json!({"message": "Resource not accessible by integration"});
+    // The check runs refused, the statuses read.
+    let mock = Mock::serve(vec![
+        ("GET", "/check-runs", 403, refused.clone()),
+        ("GET", "/status", 200, status.clone()),
+    ]);
+    let forge = mock.forge(HostKind::GitHub, "ada/engine");
+    let checks = block_on(forge.checks("abc123")).unwrap();
+    assert_eq!(checks.len(), 1);
+    assert_eq!(
+        (checks[0].name.as_str(), checks[0].state),
+        ("ci/deploy", CheckState::Success)
+    );
+    // The other way round.
+    let mock = Mock::serve(vec![
+        ("GET", "/check-runs", 200, runs),
+        ("GET", "/status", 404, json!({"message": "Not Found"})),
+    ]);
+    let forge = mock.forge(HostKind::GitHub, "ada/engine");
+    let checks = block_on(forge.checks("abc123")).unwrap();
+    assert_eq!(checks.len(), 1);
+    assert_eq!(checks[0].state, CheckState::Running);
+    // Both refused: the refusal, in words, and not "no checks".
+    let mock = Mock::serve(vec![
+        ("GET", "/check-runs", 403, refused.clone()),
+        ("GET", "/status", 403, refused),
+    ]);
+    let forge = mock.forge(HostKind::GitHub, "ada/engine");
+    let err = block_on(forge.checks("abc123")).unwrap_err();
+    assert!(err.contains("not allowed (403)"), "{err}");
+    assert!(!err.contains(TOKEN), "{err}");
+}
+
+/// Owner and repository go into the address as one encoded segment each.
+#[test]
+fn a_repositorys_names_are_encoded_into_the_address() {
+    let mock = Mock::serve(vec![("GET", "/labels", 200, json!([]))]);
+    let cred = GitCredential {
+        kind: HostKind::Forgejo,
+        base_url: mock.base.clone(),
+        ..Default::default()
+    };
+    // A name with a character an address reads: `+` and `@` are legal in
+    // a repository's name and are not legal bare in a path.
+    let origin = format!("{}/ada+work/demo@home.git", mock.base);
+    let place = place_of(&cred, &origin).expect("two names");
+    let forge = Forge::new(&cred, TOKEN, place).unwrap();
+    block_on(forge.labels()).unwrap();
+    let seen = mock.seen();
+    assert!(
+        seen[0]
+            .target
+            .starts_with("/api/v1/repos/ada%2Bwork/demo%40home/labels"),
+        "{}",
+        seen[0].target
+    );
+}
+
 /// Against the bench's Forgejo (bench/README.md): `HS_FORGEJO` is
 /// `host:port:owner/repo:token`. Without it the test skips itself.
 #[test]

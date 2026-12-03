@@ -16,7 +16,8 @@ use hs_ui::tip::TipExt;
 use hs_ui::tree::TreeIcon;
 use parking_lot::Mutex;
 
-use crate::forge_view::{self, Section, SectionState};
+use crate::forge::Host;
+use crate::forge_view::{self, Count, Dot, Section, SectionState};
 
 type Slot<T> = Arc<Mutex<Option<T>>>;
 
@@ -96,6 +97,9 @@ pub struct Tree {
     open_tags: bool,
     open_stashes: bool,
     open_forge: bool,
+    /// The narrowest the Forge rows are whole, and what it was measured
+    /// for: measured again only when one of those changes.
+    forge_width: Option<(ForgeWidthKey, f32)>,
     /// Remotes whose branch list is unfolded.
     open_remote: Vec<String>,
 }
@@ -132,6 +136,56 @@ impl Tree {
         });
     }
 
+    /// The narrowest the tree's rows can be with every Forge row whole:
+    /// its label, and the count or the dot at its right edge (a label is
+    /// never cut while the column could be wider). Measured when the
+    /// language, the forge, a count or the font changes, not per frame;
+    /// zero while the section has no rows.
+    pub fn forge_min_width(&mut self, ui: &egui::Ui, i18n: &I18n, forge: &Section<'_>) -> f32 {
+        let SectionState::Ready { pulls, issues, .. } = forge.state else {
+            return 0.0;
+        };
+        let body = egui::TextStyle::Body.resolve(ui.style());
+        let same = |key: &ForgeWidthKey| {
+            key.locale == i18n.locale
+                && key.host == forge.host
+                && key.counts == [pulls, issues]
+                && key.font == body.size.to_bits()
+        };
+        if let Some((key, width)) = &self.forge_width
+            && same(key)
+        {
+            return *width;
+        }
+        let wide = |text: String, font: egui::FontId| {
+            ui.painter()
+                .layout_no_wrap(text, font, egui::Color32::WHITE)
+                .size()
+                .x
+        };
+        let count = |count: Option<Count>| {
+            count.map_or(0.0, |c| wide(forge_view::count_label(c), TRAILING_FONT))
+        };
+        let [pulls_kind, issues_kind, checks_kind] = forge_view::kinds(forge.host);
+        let width = [
+            (pulls_kind.label, count(pulls)),
+            (issues_kind.label, count(issues)),
+            (checks_kind.label, TRAILING_MARK),
+        ]
+        .into_iter()
+        .map(|(label, trailing)| kind_row_width(wide(i18n.t(label), body.clone()), trailing))
+        .fold(0.0, f32::max)
+        .ceil();
+        let key = ForgeWidthKey {
+            locale: i18n.locale.clone(),
+            host: forge.host,
+            counts: [pulls, issues],
+            font: body.size.to_bits(),
+        };
+        self.forge_width = Some((key, width));
+        width
+    }
+
     fn poll(&mut self, cx: &mut ToolContext) {
         let got = self.slot.lock().take();
         match got {
@@ -159,12 +213,11 @@ impl Tree {
         let s = cx.services;
         let mut pick = None;
         let mut open_settings = false;
-        // The current branch wears the dot the Checks row does.
-        let head_dot = match forge.map(|f| f.state) {
-            Some(SectionState::Ready { checks, .. }) => {
-                Trailing::Dot(forge_view::tone_colour(theme, forge_view::tone(checks)))
-            }
-            _ => Trailing::None,
+        // The current branch wears the dot the Checks row does, and says
+        // it in the same words.
+        let head_checks = match forge.map(|f| f.state) {
+            Some(SectionState::Ready { checks, .. }) => Some(checks),
+            _ => None,
         };
         egui::ScrollArea::vertical()
             .id_salt(ui.id().with("git-tree"))
@@ -225,7 +278,7 @@ impl Tree {
                         } else {
                             art("branch", ph::GIT_BRANCH)
                         };
-                        let dot = if b.current { head_dot } else { Trailing::None };
+                        let checks = head_checks.filter(|_| b.current);
                         let r = row_art_trailing(
                             ui,
                             theme,
@@ -233,9 +286,17 @@ impl Tree {
                             &icon,
                             &label,
                             b.upstream.as_deref(),
-                            dot,
+                            checks.map_or(Trailing::None, |dot| dot_trailing(theme, dot)),
                         )
                         .on_hover_text(&b.subject);
+                        // The dot's colour in words, under the subject;
+                        // worked out only when asked.
+                        let r = match checks {
+                            Some(dot) if r.hovered() => {
+                                r.on_hover_text(forge_view::dot_tip(&s.i18n, dot))
+                            }
+                            _ => r,
+                        };
                         if r.double_clicked() && !b.current {
                             pick = Some(Pick::Checkout(b.name.clone()));
                         }
@@ -628,7 +689,6 @@ fn forge_section(
             }
             let picture =
                 hs_ui::fileicons::item_icon(material, checks_kind.kind, checks_kind.glyph);
-            let dot = forge_view::tone_colour(theme, forge_view::tone(checks));
             let row = kind_row_trailing(
                 ui,
                 theme,
@@ -636,20 +696,15 @@ fn forge_section(
                 &picture,
                 checks_kind.colour,
                 &i18n.t(checks_kind.label),
-                Trailing::Dot(dot),
+                dot_trailing(theme, checks),
             );
             if row.clicked() {
                 pick = Some(ForgePick::View(checks_kind.view));
             }
-            // The dot's colour, said in words; worked out only when asked.
+            // The dot's colour, or why the checks could not be read, said
+            // in words; worked out only when asked.
             if row.hovered() {
-                row.tip(match checks {
-                    Some(state) => i18n.t_args(
-                        "git-forge-checks-tip",
-                        &[("state", &i18n.t(forge_view::state_key(state)))],
-                    ),
-                    None => i18n.t("git-forge-checks-none"),
-                });
+                row.tip(forge_view::dot_tip(i18n, checks));
             }
         }
     }
@@ -779,6 +834,44 @@ enum Trailing<'a> {
     Text(&'a str),
     /// A state, as a dot in its colour.
     Dot(egui::Color32),
+    /// Something to say that is not a state: a glyph in its colour.
+    Mark(&'static str, egui::Color32),
+}
+
+/// What is known of the head's checks, at a row's right edge: a dot in
+/// the state's colour - muted while nothing is known or nothing ran - or
+/// the warning mark when the read was refused, which is not "nothing
+/// ran".
+fn dot_trailing(theme: &Theme, dot: Dot<'_>) -> Trailing<'static> {
+    match dot {
+        Dot::Unread => Trailing::Dot(theme.text_muted),
+        Dot::Read(state) => Trailing::Dot(forge_view::tone_colour(theme, forge_view::tone(state))),
+        Dot::Refused(_) => Trailing::Mark(ph::WARNING, theme.warning),
+    }
+}
+
+/// What the Forge rows' narrowest whole width was measured for.
+struct ForgeWidthKey {
+    locale: String,
+    host: Host,
+    counts: [Option<Count>; 2],
+    font: u32,
+}
+
+/// The font of a row's count.
+const TRAILING_FONT: egui::FontId = egui::FontId::proportional(12.0);
+/// The gap between a row's edge, what is at its right edge, and its label.
+const TRAILING_EDGE: f32 = 8.0;
+/// The room a [`Trailing::Mark`] takes; a dot takes less.
+const TRAILING_MARK: f32 = 14.0;
+/// The picture of an item-kind row, and where its label starts.
+const KIND_PICTURE: f32 = 20.0;
+const KIND_LABEL_LEFT: f32 = 18.0 + KIND_PICTURE;
+
+/// How wide an item-kind row is with a label `label` wide and
+/// `trailing` at its right edge both whole.
+fn kind_row_width(label: f32, trailing: f32) -> f32 {
+    KIND_LABEL_LEFT + label + trailing + 2.0 * TRAILING_EDGE
 }
 
 /// Paint `trailing` at the right edge of `rect` and return the rectangle
@@ -789,7 +882,7 @@ fn paint_trailing(
     rect: egui::Rect,
     trailing: Trailing,
 ) -> egui::Rect {
-    const EDGE: f32 = 8.0;
+    const EDGE: f32 = TRAILING_EDGE;
     let taken = match trailing {
         Trailing::None => return rect,
         Trailing::Text(text) => ui
@@ -798,7 +891,7 @@ fn paint_trailing(
                 egui::pos2(rect.right() - EDGE, rect.center().y),
                 egui::Align2::RIGHT_CENTER,
                 text,
-                egui::FontId::proportional(12.0),
+                TRAILING_FONT,
                 theme.text_muted,
             )
             .width(),
@@ -810,6 +903,16 @@ fn paint_trailing(
                 colour,
             );
             r * 2.0
+        }
+        Trailing::Mark(glyph, colour) => {
+            ui.painter().text(
+                egui::pos2(rect.right() - EDGE - TRAILING_MARK / 2.0, rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                glyph,
+                egui::FontId::proportional(13.0),
+                colour,
+            );
+            TRAILING_MARK
         }
     };
     egui::Rect::from_min_max(
@@ -900,7 +1003,7 @@ fn kind_row_trailing(
     label: &str,
     trailing: Trailing,
 ) -> egui::Response {
-    const PICTURE: f32 = 20.0;
+    const PICTURE: f32 = KIND_PICTURE;
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
     let fill = if selected {
@@ -937,7 +1040,7 @@ fn kind_row_trailing(
     let galley = p.layout_no_wrap(label.to_string(), body, theme.text);
     p.with_clip_rect(label_clip).galley(
         egui::pos2(
-            rect.left() + 18.0 + PICTURE,
+            rect.left() + KIND_LABEL_LEFT,
             rect.center().y - galley.size().y / 2.0,
         ),
         galley,
@@ -1025,6 +1128,10 @@ mod tests {
     use crate::forge_view::testing::Screen;
 
     fn ready(host: Host, checks: Option<CheckState>) -> Section<'static> {
+        seen(host, Dot::Read(checks))
+    }
+
+    fn seen(host: Host, checks: Dot<'static>) -> Section<'static> {
         Section {
             host,
             state: SectionState::Ready {
@@ -1088,7 +1195,7 @@ mod tests {
             state: SectionState::Ready {
                 pulls: Some(Count { n: 3, more: false }),
                 issues: None,
-                checks: None,
+                checks: Dot::Read(None),
             },
             busy: false,
         };
@@ -1182,6 +1289,8 @@ mod tests {
             (Some(CheckState::Failed), theme.error),
             (Some(CheckState::Pending), theme.warning),
             (Some(CheckState::Running), theme.warning),
+            (Some(CheckState::Warning), theme.warning),
+            (Some(CheckState::Cancelled), theme.text_muted),
             (None, theme.text_muted),
         ] {
             let section = ready(Host::Forgejo, checks);
@@ -1190,7 +1299,7 @@ mod tests {
             });
             assert_eq!(dots, vec![colour], "{checks:?}");
             // The branch row's dot is that colour, at its right edge.
-            let trailing = Trailing::Dot(forge_view::tone_colour(&theme, forge_view::tone(checks)));
+            let trailing = dot_trailing(&theme, Dot::Read(checks));
             let icon = TreeIcon::Glyph(ph::CHECK.to_string());
             let dots = screen.dots(|ui| {
                 row_art_trailing(
@@ -1211,5 +1320,125 @@ mod tests {
             row_art(ui, &theme, false, &icon, "topic", None);
         });
         assert!(dots.is_empty());
+    }
+
+    /// A refused read of the checks is not "nothing ran": the row wears
+    /// the warning mark in place of the dot, and the tooltip is the
+    /// refusal. Before the first answer the dot is the muted one, and the
+    /// tooltip says the checks are being read.
+    #[test]
+    fn a_refused_checks_read_is_told_apart_from_no_checks() {
+        let i18n = I18n::load("en");
+        let theme = Theme::dark();
+        let mut screen = Screen::new();
+        let refused = seen(
+            Host::GitHub,
+            Dot::Refused("not allowed (403): Resource not accessible by integration"),
+        );
+        let got = lines(&mut screen, &refused, &mut true);
+        assert!(got.iter().any(|l| l == ph::WARNING), "the mark: {got:?}");
+        let dots = screen.dots(|ui| {
+            forge_section(ui, &theme, &i18n, false, &refused, View::Status, &mut true);
+        });
+        assert!(dots.is_empty(), "and no dot");
+        let SectionState::Ready { checks, .. } = refused.state else {
+            unreachable!()
+        };
+        assert_eq!(
+            forge_view::dot_tip(&i18n, checks),
+            "The checks could not be read: Not allowed (403): Resource not accessible by integration"
+        );
+        assert_eq!(
+            forge_view::dot_tip(&i18n, Dot::Read(None)),
+            "No checks have run for this commit."
+        );
+        assert_eq!(
+            forge_view::dot_tip(&i18n, Dot::Read(Some(CheckState::Warning))),
+            "The head commit's checks: Warning"
+        );
+        assert_eq!(
+            forge_view::dot_tip(&i18n, Dot::Unread),
+            "Reading the checks…"
+        );
+        // The current branch's row wears the same mark.
+        let icon = TreeIcon::Glyph(ph::CHECK.to_string());
+        let text = screen.text(|ui| {
+            row_art_trailing(
+                ui,
+                &theme,
+                true,
+                &icon,
+                "main",
+                None,
+                dot_trailing(&theme, checks),
+            );
+        });
+        assert!(text.lines().any(|l| l == ph::WARNING), "{text}");
+        let unread = seen(Host::GitHub, Dot::Unread);
+        let dots = screen.dots(|ui| {
+            forge_section(ui, &theme, &i18n, false, &unread, View::Status, &mut true);
+        });
+        assert_eq!(dots, vec![theme.text_muted]);
+    }
+
+    /// At the width the tree's column is held to, every Forge row's label
+    /// ends before the count or the dot at its right edge: "Merge
+    /// Requests" beside "50+" is whole.
+    #[test]
+    fn at_its_narrowest_the_column_shows_every_forge_label_whole() {
+        let i18n = I18n::load("en");
+        let theme = Theme::dark();
+        let mut screen = Screen::new();
+        let wide = Section {
+            host: Host::GitLab,
+            state: SectionState::Ready {
+                pulls: Some(Count { n: 50, more: true }),
+                issues: Some(Count { n: 150, more: true }),
+                checks: Dot::Read(Some(CheckState::Running)),
+            },
+            busy: false,
+        };
+        let mut tree = Tree::default();
+        let mut width = 0.0;
+        let rects = screen.rects(|ui| {
+            width = tree.forge_min_width(ui, &i18n, &wide);
+            let column = egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(width, 400.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
+                forge_section(ui, &theme, &i18n, false, &wide, View::Status, &mut true);
+            });
+        });
+        assert!(width > 0.0);
+        let rect = |text: &str| {
+            rects
+                .iter()
+                .find(|(t, _)| t == text)
+                .map(|(_, r)| *r)
+                .unwrap_or_else(|| panic!("{text} is not drawn: {rects:?}"))
+        };
+        for (label, trailing) in [("Merge Requests", "50+"), ("Issues", "150+")] {
+            assert!(
+                rect(label).right() <= rect(trailing).left(),
+                "{label} runs under {trailing}"
+            );
+        }
+        assert!(rect("Checks").right() <= width - TRAILING_MARK);
+        // The widest row is what the column is held to, to the pixel.
+        let widest = rect("Merge Requests").width();
+        assert!(width >= kind_row_width(widest, rect("50+").width()));
+        assert!(width < kind_row_width(widest, rect("50+").width()) + 1.0);
+        // Measured once: the same section again is a comparison.
+        tree.forge_width.as_mut().unwrap().1 = -1.0;
+        screen.rects(|ui| {
+            assert_eq!(tree.forge_min_width(ui, &i18n, &wide), -1.0);
+        });
+        // No rows, no width to hold.
+        let loading = Section {
+            host: Host::GitLab,
+            state: SectionState::Loading,
+            busy: true,
+        };
+        screen.rects(|ui| {
+            assert_eq!(tree.forge_min_width(ui, &i18n, &loading), 0.0);
+        });
     }
 }

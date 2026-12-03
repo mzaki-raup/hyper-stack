@@ -9,7 +9,7 @@
 //! so a tab that is not in front asks the server nothing.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use hs_core::git_hosts::GitCredential;
 use hs_core::i18n::I18n;
@@ -32,8 +32,49 @@ use crate::tree::View;
 type Slot<T> = Arc<Mutex<Option<T>>>;
 
 /// How often the head's checks are read again while one of them is
-/// pending or running.
+/// pending or running and they are still changing.
 pub const POLL_SECONDS: f64 = 15.0;
+
+/// How often once they have stopped changing.
+const SLOW_POLL_SECONDS: f64 = 60.0;
+
+/// How long after their last change the checks are still read every
+/// [`POLL_SECONDS`].
+const FAST_FOR_SECONDS: f64 = 600.0;
+
+/// How long after their last change the watch ends: a check that never
+/// finishes - a manual job nobody starts, a CI that died - is not asked
+/// about for ever.
+const WATCH_SECONDS: f64 = 3600.0;
+
+/// How long after the last answer the checks are read again, when they
+/// last changed `unchanged` seconds ago: every 15 seconds for ten
+/// minutes, then every minute, and not at all after an hour. Refresh, a
+/// push or a new head starts the count again.
+pub fn poll_every(unchanged: f64) -> Option<f64> {
+    if unchanged < FAST_FOR_SECONDS {
+        Some(POLL_SECONDS)
+    } else if unchanged < WATCH_SECONDS {
+        Some(SLOW_POLL_SECONDS)
+    } else {
+        None
+    }
+}
+
+/// The forge's client, built by the first read and kept for the place
+/// and the credential it was built for: a read every few seconds must
+/// not build a new HTTP client each time. Refresh starts a new one, so a
+/// token that was changed is taken up.
+type Client = Arc<OnceLock<Forge>>;
+
+/// The kept client, or a new one that is then kept.
+fn client(kept: &Client, cred: &GitCredential, token: &str, place: Place) -> Result<Forge, String> {
+    if let Some(forge) = kept.get() {
+        return Ok(forge.clone());
+    }
+    let forge = Forge::new(cred, token, place)?;
+    Ok(kept.get_or_init(|| forge).clone())
+}
 
 /// How long after a push a head with no checks is still asked about: a
 /// CI needs a moment to register its first check for a new commit.
@@ -76,6 +117,17 @@ pub struct Head {
 /// The head commit and its checks.
 type HeadChecks = (Option<Head>, Result<Vec<Check>, String>);
 
+/// What the pane sees of the repository in one frame.
+pub struct Seen<'a> {
+    pub root: Option<&'a Path>,
+    /// The credential the repository's entry names.
+    pub cred: Option<&'a GitCredential>,
+    /// The origin's address.
+    pub origin: &'a str,
+    /// HEAD's short id, as the pane's status has it.
+    pub head: Option<&'a str>,
+}
+
 /// What a frame decided to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Reads {
@@ -93,6 +145,9 @@ pub enum Tone {
     Bad,
     /// Pending or running: amber.
     Waiting,
+    /// Ended with a warning: the warning colour too, told from the
+    /// unfinished by its word.
+    Warned,
     /// No checks, or none that passed or failed: muted.
     Quiet,
 }
@@ -102,6 +157,7 @@ pub fn tone(state: Option<CheckState>) -> Tone {
         Some(CheckState::Success) => Tone::Good,
         Some(CheckState::Failed) => Tone::Bad,
         Some(CheckState::Pending | CheckState::Running) => Tone::Waiting,
+        Some(CheckState::Warning) => Tone::Warned,
         Some(CheckState::Cancelled | CheckState::Skipped) | None => Tone::Quiet,
     }
 }
@@ -112,7 +168,7 @@ pub fn tone_colour(theme: &Theme, tone: Tone) -> egui::Color32 {
     match tone {
         Tone::Good => theme.success,
         Tone::Bad => theme.error,
-        Tone::Waiting => theme.warning,
+        Tone::Waiting | Tone::Warned => theme.warning,
         Tone::Quiet => theme.text_muted,
     }
 }
@@ -123,6 +179,7 @@ pub fn state_key(state: CheckState) -> &'static str {
         CheckState::Pending => "git-forge-state-pending",
         CheckState::Running => "git-forge-state-running",
         CheckState::Success => "git-forge-state-success",
+        CheckState::Warning => "git-forge-state-warning",
         CheckState::Failed => "git-forge-state-failed",
         CheckState::Cancelled => "git-forge-state-cancelled",
         CheckState::Skipped => "git-forge-state-skipped",
@@ -188,13 +245,42 @@ pub enum SectionState<'a> {
     Loading,
     /// The server's refusal, or the vault's.
     Failed(&'a str),
-    /// A list that was refused on its own has no count; `checks` is the
-    /// head's combined state.
+    /// A list that was refused on its own has no count; `checks` is what
+    /// is known of the head's checks.
     Ready {
         pulls: Option<Count>,
         issues: Option<Count>,
-        checks: Option<CheckState>,
+        checks: Dot<'a>,
     },
+}
+
+/// What is known of the head commit's checks: what the Checks row and
+/// the current branch's row show at their right edge, and say in their
+/// tooltip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dot<'a> {
+    /// Not read yet for this head.
+    Unread,
+    /// Read: what the checks add up to, `None` when nothing ran.
+    Read(Option<CheckState>),
+    /// The read was refused: why. Not "nothing ran".
+    Refused(&'a str),
+}
+
+/// A [`Dot`] in words: colour alone does not say it.
+pub fn dot_tip(i18n: &I18n, dot: Dot<'_>) -> String {
+    match dot {
+        Dot::Unread => i18n.t("git-forge-checks-loading"),
+        Dot::Read(Some(state)) => i18n.t_args(
+            "git-forge-checks-tip",
+            &[("state", &i18n.t(state_key(state)))],
+        ),
+        Dot::Read(None) => i18n.t("git-forge-checks-none"),
+        Dot::Refused(why) => i18n.t_args(
+            "git-forge-checks-refused",
+            &[("reason", &hs_core::fmt::sentence(why))],
+        ),
+    }
 }
 
 /// What a forge view asks its pane to do.
@@ -315,6 +401,23 @@ pub struct MenuItem {
     pub enabled: bool,
 }
 
+/// Draw `items` inside a row's context menu. Returns the one that was
+/// clicked, and closes the menu on it.
+pub fn menu_items(ui: &mut egui::Ui, items: &[MenuItem]) -> Option<usize> {
+    let mut pick = None;
+    for (i, item) in items.iter().enumerate() {
+        ui.add_enabled_ui(item.enabled, |ui| {
+            if form::menu_item(ui, item.icon, &item.label).clicked() {
+                pick = Some(i);
+            }
+        });
+    }
+    if pick.is_some() {
+        ui.close();
+    }
+    pick
+}
+
 /// The web address the server gave for a check, when it is one a browser
 /// is to be sent to: the server's text is data, and only an `http` or
 /// `https` address is opened or copied as a link.
@@ -338,8 +441,6 @@ struct ChecksTable {
     /// Each row's colour for its state.
     tones: Vec<Tone>,
     state: TableState,
-    /// A row's right-click menu: the row and where it was opened.
-    menu: Option<(usize, egui::Pos2)>,
 }
 
 impl ChecksTable {
@@ -368,7 +469,6 @@ impl ChecksTable {
         self.tones = checks.iter().map(|c| tone(Some(c.state))).collect();
         self.state.selected =
             selected.and_then(|name| self.rows.iter().position(|row| row.first() == Some(&name)));
-        self.menu = None;
         self.built = Some((rev, i18n.locale.clone()));
     }
 
@@ -390,6 +490,8 @@ impl ChecksTable {
             })
         });
         let tones = &self.tones;
+        let link = |row: usize| checks.get(row).and_then(|c| web_url(&c.url));
+        let mut pick = None;
         let resp = DataTable {
             theme,
             columns: &self.columns,
@@ -397,50 +499,48 @@ impl ChecksTable {
             row_height: hs_ui::table::ROW_HEIGHT,
             show_filter: false,
             copy_row_label: "",
-            // The view has a menu of its own, below.
+            // The row's menu is the view's own items, not Copy Row.
             built_in_menu: false,
             row_icons: None,
             empty_hint: empty.as_deref(),
         }
-        .show_coloured(ui, &mut self.state, &|row, column| {
-            let tone = (column == STATE_COLUMN).then(|| tones.get(row)).flatten()?;
-            Some(tone_colour(theme, *tone))
-        });
-        let link = |row: usize| checks.get(row).and_then(|c| web_url(&c.url));
-        let mut pick = None;
+        .show_with_menu(
+            ui,
+            &mut self.state,
+            &|row, column| {
+                let tone = (column == STATE_COLUMN).then(|| tones.get(row)).flatten()?;
+                Some(tone_colour(theme, *tone))
+            },
+            // The row's own context menu, as every other menu in the crate.
+            &mut |ui, row| {
+                let url = link(row);
+                let items = [
+                    MenuItem {
+                        icon: ph::ARROW_SQUARE_OUT,
+                        label: i18n.t("git-forge-open-log"),
+                        enabled: url.is_some(),
+                    },
+                    MenuItem {
+                        icon: ph::COPY,
+                        label: i18n.t("git-forge-copy-link"),
+                        enabled: url.is_some(),
+                    },
+                ];
+                pick = match (menu_items(ui, &items), url) {
+                    (Some(0), Some(url)) => Some(ViewPick::OpenUrl(url.to_string())),
+                    (Some(_), Some(url)) => Some(ViewPick::CopyUrl(url.to_string())),
+                    _ => pick.take(),
+                };
+            },
+        );
         if let Some(row) = resp.double_clicked
             && let Some(url) = link(row)
         {
             pick = Some(ViewPick::OpenUrl(url.to_string()));
         }
+        // A right-click selects the row its menu is of.
         if let Some(row) = resp.secondary {
             self.state.selected = Some(row);
-            self.menu = ui.input(|i| i.pointer.interact_pos()).map(|at| (row, at));
-        }
-        if let Some((row, at)) = self.menu {
-            let url = link(row);
-            let items = [
-                MenuItem {
-                    icon: ph::ARROW_SQUARE_OUT,
-                    label: i18n.t("git-forge-open-log"),
-                    enabled: url.is_some(),
-                },
-                MenuItem {
-                    icon: ph::COPY,
-                    label: i18n.t("git-forge-copy-link"),
-                    enabled: url.is_some(),
-                },
-            ];
-            let (asked, close) = row_menu(ui, at, &items, resp.secondary.is_some());
-            if close {
-                self.menu = None;
-            }
-            let asked = match (asked, url) {
-                (Some(0), Some(url)) => Some(ViewPick::OpenUrl(url.to_string())),
-                (Some(_), Some(url)) => Some(ViewPick::CopyUrl(url.to_string())),
-                _ => None,
-            };
-            pick = asked.or(pick);
         }
         pick
     }
@@ -487,6 +587,20 @@ pub struct ForgeView {
     combined: Option<CheckState>,
     /// A check is pending or running: the reason to poll.
     unfinished: bool,
+    /// When the checks last changed, or the watch on them began: what
+    /// the poll slows down and ends by.
+    changed_at: f64,
+    /// HEAD as the pane's status last had it: when it moves, the checks
+    /// read are another commit's.
+    seen_head: Option<String>,
+    /// The token could not be read (a locked vault): asked again when
+    /// the vault is unlocked.
+    token_refused: bool,
+    /// The HTTP client the reads share.
+    client: Client,
+    /// Something a palette command asked of the view in front, done on
+    /// the next frame it is drawn.
+    asked: Option<ViewPick>,
     checks_stale: bool,
     checks_loading: bool,
     checks_slot: Slot<HeadChecks>,
@@ -514,13 +628,79 @@ impl ForgeView {
         self.pulls.loading() || self.issues.loading() || self.checks_loading
     }
 
-    /// Read everything again on the next frame: Refresh.
+    /// Read everything again on the next frame: Refresh. The client is
+    /// built again too, so a token changed in Settings is the one used.
     pub fn refresh(&mut self) {
         self.pulls.refresh();
         self.issues.refresh();
         self.checks_stale = true;
         self.default_asked = false;
         self.labels_asked = false;
+        self.client = Client::default();
+    }
+
+    /// The vault was unlocked: what its being locked refused is read
+    /// again, the next time the tab is in front.
+    pub fn vault_unlocked(&mut self) {
+        if self.token_refused {
+            self.token_refused = false;
+            self.refresh();
+        }
+    }
+
+    /// HEAD as the pane's status has it now. When it has moved - a
+    /// checkout, a pull, a commit - the checks that were read are another
+    /// commit's: they are not shown for this one, and are read again.
+    fn see_head(&mut self, head: Option<&str>) {
+        if self.seen_head.as_deref() == head {
+            return;
+        }
+        self.seen_head = head.map(str::to_string);
+        let Some(seen) = head else {
+            return;
+        };
+        let same = self.head.as_ref().is_some_and(|h| h.id.starts_with(seen));
+        if !same && self.checks.is_some() {
+            self.head = None;
+            self.checks = None;
+            self.combined = None;
+            self.unfinished = false;
+            self.checks_rev += 1;
+            self.checks_stale = true;
+        }
+    }
+
+    /// The web address of the row selected in forge view `view`, when it
+    /// has one: what the palette's Open and Copy Link act on.
+    pub fn selected_link(&self, view: View) -> Option<&str> {
+        match view {
+            View::PullRequests => self.pulls_view.table.selected_link(&self.pulls),
+            View::Issues => self.issues_view.table.selected_link(&self.issues),
+            View::Checks => {
+                let Some(Ok(checks)) = &self.checks else {
+                    return None;
+                };
+                web_url(&checks.get(self.table.state.selected?)?.url)
+            }
+            View::Status | View::History | View::Files => None,
+        }
+    }
+
+    /// Have the view in front do `pick` on the next frame it is drawn: a
+    /// palette command has no frame of its own to copy a link in.
+    pub fn ask(&mut self, pick: ViewPick) {
+        self.asked = Some(pick);
+    }
+
+    /// What a palette command asked for, once.
+    pub fn take_asked(&mut self) -> Option<ViewPick> {
+        self.asked.take()
+    }
+
+    /// Whether a push's checks are still being waited for.
+    #[cfg(test)]
+    pub fn awaits_push(&self, now: f64) -> bool {
+        now < self.expect_until && (self.checks_stale || self.no_checks())
     }
 
     /// Open the Create Issue panel.
@@ -590,8 +770,7 @@ impl ForgeView {
         let checks = self.checks_slot.lock().take();
         if let Some(answer) = checks {
             self.checks_loading = false;
-            self.checks_read_at = now;
-            self.set_checks(answer);
+            self.answered(answer, now);
         }
         let default = self.default_slot.lock().take();
         if let Some(Ok(branch)) = default
@@ -623,6 +802,17 @@ impl ForgeView {
         }
     }
 
+    /// An answer about the head's checks arrived at `now`.
+    fn answered(&mut self, answer: HeadChecks, now: f64) {
+        self.checks_read_at = now;
+        // The poll slows down, and in the end stops, by how long the
+        // checks have not changed.
+        if self.checks.as_ref() != Some(&answer.1) {
+            self.changed_at = now;
+        }
+        self.set_checks(answer);
+    }
+
     fn set_checks(&mut self, (head, checks): HeadChecks) {
         self.unfinished = checks.as_ref().is_ok_and(|all| {
             all.iter()
@@ -640,15 +830,19 @@ impl ForgeView {
     }
 
     /// What is to be read now: everything when it is stale (first shown,
-    /// Refresh, a push), and the checks again every [`POLL_SECONDS`]
-    /// while one is pending or running. A refused read ends the poll; so
-    /// does the last check ending.
+    /// Refresh, a push, a new head), and the checks again while one is
+    /// pending or running - every [`POLL_SECONDS`] at first, more slowly
+    /// once they have stopped changing, and not at all after an hour
+    /// ([`poll_every`]). A refused read ends the poll; so does the last
+    /// check ending.
     fn due(&self, now: f64) -> Reads {
         if self.place.is_none() {
             return Reads::default();
         }
         let waiting = self.unfinished || (self.no_checks() && now < self.expect_until);
-        let poll = waiting && now - self.checks_read_at >= POLL_SECONDS;
+        let poll = waiting
+            && poll_every(now - self.changed_at)
+                .is_some_and(|every| now - self.checks_read_at >= every);
         Reads {
             pulls: self.pulls.wants(),
             issues: self.issues.wants(),
@@ -664,13 +858,12 @@ impl ForgeView {
         &mut self,
         runtime: &AppRuntime,
         now: f64,
-        root: Option<&Path>,
-        cred: Option<&GitCredential>,
-        origin: &str,
+        seen: &Seen<'_>,
         token: &dyn Fn(&GitCredential) -> Result<String, String>,
     ) {
-        self.place_from(cred, origin);
+        self.place_from(seen.cred, seen.origin);
         self.take(now);
+        self.see_head(seen.head);
         let reads = self.due(now);
         // The default branch is asked for once, when a pull request is
         // first being written.
@@ -681,24 +874,33 @@ impl ForgeView {
         if reads == Reads::default() && !default && !labels && self.send.is_none() {
             return;
         }
-        let (Some(cred), Some(place), Some(root)) = (self.cred.clone(), self.place.clone(), root)
+        let (Some(cred), Some(place), Some(root)) =
+            (self.cred.clone(), self.place.clone(), seen.root)
         else {
             return;
         };
         if reads.checks {
+            // A read that was asked for, not a poll's: the watch on the
+            // checks begins again.
+            if self.checks_stale {
+                self.changed_at = now;
+            }
             self.checks_stale = false;
         }
         let token = match token(&cred) {
             Ok(token) => token,
             // What was to be read is refused; what was not stays.
             Err(e) => {
+                self.token_refused = true;
                 self.pulls.refuse(&e);
                 self.issues.refuse(&e);
                 if reads.checks {
-                    self.checks_read_at = now;
                     let head = self.head.take();
-                    self.set_checks((head, Err(e.clone())));
+                    self.answered((head, Err(e.clone())), now);
                 }
+                // Asked for again with the next Refresh, not every frame.
+                self.default_asked |= default;
+                self.labels_asked |= labels;
                 if self.send.take().is_some() {
                     self.creating = false;
                     self.notice = Some(Notice::Failed(e));
@@ -706,10 +908,13 @@ impl ForgeView {
                 return;
             }
         };
+        self.token_refused = false;
+        // Every read of this frame shares the client and what it is made of.
+        let made = |kept: &Client| (kept.clone(), cred.clone(), token.clone(), place.clone());
         if let Some((ask, slot)) = self.pulls.begin() {
-            let (cred, token, place) = (cred.clone(), token.clone(), place.clone());
+            let (kept, cred, token, place) = made(&self.client);
             runtime.spawn(async move {
-                let answer = match Forge::new(&cred, &token, place) {
+                let answer = match client(&kept, &cred, &token, place) {
                     Ok(forge) => ask.run(|state, page| forge.pulls(state, page)).await,
                     Err(e) => ask.refused(e),
                 };
@@ -717,9 +922,9 @@ impl ForgeView {
             });
         }
         if let Some((ask, slot)) = self.issues.begin() {
-            let (cred, token, place) = (cred.clone(), token.clone(), place.clone());
+            let (kept, cred, token, place) = made(&self.client);
             runtime.spawn(async move {
-                let answer = match Forge::new(&cred, &token, place) {
+                let answer = match client(&kept, &cred, &token, place) {
                     Ok(forge) => ask.run(|state, page| forge.issues(state, page)).await,
                     Err(e) => ask.refused(e),
                 };
@@ -730,18 +935,18 @@ impl ForgeView {
             self.checks_loading = true;
             let slot = self.checks_slot.clone();
             let root = root.to_path_buf();
-            let (cred, token, place) = (cred.clone(), token.clone(), place.clone());
+            let (kept, cred, token, place) = made(&self.client);
             runtime.spawn(async move {
-                let answer = head_checks(&cred, &token, place, root).await;
+                let answer = head_checks(&kept, &cred, &token, place, root).await;
                 *slot.lock() = Some(answer);
             });
         }
         if default {
             self.default_asked = true;
             let slot = self.default_slot.clone();
-            let (cred, token, place) = (cred.clone(), token.clone(), place.clone());
+            let (kept, cred, token, place) = made(&self.client);
             runtime.spawn(async move {
-                let answer = match Forge::new(&cred, &token, place) {
+                let answer = match client(&kept, &cred, &token, place) {
                     Ok(forge) => forge.default_branch().await,
                     Err(e) => Err(e),
                 };
@@ -751,9 +956,9 @@ impl ForgeView {
         if labels {
             self.labels_asked = true;
             let slot = self.labels_slot.clone();
-            let (cred, token, place) = (cred.clone(), token.clone(), place.clone());
+            let (kept, cred, token, place) = made(&self.client);
             runtime.spawn(async move {
-                let answer = match Forge::new(&cred, &token, place) {
+                let answer = match client(&kept, &cred, &token, place) {
                     Ok(forge) => forge.labels().await,
                     Err(e) => Err(e),
                 };
@@ -762,8 +967,9 @@ impl ForgeView {
         }
         if let Some(create) = self.send.take() {
             let slot = self.create_slot.clone();
+            let (kept, cred, token, place) = made(&self.client);
             runtime.spawn(async move {
-                let notice = match Forge::new(&cred, &token, place) {
+                let notice = match client(&kept, &cred, &token, place) {
                     Ok(forge) => create.send(&forge).await,
                     Err(e) => Notice::Failed(e),
                 };
@@ -780,7 +986,11 @@ impl ForgeView {
             (Some(pulls), Some(issues)) => SectionState::Ready {
                 pulls: pulls.as_ref().ok().copied(),
                 issues: issues.as_ref().ok().copied(),
-                checks: self.combined,
+                checks: match &self.checks {
+                    None => Dot::Unread,
+                    Some(Ok(_)) => Dot::Read(self.combined),
+                    Some(Err(e)) => Dot::Refused(e),
+                },
             },
             _ => SectionState::Loading,
         };
@@ -930,7 +1140,13 @@ impl ForgeView {
 /// The head commit, read from the repository on the blocking pool, and
 /// its checks from the server. A repository with no commits has neither;
 /// a head that was never pushed is not asked about.
-async fn head_checks(cred: &GitCredential, token: &str, place: Place, root: PathBuf) -> HeadChecks {
+async fn head_checks(
+    kept: &Client,
+    cred: &GitCredential,
+    token: &str,
+    place: Place,
+    root: PathBuf,
+) -> HeadChecks {
     let head = match tokio::task::spawn_blocking(move || head_of(&root)).await {
         Ok(Ok(head)) => head,
         Ok(Err(e)) => return (None, Err(e)),
@@ -942,7 +1158,7 @@ async fn head_checks(cred: &GitCredential, token: &str, place: Place, root: Path
     if !head.pushed {
         return (Some(head), Ok(Vec::new()));
     }
-    let checks = match Forge::new(cred, token, place) {
+    let checks = match client(kept, cred, token, place) {
         Ok(forge) => forge.checks(&head.id).await,
         Err(e) => Err(e),
     };
@@ -1017,48 +1233,6 @@ pub fn view_head(
     refresh
 }
 
-/// A row's right-click menu at `at`, each item with its glyph. `opened`
-/// is the frame the menu opens in. Returns the item that was clicked and
-/// whether the menu is to close.
-pub fn row_menu(
-    ui: &egui::Ui,
-    at: egui::Pos2,
-    items: &[MenuItem],
-    opened: bool,
-) -> (Option<usize>, bool) {
-    let mut pick = None;
-    let area = egui::Area::new(ui.id().with("forge-row-menu"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(at)
-        .show(ui.ctx(), |ui| {
-            egui::Frame::menu(ui.style()).show(ui, |ui| {
-                // Each label whole, whatever room is left beside the pointer.
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                for (i, item) in items.iter().enumerate() {
-                    ui.add_enabled_ui(item.enabled, |ui| {
-                        if form::menu_item(ui, item.icon, &item.label).clicked() {
-                            pick = Some(i);
-                        }
-                    });
-                }
-            });
-        });
-    // A click anywhere else, or Escape, puts the menu away - but not the
-    // click that opened it. That one is at the menu's corner, and the
-    // menu's place is rounded to a whole pixel, so on a scaled screen it
-    // can fall just outside the menu it opened.
-    let away = ui.input(|i| {
-        i.key_pressed(egui::Key::Escape)
-            || (!opened
-                && i.pointer.any_click()
-                && i.pointer
-                    .interact_pos()
-                    .is_some_and(|p| !area.response.rect.contains(p)))
-    });
-    let close = pick.is_some() || away;
-    (pick, close)
-}
-
 /// A view that waits for its first answer.
 pub fn loading(ui: &mut egui::Ui, theme: &Theme, text: &str) {
     form::centred_row(ui, |ui| {
@@ -1086,7 +1260,10 @@ fn head_row(
     state: Option<CheckState>,
 ) {
     let Some(head) = head else {
-        ui.label(egui::RichText::new(i18n.t("git-no-commits")).color(theme.text_muted));
+        form::centred_row(ui, |ui| {
+            ui.label(egui::RichText::new(ph::GIT_COMMIT).color(theme.text_muted));
+            ui.label(egui::RichText::new(i18n.t("git-no-commits")).color(theme.text_muted));
+        });
         return;
     };
     form::centred_row(ui, |ui| {
@@ -1181,6 +1358,15 @@ pub(crate) mod testing {
                 .into_iter()
                 .find(|(text, ..)| text == needle)
                 .map(|(.., colour)| colour)
+        }
+
+        /// Every piece of text on screen with where it is drawn.
+        pub fn rects(&mut self, mut add: impl FnMut(&mut egui::Ui)) -> Vec<(String, egui::Rect)> {
+            let texts = self.settled(&mut add).texts;
+            texts
+                .into_iter()
+                .map(|(text, rect, _)| (text, rect))
+                .collect()
         }
 
         /// The colours of the dots on screen, in the order drawn.
@@ -1455,8 +1641,10 @@ mod tests {
             EVERYTHING,
             "a push reads everything again"
         );
-        // The first answer after the push: the CI has registered nothing yet.
+        // The first answer after the push: the CI has registered nothing
+        // yet. The read was asked for, so the watch began with it.
         quiet(&mut view);
+        view.changed_at = 1000.0;
         view.checks_read_at = 1001.0;
         view.set_checks((Some(head()), Ok(Vec::new())));
         assert!(!view.due(1010.0).checks);
@@ -1489,8 +1677,14 @@ mod tests {
         assert_eq!(tone(Some(CheckState::Running)), Tone::Waiting);
         assert_eq!(tone(Some(CheckState::Cancelled)), Tone::Quiet);
         assert_eq!(tone(Some(CheckState::Skipped)), Tone::Quiet);
+        assert_eq!(tone(Some(CheckState::Warning)), Tone::Warned);
         assert_eq!(tone(None), Tone::Quiet);
         let theme = Theme::dark();
+        assert_eq!(tone_colour(&theme, Tone::Warned), theme.warning);
+        assert_eq!(
+            I18n::load("en").t(state_key(CheckState::Warning)),
+            "Warning"
+        );
         assert_eq!(tone_colour(&theme, Tone::Good), theme.success);
         assert_eq!(tone_colour(&theme, Tone::Bad), theme.error);
         assert_eq!(tone_colour(&theme, Tone::Waiting), theme.warning);
@@ -1799,7 +1993,7 @@ mod tests {
         );
         // The row's menu: Open Log in Browser and Copy Link, each with a glyph.
         screen.right_click("exit 1", |ui| frame(&mut view, &mut pick, ui));
-        assert!(view.table.menu.is_some());
+        assert_eq!(pick, None, "opening the menu asks for nothing");
         let text = screen.text(|ui| frame(&mut view, &mut pick, ui));
         let items: Vec<&str> = text
             .lines()
@@ -1819,17 +2013,38 @@ mod tests {
             pick.take(),
             Some(ViewPick::CopyUrl("https://ci.example.org/9".into()))
         );
-        assert!(view.table.menu.is_none(), "the menu closes on a choice");
+        let text = screen.text(|ui| frame(&mut view, &mut pick, ui));
+        assert!(
+            !text.contains("Copy Link"),
+            "a choice closes the menu: {text}"
+        );
+        // The row the menu was of is the selected one: what the palette's
+        // Open and Copy Link act on.
+        assert_eq!(
+            view.selected_link(View::Checks),
+            Some("https://ci.example.org/9")
+        );
         // A check with no log: the menu's items are there and do nothing,
         // and a click elsewhere puts it away.
         screen.right_click("no log", |ui| frame(&mut view, &mut pick, ui));
         assert_eq!(view.table.state.selected, Some(1));
+        assert_eq!(view.selected_link(View::Checks), None);
         screen.click("Copy Link", |ui| frame(&mut view, &mut pick, ui));
         assert_eq!(pick, None);
         screen.click("Fix the parser", |ui| frame(&mut view, &mut pick, ui));
-        assert!(view.table.menu.is_none());
+        let text = screen.text(|ui| frame(&mut view, &mut pick, ui));
+        assert!(!text.contains("Copy Link"), "{text}");
         screen.click("Open Log in Browser", |ui| frame(&mut view, &mut pick, ui));
         assert_eq!(pick, None, "nothing to open for a check with no log");
+        // A view of the repository itself has no row to act on, and what
+        // a palette command asks is handed over once.
+        assert_eq!(view.selected_link(View::Status), None);
+        view.ask(ViewPick::CopyUrl("https://ci.example.org/9".into()));
+        assert_eq!(
+            view.take_asked(),
+            Some(ViewPick::CopyUrl("https://ci.example.org/9".into()))
+        );
+        assert_eq!(view.take_asked(), None);
     }
 
     #[test]
@@ -1895,6 +2110,8 @@ mod tests {
     struct Mock {
         base: String,
         seen: Arc<StdMutex<Vec<String>>>,
+        /// Each request's Authorization header, in the order of `seen`.
+        auths: Arc<StdMutex<Vec<String>>>,
     }
 
     impl Mock {
@@ -1903,6 +2120,8 @@ mod tests {
             let base = format!("http://{}", listener.local_addr().unwrap());
             let seen = Arc::new(StdMutex::new(Vec::new()));
             let log = seen.clone();
+            let auths = Arc::new(StdMutex::new(Vec::new()));
+            let auth_log = auths.clone();
             std::thread::spawn(move || {
                 for stream in listener.incoming() {
                     let Ok(mut stream) = stream else { continue };
@@ -1916,6 +2135,7 @@ mod tests {
                         .nth(1)
                         .unwrap_or_default()
                         .to_string();
+                    let mut auth = String::new();
                     loop {
                         let mut header = String::new();
                         if reader.read_line(&mut header).unwrap_or(0) == 0
@@ -1923,7 +2143,13 @@ mod tests {
                         {
                             break;
                         }
+                        if let Some((name, value)) = header.split_once(':')
+                            && name.eq_ignore_ascii_case("authorization")
+                        {
+                            auth = value.trim().to_string();
+                        }
                     }
+                    auth_log.lock().unwrap().push(auth);
                     let (status, answer) = routes
                         .iter()
                         .find(|(part, ..)| target.contains(part))
@@ -1937,7 +2163,7 @@ mod tests {
                     );
                 }
             });
-            Mock { base, seen }
+            Mock { base, seen, auths }
         }
 
         fn asked(&self, part: &str) -> usize {
@@ -1972,6 +2198,22 @@ mod tests {
         dir
     }
 
+    /// What the pane sees of the repository, HEAD's short id as its
+    /// status has it.
+    fn on<'a>(
+        root: &'a Path,
+        cred: &'a GitCredential,
+        origin: &'a str,
+        head: Option<&'a str>,
+    ) -> Seen<'a> {
+        Seen {
+            root: Some(root),
+            cred: Some(cred),
+            origin,
+            head,
+        }
+    }
+
     /// Run frames of the tab in front until no read is on its way.
     fn settle(
         view: &mut ForgeView,
@@ -1984,7 +2226,7 @@ mod tests {
         let token = |_: &GitCredential| Ok(String::from("tok"));
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            view.tick(runtime, now, Some(root), Some(cred), origin, &token);
+            view.tick(runtime, now, &on(root, cred, origin, None), &token);
             if !view.busy() {
                 return;
             }
@@ -2045,7 +2287,7 @@ mod tests {
             SectionState::Ready {
                 pulls: Some(Count { n: 3, more: false }),
                 issues: Some(Count { n: 2, more: false }),
-                checks: Some(CheckState::Pending),
+                checks: Dot::Read(Some(CheckState::Pending)),
             }
         );
         assert_eq!(
@@ -2065,11 +2307,7 @@ mod tests {
             &origin,
         );
         assert_eq!(mock.asked("/status"), 1);
-        // The tab is not in front: no frame, and so no request, however
-        // long the check stays pending - the view has no timer of its own.
-        std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(mock.asked("/status"), 1);
-        // Back in front with the poll due: the checks alone are read again.
+        // A frame with the poll due: the checks alone are read again.
         settle(
             &mut view,
             &runtime,
@@ -2099,7 +2337,7 @@ mod tests {
         let token = |_: &GitCredential| Ok(String::from("tok"));
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            view.tick(runtime, 1.0, Some(root), Some(cred), origin, &token);
+            view.tick(runtime, 1.0, &on(root, cred, origin, None), &token);
             if done(view) {
                 return;
             }
@@ -2391,9 +2629,7 @@ mod tests {
         view.tick(
             &runtime,
             3.0,
-            Some(repo.path()),
-            Some(&cred),
-            &origin,
+            &on(repo.path(), &cred, &origin, None),
             &locked,
         );
         assert_eq!(
@@ -2512,9 +2748,7 @@ mod tests {
         view.tick(
             &runtime,
             1.0,
-            Some(repo.path()),
-            Some(&cred),
-            &origin,
+            &on(repo.path(), &cred, &origin, None),
             &locked,
         );
         assert!(!view.busy());
@@ -2523,5 +2757,224 @@ mod tests {
             Some(SectionState::Failed("Unlock the vault first."))
         );
         assert_eq!(mock.seen.lock().unwrap().len(), before);
+        // Still locked: frame after frame asks nothing and stays refused.
+        view.tick(
+            &runtime,
+            2.0,
+            &on(repo.path(), &cred, &origin, None),
+            &locked,
+        );
+        assert_eq!(view.due(2.0), Reads::default());
+        assert_eq!(mock.seen.lock().unwrap().len(), before);
+        // Unlocked: what the lock refused is read, the next time the tab
+        // is in front.
+        view.vault_unlocked();
+        assert_eq!(view.due(3.0), EVERYTHING);
+        // An unlock is nothing to a view the lock refused nothing of.
+        let mut read = placed();
+        quiet(&mut read);
+        read.vault_unlocked();
+        assert_eq!(read.due(3.0), Reads::default());
+    }
+
+    #[test]
+    fn the_poll_slows_down_and_ends_when_the_checks_stop_changing() {
+        // Every 15 seconds for ten minutes after the last change, every
+        // minute after that, and not at all after an hour.
+        assert_eq!(poll_every(0.0), Some(POLL_SECONDS));
+        assert_eq!(poll_every(FAST_FOR_SECONDS - 1.0), Some(POLL_SECONDS));
+        assert_eq!(poll_every(FAST_FOR_SECONDS), Some(SLOW_POLL_SECONDS));
+        assert_eq!(poll_every(WATCH_SECONDS - 1.0), Some(SLOW_POLL_SECONDS));
+        assert_eq!(poll_every(WATCH_SECONDS), None);
+
+        // A check that never ends: a manual job nobody starts.
+        let stuck = || (Some(head()), Ok(vec![check(CheckState::Pending)]));
+        let mut view = placed();
+        quiet(&mut view);
+        view.answered(stuck(), 100.0);
+        assert_eq!(view.changed_at, 100.0, "the first answer is a change");
+        assert!(!view.due(100.0 + POLL_SECONDS - 1.0).checks);
+        assert!(view.due(100.0 + POLL_SECONDS).checks);
+        // The same answer again and again: the watch began at 100.
+        let mut now = 100.0;
+        let mut polls = 0;
+        while now < 100.0 + 2.0 * WATCH_SECONDS {
+            now += 1.0;
+            if view.due(now).checks {
+                view.answered(stuck(), now);
+                polls += 1;
+            }
+        }
+        assert_eq!(view.changed_at, 100.0);
+        // Ten minutes at 15 s (115 .. 685), fifty more at 60 s
+        // (745 .. 3685), then nothing.
+        assert_eq!(polls, 39 + 50, "the poll ends");
+        assert_eq!(view.due(1.0e6), Reads::default());
+        // The checks change: fast again from then.
+        view.answered((Some(head()), Ok(vec![check(CheckState::Running)])), 9000.0);
+        assert_eq!(view.changed_at, 9000.0);
+        assert!(view.due(9000.0 + POLL_SECONDS).checks);
+        // And a read that was asked for - Refresh, a push, a new head -
+        // begins the watch again even when the answer is the same.
+        let mut view = placed();
+        quiet(&mut view);
+        view.answered(stuck(), 0.0);
+        assert!(!view.due(WATCH_SECONDS + 1.0).checks, "the watch had ended");
+        view.refresh();
+        assert!(view.due(WATCH_SECONDS + 1.0).checks);
+    }
+
+    #[test]
+    fn a_new_head_without_a_push_has_its_own_checks_read_and_not_the_old_dot() {
+        let mut view = placed();
+        quiet(&mut view);
+        // The pane's status says where HEAD is; the checks read are its.
+        view.see_head(Some("a1b2c3d"));
+        view.answered((Some(head()), Ok(vec![check(CheckState::Failed)])), 10.0);
+        assert_eq!(view.due(1000.0), Reads::default(), "ended: nothing is due");
+        fn dot(view: &ForgeView) -> Dot<'_> {
+            match view.section().map(|s| s.state) {
+                Some(SectionState::Ready { checks, .. }) => checks,
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(dot(&view), Dot::Read(Some(CheckState::Failed)));
+        // The same head seen again, frame after frame: nothing.
+        view.see_head(Some("a1b2c3d"));
+        assert_eq!(view.due(1000.0), Reads::default());
+        // A checkout of another branch: the red dot is not that
+        // commit's, and its checks are read.
+        view.see_head(Some("0f0f0f0"));
+        assert_eq!(dot(&view), Dot::Unread, "the old dot is gone at once");
+        assert!(view.head.is_none() && view.checks.is_none());
+        let due = view.due(1000.0);
+        assert!(due.checks && !due.pulls && !due.issues, "{due:?}");
+        // Seen once: the same new head on the next frames asks nothing more.
+        view.checks_stale = false;
+        view.see_head(Some("0f0f0f0"));
+        assert!(!view.due(1000.0).checks);
+        // The status catching up with a head the forge read first is no
+        // change of head.
+        view.answered((Some(head()), Ok(Vec::new())), 20.0);
+        view.see_head(Some("a1b2c3d"));
+        assert_eq!(dot(&view), Dot::Read(None));
+        assert!(!view.due(1000.0).checks);
+    }
+
+    #[test]
+    fn a_checkout_is_seen_by_the_frame_after_it_and_the_new_head_is_asked_about() {
+        let mock = Mock::serve(vec![
+            ("/pulls?", 200, json!([])),
+            ("/issues?", 200, json!([])),
+            (
+                "/status",
+                200,
+                json!({"statuses": [{"context": "gate", "status": "failure"}]}),
+            ),
+        ]);
+        let cred = cred(HostKind::Forgejo, &mock.base);
+        let origin = format!("{}/ada/demo.git", mock.base);
+        let repo = repo(true);
+        let runtime = AppRuntime::new(Arc::new(NoopWaker)).unwrap();
+        let mut view = ForgeView::default();
+        let token = |_: &GitCredential| Ok(String::from("tok"));
+        let frames = |view: &mut ForgeView, now: f64, head: &str| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let seen = on(repo.path(), &cred, &origin, Some(head));
+                view.tick(&runtime, now, &seen, &token);
+                if !view.busy() {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "the forge did not answer");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let read = view_head_of(&repo);
+        frames(&mut view, 1.0, &read);
+        assert_eq!(mock.asked("/status"), 1);
+        assert_eq!(view.combined, Some(CheckState::Failed));
+        // The same head, long after: the checks have ended, nothing is asked.
+        frames(&mut view, 500.0, &read);
+        assert_eq!(mock.asked("/status"), 1);
+        // The pane's status reports another head - no push was made.
+        frames(&mut view, 501.0, "0f0f0f0");
+        assert_eq!(mock.asked("/status"), 2, "the new head's checks are read");
+        assert_eq!((mock.asked("/pulls?"), mock.asked("/issues?")), (1, 1));
+        // And once: the frames after it ask nothing.
+        frames(&mut view, 502.0, "0f0f0f0");
+        frames(&mut view, 503.0, "0f0f0f0");
+        assert_eq!(mock.asked("/status"), 2);
+    }
+
+    /// HEAD's short id, as `git status` gives the pane.
+    fn view_head_of(repo: &tempfile::TempDir) -> String {
+        let out = hs_git::git_with_env(repo.path(), &["rev-parse", "HEAD"], &[]).unwrap();
+        String::from_utf8_lossy(&out)
+            .trim()
+            .chars()
+            .take(7)
+            .collect()
+    }
+
+    #[test]
+    fn the_client_is_built_once_for_the_reads_and_again_on_refresh() {
+        let mock = Mock::serve(vec![
+            ("/pulls?", 200, json!([])),
+            ("/issues?", 200, json!([])),
+            (
+                "/status",
+                200,
+                json!({"statuses": [{"context": "gate", "status": "pending"}]}),
+            ),
+        ]);
+        let cred = cred(HostKind::Forgejo, &mock.base);
+        let origin = format!("{}/ada/demo.git", mock.base);
+        let repo = repo(true);
+        let runtime = AppRuntime::new(Arc::new(NoopWaker)).unwrap();
+        let mut view = ForgeView::default();
+        // The vault hands out a new token each time it is asked, so the
+        // header says which client a request was made with.
+        let asked = std::cell::Cell::new(0);
+        let token = |_: &GitCredential| {
+            asked.set(asked.get() + 1);
+            Ok(format!("tok-{}", asked.get()))
+        };
+        let frames = |view: &mut ForgeView, now: f64| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                view.tick(
+                    &runtime,
+                    now,
+                    &on(repo.path(), &cred, &origin, None),
+                    &token,
+                );
+                if !view.busy() {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "the forge did not answer");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        frames(&mut view, 1.0);
+        assert!(view.client.get().is_some(), "kept after the first read");
+        // Two polls: the same client, whatever the vault says now.
+        frames(&mut view, 1.0 + POLL_SECONDS);
+        frames(&mut view, 1.0 + 2.0 * POLL_SECONDS);
+        assert_eq!(mock.asked("/status"), 3);
+        let auths = mock.auths.lock().unwrap().clone();
+        assert_eq!(auths.len(), 5);
+        assert!(
+            auths.iter().all(|a| a == "token tok-1"),
+            "one client for every read: {auths:?}"
+        );
+        assert!(asked.get() >= 3, "the vault is still asked: a lock is seen");
+        // Refresh: a new client, with the token as it is now.
+        view.refresh();
+        frames(&mut view, 100.0);
+        let auths = mock.auths.lock().unwrap().clone();
+        let last = auths.last().unwrap();
+        assert_ne!(last, "token tok-1", "{auths:?}");
+        assert!(auths[5..].iter().all(|a| a == last), "{auths:?}");
     }
 }

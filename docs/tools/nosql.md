@@ -451,4 +451,6 @@ connection, the Logs source and Kibana, is
 2026-12-04: `tool_nosql::search` and `search_ui`, with `KINDS` listing
 the kind and the sidebar and the dashboard offering Add Elasticsearch);
 it reads and never writes, so the guards of §12 have nothing to lock in
-it.
+it. Its browse column lists Kibana's saved objects and its toolbar has
+Open in Kibana where the profile names a Kibana URL (FEAT-0170,
+2026-12-04; elk.md §7).

@@ -11,6 +11,8 @@
 //! `Authorization: Bearer`, and an API key is sent as
 //! `Authorization: ApiKey <key>`, whatever header the profile holds.
 
+pub mod kibana;
+
 use std::time::Duration;
 
 use reqwest::{Method, RequestBuilder, StatusCode};
@@ -427,21 +429,14 @@ pub struct Elastic {
 
 impl Elastic {
     pub fn new(cfg: ElasticConfig) -> Result<Elastic> {
-        let auth = match &cfg.auth {
-            // Elasticsearch wants a scheme word before the key, and
-            // `Auth::ApiKey` sends its key as given.
-            Auth::ApiKey { key, .. } => Auth::ApiKey {
-                header: "Authorization".into(),
-                key: format!("ApiKey {}", key.trim()),
-            },
-            Auth::Token { token, .. } => Auth::Token {
-                user: String::new(),
-                token: token.clone(),
-            },
-            other => other.clone(),
-        };
-        let http = Http::with_tls(&cfg.url, auth, TokenAs::Bearer, cfg.timeout, &cfg.tls)?
-            .with_header("Accept", "application/json");
+        let http = Http::with_tls(
+            &cfg.url,
+            wire_auth(&cfg.auth),
+            TokenAs::Bearer,
+            cfg.timeout,
+            &cfg.tls,
+        )?
+        .with_header("Accept", "application/json");
         Ok(Elastic {
             cfg,
             http,
@@ -680,6 +675,24 @@ impl Elastic {
     }
 }
 
+/// The credential as it goes on the wire, to the cluster and to Kibana
+/// alike: Elasticsearch wants a scheme word before an API key, and
+/// `Auth::ApiKey` sends its key as given, in whatever header the profile
+/// holds; a token is a bearer token with no user.
+pub(crate) fn wire_auth(auth: &Auth) -> Auth {
+    match auth {
+        Auth::ApiKey { key, .. } => Auth::ApiKey {
+            header: "Authorization".into(),
+            key: format!("ApiKey {}", key.trim()),
+        },
+        Auth::Token { token, .. } => Auth::Token {
+            user: String::new(),
+            token: token.clone(),
+        },
+        other => other.clone(),
+    }
+}
+
 /// An index name, a pattern or a comma-separated list as one path
 /// segment, or why it cannot be one.
 ///
@@ -766,7 +779,7 @@ fn certificate_failure(chain: &[String]) -> Option<&str> {
 /// A request that got no answer, in words. A certificate that was not
 /// accepted is a connect error too, and "nothing answered" would be wrong
 /// for it.
-fn transport_sentence(e: &reqwest::Error) -> String {
+pub(crate) fn transport_sentence(e: &reqwest::Error) -> String {
     match certificate_failure(&error_chain(e)) {
         Some(why) => format!(
             "the server's certificate was not accepted ({why}): give its CA file, or turn \

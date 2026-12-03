@@ -1,6 +1,6 @@
 # Tool spec — ELK (Elasticsearch, OpenSearch and Kibana)
 
-**Status:** being built - the connection and the client (FEAT-0167) and the Logs source (FEAT-0168) are; the Search tab, Kibana and the health card are not yet (FEAT-0169 to FEAT-0171) · **Last updated:** 2026-12-03 (corrected the same day after a survey of the code) · **Phase:** M of `docs/10-depth-programme.md`
+**Status:** being built - the connection and the client, the Logs source, the Search tab and Kibana are (FEAT-0167 to FEAT-0170); the health card is not yet (FEAT-0171) · **Last updated:** 2026-12-04 (corrected on 2026-12-03 after a survey of the code) · **Phase:** M of `docs/10-depth-programme.md`
 
 ## 1. Purpose
 
@@ -438,8 +438,8 @@ Where the profile is edited was a third question here; it is answered in
 ## What is implemented (2026-12-04)
 
 The connection and the client (FEAT-0167, §3 and §4), the Logs source
-(FEAT-0168, §5) and the Search tab (FEAT-0169, §6). Kibana (§7) and the
-health card (§8) are not built yet.
+(FEAT-0168, §5), the Search tab (FEAT-0169, §6) and Kibana (FEAT-0170,
+§7). The health card (§8) is not built yet.
 
 ### As built (FEAT-0167, 2026-12-03)
 
@@ -647,7 +647,8 @@ Load Older needs. It follows §5, with these differences and additions:
 - **Guards**: the source sends searches and the point in time's open
   and close, nothing else; a protected environment does not restrict
   it. The vault is read before the read starts.
-- **Not in this item**: Open in Kibana on the Logs toolbar (FEAT-0170).
+- **Not in this item**: Open in Kibana on the Logs toolbar (FEAT-0170,
+  built 2026-12-04; see its note below).
 - **Tests**: `tool-logs/tests/elastic_source.rs` on a mock server over
   a real socket. Most of it reads from a small index that answers a
   search by what it asks for (range, order, `from`, `size`,
@@ -779,7 +780,8 @@ follows §6, with these differences and additions:
 - **Saved with the workspace**: the target, the body, the quick line,
   its size, the views in front, Show Hidden and the filter. Never a hit.
 - **Not built**: completion in the body editor, `_sql`, KQL (§11), and
-  Saved Objects and Open in Kibana, which are FEAT-0170.
+  Saved Objects and Open in Kibana, which are FEAT-0170 (built
+  2026-12-04; see its note below).
 - **Tests**: `tool_nosql::search`'s unit tests (the Overview's rows, the
   filter and Show Hidden, a mapping with a nested field and a
   multi-field, the quick bar's body, the next page's body, the hits'
@@ -791,3 +793,92 @@ follows §6, with these differences and additions:
   loading, empty and error states, the header band, the commands, the
   Overview and the column, a locked vault);
   `tool-nosql/tests/search_live.rs` behind `HS_ELASTIC`.
+
+### As built (FEAT-0170, 2026-12-04)
+
+The code is `hs_core::elastic::kibana` (the Discover address, the
+saved-objects client, the data view of a pattern), with Open in Kibana
+in `tool_logs::elastic` and `tool_logs::ui` (`KibanaLink`,
+`start_kibana`, `open_kibana`) and in the Search tab
+(`tool_nosql::search::KibanaSetup`, `Session::load_saved`,
+`saved_rows`, `kibana_button`, `discover_address`). It follows §7, with
+these differences and additions:
+
+- **The address carries a data view, not a pattern.** Discover's state
+  names a data view by its id; it has no place for an index pattern. So
+  Kibana's data views are read (`GET <kibana>/api/saved_objects/_find`,
+  dashboards, saved searches and data views, 1,000 at most) and the one
+  whose own pattern is the tab's pattern is opened - or, for a plain
+  index name, the first whose pattern covers it (`hs-*` for
+  `hs-orders`). Where Kibana keeps none, Discover opens on its default
+  data view with the query and the time range, and the button's tooltip
+  says so beforehand. The id goes in as both `dataSource` (Kibana 8.14
+  on) and `index` (before it); each version ignores the other's key.
+- **The query**: a Lucene query string goes into Discover's query bar
+  (`language:lucene`); a Query DSL clause, which the bar cannot hold,
+  goes in as a custom filter; `match_all` is no query at all. The state
+  is written in Rison with an object's keys sorted, and every character
+  that is not Rison's own is percent-encoded, so a query's `&`, `#`,
+  quotes and non-ASCII text stay in their place.
+- **The time range.** The Logs tab opens Discover on what it has read:
+  before its first read answered, the last 24 hours (`now-24h` to
+  `now`); then from where the first read started - or from the oldest
+  line held, once Load Older went further back - to where the first
+  read ended, or until `now` while Follow is on. The Search tab's search
+  is bounded by no time range, so Discover opens over all time (from
+  1970 to `now`), which shows the documents the search reads; Kibana's
+  own default of fifteen minutes would show none of the bench's.
+- **Nothing is fetched on the click.** The data views are read when the
+  Logs source starts and with the Search tab's Saved Objects; the click
+  only builds the address. Open in Kibana is drawn **disabled with its
+  reason** while it cannot act - no Kibana URL (where §3 says the
+  button is hidden: ui.md draws an action that cannot apply disabled,
+  never leaves it out), a Kibana URL that cannot be used, the data views
+  still being read, OpenSearch Dashboards, and in the Search tab no
+  target. A Kibana that refused the credential leaves the button working:
+  Discover opens on its default data view, and Kibana asks for its own
+  sign-in in the Browser. In the Logs tab the Kibana URL is read once a
+  start, so one added in Settings shows there after Reopen; the Search
+  tab reads it when it connects.
+- **Where it is.** In the Logs tab, on the toolbar's third row (what
+  leaves the tab), for an Elasticsearch source only; in the Search tab,
+  after the views. Palette: `logs.open_kibana` and `nosql.kibana`.
+- **Saved Objects** is the browse column's fourth section, under Data
+  Streams: dashboards, then saved searches, then data views, each by
+  name, with its glyph, filtered by the column's filter; a click opens a
+  dashboard at `app/dashboards#/view/<id>`, a saved search at
+  `app/discover#/view/<id>` and a data view as Discover on it. It has
+  its own states: no Kibana URL (a hint saying where to add one), a
+  Kibana URL that cannot be used, loading, the refusal, none to show,
+  and "the first 1,000 of N" past one read. Refresh reads it again.
+- **The credential and TLS are the cluster's**: Kibana is reached with
+  the profile's credential (an API key in Elasticsearch's `ApiKey`
+  scheme, as to the cluster) and its Verify TLS and CA File. A refused
+  credential (401) and a missing privilege (403) are said in short
+  sentences of our own: Kibana's own message for them is the cluster's
+  exception, several lines long. A credential with no Kibana privilege
+  is not refused - Kibana answers with no saved object - so the empty
+  state says "that this connection's credential can see"; the bench's
+  read-only API key is such a credential.
+- **OpenSearch Dashboards** is told by the `osd-name` header it sends
+  with every answer (from its documentation; none runs on the bench),
+  and is said to be not supported yet - in the section and on the
+  button - rather than read through Kibana's API (§11).
+- **No credential in an address**: a Kibana URL with a sign-in in it is
+  refused, never cleaned and used, and the address holds nothing of the
+  profile's credential.
+- **Guards**: Kibana is only read (`GET`); a protected environment has
+  nothing to lock.
+- **Tests**: `hs_core::elastic::kibana`'s unit tests (the address for a
+  quoted query, a space path, a relative and an absolute range, a Query
+  DSL clause, Rison quoting, no credential, the saved objects of the
+  bench's answer, the data view of a pattern, the refusal sentences);
+  `hs-core/tests/kibana_mock.rs` (the path under a space, each
+  credential kind on the wire, the bench's recorded answer and 401,
+  OpenSearch Dashboards, an address that is not Kibana); the Kibana part
+  of `hs-core/tests/elastic_live.rs` behind `HS_KIBANA`; `tool-logs`'
+  `discover_time` and `kibana_button`; `tool-nosql`'s `kibana_button`,
+  `saved_rows` and `discover_address`, and in `tests/search_mock.rs` a
+  refused Kibana that leaves the cluster's reads and a search working;
+  `hyperstack`'s `nosql_tests` (the section without a Kibana URL, the
+  rows, and the command handing Discover's address to the Browser).

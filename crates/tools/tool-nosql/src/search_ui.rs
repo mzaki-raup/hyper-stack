@@ -30,8 +30,10 @@ use serde_json::Value;
 use crate::flatten;
 use crate::runner::Load;
 use crate::search::{
-    self, Answer, BodyError, HitView, NoNext, OutlineRow, RunState, SearchState, Session, Sub,
+    self, Answer, BodyError, HitView, KibanaSetup, NoNext, OutlineRow, RunState, SavedRow,
+    SearchState, Session, Sub,
 };
+use hs_core::elastic::kibana::{Dashboards, Saved, SavedKind};
 
 /// How wide the browse column starts, and the narrowest it is dragged:
 /// its Refresh button and Show Hidden are whole at the minimum.
@@ -49,6 +51,24 @@ pub fn health_colour(theme: &Theme, health: &str) -> egui::Color32 {
         "yellow" => theme.warning,
         "red" => theme.error,
         _ => theme.text_muted,
+    }
+}
+
+/// The glyph a saved object of Kibana's leads its row with.
+fn saved_glyph(kind: SavedKind) -> &'static str {
+    match kind {
+        SavedKind::Dashboard => ph::GAUGE,
+        SavedKind::Search => ph::LIST_MAGNIFYING_GLASS,
+        SavedKind::DataView => ph::DATABASE,
+    }
+}
+
+/// The Fluent key of a saved object's kind.
+fn saved_kind_key(kind: SavedKind) -> &'static str {
+    match kind {
+        SavedKind::Dashboard => "nosql-kibana-kind-dashboard",
+        SavedKind::Search => "nosql-kibana-kind-search",
+        SavedKind::DataView => "nosql-kibana-kind-data-view",
     }
 }
 
@@ -127,6 +147,7 @@ impl Words {
                 c("nosql.refresh", "nosql-search-cmd-refresh", None),
                 c("nosql.reconnect", "nosql-search-cmd-reconnect", None),
                 c("nosql.ai", "nosql-search-cmd-ai", None),
+                c("nosql.kibana", "nosql-search-cmd-kibana", None),
             ],
         }
     }
@@ -195,6 +216,36 @@ struct Derived {
     /// answer, a search that timed out).
     status: String,
     warnings: Vec<String>,
+
+    /// Kibana's saved objects (docs/tools/elk.md §7): what the section
+    /// says in place of its rows, the rows, and what was read - kept for
+    /// Open in Kibana to find the target's data view in.
+    saved_state: SavedState,
+    saved_rows: Vec<SavedRow>,
+    /// Each row's tooltip: its kind, or why it has no address.
+    saved_tips: Vec<String>,
+    saved: Option<Arc<Saved>>,
+    /// Open in Kibana: whether it acts, and its tooltip.
+    kibana_can: bool,
+    kibana_tip: String,
+}
+
+/// What the Saved Objects section shows in place of rows, or that it
+/// shows its rows.
+#[derive(Debug, Clone, Default, PartialEq)]
+enum SavedState {
+    /// The connection names no Kibana URL.
+    #[default]
+    NoUrl,
+    /// A sentence: a Kibana URL that cannot be used, or a refusal.
+    Failed(String),
+    Loading,
+    /// OpenSearch Dashboards answered.
+    OpenSearch,
+    /// The rows, and how many Kibana has when it has more.
+    Rows {
+        more_of: Option<(usize, u64)>,
+    },
 }
 
 pub(crate) struct SearchTab {
@@ -224,6 +275,10 @@ pub(crate) struct SearchTab {
     /// Why Run, the quick bar or Load More sent nothing.
     refusal: Option<String>,
     derived: Derived,
+    /// An address to open in the Browser activity - Discover, or a saved
+    /// object - for the tool, which holds the context that opens it; or
+    /// why none could be built.
+    open_url: Option<Result<String, String>>,
 }
 
 impl Drop for SearchTab {
@@ -263,9 +318,59 @@ impl SearchTab {
             job: None,
             refusal: None,
             derived: Derived::default(),
+            open_url: None,
         };
         tab.load_cluster(s);
         tab
+    }
+
+    /// Kibana beside the cluster, once the tool resolved the connection's
+    /// Kibana URL: its saved objects are read, on the runtime.
+    pub fn set_kibana(&mut self, s: &Services, setup: KibanaSetup) {
+        self.session.set_kibana(setup);
+        self.load_saved(s);
+    }
+
+    fn load_saved(&self, s: &Services) {
+        if self.session.saved_loading() {
+            let session = self.session.clone();
+            s.runtime.spawn(async move { session.load_saved().await });
+        }
+    }
+
+    /// The address the tab asked to open in the Browser, once - or why
+    /// none could be built, for the tool to say in a toast.
+    pub fn take_url(&mut self) -> Option<Result<String, String>> {
+        self.open_url.take()
+    }
+
+    /// Open Discover on the target, with the body's query (docs/tools/elk.md
+    /// §7): only an address is built here, from what was read already.
+    pub fn open_kibana(&mut self, s: &Services) {
+        if !self.derived.kibana_can {
+            return;
+        }
+        let KibanaSetup::Ready(cfg) = self.session.kibana() else {
+            return;
+        };
+        let address = match search::parse_body(&self.body.text()) {
+            Ok(body) => search::discover_address(
+                &cfg.url,
+                self.derived.saved.as_deref(),
+                &self.committed,
+                &body,
+            ),
+            Err(BodyError::NotObject) => Err(s.t("nosql-search-body-not-object")),
+            Err(BodyError::NotJson(e)) => {
+                Err(s.i18n.t_args("nosql-search-bad-body", &[("error", &e)]))
+            }
+        };
+        self.open_url = Some(address.map_err(|e| {
+            s.i18n.t_args(
+                "nosql-kibana-failed",
+                &[("error", &hs_core::fmt::sentence(&e))],
+            )
+        }));
     }
 
     fn load_cluster(&self, s: &Services) {
@@ -279,6 +384,7 @@ impl SearchTab {
     pub fn reload(&mut self, s: &Services) {
         self.session.forget_target();
         self.load_cluster(s);
+        self.load_saved(s);
     }
 
     /// The product's name with its version, once the cluster said.
@@ -334,6 +440,7 @@ impl SearchTab {
             "nosql.search.more" => self.load_more(s),
             "nosql.search.cancel" => self.cancel(s),
             "nosql.refresh" => self.reload(s),
+            "nosql.kibana" => self.open_kibana(s),
             _ => return false,
         }
         true
@@ -702,6 +809,48 @@ impl SearchTab {
             }
             d.answer = answer;
         }
+
+        // Kibana's saved objects and Open in Kibana (docs/tools/elk.md §7).
+        let setup = self.session.kibana();
+        let saved = self.session.read(|slots| slots.saved.clone());
+        let d = &mut self.derived;
+        d.saved = saved.ready().cloned();
+        d.saved_state = match (&setup, &saved) {
+            (KibanaSetup::NoUrl, _) => SavedState::NoUrl,
+            (KibanaSetup::Unusable(e), _) => SavedState::Failed(e.clone()),
+            (KibanaSetup::Ready(_), Load::Idle | Load::Loading) => SavedState::Loading,
+            (KibanaSetup::Ready(_), Load::Failed(e)) => SavedState::Failed(e.clone()),
+            (KibanaSetup::Ready(_), Load::Ready(found))
+                if found.product == Dashboards::OpenSearch =>
+            {
+                SavedState::OpenSearch
+            }
+            (KibanaSetup::Ready(_), Load::Ready(found)) => SavedState::Rows {
+                more_of: (found.total > found.objects.len() as u64)
+                    .then_some((found.objects.len(), found.total)),
+            },
+        };
+        d.saved_rows = match (&setup, &d.saved_state, &d.saved) {
+            (KibanaSetup::Ready(cfg), SavedState::Rows { .. }, Some(found)) => {
+                search::saved_rows(found, &cfg.url, &state.filter)
+            }
+            _ => Vec::new(),
+        };
+        d.saved_tips = d
+            .saved_rows
+            .iter()
+            .map(|row| match &row.url {
+                Ok(_) => s.i18n.t_args(
+                    "nosql-kibana-row-tip",
+                    &[("kind", &s.t(saved_kind_key(row.kind)))],
+                ),
+                Err(e) => hs_core::fmt::sentence(e),
+            })
+            .collect();
+        let (can, key, args) = search::kibana_button(&setup, &saved, &self.committed);
+        let args: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        d.kibana_can = can;
+        d.kibana_tip = s.i18n.t_args(key, &args);
     }
 
     /// The toolbar's own items: the browse column's toggle first, then
@@ -741,6 +890,22 @@ impl SearchTab {
             if hs_ui::toolbar::tab(ui, theme, state.view == view, icon, &s.t(key)).clicked() {
                 state.view = view;
             }
+        }
+        // Drawn disabled with its reason while it cannot act (§7).
+        ui.separator();
+        let tip = self.derived.kibana_tip.clone();
+        if hs_ui::toolbar::btn_enabled(
+            ui,
+            theme,
+            self.derived.kibana_can,
+            ph::ARROW_SQUARE_OUT,
+            &s.t("nosql-open-kibana"),
+        )
+        .tip(tip.clone())
+        .tip_disabled(tip)
+        .clicked()
+        {
+            self.open_kibana(s);
         }
     }
 
@@ -825,6 +990,7 @@ impl SearchTab {
         ui.add_space(form::PANE_GAP);
         ui.separator();
         let mut picked: Option<String> = None;
+        let mut open: Option<Result<String, String>> = None;
         let filtering = !state.filter.trim().is_empty();
         egui::ScrollArea::vertical()
             .id_salt("nosql-search-browse")
@@ -904,9 +1070,60 @@ impl SearchTab {
                         }
                     }
                 }
+
+                // Kibana's saved objects, each opened in the Browser
+                // (docs/tools/elk.md §7). A Kibana that refuses says so
+                // here; the sections above are not touched by it.
+                section(ui, "nosql-kibana-saved", d.saved_rows.len());
+                match &d.saved_state {
+                    SavedState::NoUrl => form::hint(ui, theme, &s.t("nosql-kibana-section-no-url")),
+                    SavedState::Failed(e) => form::note(ui, theme, ph::WARNING, e),
+                    SavedState::Loading => Self::loading(ui, &s.t("nosql-kibana-reading")),
+                    SavedState::OpenSearch => form::hint(ui, theme, &s.t("nosql-kibana-osd")),
+                    SavedState::Rows { more_of } => {
+                        if d.saved_rows.is_empty() {
+                            let key = if filtering {
+                                "nosql-search-no-match"
+                            } else {
+                                "nosql-kibana-none"
+                            };
+                            form::hint(ui, theme, &s.t(key));
+                        }
+                        for (row, tip) in d.saved_rows.iter().zip(&d.saved_tips) {
+                            let r = form::list_row(
+                                ui,
+                                theme,
+                                false,
+                                saved_glyph(row.kind),
+                                &row.title,
+                                None,
+                            );
+                            if r.tip(tip.as_str()).clicked() {
+                                open = Some(row.url.clone());
+                            }
+                        }
+                        if let Some((shown, total)) = more_of {
+                            ui.add_space(form::ROW_GAP);
+                            form::hint(
+                                ui,
+                                theme,
+                                &s.i18n.t_args(
+                                    "nosql-kibana-more",
+                                    &[
+                                        ("shown", &search::grouped(*shown as u64)),
+                                        ("total", &search::grouped(*total)),
+                                    ],
+                                ),
+                            );
+                        }
+                    }
+                }
             });
         if let Some(name) = picked {
             self.pick(&name, state);
+        }
+        if open.is_some() {
+            self.open_url = open;
         }
     }
 

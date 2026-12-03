@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use chrono::DateTime;
 use hs_core::Services;
+use hs_core::elastic::kibana::{DiscoverTime, Kibana, KibanaConfig, Saved, data_view_for};
 use hs_core::elastic::{
     Elastic, ElasticConfig, ElasticFields, Hit, Page, PitApi, SIGN_IN_IN_ADDRESS,
 };
@@ -940,6 +941,96 @@ pub async fn count(client: &Elastic, search: &Search, now: i64) -> Result<Count,
     })
 }
 
+/// Where Open in Kibana stands for a source (docs/tools/elk.md §7): the
+/// Kibana URL is read when the source starts, and Kibana's data views
+/// with it, so a click only builds an address.
+#[derive(Debug, Clone, PartialEq)]
+pub enum KibanaLink {
+    /// The connection names no Kibana URL.
+    NoUrl,
+    /// It names one that cannot be used: a variable the environment does
+    /// not define, a sign-in in it, a locked vault.
+    Unusable(String),
+    /// Kibana is being asked for its data views.
+    Reading,
+    /// Kibana's base and what it answered. A refusal leaves the link
+    /// usable: Discover then opens on its default data view.
+    Ready {
+        base: String,
+        saved: Result<Saved, String>,
+        /// The data view the source's pattern opens on, by its name; none
+        /// when Kibana keeps none for it.
+        view: Option<String>,
+    },
+}
+
+/// The connection's Kibana, reached with the cluster's credential and TLS
+/// settings; `None` when it names no Kibana URL. Read on the calling
+/// thread, as [`config`] is.
+pub fn kibana_config(services: &Services, conn_id: &str) -> Result<Option<KibanaConfig>, String> {
+    let Some(profile) = services.connections.read().by_id(conn_id).cloned() else {
+        return Err(services.t("logs-no-profile"));
+    };
+    let fields = ElasticFields::from_table(&profile.fields);
+    if fields.kibana_url.trim().is_empty() {
+        return Ok(None);
+    }
+    let envs = services.environments.read().clone();
+    let env_id = profile.environment.clone();
+    let lookup = move |v: &str| envs.substitute(v, env_id.as_deref(), &[]);
+    let base = fields.kibana_url(&lookup).map_err(|e| match e {
+        AuthError::Secret(why) if why == SIGN_IN_IN_ADDRESS => {
+            services.t("conn-elastic-url-sign-in")
+        }
+        other => other.to_string(),
+    })?;
+    let cluster = config(services, conn_id)?;
+    Ok(Some(KibanaConfig::for_cluster(&cluster, &base)))
+}
+
+/// Ask Kibana for its saved objects, on the runtime, and pick the data
+/// view of `pattern`.
+pub async fn read_kibana(cfg: KibanaConfig, pattern: String) -> KibanaLink {
+    let base = cfg.url.clone();
+    let saved = match Kibana::new(cfg) {
+        Ok(kibana) => kibana.saved_objects().await,
+        Err(e) => Err(e),
+    };
+    let view = saved
+        .as_ref()
+        .ok()
+        .and_then(|s| data_view_for(&s.objects, &pattern))
+        .map(|v| v.title.clone());
+    KibanaLink::Ready { base, saved, view }
+}
+
+/// The time range Discover opens on: what the source has read. Before its
+/// first read has answered, the 24 hours that read asks for; then from
+/// where that read started - or from the oldest line held, once Load
+/// Older went further back - to where it ended, or until now while the
+/// tab follows.
+pub fn discover_time(
+    first_from: Option<i64>,
+    oldest_held: Option<i64>,
+    follow: bool,
+) -> DiscoverTime {
+    let Some(first_from) = first_from else {
+        return DiscoverTime::Relative {
+            from: "now-24h".into(),
+            to: "now".into(),
+        };
+    };
+    let from = oldest_held.map_or(first_from, |o| o.min(first_from));
+    if follow {
+        DiscoverTime::Since(from)
+    } else {
+        DiscoverTime::Absolute {
+            from_ms: from,
+            to_ms: first_from + FIRST_WINDOW_MS,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1393,5 +1484,48 @@ mod tests {
             "hits": { "hits": [] }
         }));
         assert_eq!(Partial::of(&whole), None);
+    }
+
+    /// Discover opens on what the tab has read: the first read's 24 hours
+    /// before it answered, then from its start or the oldest line Load
+    /// Older brought, to its end or - following - until now.
+    #[test]
+    fn discover_opens_on_the_range_the_tab_has_read() {
+        assert_eq!(
+            discover_time(None, None, true),
+            DiscoverTime::Relative {
+                from: "now-24h".into(),
+                to: "now".into()
+            }
+        );
+        let first = 1_794_009_600_000; // 2026-11-07T00:00:00Z
+        assert_eq!(
+            discover_time(Some(first), None, false),
+            DiscoverTime::Absolute {
+                from_ms: first,
+                to_ms: first + FIRST_WINDOW_MS
+            }
+        );
+        // A line held from inside the first read's window does not narrow
+        // it; Load Older's older lines widen it.
+        assert_eq!(
+            discover_time(Some(first), Some(first + 5_000), false),
+            DiscoverTime::Absolute {
+                from_ms: first,
+                to_ms: first + FIRST_WINDOW_MS
+            }
+        );
+        let older = first - 3 * FIRST_WINDOW_MS;
+        assert_eq!(
+            discover_time(Some(first), Some(older), false),
+            DiscoverTime::Absolute {
+                from_ms: older,
+                to_ms: first + FIRST_WINDOW_MS
+            }
+        );
+        assert_eq!(
+            discover_time(Some(first), Some(older), true),
+            DiscoverTime::Since(older)
+        );
     }
 }

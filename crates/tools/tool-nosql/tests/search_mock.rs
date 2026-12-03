@@ -13,12 +13,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use hs_core::elastic::kibana::KibanaConfig;
 use hs_core::elastic::{ElasticConfig, Product};
 use hs_core::service_auth::Auth;
 use hs_core::service_http::Tls;
 use serde_json::{Value, json};
 use tool_nosql::runner::Load;
-use tool_nosql::search::{self, RunState, Session};
+use tool_nosql::search::{self, KibanaSetup, RunState, Session};
 
 /// One request as the mock saw it.
 #[derive(Debug, Clone)]
@@ -553,4 +554,75 @@ fn a_server_without_lifecycle_management_says_none() {
     assert!(session.want_lifecycle("hs-orders"));
     run(session.load_lifecycle("hs-orders".into()));
     assert!(session.read(|s| s.lifecycle.1 == Load::Ready(None)));
+}
+
+/// The bench Kibana's 401 for a wrong password (recorded 2026-12-04).
+const KIBANA_401: &str = r#"{"statusCode":401,"error":"Unauthorized","message":"[security_exception\n\tRoot causes:\n\t\tsecurity_exception: unable to authenticate user [elastic] for REST request [/_security/_authenticate]]: unable to authenticate user [elastic] for REST request [/_security/_authenticate]"}"#;
+
+/// The bench Kibana's data view, with a dashboard written from the API's
+/// reference beside it.
+const KIBANA_FIND: &str = r#"{"page":1,"per_page":1000,"total":2,"saved_objects":[{"type":"index-pattern","id":"eb7f55dc-945e-4fe3-8405-82687953be34","namespaces":["default"],"attributes":{"title":"hs-logs","timeFieldName":"@timestamp","name":"HyperStack logs"},"references":[],"score":0},{"type":"dashboard","id":"d-1","attributes":{"title":"Orders Overview"},"references":[],"score":0}]}"#;
+
+fn kibana_at(base: &str) -> KibanaSetup {
+    KibanaSetup::Ready(KibanaConfig {
+        url: base.to_string(),
+        auth: Auth::None,
+        tls: Tls::default(),
+        timeout: Duration::from_secs(5),
+    })
+}
+
+/// A Kibana that refuses the credential fails the Saved Objects section
+/// alone (elk.md §7): the cluster's reads land as ever, and its refusal
+/// is a short sentence. One that answers fills the section.
+#[test]
+fn a_refused_kibana_leaves_the_rest_of_the_tab_working() {
+    let es = cluster();
+    let refusing = serve(Arc::new(|_: &Seen| (401, KIBANA_401.to_string())));
+    let session = connect(&es.base);
+    session.set_kibana(kibana_at(&refusing.base));
+    session.cluster_loading();
+    assert!(session.saved_loading());
+    assert!(session.read(|s| s.saved == Load::Loading));
+    run(async { tokio::join!(session.load_cluster(), session.load_saved()) });
+    session.read(|s| {
+        assert_eq!(
+            s.saved,
+            Load::Failed("Kibana refused this connection's credential (401)".into())
+        );
+        assert!(s.info.ready().is_some());
+        assert_eq!(s.indices.ready().map(Vec::len), Some(3));
+        assert_eq!(s.aliases.ready().map(Vec::len), Some(1));
+    });
+    assert_eq!(
+        refusing.asked(),
+        [
+            "GET /api/saved_objects/_find?type=dashboard&type=search&type=index-pattern&fields=title&fields=name&per_page=1000"
+        ]
+    );
+    // The cluster was not asked anything of Kibana's.
+    assert!(es.asked().iter().all(|a| !a.contains("saved_objects")));
+    // A search still runs.
+    let no = session.begin_run(false);
+    run(session.run(no, "hs-orders".into(), json!({ "size": 2 }), false)).expect("searched");
+    assert_eq!(session.read(|s| s.run.clone()), RunState::Done);
+
+    // A Kibana that answers fills the section.
+    let answering = serve(Arc::new(|_: &Seen| (200, KIBANA_FIND.to_string())));
+    session.set_kibana(kibana_at(&answering.base));
+    assert!(session.saved_loading());
+    run(session.load_saved());
+    session.read(|s| {
+        let saved = s.saved.ready().expect("saved objects");
+        assert_eq!(saved.total, 2);
+        let titles: Vec<&str> = saved.objects.iter().map(|o| o.title.as_str()).collect();
+        assert_eq!(titles, ["Orders Overview", "HyperStack logs"]);
+    });
+
+    // No Kibana URL: nothing is asked, and the section stays idle.
+    session.set_kibana(KibanaSetup::NoUrl);
+    assert!(!session.saved_loading());
+    run(session.load_saved());
+    assert_eq!(session.read(|s| s.saved.clone()), Load::Idle);
+    assert_eq!(answering.asked().len(), 1);
 }

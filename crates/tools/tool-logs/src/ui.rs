@@ -947,6 +947,39 @@ pub struct LogsTool {
     older_read: Option<OlderRead>,
     /// The folder column of an HTTP server source (§22).
     browse: crate::browse::Browse,
+    /// Open in Kibana for an Elasticsearch source (docs/tools/elk.md §7):
+    /// a new slot each start, so an answer for what the tab read before
+    /// lands nowhere.
+    kibana: Arc<Mutex<crate::elastic::KibanaLink>>,
+}
+
+/// What Open in Kibana's button says, and whether it acts: the Fluent key
+/// of its tooltip and that key's arguments.
+fn kibana_button(
+    link: &crate::elastic::KibanaLink,
+    pattern: &str,
+) -> (bool, &'static str, Vec<(&'static str, String)>) {
+    use crate::elastic::KibanaLink;
+    use hs_core::elastic::kibana::Dashboards;
+    match link {
+        KibanaLink::NoUrl => (false, "logs-kibana-no-url", Vec::new()),
+        KibanaLink::Unusable(why) => (false, "logs-kibana-unusable", vec![("error", why.clone())]),
+        KibanaLink::Reading => (false, "logs-kibana-reading", Vec::new()),
+        KibanaLink::Ready {
+            saved: Ok(saved), ..
+        } if saved.product == Dashboards::OpenSearch => (false, "logs-kibana-osd", Vec::new()),
+        KibanaLink::Ready { saved: Err(e), .. } => {
+            (true, "logs-kibana-tip-unread", vec![("error", e.clone())])
+        }
+        KibanaLink::Ready {
+            view: Some(view), ..
+        } => (true, "logs-kibana-tip", vec![("view", view.clone())]),
+        KibanaLink::Ready { view: None, .. } => (
+            true,
+            "logs-kibana-tip-default",
+            vec![("pattern", pattern.to_string())],
+        ),
+    }
 }
 
 /// What the Statistics panel shows for the filtered window
@@ -1135,6 +1168,7 @@ impl LogsTool {
             older: Arc::new(Mutex::new(None)),
             older_read: None,
             browse: crate::browse::Browse::default(),
+            kibana: Arc::new(Mutex::new(crate::elastic::KibanaLink::NoUrl)),
         };
         t.bind_connection(services);
         t
@@ -1181,6 +1215,7 @@ impl LogsTool {
         self.older_read = None;
         self.older_running = false;
         self.older = Arc::new(Mutex::new(None));
+        self.start_kibana(services, &spec);
         self.filtered.clear();
         self.filtered_upto = 0;
         self.filtered_dropped = 0;
@@ -1445,6 +1480,74 @@ impl LogsTool {
             *slot.lock() = Some(r);
             waker.request_repaint();
         });
+    }
+
+    /// Read an Elasticsearch source's Kibana URL, and ask Kibana for its
+    /// data views on the runtime, so Open in Kibana only builds an address
+    /// when it is clicked. Read once a start: a Kibana URL added in
+    /// Settings shows here after Reopen.
+    fn start_kibana(&mut self, s: &Services, spec: &SourceSpec) {
+        use crate::elastic::KibanaLink;
+        let link = match spec {
+            SourceSpec::Elasticsearch { conn_id, index, .. } => {
+                match crate::elastic::kibana_config(s, conn_id) {
+                    Ok(None) => KibanaLink::NoUrl,
+                    Err(e) => KibanaLink::Unusable(hs_core::fmt::sentence(&e)),
+                    Ok(Some(cfg)) => {
+                        let slot = Arc::new(Mutex::new(KibanaLink::Reading));
+                        self.kibana = slot.clone();
+                        let pattern = index.trim().to_string();
+                        s.runtime.spawn(async move {
+                            let link = crate::elastic::read_kibana(cfg, pattern).await;
+                            *slot.lock() = link;
+                        });
+                        return;
+                    }
+                }
+            }
+            _ => KibanaLink::NoUrl,
+        };
+        self.kibana = Arc::new(Mutex::new(link));
+    }
+
+    /// Open Discover in the Browser on this source's pattern, query and
+    /// the time range it has read (docs/tools/elk.md §7).
+    fn open_kibana(&mut self, cx: &mut ToolContext) {
+        let Some(SourceSpec::Elasticsearch { index, query, .. }) = self.state.spec.clone() else {
+            return;
+        };
+        let link = self.kibana.lock().clone();
+        if !kibana_button(&link, &index).0 {
+            return;
+        }
+        let crate::elastic::KibanaLink::Ready { base, saved, .. } = link else {
+            return;
+        };
+        let time = {
+            let sh = self.shared.lock();
+            let oldest = sh
+                .records
+                .iter()
+                .filter_map(|r| r.ts)
+                .min()
+                .map(|t| t.timestamp_millis());
+            crate::elastic::discover_time(
+                sh.elastic.as_ref().map(|e| e.first_from),
+                oldest,
+                self.state.follow,
+            )
+        };
+        let objects = saved.map(|s| s.objects).unwrap_or_default();
+        match hs_core::elastic::kibana::discover_for(&base, &objects, &index, &query, time) {
+            Ok((url, _)) => cx.open("browser", Some(OpenRequest::Url { url })),
+            Err(e) => {
+                let text = cx.services.i18n.t_args(
+                    "logs-kibana-failed",
+                    &[("error", &hs_core::fmt::sentence(&e))],
+                );
+                cx.toast(ToastLevel::Error, text);
+            }
+        }
     }
 
     /// Take what a "Load Older" read came back with. The page is already in
@@ -2310,6 +2413,7 @@ impl Tool for LogsTool {
             c("logs.find_everywhere", "Logs: Find Everywhere"),
             c("logs.clear_chips", "Logs: Clear Filters"),
             c("logs.load_older", "Logs: Load Older"),
+            c("logs.open_kibana", "Logs: Open in Kibana"),
             c("logs.toggle_folders", "Logs: Toggle Folder Column"),
             c("logs.refresh_folders", "Logs: Refresh Folders"),
         ]
@@ -2387,6 +2491,10 @@ impl Tool for LogsTool {
             }
             "logs.load_older" => {
                 self.load_older(cx.services);
+                true
+            }
+            "logs.open_kibana" => {
+                self.open_kibana(cx);
                 true
             }
             "logs.toggle_folders" => {
@@ -3063,6 +3171,31 @@ impl Tool for LogsTool {
                 .clicked()
             {
                 self.start(s);
+            }
+            // Open in Kibana leaves the tab too: an Elasticsearch source's,
+            // drawn disabled with its reason when it cannot act (§7).
+            let kibana = match &self.state.spec {
+                Some(SourceSpec::Elasticsearch { index, .. }) => {
+                    Some(kibana_button(&self.kibana.lock(), index))
+                }
+                _ => None,
+            };
+            if let Some((can, key, args)) = kibana {
+                let args: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                let why = s.i18n.t_args(key, &args);
+                if hs_ui::toolbar::btn_enabled(
+                    ui,
+                    &theme,
+                    can,
+                    ph::ARROW_SQUARE_OUT,
+                    &s.t("logs-open-kibana"),
+                )
+                .tip(why.clone())
+                .tip_disabled(why)
+                .clicked()
+                {
+                    self.run_command("logs.open_kibana", cx);
+                }
             }
         }
         // The assistant is the same control in every tool, so it sits in
@@ -6742,6 +6875,71 @@ mod tests {
         // The row's icon is the logo, not a tinted glyph.
         let icon = source_icon(&grafana, egui::Color32::RED);
         assert_eq!(icon.image, Some("bytes://product/grafana.svg"));
+    }
+
+    /// Open in Kibana is drawn disabled with its reason while it cannot
+    /// act, and says which data view it opens on when it can (elk.md §7).
+    #[test]
+    fn open_in_kibana_says_why_it_cannot_act() {
+        use crate::elastic::KibanaLink;
+        use hs_core::elastic::kibana::{Dashboards, Saved};
+        let key = |link: &KibanaLink| {
+            let (can, key, args) = kibana_button(link, "hs-logs");
+            (
+                can,
+                key,
+                args.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            key(&KibanaLink::NoUrl),
+            (false, "logs-kibana-no-url", vec![])
+        );
+        assert_eq!(
+            key(&KibanaLink::Unusable("KIBANA is not defined".into())),
+            (
+                false,
+                "logs-kibana-unusable",
+                vec!["KIBANA is not defined".into()]
+            )
+        );
+        assert_eq!(
+            key(&KibanaLink::Reading),
+            (false, "logs-kibana-reading", vec![])
+        );
+        let ready = |saved: Result<Saved, String>, view: Option<&str>| KibanaLink::Ready {
+            base: "http://127.0.0.1:5601".into(),
+            saved,
+            view: view.map(str::to_string),
+        };
+        let osd = Saved {
+            product: Dashboards::OpenSearch,
+            ..Default::default()
+        };
+        assert_eq!(
+            key(&ready(Ok(osd), None)),
+            (false, "logs-kibana-osd", vec![])
+        );
+        assert_eq!(
+            key(&ready(Ok(Saved::default()), Some("HyperStack logs"))),
+            (true, "logs-kibana-tip", vec!["HyperStack logs".into()])
+        );
+        assert_eq!(
+            key(&ready(Ok(Saved::default()), None)),
+            (true, "logs-kibana-tip-default", vec!["hs-logs".into()])
+        );
+        // A Kibana that refused still opens Discover, on its default view.
+        assert_eq!(
+            key(&ready(
+                Err("Kibana refused this connection's credential (401)".into()),
+                None
+            )),
+            (
+                true,
+                "logs-kibana-tip-unread",
+                vec!["Kibana refused this connection's credential (401)".into()]
+            )
+        );
     }
 
     /// An Elasticsearch source wears Elasticsearch's mark on its row, its

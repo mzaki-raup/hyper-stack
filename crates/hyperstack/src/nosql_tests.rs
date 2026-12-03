@@ -86,16 +86,23 @@ struct Tab<'s> {
 
 /// A NoSQL tab opened on a saved Elasticsearch profile at `url`.
 fn open<'s>(services: &'s Services, url: &str) -> Harness<'s, Tab<'s>> {
+    open_fields(
+        services,
+        ElasticFields {
+            url: url.into(),
+            ..Default::default()
+        },
+    )
+}
+
+/// A NoSQL tab opened on a saved Elasticsearch profile of these fields.
+fn open_fields<'s>(services: &'s Services, fields: ElasticFields) -> Harness<'s, Tab<'s>> {
     let mut profile = ConnectionProfile {
         name: "Bench Search".into(),
         kind: "elasticsearch".into(),
         ..Default::default()
     };
-    ElasticFields {
-        url: url.into(),
-        ..Default::default()
-    }
-    .write_into(&mut profile.fields);
+    fields.write_into(&mut profile.fields);
     let id = profile.id.clone();
     services.connections.write().upsert(profile).unwrap();
     let tool =
@@ -184,7 +191,8 @@ fn the_search_tab_says_it_is_reading_the_cluster() {
             "nosql.search.cancel",
             "nosql.refresh",
             "nosql.reconnect",
-            "nosql.ai"
+            "nosql.ai",
+            "nosql.kibana"
         ]
     );
     assert_eq!(commands[1].shortcut_action.as_deref(), Some("run"));
@@ -381,5 +389,84 @@ fn a_locked_vault_is_said_before_anything_is_read() {
         h.query_all_by_label_contains(&s.t("nosql-search-loading"))
             .count(),
         0
+    );
+}
+
+/// The bench Kibana's data view and a dashboard beside it, as `_find`
+/// answers.
+const KIBANA_FIND: &str = r#"{"page":1,"per_page":1000,"total":2,"saved_objects":[{"type":"index-pattern","id":"eb7f55dc-945e-4fe3-8405-82687953be34","attributes":{"title":"hs-logs","name":"HyperStack logs"}},{"type":"dashboard","id":"d-1","attributes":{"title":"Orders Overview"}}]}"#;
+
+/// Run one of the tab's commands; what it asked the shell to do.
+fn command(h: &mut Harness<'_, Tab<'_>>, id: &str) -> Vec<Action> {
+    let mut actions = Vec::new();
+    let st = h.state_mut();
+    let mut cx = ToolContext {
+        services: st.services,
+        tab_id: 1,
+        env_id: None,
+        actions: &mut actions,
+        is_home: false,
+    };
+    assert!(st.tool.run_command(id, &mut cx), "{id}");
+    actions
+}
+
+/// Kibana's saved objects in the browse column and Open in Kibana
+/// (FEAT-0170, docs/tools/elk.md §7): without a Kibana URL the section
+/// says how to get one and the command opens nothing; with one, the
+/// dashboards and data views are listed and Discover's address - on the
+/// target's data view, over all time - goes to the Browser.
+#[test]
+fn saved_objects_are_listed_and_open_in_kibana_opens_discover() {
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let s = &boot.services;
+    // The cluster's own server answers Kibana's path too.
+    let base = cluster(|path| {
+        Some(match path {
+            "/" => INFO,
+            "/_cluster/health" => HEALTH,
+            "/_data_stream" => r#"{"data_streams":[]}"#,
+            p if p.starts_with("/_cat/indices") => INDICES,
+            p if p.starts_with("/api/saved_objects/_find") => KIBANA_FIND,
+            _ => "[]",
+        })
+    });
+
+    let mut h = open(s, &base);
+    wait_for(&mut h, &s.t("nosql-kibana-section-no-url"));
+    assert_eq!(count(&h, &s.t("nosql-open-kibana")), 1, "drawn, disabled");
+    assert!(command(&mut h, "nosql.kibana").is_empty());
+
+    let mut h = open_fields(
+        s,
+        ElasticFields {
+            url: base.clone(),
+            kibana_url: format!("{base}/"),
+            index_pattern: "hs-logs".into(),
+            ..Default::default()
+        },
+    );
+    wait_for(&mut h, "Orders Overview");
+    wait_for(&mut h, "HyperStack logs");
+    assert_eq!(count(&h, &s.t("nosql-kibana-section-no-url")), 0);
+    let actions = command(&mut h, "nosql.kibana");
+    let url = match actions.as_slice() {
+        [
+            Action::OpenTool {
+                factory_id,
+                request: Some(hs_core::tool::OpenRequest::Url { url }),
+            },
+        ] if factory_id == "browser" => url.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert!(url.starts_with(&format!("{base}/app/discover#/?")), "{url}");
+    assert!(
+        url.contains("dataViewId:'eb7f55dc-945e-4fe3-8405-82687953be34'"),
+        "{url}"
+    );
+    assert!(
+        url.contains("from:'1970-01-01T00:00:00.000Z',to:now"),
+        "{url}"
     );
 }

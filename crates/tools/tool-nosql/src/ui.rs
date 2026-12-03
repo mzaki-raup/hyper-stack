@@ -21,9 +21,10 @@ use tokio::sync::mpsc;
 use crate::flatten;
 use crate::profile::{NoSqlFields, ProfileError};
 use crate::runner::{self, Cmd, Load, Shared, Status};
-use crate::search::SearchState;
+use crate::search::{KibanaSetup, SearchState};
 use crate::search_ui::SearchTab;
 use crate::store::{ContainerRef, DocStore, Document, PutMode, Query, StoreKind};
+use hs_core::elastic::kibana::KibanaConfig;
 
 pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
     id: "nosql",
@@ -215,12 +216,27 @@ impl NoSqlTool {
         let envs = s.environments.read().clone();
         let env_id = profile.environment.clone();
         let lookup = move |v: &str| envs.substitute(v, env_id.as_deref(), &[]);
-        match hs_core::elastic::ElasticFields::from_table(&profile.fields)
-            .resolve(s.secrets.as_ref(), &lookup)
-        {
+        let fields = hs_core::elastic::ElasticFields::from_table(&profile.fields);
+        match fields.resolve(s.secrets.as_ref(), &lookup) {
             Ok(config) => {
                 tracing::info!("nosql: opening {} ({SEARCH_KIND})", self.conn_name);
-                self.search = Some(SearchTab::new(s, config, &mut self.state.search));
+                // Kibana's address is resolved on its own: one that cannot
+                // be used is said in the Saved Objects section alone.
+                let kibana = match fields.kibana_url(&lookup) {
+                    Ok(base) if base.is_empty() => KibanaSetup::NoUrl,
+                    Ok(base) => KibanaSetup::Ready(KibanaConfig::for_cluster(&config, &base)),
+                    Err(AuthError::Secret(why)) if why == hs_core::elastic::SIGN_IN_IN_ADDRESS => {
+                        KibanaSetup::Unusable(s.t("conn-elastic-url-sign-in"))
+                    }
+                    Err(AuthError::MissingVariables(v)) => KibanaSetup::Unusable(
+                        s.i18n
+                            .t_args("nosql-missing-vars", &[("names", &v.join(", "))]),
+                    ),
+                    Err(other) => KibanaSetup::Unusable(other.to_string()),
+                };
+                let mut tab = SearchTab::new(s, config, &mut self.state.search);
+                tab.set_kibana(s, kibana);
+                self.search = Some(tab);
             }
             Err(e) => {
                 self.waiting_for_vault = e == AuthError::VaultLocked;
@@ -235,6 +251,18 @@ impl NoSqlTool {
                     other => other.to_string(),
                 });
             }
+        }
+    }
+
+    /// Open what the Search tab asked for - Discover, a saved object - in
+    /// the Browser activity, or say in a toast why it could not.
+    fn open_search_url(&mut self, cx: &mut ToolContext) {
+        let Some(answer) = self.search.as_mut().and_then(SearchTab::take_url) else {
+            return;
+        };
+        match answer {
+            Ok(url) => cx.open("browser", Some(OpenRequest::Url { url })),
+            Err(e) => cx.toast(ToastLevel::Error, e),
         }
     }
 
@@ -606,6 +634,7 @@ impl Tool for NoSqlTool {
         // Reconnect below are the same for both shapes of tab.
         if let Some(tab) = &mut self.search {
             if tab.run_command(id, cx.services, &mut self.state.search) {
+                self.open_search_url(cx);
                 return true;
             }
             if !matches!(id, "nosql.db_column" | "nosql.ai" | "nosql.reconnect") {
@@ -830,6 +859,7 @@ impl Tool for NoSqlTool {
                     self.assistant.toggle("NoSQL");
                 }
             });
+            self.open_search_url(cx);
             return;
         }
         // Show/hide toggles come first (CR-0073): the database column.
@@ -1011,6 +1041,7 @@ impl NoSqlTool {
         }
         if let Some(tab) = &mut self.search {
             tab.ui(ui, &theme, s, &mut self.state.search, self.show_tree);
+            self.open_search_url(cx);
             return;
         }
         let status = self.shared.lock().status.clone();

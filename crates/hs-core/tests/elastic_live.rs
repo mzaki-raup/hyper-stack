@@ -194,3 +194,67 @@ fn the_bench_cluster_takes_an_api_key() {
     .unwrap_err();
     assert!(refused.contains("unable to authenticate"), "{refused}");
 }
+
+/// Kibana beside the bench cluster (FEAT-0170): its saved objects read
+/// with the cluster's password, the data view the seed made found by its
+/// pattern, the seed's API key taken, and a wrong password refused in
+/// words. Skips itself without `HS_KIBANA` (`http://<host>:5601`).
+#[test]
+fn the_bench_kibana_lists_its_saved_objects() {
+    use hs_core::elastic::kibana::{DiscoverTime, Kibana, KibanaConfig, SavedKind, discover_for};
+    let (Some((_, user, password)), Ok(base)) = (bench(), std::env::var("HS_KIBANA")) else {
+        return;
+    };
+    let kibana = |auth: Auth| {
+        Kibana::new(KibanaConfig {
+            url: base.trim_end_matches('/').to_string(),
+            auth,
+            tls: Tls::default(),
+            timeout: Duration::from_secs(30),
+        })
+        .expect("client")
+    };
+    let saved = run(kibana(Auth::Password {
+        user: user.clone(),
+        password: password.clone(),
+    })
+    .saved_objects())
+    .expect("saved objects");
+    let view = saved
+        .objects
+        .iter()
+        .find(|o| o.kind == SavedKind::DataView && o.title == "HyperStack logs")
+        .expect("the seed's data view");
+    assert_eq!(view.pattern, "hs-logs");
+    let (url, picked) = discover_for(
+        &base,
+        &saved.objects,
+        "hs-logs",
+        "level:ERROR",
+        DiscoverTime::Since(0),
+    )
+    .expect("an address");
+    assert_eq!(picked.map(|o| o.id.as_str()), Some(view.id.as_str()));
+    assert!(url.contains(&view.id), "{url}");
+    assert!(!url.contains(&password), "{url}");
+    // Kibana takes the API key in Elasticsearch's own scheme. The seed's
+    // key reads indices only and holds no Kibana privilege, so Kibana
+    // answers with no saved object rather than a refusal.
+    if let Ok(key) = std::env::var("HS_ELASTIC_API_KEY") {
+        let by_key = run(kibana(Auth::ApiKey {
+            header: String::new(),
+            key: key.trim().to_string(),
+        })
+        .saved_objects())
+        .expect("taken");
+        assert!(by_key.objects.is_empty(), "{:?}", by_key.objects);
+    }
+    let wrong = "not-the-password-8c1d";
+    let refused = run(kibana(Auth::Password {
+        user,
+        password: wrong.into(),
+    })
+    .saved_objects())
+    .unwrap_err();
+    assert_eq!(refused, "Kibana refused this connection's credential (401)");
+}

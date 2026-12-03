@@ -11,6 +11,9 @@
 
 use std::sync::Arc;
 
+use hs_core::elastic::kibana::{
+    Dashboards, DiscoverTime, Kibana, KibanaConfig, Saved, SavedKind, data_view_for,
+};
 use hs_core::elastic::{
     Alias, DataStream, Elastic, ElasticConfig, Health, Hit, Index, Info, Product,
 };
@@ -160,9 +163,26 @@ pub struct Slots {
     pub run_no: u64,
     pub run: RunState,
     pub answer: Option<Arc<Answer>>,
+    /// Kibana's saved objects (docs/tools/elk.md §7): `Idle` while the
+    /// connection names no usable Kibana URL.
+    pub saved: Load<Arc<Saved>>,
     /// Bumped by every write, so the tab rebuilds what it derived from
     /// these only when one of them changed.
     pub version: u64,
+}
+
+/// Kibana beside the cluster, as the connection names it
+/// (docs/tools/elk.md §7).
+#[derive(Debug, Clone, Default)]
+pub enum KibanaSetup {
+    /// The connection names no Kibana URL.
+    #[default]
+    NoUrl,
+    /// It names one that cannot be used (a variable the environment does
+    /// not define, a sign-in in it), in words.
+    Unusable(String),
+    /// Kibana as the cluster's credential and TLS settings reach it.
+    Ready(KibanaConfig),
 }
 
 /// A failed read as the tab shows it.
@@ -183,6 +203,8 @@ pub struct Session {
     /// Set when the tab moved on. Every read races it, and every write
     /// reads it again under the slots' lock.
     stop: tokio::sync::watch::Sender<bool>,
+    /// Kibana beside the cluster; set by the tab once it is resolved.
+    kibana: Mutex<KibanaSetup>,
 }
 
 impl Session {
@@ -192,7 +214,46 @@ impl Session {
             client: tokio::sync::OnceCell::new(),
             slots: Mutex::new(Slots::default()),
             stop: tokio::sync::watch::Sender::new(false),
+            kibana: Mutex::new(KibanaSetup::NoUrl),
         })
+    }
+
+    /// Kibana beside the cluster, as the connection names it.
+    pub fn set_kibana(&self, setup: KibanaSetup) {
+        *self.kibana.lock() = setup;
+        // The tab lays its button out again.
+        self.put(|s| s.saved = Load::Idle);
+    }
+
+    pub fn kibana(&self) -> KibanaSetup {
+        self.kibana.lock().clone()
+    }
+
+    /// Whether Kibana's saved objects are to be asked for: the connection
+    /// names a usable Kibana. Marks them as on their way when they are;
+    /// the tab then spawns [`Session::load_saved`].
+    pub fn saved_loading(&self) -> bool {
+        if !matches!(*self.kibana.lock(), KibanaSetup::Ready(_)) {
+            return false;
+        }
+        let mut wanted = false;
+        self.put(|s| {
+            s.saved = Load::Loading;
+            wanted = true;
+        });
+        wanted
+    }
+
+    /// Kibana's dashboards, saved searches and data views. A Kibana that
+    /// refuses fails this read alone: the cluster's reads are their own.
+    pub async fn load_saved(&self) {
+        let KibanaSetup::Ready(cfg) = self.kibana() else {
+            return;
+        };
+        let read = async { Kibana::new(cfg)?.saved_objects().await };
+        if let Some(r) = self.or_stop(read).await {
+            self.put(|s| s.saved = loaded(r.map(Arc::new)));
+        }
     }
 
     /// The tab moved on: reads still on their way are dropped.
@@ -1020,6 +1081,88 @@ pub fn assistant_context(
     )
 }
 
+/// One saved object of Kibana as the browse column lists it: its kind,
+/// its name, and the address it opens at - or why it has none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedRow {
+    pub kind: SavedKind,
+    pub title: String,
+    pub url: Result<String, String>,
+}
+
+/// The saved objects the browse column lists: dashboards, saved searches
+/// and data views, in that order and each by name, those whose name holds
+/// the filter.
+pub fn saved_rows(saved: &Saved, base: &str, filter: &str) -> Vec<SavedRow> {
+    saved
+        .objects
+        .iter()
+        .filter(|o| holds(&o.title, filter))
+        .map(|o| SavedRow {
+            kind: o.kind,
+            title: o.title.clone(),
+            url: hs_core::elastic::kibana::saved_object_url(base, o),
+        })
+        .collect()
+}
+
+/// What Open in Kibana's button says, and whether it acts: the Fluent key
+/// of its tooltip and that key's arguments. It waits for Kibana's data
+/// views, so the click only builds an address; a Kibana that refused
+/// still opens Discover, on its default data view.
+pub fn kibana_button(
+    setup: &KibanaSetup,
+    saved: &Load<Arc<Saved>>,
+    target: &str,
+) -> (bool, &'static str, Vec<(&'static str, String)>) {
+    match setup {
+        KibanaSetup::NoUrl => return (false, "nosql-kibana-no-url", Vec::new()),
+        KibanaSetup::Unusable(why) => {
+            return (false, "nosql-kibana-unusable", vec![("error", why.clone())]);
+        }
+        KibanaSetup::Ready(_) => {}
+    }
+    if target.trim().is_empty() {
+        return (false, "nosql-search-pick-target", Vec::new());
+    }
+    match saved {
+        Load::Idle | Load::Loading => (false, "nosql-kibana-reading", Vec::new()),
+        Load::Failed(e) => (true, "nosql-kibana-tip-unread", vec![("error", e.clone())]),
+        Load::Ready(saved) if saved.product == Dashboards::OpenSearch => {
+            (false, "nosql-kibana-osd", Vec::new())
+        }
+        Load::Ready(saved) => match data_view_for(&saved.objects, target) {
+            Some(view) => (true, "nosql-kibana-tip", vec![("view", view.title.clone())]),
+            None => (
+                true,
+                "nosql-kibana-tip-default",
+                vec![("pattern", target.trim().to_string())],
+            ),
+        },
+    }
+}
+
+/// Discover's address for the Search view: the target's data view, the
+/// query of the body in the editor - what Run sends - and all time, since
+/// the search on screen is bounded by no time range.
+pub fn discover_address(
+    base: &str,
+    saved: Option<&Saved>,
+    target: &str,
+    body: &Value,
+) -> Result<String, String> {
+    let query = body.get("query").map(Value::to_string).unwrap_or_default();
+    let objects = saved.map(|s| s.objects.as_slice()).unwrap_or_default();
+    hs_core::elastic::kibana::discover_for(
+        base,
+        objects,
+        target.trim(),
+        &query,
+        DiscoverTime::Since(0),
+    )
+    .map(|(url, _)| url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1545,5 +1688,172 @@ mod tests {
         assert!(said.contains("Elasticsearch 8.15.3"));
         let nothing = assistant_context("Bench", "", "", &[], "");
         assert!(nothing.contains("Index: (none)") && nothing.contains("(not read yet)"));
+    }
+
+    /// The bench Kibana's data view, with a dashboard and a saved search
+    /// written from the API's reference beside it.
+    fn kibana_saved() -> Saved {
+        Saved {
+            product: Dashboards::Kibana,
+            objects: hs_core::elastic::kibana::parse_saved_objects(&json!({ "saved_objects": [
+                { "type": "index-pattern", "id": "eb7f55dc-945e-4fe3-8405-82687953be34",
+                  "attributes": { "title": "hs-logs", "name": "HyperStack logs" } },
+                { "type": "dashboard", "id": "d-1", "attributes": { "title": "Orders Overview" } },
+                { "type": "search", "id": "s-1", "attributes": { "title": "Payment errors" } }
+            ] })),
+            total: 3,
+        }
+    }
+
+    fn ready_kibana() -> KibanaSetup {
+        KibanaSetup::Ready(KibanaConfig {
+            url: "http://127.0.0.1:5601".into(),
+            auth: hs_core::service_auth::Auth::None,
+            tls: hs_core::service_http::Tls::default(),
+            timeout: std::time::Duration::from_secs(5),
+        })
+    }
+
+    /// Open in Kibana is drawn disabled with its reason while it cannot
+    /// act; a Kibana that refused still opens Discover (elk.md §7).
+    #[test]
+    fn open_in_kibana_says_why_it_cannot_act() {
+        let found = Load::Ready(Arc::new(kibana_saved()));
+        let key = |setup: &KibanaSetup, saved: &Load<Arc<Saved>>, target: &str| {
+            let (can, key, args) = kibana_button(setup, saved, target);
+            (
+                can,
+                key,
+                args.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            key(&KibanaSetup::NoUrl, &found, "hs-logs"),
+            (false, "nosql-kibana-no-url", vec![])
+        );
+        assert_eq!(
+            key(
+                &KibanaSetup::Unusable("KIBANA is not defined".into()),
+                &found,
+                "hs-logs"
+            ),
+            (
+                false,
+                "nosql-kibana-unusable",
+                vec!["KIBANA is not defined".into()]
+            )
+        );
+        let ready = ready_kibana();
+        assert_eq!(
+            key(&ready, &found, " "),
+            (false, "nosql-search-pick-target", vec![])
+        );
+        assert_eq!(
+            key(&ready, &Load::Loading, "hs-logs"),
+            (false, "nosql-kibana-reading", vec![])
+        );
+        let osd = Load::Ready(Arc::new(Saved {
+            product: Dashboards::OpenSearch,
+            ..Default::default()
+        }));
+        assert_eq!(
+            key(&ready, &osd, "hs-logs"),
+            (false, "nosql-kibana-osd", vec![])
+        );
+        assert_eq!(
+            key(&ready, &found, "hs-logs"),
+            (true, "nosql-kibana-tip", vec!["HyperStack logs".into()])
+        );
+        assert_eq!(
+            key(&ready, &found, "hs-orders"),
+            (true, "nosql-kibana-tip-default", vec!["hs-orders".into()])
+        );
+        assert_eq!(
+            key(
+                &ready,
+                &Load::Failed("Kibana refused this connection's credential (401)".into()),
+                "hs-logs"
+            ),
+            (
+                true,
+                "nosql-kibana-tip-unread",
+                vec!["Kibana refused this connection's credential (401)".into()]
+            )
+        );
+    }
+
+    /// The browse column's rows: by kind then name, filtered as the
+    /// indices are, each with the address it opens at.
+    #[test]
+    fn saved_objects_are_rows_that_open_in_the_browser() {
+        let rows = saved_rows(&kibana_saved(), "http://127.0.0.1:5601/s/team", "");
+        let brief: Vec<(SavedKind, &str, &str)> = rows
+            .iter()
+            .map(|r| (r.kind, r.title.as_str(), r.url.as_deref().unwrap_or("")))
+            .collect();
+        assert_eq!(
+            brief,
+            [
+                (
+                    SavedKind::Dashboard,
+                    "Orders Overview",
+                    "http://127.0.0.1:5601/s/team/app/dashboards#/view/d-1"
+                ),
+                (
+                    SavedKind::Search,
+                    "Payment errors",
+                    "http://127.0.0.1:5601/s/team/app/discover#/view/s-1"
+                ),
+                (
+                    SavedKind::DataView,
+                    "HyperStack logs",
+                    "http://127.0.0.1:5601/s/team/app/discover#/?_a=(dataSource:(dataViewId:'eb7f55dc-945e-4fe3-8405-82687953be34',type:dataView),index:'eb7f55dc-945e-4fe3-8405-82687953be34')"
+                ),
+            ]
+        );
+        let filtered = saved_rows(&kibana_saved(), "http://k:5601", "ORDERS");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].title, "Orders Overview");
+    }
+
+    /// Discover for the Search view: the target's data view, the body's
+    /// query - Lucene into the bar, Query DSL as a filter - over all time.
+    #[test]
+    fn discover_carries_the_bodys_query_over_all_time() {
+        let saved = kibana_saved();
+        let lucene = discover_address(
+            "http://127.0.0.1:5601",
+            Some(&saved),
+            "hs-logs",
+            &json!({ "query": { "query_string": { "query": "level:ERROR" } }, "size": 50 }),
+        )
+        .unwrap();
+        assert!(
+            lucene.contains("dataViewId:'eb7f55dc-945e-4fe3-8405-82687953be34'"),
+            "{lucene}"
+        );
+        assert!(
+            lucene.contains("query:(language:lucene,query:'level:ERROR')"),
+            "{lucene}"
+        );
+        assert!(
+            lucene.contains("_g=(time:(from:'1970-01-01T00:00:00.000Z',to:now))"),
+            "{lucene}"
+        );
+        let dsl = discover_address(
+            "http://127.0.0.1:5601",
+            Some(&saved),
+            "hs-orders",
+            &json!({ "query": { "term": { "status": "paid" } } }),
+        )
+        .unwrap();
+        assert!(!dsl.contains("dataViewId"), "{dsl}");
+        assert!(dsl.contains("filters:!("), "{dsl}");
+        // No body query, and no Kibana answer to look a data view up in.
+        let all = discover_address("http://k:5601", None, "hs-logs", &json!({})).unwrap();
+        assert_eq!(
+            all,
+            "http://k:5601/app/discover#/?_g=(time:(from:'1970-01-01T00:00:00.000Z',to:now))"
+        );
     }
 }

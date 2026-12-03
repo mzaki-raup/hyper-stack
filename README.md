@@ -120,7 +120,7 @@ the fixtures behind them.
 | [SQL databases](#sql-databases-postgresql-mysql--mariadb-sqlite) | Browser, completion, results, transactions, guards |
 | [Redis](#redis) | Key tree, type viewers, console, Info dashboard, Slowlog / clients / big keys / bulk ops, Pub/Sub, Streams; **Valkey** too |
 | [NoSQL](#nosql-mongodb-and-couchdb) | Containers, find, aggregate, indexes, documents; **Qdrant** too |
-| [Logs](#logs) | Local, SSH, command, journald, Windows Event Log and pasted sources; merge, statistics, alerts; parsers, filters, find, bookmarks |
+| [Logs](#logs) | Local, SSH, command, journald, Windows Event Log, Grafana, web-server (HTTP) and pasted sources; merge, statistics, alerts; parsers, filters, find, bookmarks |
 | [Queue](#queue) | RabbitMQ, Kafka, Redis Streams, NATS and MQTT: destinations with depth, peek without consuming, publish, consumer lag, guarded purge |
 | [Automation](#automation) | Jenkins, TeamCity, GitHub Actions, GitLab CI, Forgejo Actions, AWX and Puppet: jobs and runs, run with parameters, follow the log, guarded cancel |
 | [Tracker](#tracker) | Jira, Redmine, GitHub, GitLab and Forgejo issues and Confluence pages: queries, read, change status, edit with a review, comment, file new items |
@@ -397,6 +397,31 @@ finds. Db2 is not yet verified against a server.
 Each saved source wears a colour of its own, picked by its place in the
 list so it is stable across restarts, on its sidebar row, its tab and its
 dashboard card.
+
+![A web server's folders on the left, the log it serves on the right](docs/screenshots/logs-http.png)
+
+**HTTP Server** — for an application whose folder is published through a
+web server and nowhere else (a static file server with a directory
+listing; no SSH, no agent). Add Source → HTTP Server takes a URL — the
+server, a folder on it or one log file, any host and port — and the tab
+is two columns: the server's folders and files as a tree on the left
+(folders first, size and date where the listing gives them, Refresh, a
+toggle that hides the column), the picked file's log on the right.
+Listings from Apache, nginx, Python's `http.server` or a hand-written
+index page are read alike. The first read is the file's tail (History
+Lines, 2,000 by default), fetched as a byte range rather than the whole
+file; **Follow** polls for the bytes added since and notices a rotated
+file; **Load Older** goes back a History Lines at a time to the file's
+start. A server without byte ranges still works, by whole-file reads that
+are skipped while the file is unchanged. Only text is read (a `.jar` is
+refused with a sentence), the source only sends `GET` and `HEAD`, and a
+URL carrying a sign-in is refused because a saved source is plain text.
+Test Connection says what answered.
+
+A log whose records end in a **JSON trailer** — a Spring Boot line, then
+a JSON object on the next line with the following record running straight
+on from its closing brace — is read as one record per line with the
+object's keys as its fields, from any source.
 
 ### Automation
 

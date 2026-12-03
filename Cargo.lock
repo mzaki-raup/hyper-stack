@@ -9900,6 +9900,7 @@ dependencies = [
  "hs-ui",
  "parking_lot",
  "regex",
+ "reqwest",
  "rfd",
  "serde",
  "serde_json",

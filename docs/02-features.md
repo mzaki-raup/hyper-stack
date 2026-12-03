@@ -124,6 +124,7 @@ suggestion.
 | Save filtered output, copy selection, open line's file:line in editor if path detected | P1 | S |
 | Alerts: pattern seen → toast / sound / badge on tab (e.g. "ERROR" appears) — done 2026-10-30 (depth phase D) | P1 | S |
 | Saved log sources and filter presets per environment | P0 | S |
+| A web server's log files as a source (owner's request, 2026-12-02): the server's folders in a browse column, a file's tail by a byte-range request, Follow and Load Older; a record's JSON trailer as its fields, for every source — built 2026-12-03 (FEAT-0161), not yet tried on the owner's server | P2 | M |
 
 ## 3d. NoSQL / document database client (requested) — [spec](tools/nosql.md)
 

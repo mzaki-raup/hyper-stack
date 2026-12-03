@@ -821,6 +821,63 @@ pub fn deadlock_cycle(raw: &str) -> Vec<DeadlockEdge> {
     out
 }
 
+/// Where the JSON object that starts `line` ends - the index just past
+/// its closing brace - when the line starts with a whole one. A line of
+/// JSON lines answers its own length; a record's **trailer** with the
+/// next record running straight on from the brace answers less
+/// (docs/tools/logs.md §22, *The records*).
+pub fn leading_object(line: &str) -> Option<usize> {
+    if !line.starts_with('{') {
+        return None;
+    }
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    let mut end = None;
+    for (i, b) in line.bytes().enumerate() {
+        if in_string {
+            match b {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(i + 1);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let end = end?;
+    serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&line[..end])
+        .is_ok()
+        .then_some(end)
+}
+
+/// Give a record the keys of the JSON object written after it: they
+/// become its fields, and the object joins its text as the line it is.
+/// The record keeps the time and the level its own line gave it.
+pub fn absorb_trailer(rec: &mut Record, object: &str) {
+    if let Ok(map) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(object) {
+        for (k, v) in map {
+            let s = match v {
+                serde_json::Value::String(s) => s,
+                other => other.to_string(),
+            };
+            set_field(rec, &k, &s);
+        }
+    }
+    rec.raw.push('\n');
+    rec.raw.push_str(object);
+}
+
 /// Fold a continuation line into the record above it, pulling out any
 /// fields that line carries. Formats other than a thread dump keep the
 /// old behaviour of simply gluing the text on.

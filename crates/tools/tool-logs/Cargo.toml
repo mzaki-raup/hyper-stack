@@ -19,6 +19,7 @@ hs-ssh = { workspace = true }
 # crate, so this is the same arrangement as `hs-ssh` above (ADR-004).
 hs-container = { workspace = true }
 futures-util = { workspace = true }
+reqwest = { workspace = true }
 egui = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

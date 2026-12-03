@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hs_core::Services;
 use hs_core::tool::{
@@ -96,6 +97,9 @@ pub struct State {
     /// default: a log read in order is what people expect to see first.
     #[serde(default)]
     pub collapse: bool,
+    /// The folder column of an HTTP server source is shown (§22).
+    #[serde(default = "yes")]
+    pub browse_open: bool,
 }
 
 fn yes() -> bool {
@@ -120,6 +124,7 @@ impl Default for State {
             mask: true,
             chart_open: true,
             collapse: false,
+            browse_open: true,
         }
     }
 }
@@ -163,6 +168,11 @@ struct AddSource {
     follow_secs: u32,
     /// The data sources read for the chosen connection.
     grafana: Arc<Mutex<GrafanaForm>>,
+    /// HTTP server: the URL as typed, what it is saved as, and what Test
+    /// Connection found there.
+    url: String,
+    http_typed: HttpTyped,
+    http_test: Arc<Mutex<HttpTest>>,
 }
 
 impl Default for AddSource {
@@ -187,7 +197,110 @@ impl Default for AddSource {
             follow: true,
             follow_secs: 5,
             grafana: Arc::new(Mutex::new(GrafanaForm::default())),
+            url: String::new(),
+            http_typed: HttpTyped::default(),
+            http_test: Arc::new(Mutex::new(HttpTest::default())),
         }
+    }
+}
+
+/// The form's URL read once per change, not once per frame: the folder
+/// and file it is saved as (or why it cannot be), and the host and port
+/// the name hint shows.
+struct HttpTyped {
+    for_url: String,
+    target: Result<(String, String), crate::http::UrlError>,
+    host: String,
+}
+
+impl Default for HttpTyped {
+    fn default() -> Self {
+        Self {
+            for_url: String::new(),
+            target: Err(crate::http::UrlError::Invalid),
+            host: String::new(),
+        }
+    }
+}
+
+/// What Test Connection found at the form's URL.
+#[derive(Default)]
+struct HttpTest {
+    busy: bool,
+    answer: Option<Result<crate::http::TestAnswer, String>>,
+    /// Which URL the form holds, counted: an answer is kept only when it
+    /// was asked of the URL still there.
+    asked: u64,
+}
+
+/// A Load Older read in flight. Dropping it stops the read: when the tab
+/// closes, and when the tab starts reading something else.
+struct OlderRead(Arc<AtomicBool>);
+
+impl Drop for OlderRead {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Ask for the URL's headers on the runtime; the form shows the answer.
+fn start_http_test(test: &Arc<Mutex<HttpTest>>, s: &Services, target: &(String, String)) {
+    let Ok(url) = crate::http::file_url(&target.0, &target.1) else {
+        return;
+    };
+    let asked = {
+        let mut t = test.lock();
+        t.busy = true;
+        t.answer = None;
+        t.asked
+    };
+    let slot = test.clone();
+    let waker = s.runtime.waker();
+    s.runtime.spawn(async move {
+        let out = crate::http::test(&url).await;
+        let mut t = slot.lock();
+        // The URL was edited while this was on its way: not its answer.
+        if t.asked == asked {
+            t.busy = false;
+            t.answer = Some(out);
+        }
+        drop(t);
+        waker.request_repaint();
+    });
+}
+
+/// What answered, in a sentence: a page that can be browsed, or a file
+/// with its size, when it changed and whether byte ranges are served.
+fn http_test_sentence(s: &Services, answer: &Result<crate::http::TestAnswer, String>) -> String {
+    use crate::http::TestAnswer;
+    match answer {
+        Ok(TestAnswer::Page) => s.t("logs-http-test-page"),
+        Ok(TestAnswer::File {
+            size,
+            modified,
+            ranges,
+        }) => {
+            let unknown = s.t("logs-http-unknown");
+            let size = size.map(human_bytes).unwrap_or_else(|| unknown.clone());
+            let changed = if modified.is_empty() {
+                unknown
+            } else {
+                modified.clone()
+            };
+            format!(
+                "{} {}",
+                s.i18n.t_args(
+                    "logs-http-test-file",
+                    &[("size", &size), ("changed", &changed)]
+                ),
+                s.t(if *ranges {
+                    "logs-http-test-ranges"
+                } else {
+                    "logs-http-test-no-ranges"
+                })
+            )
+        }
+        Ok(TestAnswer::Refused(why)) | Err(why) => hs_core::fmt::sentence(why),
     }
 }
 
@@ -240,6 +353,27 @@ fn ensure_grafana_sources(form: &Arc<Mutex<GrafanaForm>>, s: &Services, conn_id:
 }
 
 impl AddSource {
+    /// What the typed URL is saved as, read again only when it changes;
+    /// an answer from Test Connection belongs to the URL it was asked of.
+    fn http_typed(&mut self) -> &HttpTyped {
+        if self.http_typed.for_url != self.url {
+            let target = crate::http::split_url(&self.url);
+            self.http_typed = HttpTyped {
+                for_url: self.url.clone(),
+                host: target
+                    .as_ref()
+                    .map(|(url, _)| crate::http::host_port(url))
+                    .unwrap_or_default(),
+                target,
+            };
+            let mut t = self.http_test.lock();
+            t.answer = None;
+            t.busy = false;
+            t.asked += 1;
+        }
+        &self.http_typed
+    }
+
     /// The form filled in from a running service, with its log already
     /// pointed at: a file when the server writes one here, otherwise the
     /// command that follows it (docs/tools/logs.md §16).
@@ -331,6 +465,26 @@ impl AddSource {
                 ..Default::default()
             });
         }
+        if let SourceSpec::Http {
+            url,
+            file,
+            follow_secs,
+        } = &src.spec
+        {
+            return Some(Self {
+                kind: 8,
+                name: src.name.clone(),
+                url: format!("{url}{file}"),
+                follow: *follow_secs > 0,
+                follow_secs: if *follow_secs == 0 { 5 } else { *follow_secs },
+                format: src.format,
+                tail_lines: src.tail_lines,
+                save: true,
+                editing: Some(src.name.clone()),
+                order: src.order,
+                ..Default::default()
+            });
+        }
         let (kind, path, conn_id, command) = match &src.spec {
             SourceSpec::LocalFile { path } => (0, path.clone(), String::new(), String::new()),
             SourceSpec::SshFile { conn_id, path } => {
@@ -346,7 +500,7 @@ impl AddSource {
             ),
             SourceSpec::K8sPod { .. } | SourceSpec::Merge { .. } => return None,
             SourceSpec::Text { .. } => (4, String::new(), String::new(), String::new()),
-            SourceSpec::Grafana { .. } => return None,
+            SourceSpec::Grafana { .. } | SourceSpec::Http { .. } => return None,
         };
         Some(Self {
             kind,
@@ -575,6 +729,10 @@ pub struct LogsTool {
     /// A "Load Older" read is running, and its answer waits here.
     older_running: bool,
     older: Arc<Mutex<Option<Result<usize, String>>>>,
+    /// The read `older` waits for, held so that dropping it stops it.
+    older_read: Option<OlderRead>,
+    /// The folder column of an HTTP server source (§22).
+    browse: crate::browse::Browse,
 }
 
 /// What the Statistics panel shows for the filtered window
@@ -670,7 +828,7 @@ impl LogsTool {
         let spec = SourceSpec::LocalFile {
             path: p.to_string_lossy().to_string(),
         };
-        if self.state.spec.is_some() {
+        if opens_in_new_tab(self.is_home, self.state.spec.is_some()) {
             cx.open_new_tab(
                 "logs",
                 Some(OpenRequest::Text {
@@ -761,6 +919,8 @@ impl LogsTool {
             alerts: Mutex::new(AlertScan::default()),
             older_running: false,
             older: Arc::new(Mutex::new(None)),
+            older_read: None,
+            browse: crate::browse::Browse::default(),
         };
         t.bind_connection(services);
         t
@@ -803,6 +963,10 @@ impl LogsTool {
             }
         }
         self.runner = None;
+        // A Load Older still on its way was for what this tab read before.
+        self.older_read = None;
+        self.older_running = false;
+        self.older = Arc::new(Mutex::new(None));
         self.filtered.clear();
         self.filtered_upto = 0;
         self.filtered_dropped = 0;
@@ -866,29 +1030,155 @@ impl LogsTool {
         self.chips_version += 1;
     }
 
-    /// Whether "Load Older" applies: a Grafana source pages backwards,
-    /// while a file, a command and a pod are live streams with nothing
-    /// older to ask for.
+    /// Whether "Load Older" applies: a Grafana source pages backwards and
+    /// an HTTP server's file is read back by byte ranges, while a local
+    /// file, a command and a pod are live streams with nothing older to
+    /// ask for.
     fn older_available(&self) -> bool {
-        matches!(self.state.spec, Some(SourceSpec::Grafana { .. }))
+        match &self.state.spec {
+            Some(SourceSpec::Grafana { .. }) => true,
+            Some(SourceSpec::Http { file, .. }) => !file.is_empty(),
+            _ => false,
+        }
+    }
+
+    /// Whether Load Older can read now, and what its tooltip says - the
+    /// reason, when it cannot (§22): the file's start is already held, or
+    /// the server has no byte ranges for a file this large.
+    fn older_state(&self, s: &Services) -> (bool, String) {
+        if !matches!(self.state.spec, Some(SourceSpec::Http { .. })) {
+            return (true, s.t("logs-load-older-tip"));
+        }
+        let sh = self.shared.lock();
+        match sh.http.as_ref() {
+            Some(h) if h.too_big => (false, s.t("logs-http-older-whole")),
+            Some(h) if h.oldest == 0 => (false, s.t("logs-http-older-start")),
+            Some(_) => (true, s.t("logs-http-older-tip")),
+            None => (false, s.t("logs-http-older-tip")),
+        }
+    }
+
+    /// Read another file of the HTTP server in this tab: the first read
+    /// stops, the second starts from its tail. An empty path reads none.
+    fn pick_http_file(&mut self, s: &Services, rel: String) {
+        let Some(spec) = self.state.spec.as_mut() else {
+            return;
+        };
+        let was = spec.uri();
+        let SourceSpec::Http { file, .. } = spec else {
+            return;
+        };
+        if *file == rel {
+            return;
+        }
+        *file = rel;
+        crate::searcher::unregister_tab(&was);
+        // Bookmarks are line numbers of the file that was being read, and
+        // the pause Load Older left belonged to that file too.
+        self.state.bookmarks.clear();
+        self.paused = false;
+        self.start(s);
+    }
+
+    /// The browse column of an HTTP server source and the right column's
+    /// own states (§22). `true` when the right column is drawn already -
+    /// no file picked yet, or a file that could not be read - so the
+    /// list is not.
+    fn http_column(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) -> bool {
+        if !matches!(self.state.spec, Some(SourceSpec::Http { .. })) {
+            return false;
+        }
+        let s = cx.services;
+        // A "file" that answered as a page is a folder linked without its
+        // slash: it opens in the tree, and nothing is being read.
+        let page = self
+            .shared
+            .lock()
+            .http
+            .as_mut()
+            .and_then(|h| h.folder.take());
+        if let Some(page) = page {
+            if let Some(SourceSpec::Http { url, file, .. }) = &self.state.spec
+                && let Ok(entry) = crate::http::file_url(url, file)
+            {
+                self.browse.sync(s, url, file);
+                self.browse.open_as_folder(s, entry.as_str(), &page);
+            }
+            self.pick_http_file(s, String::new());
+        }
+        let Some(SourceSpec::Http { url, file, .. }) = &self.state.spec else {
+            return false;
+        };
+        self.browse.sync(s, url, file);
+        let mut picked = None;
+        if self.state.browse_open {
+            egui::Panel::left(ui.id().with("logs-http-browse"))
+                .resizable(true)
+                .default_size(crate::browse::DEFAULT_WIDTH)
+                .size_range(crate::browse::MIN_WIDTH..=crate::browse::MAX_WIDTH)
+                .show(ui, |ui| {
+                    picked = self.browse.show(ui, s, theme, file);
+                });
+        }
+        if let Some(url) = picked {
+            let rel = self.browse.relative(&url);
+            self.pick_http_file(s, rel);
+        }
+        if matches!(&self.state.spec, Some(SourceSpec::Http { file, .. }) if file.is_empty()) {
+            // A server that could not be listed has no file to pick.
+            match self.browse.root_error() {
+                Some(e) => column_state(ui, theme, ph::WARNING, theme.error, e),
+                None => column_state(
+                    ui,
+                    theme,
+                    ph::GLOBE,
+                    theme.text_muted,
+                    &s.t("logs-http-pick-file"),
+                ),
+            }
+            return true;
+        }
+        let failed = {
+            let sh = self.shared.lock();
+            match &sh.status {
+                Status::Failed(e) if sh.records.is_empty() => Some(e.clone()),
+                _ => None,
+            }
+        };
+        if let Some(e) = failed {
+            column_state(
+                ui,
+                theme,
+                ph::WARNING,
+                theme.error,
+                &hs_core::fmt::sentence(&e),
+            );
+            return true;
+        }
+        false
     }
 
     /// Read one page before the oldest line the window holds (§21). The
     /// read runs on the runtime; `drain_older` takes its answer.
     fn load_older(&mut self, s: &Services) {
-        if self.older_running || !self.older_available() {
+        if self.older_running || !self.older_available() || !self.older_state(s).0 {
             return;
         }
         let Some(spec) = self.state.spec.clone() else {
             return;
         };
         self.older_running = true;
+        // Its own flag and its own slot, so a read that outlives its file
+        // can neither go on nor answer the next one.
+        let stop = Arc::new(AtomicBool::new(false));
+        self.older_read = Some(OlderRead(stop.clone()));
+        self.older = Arc::new(Mutex::new(None));
         let (shared, slot) = (self.shared.clone(), self.older.clone());
         let services = s.clone();
         let waker = s.runtime.waker();
         let max_lines = self.state.tail_lines.max(1) as usize;
         s.runtime.spawn(async move {
-            let r = engine::older_page(&services, &spec, shared, max_lines).await;
+            let r = engine::older_page(&services, &spec, shared, max_lines, &stop).await;
             *slot.lock() = Some(r);
             waker.request_repaint();
         });
@@ -904,6 +1194,7 @@ impl LogsTool {
             return;
         };
         self.older_running = false;
+        self.older_read = None;
         let renumber = {
             let mut sh = self.shared.lock();
             std::mem::take(&mut sh.renumber)
@@ -921,6 +1212,9 @@ impl LogsTool {
                 self.paused = true;
                 self.scroll_to = Some(0);
                 self.unseen = 0;
+                // Older lines are not new ones: the next refilter takes
+                // the longer list as seen rather than counting it.
+                self.seen_len = usize::MAX;
             }
             Err(e) => cx.toast(ToastLevel::Error, e),
         }
@@ -1427,7 +1721,7 @@ fn saved_icon_for(spec: &SourceSpec) -> &'static str {
     // A Grafana source is a source of its own, not a file whose name
     // happens to name a server: its glyph is its own (its labels are
     // searched, not its query).
-    if matches!(spec, SourceSpec::Grafana { .. }) {
+    if matches!(spec, SourceSpec::Grafana { .. } | SourceSpec::Http { .. }) {
         return spec.icon();
     }
     let text = match spec {
@@ -1435,6 +1729,7 @@ fn saved_icon_for(spec: &SourceSpec) -> &'static str {
         SourceSpec::Command { command, .. } => command.as_str(),
         SourceSpec::K8sPod { pod, .. } => pod.as_str(),
         SourceSpec::Grafana { query, .. } => query.as_str(),
+        SourceSpec::Http { url, .. } => url.as_str(),
         SourceSpec::Text { title } => title.as_str(),
         SourceSpec::Merge { .. } => "",
     };
@@ -1454,7 +1749,7 @@ fn status_label(s: &Services, st: &Status) -> String {
     }
 }
 
-fn human_bytes(n: u64) -> String {
+pub(crate) fn human_bytes(n: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut v = n as f64;
     let mut i = 0;
@@ -1467,6 +1762,21 @@ fn human_bytes(n: u64) -> String {
     } else {
         format!("{v:.1} {}", UNITS[i])
     }
+}
+
+/// A column that has nothing to list yet, or could not: a picture and one
+/// sentence, in the column it belongs to.
+fn column_state(ui: &mut egui::Ui, theme: &Theme, icon: &str, colour: egui::Color32, text: &str) {
+    // The same picture and air as the tab's own empty state, inside the
+    // pane's margin so a wrapped sentence does not touch the divider.
+    form::pane(ui, |ui| {
+        ui.add_space(24.0);
+        ui.vertical_centered(|ui| {
+            ui.label(egui::RichText::new(icon).size(40.0).color(colour));
+            ui.add_space(form::PANE_GAP);
+            ui.add(egui::Label::new(egui::RichText::new(text).color(theme.text_muted)).wrap());
+        });
+    });
 }
 
 /// A record's time as the list shows it.
@@ -1541,10 +1851,10 @@ impl Tool for LogsTool {
         if self.is_home || self.state.saved_name.is_empty() {
             return None;
         }
-        let uri = self.state.spec.as_ref().map(SourceSpec::uri)?;
+        let uri = self.state.spec.as_ref().map(SourceSpec::saved_uri)?;
         self.saved
             .iter()
-            .position(|src| src.name == self.state.saved_name && src.spec.uri() == uri)
+            .position(|src| src.name == self.state.saved_name && src.spec.saved_uri() == uri)
             .map(source_colour)
     }
 
@@ -1724,6 +2034,9 @@ impl Tool for LogsTool {
             c("logs.highlights", "Logs: Highlight Rules…"),
             c("logs.find_everywhere", "Logs: Find Everywhere"),
             c("logs.clear_chips", "Logs: Clear Filters"),
+            c("logs.load_older", "Logs: Load Older"),
+            c("logs.toggle_folders", "Logs: Toggle Folder Column"),
+            c("logs.refresh_folders", "Logs: Refresh Folders"),
         ]
     }
 
@@ -1795,6 +2108,18 @@ impl Tool for LogsTool {
             }
             "logs.follow" => {
                 self.toggle_follow();
+                true
+            }
+            "logs.load_older" => {
+                self.load_older(cx.services);
+                true
+            }
+            "logs.toggle_folders" => {
+                self.state.browse_open = !self.state.browse_open;
+                true
+            }
+            "logs.refresh_folders" => {
+                self.browse.refresh(cx.services);
                 true
             }
             "logs.pause" => {
@@ -1877,6 +2202,10 @@ impl Tool for LogsTool {
                 command = datasource.clone();
                 path = query.clone();
             }
+            SourceSpec::Http { url, file, .. } => {
+                command = url.clone();
+                path = crate::http::percent_decode(file);
+            }
             SourceSpec::Text { .. } => {}
             SourceSpec::Merge { parts } => {
                 command = parts
@@ -1896,19 +2225,36 @@ impl Tool for LogsTool {
         if let Some(c) = self.tab_icon_colour() {
             head = head.icon_hex(hs_ui::theme::to_hex(c));
         }
-        let (first, second) = if matches!(spec, SourceSpec::Grafana { .. }) {
-            ("Data Source", "Query")
-        } else {
-            ("Command", "Path")
+        let (first, second) = match spec {
+            SourceSpec::Grafana { .. } => ("Data Source", "Query"),
+            SourceSpec::Http { .. } => ("Server", "File"),
+            _ => ("Command", "Path"),
         };
-        Some(head.fact(first, command).fact(second, path).fact(
-            if self.session_user.is_empty() {
-                "Host"
-            } else {
-                "Session"
-            },
-            self.session_label.clone(),
-        ))
+        // An HTTP server's file says how large it is (§22).
+        let size = match spec {
+            SourceSpec::Http { .. } => self
+                .shared
+                .lock()
+                .http
+                .as_ref()
+                .filter(|h| !h.url.is_empty())
+                .map(|h| human_bytes(h.size))
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        Some(
+            head.fact(first, command)
+                .fact(second, path)
+                .fact(
+                    if self.session_user.is_empty() {
+                        "Host"
+                    } else {
+                        "Session"
+                    },
+                    self.session_label.clone(),
+                )
+                .fact("Size", size),
+        )
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) -> bool {
@@ -2212,7 +2558,32 @@ impl Tool for LogsTool {
             Status::Failed(_) => theme.error,
             Status::Done | Status::Idle => theme.text_muted,
         };
-        hs_ui::toolbar::status(ui, &theme, dot, "●", &status_label(s, &status));
+        // A browse column's toggle is the toolbar's first item (CR-0073).
+        if matches!(self.state.spec, Some(SourceSpec::Http { .. })) {
+            hs_ui::toolbar::toggle(
+                ui,
+                &theme,
+                &mut self.state.browse_open,
+                ph::SIDEBAR_SIMPLE,
+                &s.t("logs-http-folders"),
+            )
+            .tip(s.t("logs-http-folders-tip"));
+        }
+        // An HTTP server's tab says what went wrong in its right column,
+        // so the chip names the state and keeps the sentence for a hover;
+        // and before a file is picked it has a source, only no file yet.
+        match (&self.state.spec, &status) {
+            (Some(SourceSpec::Http { .. }), Status::Failed(e)) => {
+                hs_ui::toolbar::status(ui, &theme, dot, "●", &s.t("logs-status-failed"))
+                    .tip(hs_core::fmt::sentence(e));
+            }
+            (Some(SourceSpec::Http { file, .. }), Status::Idle) if file.is_empty() => {
+                hs_ui::toolbar::status(ui, &theme, dot, "●", &s.t("logs-status-no-file"));
+            }
+            _ => {
+                hs_ui::toolbar::status(ui, &theme, dot, "●", &status_label(s, &status));
+            }
+        }
         if self.state.spec.is_some() {
             ui.separator();
             ui.label(
@@ -2256,14 +2627,16 @@ impl Tool for LogsTool {
                 } else {
                     s.t("logs-load-older")
                 };
+                let (can, why) = self.older_state(s);
                 if hs_ui::toolbar::btn_enabled(
                     ui,
                     &theme,
-                    !self.older_running,
+                    can && !self.older_running,
                     ph::ARROW_UP,
                     &label,
                 )
-                .tip(s.t("logs-load-older-tip"))
+                .tip(why.clone())
+                .tip_disabled(why)
                 .clicked()
                 {
                     self.load_older(s);
@@ -2462,6 +2835,10 @@ impl Tool for LogsTool {
             hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open);
         let outer = ui;
         let ui = &mut content;
+        if self.http_column(ui, cx, &theme) {
+            self.assistant_column(outer, assistant_rect, cx);
+            return;
+        }
         self.chip_row(ui, &s, &theme);
         self.thread_summary(ui, &s, &theme);
         self.time_strip(ui, &s, &theme);
@@ -4281,7 +4658,7 @@ impl LogsTool {
     }
 
     fn status_line(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
-        let (total, dropped, rotations, cut, stderr) = {
+        let (total, dropped, rotations, cut, stderr, http) = {
             let sh = self.shared.lock();
             (
                 sh.records.len(),
@@ -4289,7 +4666,17 @@ impl LogsTool {
                 sh.rotations,
                 sh.truncated_start,
                 sh.stderr.last().cloned(),
+                sh.http
+                    .as_ref()
+                    .filter(|h| !h.url.is_empty())
+                    .map(|h| (h.capped, h.ranges, h.too_big)),
             )
+        };
+        // An HTTP server's chip only says Failed; with lines already in
+        // the list the pane has no error state, so the sentence is here.
+        let failed = match (&self.state.spec, self.shared.lock().status.clone()) {
+            (Some(SourceSpec::Http { .. }), Status::Failed(e)) => Some(hs_core::fmt::sentence(&e)),
+            _ => None,
         };
         // Air above the status line, so it is not flush against the time
         // strip (owner's CR-0040).
@@ -4338,6 +4725,20 @@ impl LogsTool {
                         .t_args("logs-rotations", &[("n", &rotations.to_string())])
                 ));
             }
+            // What an HTTP server's file was read with (§22).
+            if let Some((capped, ranges, too_big)) = http {
+                if let Some(n) = capped {
+                    text.push_str(&format!(
+                        " · {}",
+                        s.i18n.t_args("logs-http-capped", &[("n", &n.to_string())])
+                    ));
+                }
+                if too_big {
+                    text.push_str(&format!(" · {}", s.t("logs-http-too-big")));
+                } else if !ranges {
+                    text.push_str(&format!(" · {}", s.t("logs-http-whole-reads")));
+                }
+            }
             if !self.state.bookmarks.is_empty() {
                 text.push_str(&format!(
                     " · {}",
@@ -4359,6 +4760,10 @@ impl LogsTool {
             if let Some(e) = stderr {
                 ui.separator();
                 ui.label(egui::RichText::new(e).small().color(theme.warning));
+            }
+            if let Some(e) = failed {
+                ui.separator();
+                ui.label(egui::RichText::new(e).small().color(theme.error));
             }
         });
         self.status_text.clear();
@@ -4831,12 +5236,17 @@ impl LogsTool {
                 "logs-kind-journald",
                 "logs-kind-eventlog",
                 "logs-kind-grafana",
+                "logs-kind-http",
             ];
-            let m = egui::Modal::new(egui::Id::new("logs-add")).show(ui.ctx(), |ui| {
+            // A modal and a grid both remember their last size, so each
+            // kind has its own: a short form after a tall one would open
+            // as a few rows in a large empty box.
+            let kind_was = a.kind;
+            let m = egui::Modal::new(egui::Id::new(("logs-add", kind_was))).show(ui.ctx(), |ui| {
                 ui.set_width(520.0);
                 ui.heading(s.t("logs-add-source-title"));
                 ui.add_space(6.0);
-                form::field_grid(ui, "logs-add-grid", |ui| {
+                form::field_grid(ui, ("logs-add-grid", kind_was), |ui| {
                     form::label(ui, &s.t("logs-kind"));
                     egui::ComboBox::from_id_salt("logs-add-kind")
                         .selected_text(s.t(kinds[a.kind]))
@@ -5092,6 +5502,67 @@ impl LogsTool {
                             ui.add(egui::DragValue::new(&mut a.tail_lines).range(1..=5000));
                             ui.end_row();
                         }
+                        8 => {
+                            // A new source starts with the usual history.
+                            if a.tail_lines == 0 {
+                                a.tail_lines = 2000;
+                            }
+                            form::label(ui, &s.t("logs-http-url"));
+                            form::text_field(ui, &mut a.url, "http://10.0.0.5:9000/app/");
+                            ui.end_row();
+                            let target = a.http_typed().target.clone();
+                            let hint = match &target {
+                                Err(crate::http::UrlError::SignIn) => "logs-http-url-signin",
+                                Err(crate::http::UrlError::Invalid) if !a.url.trim().is_empty() => {
+                                    "logs-http-url-invalid"
+                                }
+                                _ => "logs-http-url-hint",
+                            };
+                            form::row_hint(ui, theme, &s.t(hint));
+                            form::label(ui, &s.t("logs-follow"));
+                            hs_ui::form::centred_row(ui, |ui| {
+                                ui.checkbox(&mut a.follow, "");
+                                ui.add(
+                                    egui::DragValue::new(&mut a.follow_secs)
+                                        .range(1..=30)
+                                        .suffix(" s"),
+                                );
+                            });
+                            ui.end_row();
+                            form::label(ui, &s.t("logs-tail-lines"));
+                            ui.add(egui::DragValue::new(&mut a.tail_lines).range(1..=100_000));
+                            ui.end_row();
+                            form::row_hint(ui, theme, &s.t("logs-http-lines-hint"));
+                            let (busy, answer) = {
+                                let t = a.http_test.lock();
+                                (t.busy, t.answer.clone())
+                            };
+                            form::label(ui, "");
+                            hs_ui::form::centred_row(ui, |ui| {
+                                let test = ui
+                                    .add_enabled_ui(target.is_ok() && !busy, |ui| {
+                                        form::button(
+                                            ui,
+                                            theme,
+                                            ph::PLUGS_CONNECTED,
+                                            &s.t("logs-http-test"),
+                                        )
+                                    })
+                                    .inner;
+                                if test.clicked()
+                                    && let Ok(t) = &target
+                                {
+                                    start_http_test(&a.http_test, &s, t);
+                                }
+                                if busy {
+                                    ui.spinner();
+                                }
+                            });
+                            ui.end_row();
+                            if let Some(answer) = &answer {
+                                form::row_hint(ui, theme, &http_test_sentence(&s, answer));
+                            }
+                        }
                         6 => {
                             form::label(ui, &s.t("logs-eventlog-name"));
                             form::centred_row_wrapped(ui, |ui| {
@@ -5111,7 +5582,7 @@ impl LogsTool {
                     }
                     if a.kind != 4 {
                         // journald and the Event Log pin their parser.
-                        if a.kind < 5 {
+                        if a.kind < 5 || a.kind == 8 {
                             form::label(ui, &s.t("logs-format"));
                             egui::ComboBox::from_id_salt("logs-add-format")
                                 .selected_text(s.t(a.format.label_key()))
@@ -5130,6 +5601,12 @@ impl LogsTool {
                         form::label(ui, &s.t("logs-name"));
                         let name_hint = if a.kind == 7 {
                             s.t("logs-name-hint-grafana")
+                        } else if a.kind == 8 {
+                            // The host and port the tab would be called.
+                            match a.http_typed().host.as_str() {
+                                "" => s.t("logs-name-hint-http"),
+                                host => host.to_string(),
+                            }
                         } else {
                             s.t("logs-name-hint")
                         };
@@ -5171,6 +5648,7 @@ impl LogsTool {
                                 && !a.datasource.is_empty()
                                 && !a.query.trim().is_empty()
                         }
+                        8 => a.http_typed().target.is_ok(),
                         _ => !a.pasted.trim().is_empty(),
                     };
                     if ui
@@ -5259,6 +5737,17 @@ impl LogsTool {
                         },
                         None,
                     ),
+                    8 => {
+                        let (url, file) = crate::http::split_url(&a.url).unwrap_or_default();
+                        (
+                            SourceSpec::Http {
+                                url,
+                                file,
+                                follow_secs: if a.follow { a.follow_secs.max(1) } else { 0 },
+                            },
+                            None,
+                        )
+                    }
                     _ => (
                         SourceSpec::Text {
                             title: a
@@ -5305,7 +5794,8 @@ impl LogsTool {
                         Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
                     }
                 }
-                if a.editing.is_none() && self.state.spec.is_some() && text.is_none() {
+                let elsewhere = opens_in_new_tab(self.is_home, self.state.spec.is_some());
+                if a.editing.is_none() && elsewhere && text.is_none() {
                     cx.open_new_tab(
                         "logs",
                         Some(OpenRequest::Text {
@@ -5313,7 +5803,7 @@ impl LogsTool {
                             body: serde_json::to_string(&saved).unwrap_or_default(),
                         }),
                     );
-                } else if self.state.spec.is_some() {
+                } else if elsewhere {
                     cx.open_new_tab(
                         "logs",
                         Some(OpenRequest::Text {
@@ -5395,7 +5885,7 @@ impl LogsTool {
                 // The home tab stays the dashboard, so a merge started
                 // there gets a tab of its own, like one started from a
                 // tab that already follows something.
-                if self.is_home || self.state.spec.is_some() {
+                if opens_in_new_tab(self.is_home, self.state.spec.is_some()) {
                     cx.open_new_tab(
                         "logs",
                         Some(OpenRequest::Text {
@@ -5674,9 +6164,50 @@ impl LogsTool {
     }
 }
 
+/// Whether a source opened from this tab gets a tab of its own. Only an
+/// empty source tab reads it in place: the home tab stays the dashboard
+/// (a source set on it is never drawn), and a tab that already follows
+/// something keeps it (BUG-0101).
+fn opens_in_new_tab(is_home: bool, has_source: bool) -> bool {
+    is_home || has_source
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Add Source, Open File and Merge started on the dashboard open a
+    /// tab: the home tab never takes the source itself, where nothing
+    /// would draw it (BUG-0101).
+    #[test]
+    fn a_source_opened_from_the_dashboard_gets_a_tab_of_its_own() {
+        assert!(opens_in_new_tab(true, false));
+        assert!(opens_in_new_tab(true, true));
+        assert!(opens_in_new_tab(false, true));
+        assert!(!opens_in_new_tab(false, false));
+        // Every place that opens a source asks the one function; none
+        // looks only at whether this tab has a source.
+        let src = include_str!("ui.rs");
+        let code = src.split("#[cfg(test)]").next().unwrap_or_default();
+        let lines: Vec<&str> = code.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if !line.contains("cx.open_new_tab(") {
+                continue;
+            }
+            let guard = lines[..i]
+                .iter()
+                .rev()
+                .take(3)
+                .find(|l| l.contains("if ") && l.contains("spec.is_some()"));
+            if let Some(guard) = guard {
+                assert!(
+                    guard.contains("opens_in_new_tab"),
+                    "line {}: {guard}",
+                    i + 1
+                );
+            }
+        }
+    }
 
     /// Deleting a filter preset removes it from the stored file, and a
     /// reload stays without it (CR-0067).

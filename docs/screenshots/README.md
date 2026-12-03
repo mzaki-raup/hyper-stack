@@ -37,6 +37,27 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-03: the Logs HTTP Server source (FEAT-0161)
+
+Taken from the `feat/logs-http-source` debug build on the scratch data
+folder at 1736 x 900. The server on screen is made up: a local static
+server with an Apache-style listing, serving a generated Spring Boot log
+with JSON trailers that a script appends to every two seconds.
+
+- `logs-http.png` - a saved HTTP Server source: the folder tree with the
+  file being read marked, the log's tail with its levels coloured, and a
+  record's detail with the fields its JSON trailer gave it.
+
+This one was not taken with `gui-smoke.ps1`. The owner was working on the
+machine, and that harness moves the real pointer and takes the keyboard.
+The window was driven from behind the others instead: clicks and keys
+posted to its own message queue (`PostMessage`, with the window's thread
+held for the length of each batch so a click stays ahead of the "pointer
+left" notice the window asks for) and the picture taken with
+`PrintWindow(…, PW_RENDERFULLCONTENT)`, which reads the window's own
+surface, so the 8 px border comes out black rather than showing the
+desktop. A drag cannot be made that way; everything else can.
+
 ## 2026-11-30: colour emoji (FEAT-0147)
 
 Taken from the `feat/colour-emoji` release build with `scripts/gui-smoke.ps1` on

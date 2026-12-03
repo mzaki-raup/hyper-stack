@@ -150,19 +150,229 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.16.0
-Features : FEAT-0161
-Bugs : BUG-0100
+Version : v0.19.0
+Features : FEAT-0174
+Bugs : BUG-0101
 Change Request : CR-0104
 ```
 
 ---
 
+## v0.19.0 — Planned
+
+> **Cassandra and ScyllaDB in the NoSQL activity**, depth-programme
+> phase I. Spec `docs/tools/nosql.md` (*Cassandra / ScyllaDB*); the
+> driver is ADR-008b's `scylla`, pinned by an ADR of its own with
+> FEAT-0172. Specified 2026-12-03 on the owner's "Start on Phase I,J,M
+> and FEAT-0161". It runs after v0.17.0 and v0.18.0: it is the one of
+> the three that adds a wire protocol, and the bench has no Cassandra
+> yet.
+
+### FEAT-0172 · NoSQL: a Cassandra / ScyllaDB connection
+- **State:** Pending · **Spec:** docs/tools/nosql.md (*Cassandra / ScyllaDB*: the connection) · **Phase:** I
+- **Branch:** feat/depth-i-cassandra
+- **Source:** owner, 2026-12-03
+- **Scope:** the `scylla` crate behind an ADR and `cargo deny`, its TLS feature chosen so that neither OpenSSL nor a second rustls crypto provider enters the tree (GOTCHAS, *Build and Dependency*: the ring / aws-lc double-provider panic); `StoreKind::Cassandra` and every match on it (`store.rs`, `profile.rs`, the tab's factory); profile kind `cassandra` (already in `hs_core::connections::KINDS`) with its fields - Contact Points, Port (9042), Datacenter, Keyspace, Username, Password in the vault, TLS, CA File; the Settings → NoSQL form showing only those; Test Connection (release version and cluster name from `system.local`); `launcher::tool_for_kind` and its test, the sidebar and dashboard lists, the product's mark and brand colour, Settings → Security → Credentials; the bench's `cassandra` profile with a seed (a keyspace with every CQL type the spec maps) and `HS_CASSANDRA`
+- [ ] The ADR, written after `cargo deny check` passed with the crate and the TLS feature chosen; the dependency added
+- [ ] `StoreKind::Cassandra`, the profile fields and their resolve, the connect arm
+- [ ] The Settings → NoSQL form for the kind; Test Connection
+- [ ] Launcher, lists, mark, Credentials page
+- [ ] Bench: the `cassandra` profile, the seed, `HS_CASSANDRA`; bench/README and `.env.example`
+- [ ] Test: the profile's round trip; contact points parsed (one, several, with and without a port); a saved password greps clean from the data folder; a live connect gated on `HS_CASSANDRA`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench Cassandra: add the connection, Test Connection, the tab opens and names the version; the form through *Checking a screen*
+- [ ] Docs: spec · ADR · README · CHANGELOG · CHECKLIST · GOTCHAS · bench/README
+
+### FEAT-0173 · NoSQL: keyspaces, tables and rows
+- **State:** Pending · **Spec:** docs/tools/nosql.md (*Cassandra / ScyllaDB*: the tree, a row as a document, editing) · **Phase:** I
+- **Branch:** feat/depth-i-cassandra
+- **Depends on:** FEAT-0172
+- **Scope:** `DocStore` for Cassandra: keyspaces as databases (the `system*` ones last, muted), tables and materialised views as containers with the partition key and clustering columns in the tooltip; Find as a `SELECT` with the filter box taking the `WHERE` clause in CQL and this store's own example; paging by the driver's paging state - Next, Previous over pages already read, the skip field hidden; a row as a document by the spec's type table, primary key columns first and marked; the row editor's `UPDATE … WHERE` on the whole key with the statement in the review, New Row as an `INSERT` whose review says it overwrites, Delete on the whole key behind a confirmation, key columns and counters read-only; Count with its full-scan note; Delete Matching drawn disabled with the reason; Indexes as the primary key and the secondary indexes; the read-only profile and the protected-environment guard on every write
+- [ ] Keyspaces and tables in the tree
+- [ ] Find with a CQL filter and paging by state; `ALLOW FILTERING` never added, the server's refusal shown
+- [ ] The CQL type → document mapping
+- [ ] Row edit, insert and delete with their reviews and guards
+- [ ] Count, Indexes, Delete Matching disabled
+- [ ] Test: every CQL type of the seed into its document value and back for the editable ones; the generated `UPDATE`, `INSERT` and `DELETE` for a composite key; a key column's edit refused; the guard on a protected environment; live against `HS_CASSANDRA` (list, page forwards and back, edit and delete a row of the `hstest` keyspace only)
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench Cassandra: the tree, a table paged, a filter, a refused filter's sentence, a row edited and its review, a row added and deleted, a protected environment read-only until Allow Writes; the tab through *Checking a screen*
+- [ ] Docs: spec (an *As built* note) · README (feature text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0174 · NoSQL: the CQL console
+- **State:** Pending · **Spec:** docs/tools/nosql.md (*Cassandra / ScyllaDB*: the CQL console), §12 · **Phase:** I
+- **Branch:** feat/depth-i-cassandra
+- **Depends on:** FEAT-0173
+- **Scope:** a CQL sub-tab for a Cassandra connection: one statement in `hs-editor` with completion from the schema (keywords, keyspaces, tables, the columns of the table named after `FROM` or `INTO`, functions); Run on Ctrl+Enter with the rows in the shared grid, paged by the driver, and Cancel; the statement classified by its first keyword before it is sent - reads run, `INSERT` / `UPDATE` / `DELETE` / `BATCH` ask first, `TRUNCATE` / `DROP` / `ALTER` / `CREATE` / `GRANT` / `REVOKE` ask with a typed confirmation; on a protected environment every write refused until Allow Writes and `TRUNCATE` and `DROP` refused outright; History keeps the statement and the row count, never the rows; the palette commands and a rebindable Run
+- [ ] The sub-tab, the editor, Run, paged results, Cancel
+- [ ] Completion from the schema
+- [ ] The statement classifier and its guards
+- [ ] History; palette commands
+- [ ] Test: the classifier over every keyword class, comments and leading whitespace included; completion candidates for a keyspace, a table and a column position; `TRUNCATE` and `DROP` refused on a protected environment whatever the tab's toggle says; history holds no row
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench Cassandra: a `SELECT` paged, completion offered, an `UPDATE` asked for and run, a `TRUNCATE` behind its typed confirmation on a scratch table and refused on a protected environment
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+## v0.18.0 — Planned
+
+> **ELK**: Elasticsearch and OpenSearch as a Logs source and a NoSQL
+> Search tab, with Kibana deep links - depth-programme phase M. Spec
+> `docs/tools/elk.md`. Specified 2026-12-03 on the owner's "Start on
+> Phase I,J,M and FEAT-0161"; the spec's §11 holds three questions for
+> the owner (KQL, OpenSearch Dashboards, where the profile is edited).
+> The bench's `elk` profile (Elasticsearch 8.15.3, Kibana) is the live
+> server; OpenSearch has none here.
+
+### FEAT-0167 · Elasticsearch / OpenSearch: the connection and the client
+- **State:** Pending · **Spec:** docs/tools/elk.md §3, §4 · **Phase:** M
+- **Branch:** feat/depth-m-elk
+- **Source:** owner, 2026-12-03
+- **Scope:** `hs_core::elastic` on `hs_core::service_http` - info (product, version, cluster name), cluster health, indices, mapping, aliases, lifecycle, search, the point in time in both products' spellings - with the server's own error as the sentence; the `elasticsearch` profile's fields (URL, Credential through `hs_core::service_auth`: None, Username and Password, Token, API Key as `Authorization: ApiKey`; Verify TLS, CA File, Kibana URL, Default Index Pattern) with `from_table`, `write_into`, `secret_fields` and `resolve`; the Settings → NoSQL form for the kind with Use Saved Credential; Test Connection naming the product, version and cluster; `launcher::tool_for_kind` (and its test, which asserts today that no tool opens the kind), Settings → Security → Credentials, the product's mark for Elasticsearch and for OpenSearch
+- [ ] The client and its types; both products' spellings chosen from `info`
+- [ ] The profile's fields, resolve and the vault
+- [ ] The Settings form; Test Connection
+- [ ] Launcher, Credentials page, marks
+- [ ] Test: recorded answers through a local mock server - info for Elasticsearch and for OpenSearch, health, indices, a mapping, a search page, the server's error into a sentence, a 401; each credential kind on the wire (basic, bearer, `ApiKey`); **a saved password and a saved API key grep clean from the data folder**; a live test gated on `HS_ELASTIC`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench Elasticsearch: add the connection with a password and again with the API key, Test Connection, a wrong password's sentence; the form through *Checking a screen*
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0168 · Logs: an Elasticsearch source
+- **State:** Pending · **Spec:** docs/tools/elk.md §5 (and the source row in docs/tools/logs.md §4) · **Phase:** M
+- **Branch:** feat/depth-m-elk
+- **Depends on:** FEAT-0167
+- **Scope:** `SourceSpec::Elasticsearch { conn_id, index, query, time_field, follow_secs }` with its label, describe, icon, uri and the workspace round trip; the Add Source form's kind - the connection picked with its mark, Index Pattern and Time Field as `form::pick_field`s filled from the server, Query, Follow with its interval, History Lines (1 to 10,000), Test Connection with the hit count; the reader on the runtime - newest first by the time field, the last 24 hours on the first read, a Lucene query string or a Query DSL object; a hit into a record (text, time, level, the `_source` flattened into fields with `_index` and `_id`); Follow by polling with a one-millisecond overlap and the dedupe by `_index` and `_id`; Load Older by `search_after` inside a point in time, by time where the server has none; the errors in the tab's error state; the product's mark and the rotating colour on the row, tab, header band and dashboard card
+- [ ] The source spec and its round trip
+- [ ] The form's kind with its pick fields and Test Connection
+- [ ] The reader: first read, the record mapping, Follow
+- [ ] Load Older
+- [ ] Test: a hit into a record (message fallbacks, the level fields, nested `_source` flattened); the first read's body; the poll's overlap and dedupe; the Load Older cursor and the renumbering; a query starting with `{` sent as Query DSL; a bad query's sentence; the workspace round trip; live against `HS_ELASTIC` (`hs-logs`: 360 records read, a level filter, a page of older ones)
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench's `hs-logs`: Add Source, the tail with levels coloured, a record's fields, a filter chip and search, new documents arriving on Follow, Load Older, saved and opened again; a wrong index pattern's and a bad query's error states; the form and the tab through *Checking a screen*
+- [ ] Docs: spec (an *As built* note) · docs/tools/logs.md · README (feature text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0169 · NoSQL: the Search tab for an Elasticsearch connection
+- **State:** Pending · **Spec:** docs/tools/elk.md §6 · **Phase:** M
+- **Branch:** feat/depth-m-elk
+- **Depends on:** FEAT-0167
+- **Scope:** an `elasticsearch` connection opened in the NoSQL activity as a tab of its own shape beside the `DocStore` tab: the browse column (Indices with the health dot, a filter and Show Hidden; Aliases; Data Streams; Refresh; hidden by the toolbar's first toggle, resizable); the Overview `DataTable` of the indices; for a picked index the sub-tabs Search (the Query DSL body in `hs-editor`, the Lucene quick bar, Run on Ctrl+Enter, the hits in the table / tree / JSON views with `_id` and `_score` first, the picked hit beside the list, the status line, Next by `search_after` or `from`, the Aggregations view), Mappings (the field tree with a filter, and the raw JSON), Aliases and Lifecycle (read-only); the header band with the product's mark, version and health; the AI Assistant told the index, the field names and the body, never the hits; the palette commands; nothing in the tab writes
+- [ ] The tab's shape and the browse column
+- [ ] Overview
+- [ ] Search: editor, quick bar, hits, paging, aggregations
+- [ ] Mappings, Aliases, Lifecycle
+- [ ] Header band, assistant context, palette commands
+- [ ] Test: the indices into the table's rows (sizes as bytes, a closed index); a mapping into the field tree (nested, multi-fields); the quick bar's body; paging by `search_after` with a sort and by `from` without; the Search body sent to `_search` only; `egui_kittest` over the empty, loading and error states
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench Elasticsearch: the three seeded indices with their figures, a mapping read, a `match` query on `hs-orders` and a page of it, an aggregation, a hit beside the list, the column hidden, shown and dragged; the tab through *Checking a screen*, at the default size and a narrow window
+- [ ] Docs: spec (an *As built* note) · docs/tools/nosql.md · README (feature text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0170 · Kibana: Open in Kibana and saved objects
+- **State:** Pending · **Spec:** docs/tools/elk.md §7 · **Phase:** M
+- **Branch:** feat/depth-m-elk
+- **Depends on:** FEAT-0168, FEAT-0169
+- **Scope:** Open in Kibana on the Logs toolbar for an Elasticsearch source and on the Search tab's toolbar, shown when the profile has a Kibana URL: Discover's address built from the base (with its space path), the index pattern, the query and the time range on screen, opened in the Browser activity through `OpenRequest::Url` and never carrying a credential; Saved Objects in the Search tab's browse column - dashboards, saved searches and data views from Kibana's `saved_objects/_find`, each opened in the Browser, with the section's own error state
+- [ ] The Discover address
+- [ ] Open in Kibana in both places
+- [ ] Saved Objects
+- [ ] Test: the address for a query with quotes, a space path, a relative and an absolute time range; no credential in any address built; saved objects from a recorded answer; a refused Kibana leaves the rest of the tab working
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench Kibana: Open in Kibana from a Logs tab and from the Search tab lands in Discover on the same pattern, query and range; the data view `HyperStack logs` listed and opened
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0171 · Elasticsearch: cluster health on the dashboard
+- **State:** Pending · **Spec:** docs/tools/elk.md §8 · **Phase:** M
+- **Branch:** feat/depth-m-elk
+- **Depends on:** FEAT-0167
+- **Scope:** the NoSQL dashboard's Saved Connections card for an `elasticsearch` profile shows the cluster's health (the word with its coloured dot), nodes and unassigned shards, asked once when the dashboard is shown and on Refresh, never on a timer and never in the frame; an unreachable cluster says so on its card
+- [ ] The health read and its pending shape
+- [ ] The card
+- [ ] Test: green, yellow, red and unreachable into the card's line; the dashboard asks once per showing
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench cluster's card (yellow on one node) and a stopped cluster's
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST
+
+## v0.17.0 — Planned
+
+> **Forge integration in the Git activity**: pull / merge requests,
+> issues and the CI status of the head, for GitHub, GitLab and Forgejo /
+> Gitea - depth-programme phase J. Spec `docs/tools/git-activity.md`
+> (*Addendum (2026-12-03): the Forge section*). Specified 2026-12-03 on
+> the owner's "Start on Phase I,J,M and FEAT-0161". The bench Forgejo is
+> the live server; GitHub and GitLab are verified from recorded answers,
+> there being no token for them here.
+
+### FEAT-0162 · Git: the forge client
+- **State:** Pending · **Spec:** docs/tools/git-activity.md (Forge: *Which repositories have one*, *The client*) · **Phase:** J
+- **Branch:** feat/depth-j-forge
+- **Source:** owner, 2026-12-03
+- **Scope:** `tool_git::forge` on `hs_core::service_http`, with the API base from `hosts::api_base` and the token from `auth::resolve`: which repository has a forge (its credential's kind and its `origin` on that host) and the project path from the remote URL in its https, scp-like and `ssh://` forms, GitLab subgroups kept; the shared `PullRequest`, `Issue` and `Check` types; for GitHub, GitLab and Forgejo / Gitea - pull requests and issues by state, 50 at a time, the labels, the default branch, the checks of a commit (GitHub's check runs and statuses together, GitLab's newest pipeline and its jobs, Forgejo's statuses) and the combined state; the creates of FEAT-0164 and FEAT-0165 with the body each host wants; a refusal as a sentence; the token in no log line and no URL
+- [ ] The remote-URL parser and the forge of a repository
+- [ ] The three hosts' lists into the shared types
+- [ ] Checks and the combined state
+- [ ] The two creates
+- [ ] Test: the parser on every URL form (a port, `.git`, subgroups, another host refused); each host's recorded answers through a local mock server - the lists, a fork's head, a draft, GitHub's issue list with its pull requests dropped, the checks and their combined state, the creates' bodies, a 401; **the token greps clean from the log**; live against `HS_FORGEJO` (the `demo` repository: lists, a commit's statuses)
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — nothing on screen in this item; its lists are seen with FEAT-0163
+- [ ] Docs: spec · CHANGELOG
+
+### FEAT-0163 · Git: the Forge section of the tree
+- **State:** Pending · **Spec:** docs/tools/git-activity.md (Forge: *The tree*, *When it is read*) · **Phase:** J
+- **Branch:** feat/depth-j-forge
+- **Depends on:** FEAT-0162
+- **Scope:** a Forge section under Stashes and Submodules for a repository that has a forge, its head with Refresh: Pull Requests (Merge Requests on GitLab) and Issues with their open counts, Checks with the head's combined state as a coloured dot, the same dot on the current branch's row; each row opening its view in the centre column; read when the tab is first shown, on Refresh and after a push that succeeded, Checks then polled every 15 s while one is pending or running and the tab is in front; the loading state and the error state with the server's refusal and Open Settings; `git.forge.refresh` and the three view commands in the palette
+- [ ] The section, its rows and counts
+- [ ] The read on show, on Refresh and after push; the Checks poll and where it stops
+- [ ] Loading and error states
+- [ ] Palette commands
+- [ ] Test: a repository without a credential, with a Generic one and with an origin on another host draws no section; the counts from the lists; the poll stops when every check has ended and when the tab is not in front; `egui_kittest` over the section's states
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench Forgejo's `demo` clone: the section with its counts and the Checks dot, Refresh, a push moving the dot, a wrong token's error state and Open Settings; a local-only repository with no section; the tree through *Checking a screen*
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0164 · Git: pull and merge requests
+- **State:** Pending · **Spec:** docs/tools/git-activity.md (Forge: *Pull requests*, *Guards*) · **Phase:** J
+- **Branch:** feat/depth-j-forge
+- **Depends on:** FEAT-0163
+- **Scope:** the Pull Requests view - a `DataTable` (#, Title, Author, Branches, State, Updated), the State dropdown, the filter, Load More, Refresh; a row's menu with glyphs: Open in Browser (`OpenRequest::Url`), Check Out, Copy Link; Check Out as a Job with cancel - a same-repository head fetched from `origin` and checked out tracking it, a fork's through `pull/<n>/head` into `pr-<n>` or `merge-requests/<n>/head` into `mr-<n>`, git's own refusal shown when the work tree would be overwritten; Create Pull Request as an inline panel - Title from the last commit subject, Description, Base as a `form::pick_field` of the remote's branches with the default branch chosen, Draft (the host's flag on GitHub, the `Draft:` prefix elsewhere), disabled with the reason when the branch is the base or is not pushed, saying where it will be created; the toast with the number and the list read again
+- [ ] The view and its table, filter and paging
+- [ ] Open in Browser, Copy Link
+- [ ] Check Out, same repository and fork
+- [ ] Create Pull Request
+- [ ] Test: the fetch ref for each host and for a fork; the create body per host with and without Draft; Create disabled for the base branch and for an unpushed one; the row menu's items each with a glyph; a checkout over local changes leaves the work tree as it was
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench Forgejo's `demo` clone: a branch pushed, a pull request created from it and listed, opened in the Browser, checked out from another clone, a draft; the empty state on a repository with none; the view and the panel through *Checking a screen*, at the default size and a narrow window
+- [ ] Docs: spec · README (feature text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0165 · Git: issues
+- **State:** Pending · **Spec:** docs/tools/git-activity.md (Forge: *Issues*) · **Phase:** J
+- **Branch:** feat/depth-j-forge
+- **Depends on:** FEAT-0163
+- **Scope:** the Issues view - a `DataTable` (#, Title, Author, Labels, Comments, Updated), the State dropdown, the filter, Load More, Refresh; Open in Browser and Copy Link on a row; Create Issue as an inline panel - Title, Description, Labels as a `form::pick_field` from the repository's labels, one per pick - saying where it will be created; the toast with the number and the list read again; editing, commenting and transitions left to the Tracker activity
+- [ ] The view and its table
+- [ ] Open in Browser, Copy Link
+- [ ] Create Issue with labels
+- [ ] Test: the create body per host (label names on GitHub and GitLab, label ids on Forgejo); an issue list holds no pull request on any host; the empty state
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench Forgejo's `demo`: the issues listed, one created with a label and opened in the Browser, Closed and All; the view through *Checking a screen*
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0166 · Git: the CI status of the head
+- **State:** Pending · **Spec:** docs/tools/git-activity.md (Forge: *Checks*) · **Phase:** J
+- **Branch:** feat/depth-j-forge
+- **Depends on:** FEAT-0163
+- **Scope:** the Checks view for the current branch's head commit, named in its head by short hash and subject: a `DataTable` of Name, State (the word in its colour) and Detail, Open Log in Browser on each row, the empty state for a commit nothing has run for; the states' colours shared with the tree's dot
+- [ ] The view and its table
+- [ ] Open Log in Browser
+- [ ] Test: each host's states into the six shared ones; the combined state of a mixed set (a failure wins over a running one, a running one over a success); the empty state
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench Forgejo: a commit with a status set through its API shown, its log address opened in the Browser, a commit with none; this repository's own head against `git.zacx.net` read-only, if the owner's credential is saved
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
 ## v0.16.0 — Planned
 
 > **What v0.15.0 found and left.** Four holds that came out of that
 > batch's review and its two on-screen checks, each a piece of work of
-> its own.
+> its own. BUG-0101 is not one of them: it was found on 2026-12-03 while
+> checking FEAT-0161 and is filed here with the other open Logs item.
 
 ### BUG-0097 · Graphics: the diagram editor hashes, validates and serialises its document on every frame
 - **State:** Pending · **Spec:** docs/tools/graphics.md
@@ -204,6 +414,18 @@ Change Request : CR-0104
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a saved file source and a saved command source opened: no stall line
 - [ ] Docs: CHANGELOG · GOTCHAS
+
+### BUG-0101 · Logs: a source added from the dashboard opens nowhere
+- **State:** Completed · **Spec:** docs/tools/logs.md
+- **Source:** seen on screen 2026-12-03 while checking FEAT-0161: Add Source on the Logs dashboard, Open pressed, and no tab appeared (the source was saved, because Save was ticked, and nothing else happened)
+- **Scope:** the Add Source dialog and Open File… opened the source "in this tab when it is empty", and the dashboard's home tab counts as empty - but the home tab stays the dashboard, so the source was set on a tab that never draws it. Merge already asked `is_home` first; the other two did not. Every place that opens a source asks one function, `opens_in_new_tab`
+- [x] Seen on screen (above), in the build of 2026-12-03 before the fix
+- [x] Test: `a_source_opened_from_the_dashboard_gets_a_tab_of_its_own` - the rule, and that no place opening a tab looks only at whether this tab has a source — 2026-12-03
+- [x] Fix: Add Source (a source and pasted text), Open File… and Merge ask `opens_in_new_tab(is_home, has_source)` — 2026-12-03
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-03: all green on the final tree (107 test binaries, 1,948 tests, none failed; the release build's self-test ok)
+- [x] App: `--data-dir ./tmp-data` — Add Source on the dashboard with nothing else open, and again with tabs open: a new tab each time, the dashboard still the home tab — 2026-12-03, three sources added that way (an HTTP server, one on a closed port, one on a missing folder)
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** Filed under v0.16.0 with the other Logs item; fixed on `feat/logs-http-source` because FEAT-0161's own check starts at that button. Open File… goes through a native file dialog the harness cannot drive, so its path is covered by the test and the shared function, not by a click.
 
 ## v0.15.0 — Done 2026-12-02
 
@@ -3487,19 +3709,19 @@ Change Request : CR-0104
 - **Source:** owner, 2026-12-02: "I want to add this source for Log Activity … I view log from browser"; "it is not tied only to that ip and port. It can be other ip and port also"; "i dont have the ssh access. Only through browser"; "allow folder browsing. so that user can browse which log it can pick"; "own folder browsing on the left pane colum and the log itself on the right pane column. THen user can save the ip and port to view it later with updates. User can view up to 2000 line before and can be search"; "for the last 2000 line, maybe you can suggest how many line user can view"
 - **Scope:** a saved Logs source of kind HTTP Server: a URL (`http` or `https`, any host, port and path - the server, a folder or one file); the tab is two columns, the server's folders and files in a browse column on the left and the picked file's log on the right; the first read is the file's tail (History Lines, default 2,000, up to 100,000, capped at 32 MiB), Load Older goes back a History Lines at a time, Follow polls for the bytes added since, a rotated file is read again from its start; search and filters as for any source; read-only, errors in the column they belong to; the source's glyph and rotating colour; Test Connection
 - [x] Spec first: the source row in §4 and §22 - the saved shape, the two columns, reading a folder, what may be read, how many lines, the first read, Load Older, the poll, rotation, a server without byte ranges, the JSON trailer, the guards — 2026-12-02: written before any code; the line limits are a suggestion the owner asked for and has not yet confirmed
-- [ ] `SourceSpec::Http { url, file, follow_secs }` with its label (the host and port), describe (the URL), icon, uri and the workspace round trip; a file's URL typed in the form saved as its folder and that file
-- [ ] Reading a folder: the page's `<a href>`s resolved against its URL, kept when on the same origin and below the page's folder; sort links, the parent link and other sites dropped; a trailing `/` is a folder, any other link a file until its headers say `text/html`; size and modified from Apache's and nginx's listings where present; 2 MiB and 5,000 entries at most; no HTML parser added
-- [ ] The browse column: a tree rooted at the source's URL, folders first then files by name, a folder listed when first opened, each row with its kind's icon, the file being read marked; Refresh in its head; the show/hide toggle first in the tab's toolbar; a draggable edge with a minimum; loading, empty and error states
-- [ ] The reader, on the runtime: only `text/*` (or no type and no NUL in the first bytes) is read; the tail by a suffix range (`Range: bytes=-N` from 256 KiB, doubling to 32 MiB, until History Lines are held or the file's start is reached), then `Range: bytes=<offset>-` every Follow interval, always with `Accept-Encoding: identity`; 416 then a HEAD, a shorter length meaning rotated (a marker line, then from 0); picking another file or cancel stops the request in flight
-- [ ] Load Older for this source: the range ending at the oldest byte held, put in front and renumbered as for Grafana; disabled at the file's start with the reason in its tooltip
-- [ ] A server that answers a range request with 200 and the whole file: the last History Lines of it, conditional polls (`If-None-Match` / `If-Modified-Since`), skipping to the offset while the body streams; the header says so; over 32 MiB Follow is off and Load Older disabled, with the reason
-- [ ] The Add Source form: kind HTTP Server, the URL field, Follow with its interval (1 to 30 s, default 5), History Lines (1 to 100,000, default 2,000), the name hint (host and port), Test Connection; a URL carrying a password refused with a sentence
-- [ ] The JSON trailer, for every source: a line that starts with a whole JSON object and has text after its closing brace is split there - the object's keys become fields of the record before it, the rest starts the next record; a last line that is only the object is the trailer of the record before it; a file of JSON lines is untouched
-- [ ] Test: a local mock server - an Apache and an nginx listing as fixtures into folders and files (sort and parent links dropped, another site's link dropped, a slashless folder opened as one); the tail by suffix range and the first partial line dropped; the poll picking up appended bytes and 416 for none; rotation read from 0; Load Older back to the start; a server without ranges; a `.jar` refused; a 404 and a refused connection as sentences; a URL with a password refused; two servers on different hosts and ports as two sources; the workspace round trip; the Spring Boot + JSON trailer layout into records with time, level and fields, and JSON lines left alone
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] `SourceSpec::Http { url, file, follow_secs }` with its label (the host and port), describe (the URL), icon, uri and the workspace round trip; a file's URL typed in the form saved as its folder and that file — 2026-12-03
+- [x] Reading a folder: the page's `<a href>`s resolved against its URL, kept when on the same origin and below the page's folder; sort links, the parent link and other sites dropped; a trailing `/` is a folder, any other link a file until its headers say `text/html`; size and modified from Apache's and nginx's listings where present; 2 MiB and 5,000 entries at most; no HTML parser added — 2026-12-03
+- [x] The browse column: a tree rooted at the source's URL, folders first then files by name, a folder listed when first opened, each row with its kind's icon, the file being read marked; Refresh in its head; the show/hide toggle first in the tab's toolbar; a draggable edge with a minimum; loading, empty and error states — 2026-12-03: size and when it changed are the row's badge (its tooltip when the row is too narrow); the edge is the same resizable panel as S3's and Redis's columns and was not dragged on screen (Notes)
+- [x] The reader, on the runtime: only `text/*` (or no type and no NUL in the first bytes) is read; the tail by a suffix range (`Range: bytes=-N` from 256 KiB, doubling to 32 MiB, until History Lines are held or the file's start is reached), then `Range: bytes=<offset>-` every Follow interval, always with `Accept-Encoding: identity`; 416 then a HEAD, a shorter length meaning rotated (a marker line, then from 0); picking another file or cancel stops the request in flight — 2026-12-03: `application/octet-stream` is read as "no type" too (nginx and Python's server send it for `.log`)
+- [x] Load Older for this source: the range ending at the oldest byte held, put in front and renumbered as for Grafana; disabled at the file's start with the reason in its tooltip — 2026-12-03
+- [x] A server that answers a range request with 200 and the whole file: the last History Lines of it, conditional polls (`If-None-Match` / `If-Modified-Since`), skipping to the offset while the body streams; the header says so; over 32 MiB Follow is off and Load Older disabled, with the reason — 2026-12-03: said in the status line under the time strip
+- [x] The Add Source form: kind HTTP Server, the URL field, Follow with its interval (1 to 30 s, default 5), History Lines (1 to 100,000, default 2,000), the name hint (host and port), Test Connection; a URL carrying a password refused with a sentence — 2026-12-03: a user name alone is refused too
+- [x] The JSON trailer, for every source: a line that starts with a whole JSON object and has text after its closing brace is split there - the object's keys become fields of the record before it, the rest starts the next record; a last line that is only the object is the trailer of the record before it; a file of JSON lines is untouched — 2026-12-03
+- [x] Test: a local mock server - an Apache and an nginx listing as fixtures into folders and files (sort and parent links dropped, another site's link dropped, a slashless folder opened as one); the tail by suffix range and the first partial line dropped; the poll picking up appended bytes and 416 for none; rotation read from 0; Load Older back to the start; a server without ranges; a `.jar` refused; a 404 and a refused connection as sentences; a URL with a password refused; two servers on different hosts and ports as two sources; the workspace round trip; the Spring Boot + JSON trailer layout into records with time, level and fields, and JSON lines left alone — 2026-12-03: `tests/http_source.rs` (8, on a mock server over a real socket) and the unit tests of `http`, `browse`, `engine`, `parse` and `source`; four listing fixtures (Apache's table and `<pre>`, nginx, a hand-written page)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-03: all green on the final tree (107 test binaries, 1,948 tests, none failed; the release build's self-test ok)
 - [ ] App: `--data-dir ./tmp-data` — Add Source → HTTP Server with the owner's server: the tree (folders first, a folder opened, Refresh), a log picked and its tail on the right with levels coloured, new lines arriving on Follow, the record detail's fields from the trailer, search and a filter chip, Load Older, another file picked, the column hidden, shown and dragged; saved, closed and opened again from Saved Sources; a second server on another host and port (a local static server); a wrong URL's and a refused listing's error states; the form and the tab through *Checking a screen*, at the default size and a narrow window
-- [ ] Docs: spec (an *As built* note in §22) · README (feature text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the spec and this item were written on 2026-12-02; the build is the owner's to start on another machine, so every box below the first is open. Checked that day against the owner's server: Apache httpd 2.4.51 serving the application's folder as static files with a directory listing (`mod_autoindex`), no sign-in, plain HTTP; its root is a hand-written page linking the folder, which is why a folder is read from any page's links and not only from an autoindex table; the log is `text/plain` with `Accept-Ranges: bytes`, `ETag` and `Last-Modified`; a suffix range came back `206 Partial Content`, also when gzip was offered (no compression seen - the identity encoding is for servers that would); a range starting at the file's end came back `416` with no `Content-Range`, hence the HEAD. The file starts with logback's own status lines (`15:04:41,905 |-INFO in ch.qos.logback…`), then Spring Boot records each followed by the JSON trailer; a record there is about 300 bytes. The owner reaches these servers only through a browser - no SSH - so the SSH File source is not an alternative. **To confirm with the owner:** the line limits (2,000 by default, up to 100,000, Load Older beyond) and that one tab reads one file at a time. Out of scope unless the owner asks: sign-in (Basic, token, cookie), a Verify TLS switch or a private CA, compressed rotated files. No server address is written here or in the spec on purpose: the repository is mirrored publicly.
+- [x] Docs: spec (an *As built* note in §22) · README (feature text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS — 2026-12-03
+- **Notes:** the spec and this item were written on 2026-12-02 and built on 2026-12-03 on this machine; the Gate box waits for the gate and the App box stays open for the reasons at the end of this note. Checked on 2026-12-02 against the owner's server, before any code: Apache httpd 2.4.51 serving the application's folder as static files with a directory listing (`mod_autoindex`), no sign-in, plain HTTP; its root is a hand-written page linking the folder, which is why a folder is read from any page's links and not only from an autoindex table; the log is `text/plain` with `Accept-Ranges: bytes`, `ETag` and `Last-Modified`; a suffix range came back `206 Partial Content`, also when gzip was offered (no compression seen - the identity encoding is for servers that would); a range starting at the file's end came back `416` with no `Content-Range`, hence the HEAD. The file starts with logback's own status lines (`15:04:41,905 |-INFO in ch.qos.logback…`), then Spring Boot records each followed by the JSON trailer; a record there is about 300 bytes. The owner reaches these servers only through a browser - no SSH - so the SSH File source is not an alternative. **To confirm with the owner:** the line limits (2,000 by default, up to 100,000, Load Older beyond) and that one tab reads one file at a time. Out of scope unless the owner asks: sign-in (Basic, token, cookie), a Verify TLS switch or a private CA, compressed rotated files. No server address is written here or in the spec on purpose: the repository is mirrored publicly. **2026-12-03, built** on `feat/logs-http-source` (the owner's "Start on … FEAT-0161"), on this machine. **Checked on screen** against two local servers - an Apache-style listing with byte ranges on one port, Python's `http.server` (no listing dates, no ranges) on another - both serving a generated Spring Boot log with JSON trailers that a script appended to every two seconds: the form (the kind, the URL with and without its scheme, the name hint, Test Connection saying "a page that can be browsed" and "a file of 1.3 MB … does not serve byte ranges"), the tree (folders first, a folder opened, sizes and dates as badges, the file being read marked), a log picked and its tail with the level words coloured, lines arriving on Follow (2,001 to 2,022 in fifteen seconds), a record's detail with `app_name`, `app_version`, `hostname` and `order` from its trailer, a filter chip ("mail": 41 of 302), Load Older (4,033 lines, renumbered, the view at the older lines, the byte count grown, the cut-off trailer back on its line), another file picked in the same tab, a `.jar` refused in the right column, the column hidden and shown, the tab closed and restored with the tree opened down to its file, the saved source opened from the sidebar and the dashboard card, a closed port and a missing folder as sentences in both columns, and the server without ranges saying each read downloads the whole file. **Found and fixed on the way:** a source added from the dashboard opened nowhere (BUG-0101); Load Older counted its older lines as "new lines"; a file picked after Load Older started paused; a long error ran the toolbar under the AI Assistant button (the chip now says Failed, the sentence is in the pane); a refusal that began with the address was shown as "Http://…"; the listing's error was one clipped row; the Add Source dialog kept the tall form's size for a short one. **Not made, which is why the App box is open:** the owner's server (not reachable from this session, and its address is not in the repository); dragging the column's edge - the owner was working on this machine during the check, so the window was driven from behind the others by posted messages, which cannot hold a drag (GOTCHAS, Headless and GUI Testing); and a narrow window, which the app's minimum size does not allow. The line limits and one file per tab are still the owner's to confirm. **The reviews of 2026-12-03** (the Rust, UI and spec agents, before the commit) found, and the same branch fixed: whole-file polls that went on past 32 MiB when the file grew or the server dropped its byte ranges; the stream tail of a server without ranges unbounded for a file with few line breaks; a refusal's body read whole; a read finishing just after its tab picked another file writing into that file's window; Load Older without a stop; a sign-in in a listed link or a redirect reaching the saved source; a Test Connection answer shown under an edited URL; Load Older trusting a range it had not asked for; Test Connection as a bare button; the right column's state against the divider; and a failure after lines had come shown only in a tooltip (it is in the status line now). **Left as it is, and why:** the sentences this source's reader writes ("only text files are read: …") are English in the code, as `hs_core::service_http`'s are, not Fluent messages - moving a client's errors into Fluent is a change for every client at once, not for this one; the header band's fact names (Server, File, Size) and the palette titles are literals like their neighbours; the three new commands have no default key, like most of the tool's.
 
 ### FEAT-0104 · Database: schema- and database-level DDL from the designer
 - **State:** Pending · **Spec:** docs/tools/database.md (Table designer, "Out of the first cut")

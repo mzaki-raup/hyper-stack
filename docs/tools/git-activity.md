@@ -485,3 +485,158 @@ entry (`hs_ui::icons::image_uri_name`) before its pane is first drawn, so
 its Open Here card and tab wear the repository's uploaded icon exactly as
 the sidebar row does. The lookup runs once per change to the saved
 repositories (`hs_core::git_repos::icon_generation`), never per frame.
+
+## Addendum (2026-12-03): the Forge section (depth phase J)
+
+**Not built yet (FEAT-0162 to FEAT-0166); this section is the design.**
+The programme's row (`docs/10-depth-programme.md`, phase J): pull / merge
+requests, issues and the CI status of the current branch's head, for a
+repository on GitHub, GitLab or Forgejo / Gitea, in the Git activity.
+Repository listing, the Files view and clone are already in (FEAT-0100
+to FEAT-0102).
+
+### Which repositories have one
+
+A saved repository whose entry names a **Git credential** (§2.2) of kind
+`github`, `gitlab`, `forgejo` or `gitea`, and whose `origin` URL is on
+that credential's host. The project's path is read from the remote URL -
+`https://host/owner/repo(.git)`, `git@host:owner/repo.git`,
+`ssh://git@host[:port]/owner/repo.git`; a GitLab path keeps its
+subgroups (`group/sub/repo`). A repository with no credential, a
+credential of another kind (Bitbucket, Azure DevOps, Generic) or an
+origin on another host has no Forge section: nothing is drawn that could
+not be filled.
+
+### The client — `tool_git::forge`
+
+On `hs_core::service_http::Http`, with the API base `hosts::api_base`
+already gives (github.com's own API host, `/api/v3` on GitHub
+Enterprise, the base URL of a self-hosted GitLab or Forgejo) and the
+token `auth::resolve` reads from the vault, sent as a bearer header. One
+enum over the three hosts and no trait: the hosts differ in paths and
+field names, not in shape. Requests run on the runtime; nothing is
+cached on disk, and the token reaches no log line and no URL.
+
+| | GitHub | GitLab | Forgejo / Gitea |
+|---|---|---|---|
+| Pull requests | `GET /repos/{o}/{r}/pulls?state=…` | `GET /api/v4/projects/{path}/merge_requests?state=…` | `GET /api/v1/repos/{o}/{r}/pulls?state=…` |
+| Create one | `POST /repos/{o}/{r}/pulls` | `POST …/merge_requests` | `POST …/pulls` |
+| Issues | `GET /repos/{o}/{r}/issues?state=…` (pull requests dropped) | `GET …/issues?state=…` | `GET …/issues?state=…&type=issues` |
+| Create one | `POST /repos/{o}/{r}/issues` | `POST …/issues` | `POST …/issues` |
+| Labels | `GET /repos/{o}/{r}/labels` | `GET …/labels` | `GET …/labels` |
+| Checks of a commit | `GET …/commits/{sha}/check-runs` and `…/commits/{sha}/status` | `GET …/pipelines?sha={sha}` then `…/pipelines/{id}/jobs` | `GET …/commits/{sha}/status` |
+| Default branch | `GET /repos/{o}/{r}` | `GET …/projects/{path}` | `GET …/repos/{o}/{r}` |
+
+The shared types: `PullRequest` (number, title, author, head branch and
+whether it is a fork's, base branch, open / draft / merged / closed,
+updated, web address), `Issue` (number, title, author, labels, comments,
+state, updated, web address) and `Check` (name, state - pending,
+running, success, failed, cancelled, skipped - a detail line, web
+address). A list is read 50 at a time with **Load More**.
+
+### The tree
+
+A **Forge** section under Stashes and Submodules, its head with
+**Refresh**, and three rows that open in the centre column as File
+Status and History do:
+
+- **Pull Requests** (**Merge Requests** on GitLab) with the count of open
+  ones;
+- **Issues** with the count of open ones;
+- **Checks** with a dot for the head commit's combined state (green
+  success, red failed, amber pending or running, muted none).
+
+The section has its loading state, and its error state is one line with
+the server's refusal ("the server refused the credentials (401)") and
+**Open Settings**. The current branch's row in Branches wears the same
+dot as Checks.
+
+### Pull requests
+
+A `DataTable`: **#**, **Title**, **Author**, **Branches** (`head →
+base`), **State**, **Updated**; a State dropdown (Open, Closed, All) and
+a filter field over the rows read. The view's toolbar has **Create Pull
+Request** and **Refresh**. A row's right-click menu, each item with its
+glyph: **Open in Browser**, **Check Out**, **Copy Link**.
+
+- **Open in Browser** hands the pull request's web address to the
+  Browser activity (`OpenRequest::Url`).
+- **Check Out** fetches the head and switches to it, as a Job with
+  cancel like any fetch: a branch of the same repository is fetched from
+  `origin` and checked out as a local branch tracking it; a fork's is
+  fetched through the host's own ref - `pull/<n>/head` into `pr-<n>`
+  (GitHub, Forgejo, Gitea), `merge-requests/<n>/head` into `mr-<n>`
+  (GitLab). When the work tree has changes the checkout would overwrite,
+  git's own refusal is the sentence shown; nothing is stashed or
+  discarded on the user's behalf.
+- **Create Pull Request** opens an inline panel, as the toolbar's verbs
+  do: **Title** (the branch's last commit subject to start with),
+  **Description** (several lines), **Base** (a `form::pick_field` of the
+  remote's branches, the repository's default branch chosen) and
+  **Draft**. The head is the current branch. Create is disabled, with
+  the reason under it, when the branch is the base or has not been
+  pushed to `origin`. Draft is the host's own flag on GitHub and the
+  `Draft:` title prefix GitLab and Forgejo read. The answer is a toast
+  with the new number and the list read again.
+
+### Issues
+
+A `DataTable`: **#**, **Title**, **Author**, **Labels**, **Comments**,
+**Updated**; the same State dropdown and filter; **Open in Browser** and
+**Copy Link** on a row; **Create Issue** with **Title**, **Description**
+and **Labels** (a `pick_field` from the repository's labels, one per
+pick). Issues are listed and created here; editing, commenting and
+transitions are the Tracker activity's (`docs/tools/tracker.md`), which
+reads the same hosts.
+
+### Checks
+
+For the current branch's head commit, named in the view's head (short
+hash and subject): a `DataTable` of **Name**, **State** (the word in its
+colour), **Detail** (the host's description or duration) with **Open
+Log in Browser** on each row. GitHub's check runs and commit statuses
+are shown together; GitLab shows the newest pipeline for the commit and
+its jobs; Forgejo and Gitea show the commit's statuses. The empty state:
+"No checks have run for this commit."
+
+### When it is read
+
+When the repository's tab is first shown, on **Refresh**, and after a
+push that succeeded - the head moved, so Checks is read again and then
+polled every 15 seconds while a check is pending or running and the tab
+is in front, stopping when all have ended. Nothing is read for a tab
+that is not in front.
+
+### Guards
+
+Creating a pull request or an issue writes to the server, never to the
+repository; each is behind its own panel's button and says where it
+will be created (`owner/repo` on the host). Check Out is a checkout like
+any other and keeps that verb's guards. Nothing here merges, closes,
+deletes or force-pushes.
+
+### Commands
+
+`git.forge.refresh`, `git.forge.pull_requests`, `git.forge.issues`,
+`git.forge.checks`, `git.forge.create_pull_request` and
+`git.forge.create_issue`, each in the palette and each rebindable, with
+free default chords chosen when they are built.
+
+### Testing
+
+A mock server in the crate's tests (the Tracker's `tests/mock.rs`
+pattern) with each host's recorded answers into the shared types - the
+three lists, the two creates with the body each host wants, a fork's
+head, the combined check state, a 401 - and the remote-URL parser on
+every URL form. Live against the bench Forgejo (`HS_FORGEJO`: the
+`demo` repository - list, create an issue and a pull request, a
+commit's statuses). GitHub and GitLab are verified from recorded
+answers only: there is no token for them here and the owner keeps
+writes local.
+
+### Not in this phase
+
+Reviewing, commenting on, merging or closing a pull request; editing an
+issue; the CI log inside the app (the Automation activity reads runs
+and logs); linking issue numbers in commit messages
+([git.md](git.md) §11); Bitbucket and Azure DevOps.

@@ -567,6 +567,26 @@ the server's refusal ("the server refused the credentials (401)") and
 **Open Settings**. The current branch's row in Branches wears the same
 dot as Checks.
 
+*As built (FEAT-0163, 2026-12-03):* `tool_git::forge_view::ForgeView`
+holds one tab's forge state and `tree::forge_section` draws it, under
+Stashes - the tree has no Submodules section. The three rows are an
+item-kind column as the Workspace rows are (a 20 px glyph in the kind's
+colour; no Material picture is bundled for these kinds), the count at
+the row's right edge; a full first page reads `50+`. Refresh is an icon
+with a tooltip on the section's head, drawn muted while a read is on its
+way. The place is worked out when the credential or the origin changes,
+never per frame. The error state is the section's when both lists were
+refused, or the vault is locked: the refusal on one line, cut with an
+ellipsis and whole in its tooltip, and **Open Settings** (Settings → Git
+→ credentials) under it; a list refused on its own (issues turned off)
+keeps its row without a count and says why in its view. Cancelled and
+skipped checks draw the muted dot, as none do. A view opened from the
+section takes the centre and the right column both, having no diff
+beside it; in a repository with no forge it says what gives one. A head
+commit no remote-tracking branch holds was never pushed: it is not
+asked about, and has no checks. Pull Requests and Issues show the count
+read until FEAT-0164 and FEAT-0165 build their lists.
+
 ### Pull requests
 
 A `DataTable`: **#**, **Title**, **Author**, **Branches** (`head →
@@ -624,6 +644,19 @@ polled every 15 seconds while a check is pending or running and the tab
 is in front, stopping when all have ended. Nothing is read for a tab
 that is not in front.
 
+*As built (FEAT-0163, 2026-12-03):* the view has no timer of its own.
+`ForgeView::tick` runs from the repository pane's `ui`, which the shell
+calls only for the tab in front (in a host tab, the inner tab in
+front), so "in front" is "being drawn"; the pane's own four-second
+refresh frame is what notices a poll that is due, so a poll comes 15 to
+19 seconds after the last answer. A push that succeeded - the toolbar's
+Push, a branch's Push in the tree, Push After Commit - reads everything
+again; a push made in a terminal is not seen until Refresh. Because a
+CI registers its first check a moment after the push, a head with no
+checks is asked again every 15 seconds for two minutes after a push,
+then left. A refused read ends the poll until Refresh. The activity's
+own Refresh (`git.refresh`) reads the repository, not the forge.
+
 ### Guards
 
 Creating a pull request or an issue writes to the server, never to the
@@ -638,6 +671,13 @@ deletes or force-pushes.
 `git.forge.checks`, `git.forge.create_pull_request` and
 `git.forge.create_issue`, each in the palette and each rebindable, with
 free default chords chosen when they are built.
+
+*As built (FEAT-0163, 2026-12-03):* `git.forge.refresh`,
+`git.forge.pull_requests`, `git.forge.issues` and `git.forge.checks` are
+in the palette of a repository that has a forge and of no other, the
+second titled Merge Requests on GitLab. Like the activity's other
+commands they name no shortcut action yet, so they have no default
+chord: that part is still to be built.
 
 ### Testing
 

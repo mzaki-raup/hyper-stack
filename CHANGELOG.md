@@ -14,6 +14,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 ### Added
 
 - Git: a client for the forge behind a repository - pull / merge requests, issues, labels and a commit's checks on GitHub, GitLab and Forgejo / Gitea, reduced to one shape; nothing on screen yet (FEAT-0162, depth phase J)
+- Git: a Forge section in the tree of a repository whose credential's host its origin is on - Pull Requests (Merge Requests on GitLab) and Issues with their open counts, Checks with the head commit's state as a dot the current branch wears too; read when the tab is shown, on Refresh and after a push, the checks again every 15 seconds while one is running; four `git.forge.*` palette commands (FEAT-0163)
 
 ## 0.160.0 — 2026-12-03
 

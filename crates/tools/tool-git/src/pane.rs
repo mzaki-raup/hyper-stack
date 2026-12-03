@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hs_core::services::Services;
-use hs_core::tool::{OpenRequest, ToastLevel, ToolContext};
+use hs_core::tool::{Action, OpenRequest, ToastLevel, ToolContext};
 use hs_git::{ChangedFile, FileDiff, FileStatus, Kind, Side, Status};
 use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
@@ -21,6 +21,7 @@ use crate::blame::BlameView;
 use crate::conflict::ConflictView;
 use crate::diffview::{self, HunkPick};
 use crate::files::{self, FilesView};
+use crate::forge_view::{self, ForgeView, ViewPick};
 use crate::history::{self, HistoryView};
 use crate::tree::{self, Tree, View};
 use crate::verbs::{Facts, Op, Verbs};
@@ -94,6 +95,9 @@ pub struct RepoPane {
     /// Whether the operation in flight deserves a toast when it ends:
     /// a push does, a stage does not - the list changing is the answer.
     notify: bool,
+    /// The operation in flight pushes: when it ends well the head has
+    /// moved on the forge, and its checks are read again (FEAT-0163).
+    pushes: bool,
     op_slot: Slot<(String, Result<String, String>)>,
     /// What the last operation printed, shown under the toolbar until
     /// the next one.
@@ -114,6 +118,9 @@ pub struct RepoPane {
     conflict: ConflictView,
     /// The Files view (FEAT-0101).
     files: FilesView,
+    /// The forge behind the repository: the tree's Forge section and its
+    /// three views (FEAT-0163).
+    forge: ForgeView,
 }
 
 impl RepoPane {
@@ -168,6 +175,13 @@ impl RepoPane {
             "git.status" => self.tree.view = View::Status,
             "git.history" => self.tree.view = View::History,
             "git.files" => self.tree.view = View::Files,
+            // The forge's commands act only on a repository that has one.
+            "git.forge.refresh" if self.forge.has_place() => self.forge.refresh(),
+            "git.forge.pull_requests" if self.forge.has_place() => {
+                self.tree.view = View::PullRequests;
+            }
+            "git.forge.issues" if self.forge.has_place() => self.tree.view = View::Issues,
+            "git.forge.checks" if self.forge.has_place() => self.tree.view = View::Checks,
             "git.files.new-file" => {
                 self.tree.view = View::Files;
                 self.files.prompt_new_file();
@@ -266,7 +280,8 @@ impl RepoPane {
                     )
                     .map_err(|e| e.to_string())
                 })?
-            });
+            })
+            .pushing();
             self.guarded(s, question, op);
         }
     }
@@ -274,6 +289,11 @@ impl RepoPane {
     /// The `origin` URL, read once per root; what the header band shows.
     pub fn remote_url(&self) -> String {
         self.remote_url.clone()
+    }
+
+    /// The forge the repository is on, when it has one.
+    pub fn forge_host(&self) -> Option<crate::forge::Host> {
+        self.forge.host()
     }
 
     fn refresh(&mut self, s: &Services) {
@@ -335,32 +355,40 @@ impl RepoPane {
         self.start(s, label, false, f);
     }
 
+    /// Returns whether the operation was started: one runs at a time.
     fn start(
         &mut self,
         s: &Services,
         label: String,
         notify: bool,
         f: impl FnOnce(&Path) -> Result<String, String> + Send + 'static,
-    ) {
+    ) -> bool {
         if self.busy.is_some() {
-            return;
+            return false;
         }
         let Some(root) = self.root.clone() else {
-            return;
+            return false;
         };
         self.busy = Some(label.clone());
         self.notify = notify;
+        self.pushes = false;
         let slot = self.op_slot.clone();
         s.runtime.spawn_blocking(move || {
             let out = f(&root);
             *slot.lock() = Some((label, out));
         });
+        true
     }
 
     /// Run a verb's operation.
     fn exec(&mut self, s: &Services, op: Op) {
-        let Op { label, notify, run } = op;
-        self.start(s, label, notify, run);
+        let Op {
+            label,
+            notify,
+            pushes,
+            run,
+        } = op;
+        self.pushes = self.start(s, label, notify, run) && pushes;
     }
 
     /// Run `op`, or ask `question` first when there is one (a delete, a
@@ -486,6 +514,9 @@ impl RepoPane {
             self.files.reload(cx.services);
             match out {
                 Ok(text) => {
+                    if self.pushes {
+                        self.forge.pushed(now);
+                    }
                     let text = text.trim().to_string();
                     self.output = (!text.is_empty()).then_some(text);
                     if self.notify {
@@ -514,6 +545,23 @@ impl RepoPane {
             self.last_refresh = now;
             self.refresh(cx.services);
         }
+        // The forge behind the repository: the answers that arrived and
+        // the reads that are due. This runs only from `ui`, which the
+        // shell calls for the tab in front, so a tab that is not in front
+        // asks its forge nothing (FEAT-0163).
+        let s = cx.services;
+        let credentials = s.git_credentials.read();
+        self.forge.tick(
+            &s.runtime,
+            now,
+            self.root.as_deref(),
+            credentials.by_id(&self.credential),
+            &self.remote_url,
+            &|cred| {
+                crate::auth::resolve_cred(s, cred)
+                    .map(|resolved| resolved.map(|r| r.token).unwrap_or_default())
+            },
+        );
     }
 
     pub fn toolbar(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
@@ -670,8 +718,9 @@ impl RepoPane {
             .size_range(160.0..=360.0);
         // Hidden from the toolbar, as the Editor's column (CR-0069).
         if !self.hide_tree {
+            let forge = self.forge.section();
             column.show(ui, |ui| {
-                tree_pick = self.tree.ui(ui, theme, cx);
+                tree_pick = self.tree.ui(ui, theme, cx, forge.as_ref());
             });
         }
         if let Some(p) = tree_pick {
@@ -683,24 +732,32 @@ impl RepoPane {
             View::Status => (rest * 0.40).clamp(360.0, 620.0),
             View::History => (rest * 0.55).clamp(420.0, 900.0),
             View::Files => (rest * 0.32).clamp(280.0, 520.0),
+            // A forge view has no diff beside it: it takes the centre and
+            // the right column both, below.
+            View::PullRequests | View::Issues | View::Checks => rest,
         };
         let mut files_checkout: Option<String> = None;
-        egui::Panel::left(
-            ui.id()
-                .with(("git-centre-col", self.tree.view == View::History)),
-        )
-        .resizable(true)
-        .default_size(centre_w)
-        .size_range(320.0..=(rest - 240.0).max(320.0))
-        .show(ui, |ui| match self.tree.view {
-            View::Status => self.status_column(ui, theme, cx),
-            View::History => self.history_column(ui, theme, cx),
-            View::Files => {
-                files_checkout =
-                    self.files
-                        .tree_ui(ui, theme, cx, &facts_branches, current.as_deref());
-            }
-        });
+        // Not shown for a forge view; the column keeps its width for the
+        // next view that has one.
+        if !self.tree.view.is_forge() {
+            egui::Panel::left(
+                ui.id()
+                    .with(("git-centre-col", self.tree.view == View::History)),
+            )
+            .resizable(true)
+            .default_size(centre_w)
+            .size_range(320.0..=(rest - 240.0).max(320.0))
+            .show(ui, |ui| match self.tree.view {
+                View::Status => self.status_column(ui, theme, cx),
+                View::History => self.history_column(ui, theme, cx),
+                View::Files => {
+                    files_checkout =
+                        self.files
+                            .tree_ui(ui, theme, cx, &facts_branches, current.as_deref());
+                }
+                View::PullRequests | View::Issues | View::Checks => {}
+            });
+        }
         if let Some(b) = files_checkout {
             let op = Op::new(cx.services.t("git-menu-checkout"), move |r| {
                 hs_git::write::checkout(r, &b)
@@ -712,10 +769,32 @@ impl RepoPane {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme.panel_bg))
             .show(ui, |ui| {
-                self.right_column(ui, theme, cx);
+                if self.tree.view.is_forge() {
+                    self.forge_column(ui, theme, cx);
+                } else {
+                    self.right_column(ui, theme, cx);
+                }
             });
         if let Some(panel) = panel {
             self.assistant_column(outer, panel, theme, cx);
+        }
+    }
+
+    /// A forge view - Pull Requests, Issues or Checks - over the centre
+    /// and the right column.
+    fn forge_column(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
+        let i18n = &cx.services.i18n;
+        let pick = match self.tree.view {
+            View::PullRequests => self.forge.pulls_ui(ui, theme, i18n),
+            View::Issues => self.forge.issues_ui(ui, theme, i18n),
+            _ => self.forge.checks_ui(ui, theme, i18n),
+        };
+        match pick {
+            Some(ViewPick::Refresh) => self.forge.refresh(),
+            Some(ViewPick::Settings) => cx.actions.push(Action::RunCommand {
+                id: forge_view::SETTINGS_COMMAND.into(),
+            }),
+            None => {}
         }
     }
 
@@ -896,6 +975,7 @@ impl RepoPane {
             .unwrap_or_else(|| "origin".into());
         match p {
             P::View(v) => self.tree.view = v,
+            P::ForgeRefresh => self.forge.refresh(),
             P::Checkout(b) => {
                 let op = Op::new(s.t("git-menu-checkout"), move |r| {
                     hs_git::write::checkout(r, &b)
@@ -950,7 +1030,8 @@ impl RepoPane {
                 let remote = first_remote;
                 let op = Op::new(s.t("git-push"), move |r| {
                     hs_git::write::push_branch(r, &remote, &b, true).map_err(|e| e.to_string())
-                });
+                })
+                .pushing();
                 self.guarded(s, question, op);
             }
             P::DeleteRemoteBranch { remote, branch } => {
@@ -1563,7 +1644,7 @@ impl RepoPane {
                             };
                             self.message.clear();
                             self.amend = false;
-                            self.run(s, s.t("git-commit"), move |r| {
+                            let started = self.start(s, s.t("git-commit"), true, move |r| {
                                 hs_git::write::commit(r, &message, &opts)
                                     .map_err(|e| e.to_string())?;
                                 if push_after {
@@ -1578,6 +1659,7 @@ impl RepoPane {
                                 }
                                 Ok(String::new())
                             });
+                            self.pushes = started && push_after;
                         }
                     });
                 });

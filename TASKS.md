@@ -315,15 +315,15 @@ Change Request : CR-0104
 - [x] Docs: spec · CHANGELOG — 2026-12-03
 
 ### FEAT-0163 · Git: the Forge section of the tree
-- **State:** Pending · **Spec:** docs/tools/git-activity.md (Forge: *The tree*, *When it is read*) · **Phase:** J
+- **State:** In-Progress · **Spec:** docs/tools/git-activity.md (Forge: *The tree*, *When it is read*) · **Phase:** J
 - **Branch:** feat/depth-j-forge
 - **Depends on:** FEAT-0162
 - **Scope:** a Forge section under Stashes and Submodules for a repository that has a forge, its head with Refresh: Pull Requests (Merge Requests on GitLab) and Issues with their open counts, Checks with the head's combined state as a coloured dot, the same dot on the current branch's row; each row opening its view in the centre column; read when the tab is first shown, on Refresh and after a push that succeeded, Checks then polled every 15 s while one is pending or running and the tab is in front; the loading state and the error state with the server's refusal and Open Settings; `git.forge.refresh` and the three view commands in the palette
-- [ ] The section, its rows and counts
-- [ ] The read on show, on Refresh and after push; the Checks poll and where it stops
-- [ ] Loading and error states
-- [ ] Palette commands
-- [ ] Test: a repository without a credential, with a Generic one and with an origin on another host draws no section; the counts from the lists; the poll stops when every check has ended and when the tab is not in front; `egui_kittest` over the section's states
+- [x] The section, its rows and counts — 2026-12-03: `forge_view::ForgeView` and `tree::forge_section`, under Stashes (the tree has no Submodules section); a full first page reads `50+`; the three rows wear a coloured glyph, no Material picture being bundled for these kinds
+- [x] The read on show, on Refresh and after push; the Checks poll and where it stops — 2026-12-03: `ForgeView::tick`, run from the pane's `ui` and so only for the tab in front; a head with no checks is asked again for two minutes after a push, a CI registering its first check a moment later; a head that was never pushed is not asked about. The pane's step from a finished push to the read is compiled, not tested: it is the App box's "a push moving the dot"
+- [x] Loading and error states — 2026-12-03: the error state when both lists are refused or the vault is locked; a list refused on its own keeps its row without a count
+- [x] Palette commands — 2026-12-03: `git.forge.refresh`, `git.forge.pull_requests`, `git.forge.issues`, `git.forge.checks`, only for a repository with a forge; no default chords - the activity's commands name no shortcut action, and the spec's "rebindable, with free default chords" is not built
+- [x] Test: a repository without a credential, with a Generic one and with an origin on another host draws no section; the counts from the lists; the poll stops when every check has ended and when the tab is not in front; `egui_kittest` over the section's states — 2026-12-03: 18 tests in `forge_view.rs`, `tree.rs` and `lib.rs`, four of them through `ForgeView::tick` on a real runtime against a mock forge over a socket and a temporary repository (the counts, the poll asked for only by a frame, an unpushed head, a 401 and a locked vault). **Not `egui_kittest`**: it is not a dependency of `tool-git` and adding one was outside this change, so the section's and the views' states are drawn on a bare `egui::Context` and read back from the painted text and dots, with clicks placed on that text (`forge_view::testing::Screen`). "Not in front" is tested as what it is in code - no frame, so no request
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the bench Forgejo's `demo` clone: the section with its counts and the Checks dot, Refresh, a push moving the dot, a wrong token's error state and Open Settings; a local-only repository with no section; the tree through *Checking a screen*
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS

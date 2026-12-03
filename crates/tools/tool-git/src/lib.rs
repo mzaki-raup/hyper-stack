@@ -13,6 +13,7 @@ mod conflict;
 mod diffview;
 mod files;
 pub mod forge;
+mod forge_view;
 mod history;
 pub mod host;
 pub mod hosts;
@@ -851,6 +852,7 @@ impl Tool for GitTool {
         if self.is_home() || self.root().is_none() {
             return Vec::new();
         }
+        let forge = forge_commands(self.pane.forge_host());
         [
             ("git.ai", "Git: Toggle AI Assistant"),
             ("git.tree", "Git: Toggle Tree Column"),
@@ -875,6 +877,7 @@ impl Tool for GitTool {
             ("git.terminal", "Git: Open Terminal Here"),
         ]
         .into_iter()
+        .chain(forge.iter().copied())
         .map(|(id, title)| hs_core::tool::CommandDescriptor {
             id: id.into(),
             title: title.into(),
@@ -1120,6 +1123,27 @@ impl Tool for GitTool {
     }
 }
 
+/// The forge's palette commands, for a repository that has one
+/// (FEAT-0163): nothing is offered that could not be filled. GitLab
+/// calls a pull request a merge request; the command's id is the same.
+fn forge_commands(host: Option<forge::Host>) -> &'static [(&'static str, &'static str)] {
+    match host {
+        None => &[],
+        Some(forge::Host::GitLab) => &[
+            ("git.forge.refresh", "Git: Refresh Forge"),
+            ("git.forge.pull_requests", "Git: Merge Requests"),
+            ("git.forge.issues", "Git: Issues"),
+            ("git.forge.checks", "Git: Checks"),
+        ],
+        Some(forge::Host::GitHub | forge::Host::Forgejo) => &[
+            ("git.forge.refresh", "Git: Refresh Forge"),
+            ("git.forge.pull_requests", "Git: Pull Requests"),
+            ("git.forge.issues", "Git: Issues"),
+            ("git.forge.checks", "Git: Checks"),
+        ],
+    }
+}
+
 /// Whether `path` is a Git repository (it has a `.git`), from memory.
 ///
 /// The dashboard asked for every saved repository without one, and a
@@ -1146,6 +1170,46 @@ fn is_repo_at(path: &Path, now: std::time::Instant) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FEAT-0163: a repository with a forge has the four forge commands in
+    /// the palette, one without has none, and GitLab's list is named for
+    /// merge requests under the same id.
+    #[test]
+    fn the_forge_commands_are_offered_only_where_there_is_a_forge() {
+        assert!(forge_commands(None).is_empty());
+        let ids = |host| -> Vec<&str> {
+            forge_commands(Some(host))
+                .iter()
+                .map(|(id, _)| *id)
+                .collect()
+        };
+        let want = [
+            "git.forge.refresh",
+            "git.forge.pull_requests",
+            "git.forge.issues",
+            "git.forge.checks",
+        ];
+        for host in [
+            forge::Host::GitHub,
+            forge::Host::GitLab,
+            forge::Host::Forgejo,
+        ] {
+            assert_eq!(ids(host), want, "{host:?}");
+        }
+        assert_eq!(
+            forge_commands(Some(forge::Host::GitLab))[1].1,
+            "Git: Merge Requests"
+        );
+        assert_eq!(
+            forge_commands(Some(forge::Host::Forgejo))[1].1,
+            "Git: Pull Requests"
+        );
+        // Every one of them is a command the pane answers.
+        let pane = include_str!("pane.rs");
+        for id in want {
+            assert!(pane.contains(&format!("\"{id}\" if")), "{id}");
+        }
+    }
 
     /// BUG-0089: the second frame does not ask the disk - a `.git` made
     /// inside the second is not seen until the second is over.
@@ -1218,6 +1282,7 @@ mod tests {
         for src in [
             include_str!("conflict.rs"),
             include_str!("files.rs"),
+            include_str!("forge_view.rs"),
             include_str!("history.rs"),
             include_str!("pane.rs"),
             include_str!("tree.rs"),

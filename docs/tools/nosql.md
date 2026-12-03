@@ -453,4 +453,6 @@ the kind and the sidebar and the dashboard offering Add Elasticsearch);
 it reads and never writes, so the guards of §12 have nothing to lock in
 it. Its browse column lists Kibana's saved objects and its toolbar has
 Open in Kibana where the profile names a Kibana URL (FEAT-0170,
-2026-12-04; elk.md §7).
+2026-12-04; elk.md §7). The dashboard's card for an Elasticsearch
+profile shows the cluster's health, asked once per showing and on
+Refresh Health (FEAT-0171, 2026-12-04; elk.md §8).

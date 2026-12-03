@@ -3724,6 +3724,26 @@ nosql-unlock-hint = Allow writes on this tab for this session.
 ## NoSQL: the Search tab of an Elasticsearch or OpenSearch connection (docs/tools/elk.md §6)
 nosql-add-elastic = Add Elasticsearch
 nosql-new-elastic = New Elasticsearch or OpenSearch connection
+nosql-health-refresh = Refresh Health
+nosql-health-asking = Asking for the cluster's health…
+nosql-health-locked = Vault locked: unlock it to see the health
+nosql-health-failed = No health: { $error }
+nosql-health-green = Green · { $nodes ->
+    [one] { $nodes } node
+   *[other] { $nodes } nodes
+} · { $unassigned } unassigned
+nosql-health-yellow = Yellow · { $nodes ->
+    [one] { $nodes } node
+   *[other] { $nodes } nodes
+} · { $unassigned } unassigned
+nosql-health-red = Red · { $nodes ->
+    [one] { $nodes } node
+   *[other] { $nodes } nodes
+} · { $unassigned } unassigned
+nosql-health-unknown = Unknown health · { $nodes ->
+    [one] { $nodes } node
+   *[other] { $nodes } nodes
+} · { $unassigned } unassigned
 nosql-search-column = Indices
 nosql-search-column-tip = Show or hide the column of indices, aliases and data streams.
 nosql-search-tab-overview = Overview

@@ -165,6 +165,8 @@ pub struct NoSqlTool {
     /// The Search tab, when the connection is an Elasticsearch cluster
     /// rather than a document store (docs/tools/elk.md §6).
     search: Option<SearchTab>,
+    /// The dashboard's Elasticsearch cards' health (docs/tools/elk.md §8).
+    health: crate::health::Board,
 }
 
 impl NoSqlTool {
@@ -194,6 +196,56 @@ impl NoSqlTool {
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
             show_tree: true,
             search: None,
+            health: crate::health::Board::default(),
+        }
+    }
+
+    /// Ask each saved Elasticsearch cluster for its health, on the runtime
+    /// (docs/tools/elk.md §8). The profile, the environment's variables
+    /// and the vault are read here, as Connect reads them, so a locked
+    /// vault is said at once and the master password is never asked for.
+    fn ask_health(&mut self, s: &Services, profiles: &[hs_core::connections::ConnectionProfile]) {
+        use crate::health::Read;
+        use hs_core::service_auth::AuthError;
+        let envs = s.environments.read().clone();
+        for profile in profiles {
+            let env_id = profile.environment.clone();
+            let lookup = |v: &str| envs.substitute(v, env_id.as_deref(), &[]);
+            let config = hs_core::elastic::ElasticFields::from_table(&profile.fields)
+                .resolve(s.secrets.as_ref(), &lookup);
+            let config = match config {
+                Ok(config) => config,
+                Err(AuthError::VaultLocked) => {
+                    self.health.start(&profile.id, Read::VaultLocked);
+                    continue;
+                }
+                Err(AuthError::MissingVariables(v)) => {
+                    let why = s
+                        .i18n
+                        .t_args("nosql-missing-vars", &[("names", &v.join(", "))]);
+                    self.health.start(&profile.id, Read::Failed(why));
+                    continue;
+                }
+                Err(AuthError::Secret(why)) if why == hs_core::elastic::SIGN_IN_IN_ADDRESS => {
+                    let why = s.t("conn-elastic-url-sign-in");
+                    self.health.start(&profile.id, Read::Failed(why));
+                    continue;
+                }
+                Err(other) => {
+                    let why = hs_core::fmt::sentence(&other.to_string());
+                    self.health.start(&profile.id, Read::Failed(why));
+                    continue;
+                }
+            };
+            let writer = self.health.start(&profile.id, Read::Asking);
+            // The client is built on the runtime: it opens the CA file.
+            s.runtime.spawn(async move {
+                let answer = async { hs_core::elastic::Elastic::new(config)?.health().await }.await;
+                writer.put(match answer {
+                    Ok(h) => Read::Health(h),
+                    Err(e) => Read::Failed(hs_core::fmt::sentence(&e)),
+                });
+            });
         }
     }
 
@@ -626,6 +678,7 @@ impl Tool for NoSqlTool {
             c("nosql.refresh", "NoSQL: Refresh Containers"),
             c("nosql.reconnect", "NoSQL: Reconnect"),
             c("nosql.ai", "NoSQL: AI Assistant"),
+            c("nosql.health.refresh", "NoSQL: Refresh Cluster Health"),
         ]
     }
 
@@ -677,6 +730,12 @@ impl Tool for NoSqlTool {
             }
             "nosql.reconnect" => {
                 self.connect(cx.services);
+                true
+            }
+            // The dashboard asks its clusters again the next time it is
+            // drawn (elk.md §8).
+            "nosql.health.refresh" => {
+                self.health.refresh();
                 true
             }
             _ => false,
@@ -926,6 +985,44 @@ impl NoSqlTool {
         let s = cx.services;
         let theme = Theme::from_settings(&s.settings.read().appearance);
         let tabs = s.open_tabs.of("nosql");
+        // The Elasticsearch cards' health: asked on the first frame of a
+        // showing and after Refresh, on the runtime (elk.md §8).
+        let clusters: Vec<hs_core::connections::ConnectionProfile> = s
+            .connections
+            .read()
+            .all()
+            .iter()
+            .filter(|c| c.kind == SEARCH_KIND)
+            .cloned()
+            .collect();
+        if !clusters.is_empty() && self.health.showing(ui.ctx().cumulative_frame_nr()) {
+            self.ask_health(s, &clusters);
+        }
+        let statuses: Option<std::collections::HashMap<String, hs_ui::dashboard::CardStatus>> =
+            (!clusters.is_empty()).then(|| {
+                self.health
+                    .reads()
+                    .iter()
+                    .map(|(id, read)| {
+                        let (tone, key, args) = crate::health::card_status(read);
+                        let args: Vec<(&str, &str)> =
+                            args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                        let colour = match tone {
+                            crate::health::Tone::Success => theme.success,
+                            crate::health::Tone::Warning => theme.warning,
+                            crate::health::Tone::Error => theme.error,
+                            crate::health::Tone::Muted => theme.text_muted,
+                        };
+                        (
+                            id.clone(),
+                            hs_ui::dashboard::CardStatus {
+                                colour,
+                                text: s.i18n.t_args(key, &args),
+                            },
+                        )
+                    })
+                    .collect()
+            });
         let saved: Vec<hs_ui::dashboard::Entry> = {
             let conns = s.connections.read();
             conns
@@ -960,7 +1057,18 @@ impl NoSqlTool {
             extra: None,
             entry_menu: None,
         };
-        let pick = hs_ui::dashboard::saved_dashboard(
+        let mut buttons = vec![
+            format!("{} {}", hs_ui::icons::ph::PLUS, s.t("nosql-add")),
+            format!("{} {}", hs_ui::icons::ph::PLUS, s.t("nosql-add-elastic")),
+        ];
+        if !clusters.is_empty() {
+            buttons.push(format!(
+                "{} {}",
+                hs_ui::icons::ph::ARROWS_CLOCKWISE,
+                s.t("nosql-health-refresh")
+            ));
+        }
+        let pick = hs_ui::dashboard::saved_dashboard_with_status(
             ui,
             &theme,
             &page,
@@ -976,13 +1084,16 @@ impl NoSqlTool {
                     label: &s.t("dash-open-tabs"),
                 },
             ],
-            &[
-                format!("{} {}", hs_ui::icons::ph::PLUS, s.t("nosql-add")),
-                format!("{} {}", hs_ui::icons::ph::PLUS, s.t("nosql-add-elastic")),
-            ],
+            &buttons,
             &saved,
+            statuses.as_ref(),
         );
         match pick {
+            // Refresh Health, third when there is a cluster to ask.
+            Some(hs_ui::dashboard::Pick::Action(2)) => {
+                self.health.refresh();
+                ui.ctx().request_repaint();
+            }
             Some(hs_ui::dashboard::Pick::Action(i)) => {
                 let kind = if i == 0 { "mongodb" } else { SEARCH_KIND };
                 cx.actions.push(hs_core::tool::Action::RunCommand {

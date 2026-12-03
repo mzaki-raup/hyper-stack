@@ -1,6 +1,6 @@
 # Tool spec — ELK (Elasticsearch, OpenSearch and Kibana)
 
-**Status:** being built - the connection and the client, the Logs source, the Search tab and Kibana are (FEAT-0167 to FEAT-0170); the health card is not yet (FEAT-0171) · **Last updated:** 2026-12-04 (corrected on 2026-12-03 after a survey of the code) · **Phase:** M of `docs/10-depth-programme.md`
+**Status:** built - the connection and the client, the Logs source, the Search tab, Kibana and the health card (FEAT-0167 to FEAT-0171); not yet seen in the running app · **Last updated:** 2026-12-04 (corrected on 2026-12-03 after a survey of the code) · **Phase:** M of `docs/10-depth-programme.md`
 
 ## 1. Purpose
 
@@ -438,8 +438,8 @@ Where the profile is edited was a third question here; it is answered in
 ## What is implemented (2026-12-04)
 
 The connection and the client (FEAT-0167, §3 and §4), the Logs source
-(FEAT-0168, §5), the Search tab (FEAT-0169, §6) and Kibana (FEAT-0170,
-§7). The health card (§8) is not built yet.
+(FEAT-0168, §5), the Search tab (FEAT-0169, §6), Kibana (FEAT-0170,
+§7) and the health card (FEAT-0171, §8).
 
 ### As built (FEAT-0167, 2026-12-03)
 
@@ -882,3 +882,48 @@ these differences and additions:
   refused Kibana that leaves the cluster's reads and a search working;
   `hyperstack`'s `nosql_tests` (the section without a Kibana URL, the
   rows, and the command handing Discover's address to the Browser).
+
+### As built (FEAT-0171, 2026-12-04)
+
+The code is `hs_ui::dashboard::saved_dashboard_with_status` with
+`CardStatus`, and `tool_nosql::health` (`Board`, `Read`, `card_status`)
+with `NoSqlTool::ask_health`. It follows §8, with these differences and
+additions:
+
+- **The card.** `saved_dashboard` keeps its signature and calls the
+  sibling with no statuses; the sibling takes
+  `Option<&HashMap<id, CardStatus>>`. With `Some`, every card of the
+  first grid is 16 px taller and one with a status draws its dot (the
+  status's colour) and its line (muted text, cut with an ellipsis) under
+  the detail; one without - a document store's - leaves the line blank.
+  With `None` the page is drawn exactly as before; the NoSQL dashboard
+  passes `None` while it has no Elasticsearch profile. The second grid
+  (`Page::extra`) has no statuses. A card's status is part of its
+  accessible label, since it is painted rather than a widget.
+- **Once per showing**, by frame: the dashboard is shown anew on a frame
+  that is not the one right after the last frame it was drawn in, and
+  that frame asks (`Board::showing`); so does the first frame after
+  Refresh. Every ask has a generation, and an answer to an earlier one
+  is dropped. Each profile is resolved on the UI thread, as Connect
+  resolves it (a locked vault, an undefined variable or a sign-in in the
+  address is said at once); the client is built and `GET
+  /_cluster/health` sent on the runtime, whose waker repaints.
+- **The line**: `Yellow · 1 node · 3 unassigned` (green, yellow and red
+  in the theme's success, warning and error; a status word the server
+  names otherwise is muted, "Unknown health"); "Asking for the
+  cluster's health…", "Vault locked: unlock it to see the health" and
+  "No health: <sentence>" - the transport's ("Nothing answered at …")
+  or the server's refusal - with the muted dot.
+- **Refresh Health** is the third Start Here button, shown when there is
+  a cluster to ask, and `nosql.health.refresh` in the palette.
+- **Not touched**: `Entry`, and every other dashboard.
+- **Tests**: `hs-ui`'s `a_card_shows_its_status_under_its_detail` (the
+  dot and the line under the detail, the card beside it without one,
+  and the page without statuses drawn exactly as `saved_dashboard`);
+  `tool_nosql::health`'s unit tests (green, yellow, red, a refusal, a
+  locked vault into the dot and the line; asked once per showing and
+  after Refresh; an answer to an earlier ask dropped); `hyperstack`'s
+  `the_dashboard_shows_each_clusters_health_once_per_showing` through
+  `egui_kittest` (a mock cluster's yellow line, a locked vault's, no
+  line on a MongoDB card, one request across frames and one more after
+  Refresh).

@@ -285,16 +285,17 @@ Change Request : CR-0104
 - **Notes:** `fmt`, `clippy -D warnings` and the tests of `hs-core`, `tool-logs`, `tool-nosql` and `hyperstack` ran (2026-12-04); the whole gate did not, and nothing was seen on screen. Docs so far: the spec's *As built*, docs/tools/nosql.md, CHANGELOG and `bench/README.md` (`HS_KIBANA`); README and CHECKLIST are still to do. Not checked against a server and so for the App box: whether Kibana 8.15 opens the data view from `dataSource` (8.14 on) or `index` (both are written), and the custom-filter shape a Query DSL clause goes in as. §3's "Empty hides Open in Kibana" is built as a disabled button with its reason (ui.md).
 
 ### FEAT-0171 · Elasticsearch: cluster health on the dashboard
-- **State:** Pending · **Spec:** docs/tools/elk.md §8 · **Phase:** M
+- **State:** In-Progress · **Spec:** docs/tools/elk.md §8 · **Phase:** M
 - **Branch:** feat/depth-m-elk
 - **Depends on:** FEAT-0167
 - **Scope:** the NoSQL dashboard's Saved Connections card for an `elasticsearch` profile shows the cluster's health (the word with its coloured dot), nodes and unassigned shards, asked once when the dashboard is shown and on Refresh, never on a timer and never in the frame; an unreachable cluster says so on its card
-- [ ] The health read, asked once per showing
-- [ ] The card
-- [ ] Test: green, yellow, red and unreachable into the card's line; the dashboard asks once per showing
+- [x] The health read, asked once per showing — 2026-12-04: `tool_nosql::health::Board` asks on the first frame of a showing (a frame that does not follow the last one the dashboard was drawn in) and the first after Refresh Health (Start Here, `nosql.health.refresh`); each profile resolved as Connect does, `GET /_cluster/health` on the runtime, an answer to an earlier ask dropped; nothing asked while the dashboard is not drawn
+- [x] The card — 2026-12-04: `hs_ui::dashboard::saved_dashboard_with_status` (`saved_dashboard` calls it with none; `Entry` and the other dashboards untouched): the dot in success / warning / error / muted and `Yellow · 1 node · 3 unassigned` under the detail, the asking, locked-vault and failed lines in its place; built, not yet seen on screen - that is the App box
+- [x] Test: green, yellow, red and unreachable into the card's line; the dashboard asks once per showing — 2026-12-04: `tool_nosql::health` (3): green, yellow, red, a refusal and a locked vault into the dot and the line, asked once per showing and after Refresh, a late answer dropped; `hs-ui`'s `a_card_shows_its_status_under_its_detail` (the line under the detail, the card beside it without one, no statuses drawn exactly as `saved_dashboard`); `hyperstack`'s `the_dashboard_shows_each_clusters_health_once_per_showing` through `egui_kittest` against a mock cluster (its yellow line, a locked vault's, no line on a MongoDB card, one request over several frames, one more after Refresh). No live test: the read is `Elastic::health`, which `hs-core/tests/elastic_live.rs` already reads from the bench
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the bench cluster's card (yellow on one node) and a stopped cluster's
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST
+- **Notes:** `fmt`, `clippy -D warnings` and the tests of `hs-ui`, `tool-nosql` and `hyperstack` ran (2026-12-04); the whole gate did not, and nothing was seen on screen. Docs so far: the spec's *As built*, docs/tools/nosql.md and CHANGELOG; README and CHECKLIST are still to do.
 
 ## v0.17.0 — Planned
 

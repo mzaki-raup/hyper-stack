@@ -9,6 +9,7 @@
 
 pub mod couch;
 pub mod flatten;
+pub mod health;
 pub mod mongo;
 pub mod profile;
 pub mod qdrant;

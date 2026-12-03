@@ -470,3 +470,114 @@ fn saved_objects_are_listed_and_open_in_kibana_opens_discover() {
         "{url}"
     );
 }
+
+/// How many times the health cluster below was asked for its health.
+static HEALTH_ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The NoSQL dashboard's health card (FEAT-0171, docs/tools/elk.md §8): a
+/// cluster's health under its card's detail, a profile whose secret is in
+/// the locked vault saying so, a document store's card without a line,
+/// and the health asked once per showing - again on Refresh, not every
+/// frame.
+#[test]
+fn the_dashboard_shows_each_clusters_health_once_per_showing() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let s = &boot.services;
+    let base = cluster(|path| {
+        if path == "/_cluster/health" {
+            HEALTH_ASKED.fetch_add(1, Ordering::SeqCst);
+        }
+        Some(match path {
+            "/_cluster/health" => HEALTH,
+            _ => "{}",
+        })
+    });
+    let save = |name: &str, kind: &str, fields: Option<ElasticFields>| {
+        let mut profile = ConnectionProfile {
+            name: name.into(),
+            kind: kind.into(),
+            ..Default::default()
+        };
+        if let Some(f) = fields {
+            f.write_into(&mut profile.fields);
+        }
+        s.connections.write().upsert(profile).unwrap();
+    };
+    save(
+        "Bench Search",
+        "elasticsearch",
+        Some(ElasticFields {
+            url: base.clone(),
+            ..Default::default()
+        }),
+    );
+    save(
+        "Locked Search",
+        "elasticsearch",
+        Some(ElasticFields {
+            url: "http://127.0.0.1:9".into(),
+            credential: hs_core::service_auth::Credential {
+                auth: "password".into(),
+                user: "elastic".into(),
+                secret: "secret:01HZX5J9K2M4N6P8Q0R2S4T6V8".into(),
+                header: String::new(),
+            },
+            ..Default::default()
+        }),
+    );
+    save("Orders", "mongodb", None);
+
+    let mut tool = tool_nosql::NoSqlFactory.create(s, None);
+    let mut actions = Vec::new();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1400.0, 900.0))
+        .build_ui(|ui| {
+            let mut cx = ToolContext {
+                services: s,
+                tab_id: 1,
+                env_id: None,
+                actions: &mut actions,
+                is_home: true,
+            };
+            tool.ui(ui, &mut cx);
+        });
+    let line = "Yellow · 1 node · 2 unassigned";
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.query_all_by_label_contains(line).count() == 0 && Instant::now() < deadline {
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(h.query_all_by_label_contains(line).count(), 1, "{line}");
+    assert_eq!(
+        h.query_all_by_label_contains(&s.t("nosql-health-locked"))
+            .count(),
+        1
+    );
+    // Two lines, one a cluster's: the document store's card has none.
+    assert_eq!(h.query_all_by_label_contains(" unassigned").count(), 1);
+    assert_eq!(
+        h.query_all_by_label_contains(&s.t("nosql-health-refresh"))
+            .count(),
+        1,
+        "Refresh Health in Start Here"
+    );
+    // Frame after frame of the same showing asks nothing more.
+    for _ in 0..5 {
+        h.step();
+    }
+    assert_eq!(HEALTH_ASKED.load(Ordering::SeqCst), 1);
+    // Refresh asks again, once.
+    h.get_by_label_contains(&s.t("nosql-health-refresh"))
+        .click();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while HEALTH_ASKED.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for _ in 0..5 {
+        h.step();
+    }
+    assert_eq!(HEALTH_ASKED.load(Ordering::SeqCst), 2);
+}

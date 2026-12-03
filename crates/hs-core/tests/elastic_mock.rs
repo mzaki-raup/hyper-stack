@@ -385,6 +385,49 @@ fn a_refused_point_in_time_is_none_not_a_failure() {
     assert!(run(es.open_pit("logs-*")).is_err());
 }
 
+/// A point in time can be opened and closed in a named spelling without
+/// `GET /`: a key that may search an index may not read the cluster's
+/// root. The spelling the server does not have answers none.
+#[test]
+fn a_point_in_time_is_opened_in_a_named_spelling_without_asking_the_root() {
+    use hs_core::elastic::PitApi;
+    let mock = serve(Arc::new(|r: &Seen| {
+        match (r.method.as_str(), r.path.as_str()) {
+            // A key without the cluster's `monitor` privilege.
+            (_, "/") => reply(403, UNAUTHORIZED),
+            ("POST", "/hs-logs/_search/point_in_time?keep_alive=1m") => {
+                reply(200, r#"{"pit_id":"os-pit"}"#)
+            }
+            ("DELETE", "/_search/point_in_time") => reply(200, r#"{"pits":[]}"#),
+            _ => reply(
+                405,
+                r#"{"error":"Incorrect HTTP method for uri [/hs-logs/_pit?keep_alive=1m] and method [POST], allowed: [GET, PUT, HEAD, DELETE]","status":405}"#,
+            ),
+        }
+    }));
+    let es = client(&mock.base, Auth::None);
+    run(async {
+        assert_eq!(
+            es.open_pit_as(PitApi::Elasticsearch, "hs-logs").await,
+            Ok(None)
+        );
+        let pit = es.open_pit_as(PitApi::OpenSearch, "hs-logs").await;
+        assert_eq!(pit, Ok(Some("os-pit".to_string())));
+        es.close_pit_as(PitApi::OpenSearch, "os-pit")
+            .await
+            .expect("close");
+    });
+    assert_eq!(
+        asked(&mock.seen.lock().unwrap()),
+        [
+            "POST /hs-logs/_pit?keep_alive=1m",
+            "POST /hs-logs/_search/point_in_time?keep_alive=1m",
+            "DELETE /_search/point_in_time",
+        ],
+        "the root is never asked"
+    );
+}
+
 /// An index pattern is checked before it is put in a path: `..` would
 /// leave a base that has a path of its own, and a slash would reach
 /// another endpoint. What is refused is never sent.

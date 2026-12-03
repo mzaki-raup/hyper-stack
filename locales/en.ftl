@@ -4234,8 +4234,8 @@ logs-http-rotated = The file started again on the server; reading from its begin
 logs-kind-elastic = Elasticsearch (Index Pattern)
 logs-elastic-index = Index Pattern
 logs-elastic-time-field = Time Field
-logs-elastic-query-hint = A Lucene query string, such as level:error AND service:orders. Empty matches everything; a text that starts with a brace is sent as Query DSL.
-logs-elastic-lines-hint = How many documents a read brings, 10,000 at most. The first read covers the last 24 hours; Load Older reads further back.
+logs-elastic-query-hint = A Lucene query string, such as level:error AND service:orders. Empty matches everything; a text that starts with a brace is sent as Query DSL. Of a whole search body pasted here, as Kibana's Inspect copies one, only its query is used.
+logs-elastic-lines-hint = How many documents the first read and each Load Older bring, 10,000 at most. The first read covers the last 24 hours; Load Older reads further back.
 logs-elastic-test-hits = { $total ->
     [one] One document matches
    *[other] { $total } documents match
@@ -4243,6 +4243,13 @@ logs-elastic-test-hits = { $total ->
 logs-elastic-test-at-least = At least { $total } documents match, { $recent } of them in the last 24 hours, which is what the first read covers.
 logs-name-hint-elastic = orders errors
 logs-elastic-no-index = No index matches { $pattern }.
+logs-elastic-no-time-field = No index of { $pattern } has the time field { $field }.
+logs-elastic-partial = Some shards did not answer, so lines may be missing: { $reason }
+logs-elastic-partial-unsaid = Some shards did not answer, so lines may be missing.
+logs-elastic-timed-out = The search ran out of time before every shard answered, so lines may be missing.
+logs-elastic-behind = More arrives than one interval reads: this tab is behind, and catches up interval by interval.
+logs-elastic-shortened = Too many documents arrive to remember them all: Follow reads a shorter stretch again, and one that turns up late may be missed.
+logs-elastic-passed-over = One millisecond holds more documents than the server lets a search reach: the rest of it was passed over.
 logs-elastic-query-not-json = The query starts with a brace, so it is read as Query DSL, but it is not a JSON object: { $error }
 logs-elastic-older-tip = Read the page of documents before the oldest one here. Follow pauses so the view stays on them.
 logs-elastic-older-wait = The first read has not answered yet.

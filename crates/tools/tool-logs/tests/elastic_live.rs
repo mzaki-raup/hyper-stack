@@ -16,10 +16,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use hs_core::elastic::{Elastic, ElasticConfig};
+use hs_core::elastic::{Elastic, ElasticConfig, PitApi};
 use hs_core::service_auth::Auth;
 use hs_core::service_http::Tls;
-use tool_logs::elastic::{self, Failure, Search, Tail};
+use tool_logs::elastic::{self, Failure, OlderFrom, Search, Tail};
 use tool_logs::engine::{self, Shared, Status};
 use tool_logs::parse::{Level, Record};
 
@@ -59,28 +59,40 @@ fn millis(r: &Record) -> i64 {
 
 /// Everything a query matches, read as the tab reads it: the first read,
 /// then Load Older page by page until a page comes back empty. Oldest
-/// first.
+/// first. What the first Load Older finds of the server's point in time
+/// is kept for the next, as the tab keeps it.
 async fn read_all(es: &Arc<Elastic>, search: &Search) -> Vec<Record> {
-    let (_, mut all) = Tail::first(es, search, SEED_END).await.expect("first read");
+    let (_, first) = Tail::first(es, search, SEED_END).await.expect("first read");
+    assert_eq!(first.partial, None);
+    let mut all = first.records;
+    let mut pit = None;
     for _ in 0..50 {
-        let (before, held): (i64, HashSet<(String, String)>) = match all.first() {
+        let (from, held): (OlderFrom, HashSet<(String, String)>) = match all.first() {
             Some(oldest) => (
-                millis(oldest) + 1,
+                OlderFrom::Oldest(millis(oldest)),
                 all.iter()
                     .filter(|r| millis(r) == millis(oldest))
                     .filter_map(elastic::key_of)
                     .collect(),
             ),
-            None => (SEED_END - elastic::FIRST_WINDOW_MS, HashSet::new()),
+            None => (
+                OlderFrom::Before(SEED_END - elastic::FIRST_WINDOW_MS),
+                HashSet::new(),
+            ),
         };
-        let mut page = elastic::older(es, search, before, &held)
+        let mut page = elastic::older(es, search, from, &held, pit)
             .await
             .expect("an older page");
-        if page.is_empty() {
+        assert_eq!(page.partial, None);
+        assert!(!page.passed_over);
+        // The bench is Elasticsearch 8: it has a point in time.
+        assert_eq!(page.pit, Some(PitApi::Elasticsearch));
+        pit = Some(page.pit);
+        if page.records.is_empty() {
             break;
         }
-        page.append(&mut all);
-        all = page;
+        page.records.append(&mut all);
+        all = page.records;
     }
     all
 }
@@ -98,6 +110,7 @@ fn the_bench_log_is_read_whole_page_by_page() {
         let (tail, first) = Tail::first(&es, &search, SEED_END)
             .await
             .expect("first read");
+        let first = first.records;
         assert_eq!(first.len(), 60);
         assert_eq!(tail.newest, millis(&first[59]));
         assert!(first.windows(2).all(|w| millis(&w[0]) <= millis(&w[1])));
@@ -196,7 +209,7 @@ fn the_bench_says_what_is_wrong_with_a_source() {
     let read = |index: &str, query: &str, time_field: &str| {
         let s = Search::new(index, query, time_field, 10).expect("search");
         rt.block_on(Tail::first(&es, &s, SEED_END))
-            .map(|(_, r)| r.len())
+            .map(|(_, r)| r.records.len())
     };
     assert_eq!(read("hs-nope-*", "", "@timestamp"), Err(Failure::NoIndex));
     let missing = read("hs-nope-none", "", "@timestamp").unwrap_err();
@@ -209,9 +222,17 @@ fn the_bench_says_what_is_wrong_with_a_source() {
         matches!(&bad, Failure::Said(e) if e.starts_with("Failed to parse query")),
         "{bad:?}"
     );
-    let unmapped = read("hs-logs", "", "no_such_time").unwrap_err();
-    assert!(
-        matches!(&unmapped, Failure::Said(e) if e.starts_with("No mapping found for [no_such_time]")),
-        "{unmapped:?}"
+    // A time field no index of the pattern has: the server answers an
+    // empty page for it, and the mapping says why.
+    assert_eq!(
+        read("hs-logs", "", "no_such_time"),
+        Err(Failure::NoTimeField("no_such_time".into()))
     );
+    // A pattern some of whose indices lack the time field is whole, not
+    // partial: they have no document the range could match.
+    let mixed = Search::new("hs-*", "", "@timestamp", 10).expect("search");
+    let (_, first) = rt
+        .block_on(Tail::first(&es, &mixed, SEED_END))
+        .expect("first read");
+    assert_eq!((first.records.len(), first.partial), (10, None));
 }

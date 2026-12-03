@@ -9,7 +9,9 @@ use std::sync::Arc;
 
 use chrono::DateTime;
 use hs_core::Services;
-use hs_core::elastic::{Elastic, ElasticConfig, ElasticFields, Hit, Page, SIGN_IN_IN_ADDRESS};
+use hs_core::elastic::{
+    Elastic, ElasticConfig, ElasticFields, Hit, Page, PitApi, SIGN_IN_IN_ADDRESS,
+};
 use hs_core::service_auth::AuthError;
 use serde_json::{Map, Value, json};
 
@@ -26,9 +28,28 @@ pub const FIRST_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 /// The time field of a source that names none.
 pub const DEFAULT_TIME_FIELD: &str = "@timestamp";
 
-/// How many pages one Follow poll or one Load Older reads at most, so
-/// neither runs on for as long as the index is written to.
+/// The most `from` + `size` a search may ask for: Elasticsearch's default
+/// `index.max_result_window`. Paging inside one millisecond stops there.
+pub const RESULT_WINDOW: usize = 10_000;
+
+/// How far before the newest line each Follow interval reads again, in
+/// milliseconds. A document becomes searchable some time after its own
+/// timestamp; one that is up to this late is still shown.
+pub const LAG_MS: i64 = 30_000;
+
+/// How many documents one page of a Follow interval asks for. History
+/// Lines sizes the first read and Load Older, not this.
+pub const POLL_PAGE: usize = 500;
+
+/// How many pages one Follow interval or one Load Older reads at most, so
+/// neither runs on for as long as the index is written to: an interval
+/// brings 10,000 documents at most, and the next goes on from there.
 pub const MAX_PAGES: usize = 20;
+
+/// How many documents Follow remembers, to drop them when the lag window
+/// brings them again. Past this the window is shortened, not the memory
+/// grown.
+pub const MAX_SEEN: usize = 100_000;
 
 /// The fields a hit's text is taken from, in order.
 const TEXT_FIELDS: [&str; 4] = ["message", "log", "msg", "event.original"];
@@ -87,6 +108,10 @@ pub enum Failure {
     NoIndex,
     /// The query starts with `{` and is not a JSON object.
     QueryNotJson(String),
+    /// No index of the pattern has this time field. The server is not
+    /// asked to fail for it (an index of a pattern may well lack the
+    /// field), so an empty first read asks the mapping instead.
+    NoTimeField(String),
     Said(String),
 }
 
@@ -107,15 +132,59 @@ impl Failure {
             Failure::QueryNotJson(e) => services
                 .i18n
                 .t_args("logs-elastic-query-not-json", &[("error", e)]),
+            Failure::NoTimeField(field) => services.i18n.t_args(
+                "logs-elastic-no-time-field",
+                &[("pattern", index), ("field", field)],
+            ),
             Failure::Said(e) => e.clone(),
         }
     }
 }
 
+/// The top-level keys of a search body that are not its query: with only
+/// these beside a `query`, an object is a body, not a clause.
+const BODY_KEYS: &[&str] = &[
+    "_source",
+    "aggregations",
+    "aggs",
+    "collapse",
+    "docvalue_fields",
+    "explain",
+    "fields",
+    "from",
+    "highlight",
+    "indices_boost",
+    "min_score",
+    "pit",
+    "post_filter",
+    "profile",
+    "rescore",
+    "runtime_mappings",
+    "script_fields",
+    "search_after",
+    "seq_no_primary_term",
+    "size",
+    "sort",
+    "stats",
+    "stored_fields",
+    "suggest",
+    "terminate_after",
+    "timeout",
+    "track_scores",
+    "track_total_hits",
+    "version",
+    "knn",
+];
+
 /// The query a source's text stands for: a Lucene query string, sent as
 /// `query_string`; nothing, which matches everything; or, when it starts
-/// with `{`, a Query DSL object sent as it is. A whole search body pasted
-/// from elsewhere (`{"query": {...}}`) is read as its query.
+/// with `{`, a Query DSL object sent as it is.
+///
+/// A whole search body pasted from elsewhere - Kibana's Inspect copies
+/// `size`, `sort`, `aggs` and more beside the `query` - is read as its
+/// query: an object with a top-level `query` that is an object, and
+/// nothing else at the top but a search body's own keys. The rest of the
+/// body is left out; the source sets its own size, sort and time range.
 pub fn user_query(text: &str) -> Result<Value, Failure> {
     let text = text.trim();
     if text.is_empty() {
@@ -126,7 +195,11 @@ pub fn user_query(text: &str) -> Result<Value, Failure> {
     }
     let mut object = serde_json::from_str::<Map<String, Value>>(text)
         .map_err(|e| Failure::QueryNotJson(e.to_string()))?;
-    if object.len() == 1 && matches!(object.get("query"), Some(Value::Object(_))) {
+    let is_body = matches!(object.get("query"), Some(Value::Object(_)))
+        && object
+            .keys()
+            .all(|k| k == "query" || BODY_KEYS.contains(&k.as_str()));
+    if is_body {
         return Ok(object.remove("query").unwrap_or_default());
     }
     Ok(Value::Object(object))
@@ -147,6 +220,8 @@ pub enum Bound {
     From(i64),
     /// Before this time.
     Before(i64),
+    /// Within this one millisecond.
+    At(i64),
 }
 
 /// What a source reads with: where, what, by which time field and how
@@ -179,12 +254,15 @@ impl Search {
 
     /// A time bound on the time field, as a `range` query.
     fn range(&self, bound: Bound) -> Value {
-        let (op, at) = match bound {
-            Bound::From(at) => ("gte", at),
-            Bound::Before(at) => ("lt", at),
-        };
         let mut range = Map::new();
-        range.insert(op.to_string(), json!(at));
+        match bound {
+            Bound::From(at) => range.insert("gte".to_string(), json!(at)),
+            Bound::Before(at) => range.insert("lt".to_string(), json!(at)),
+            Bound::At(at) => {
+                range.insert("gte".to_string(), json!(at));
+                range.insert("lt".to_string(), json!(at + 1))
+            }
+        };
         // Epoch milliseconds whatever format the field was mapped with.
         range.insert("format".to_string(), json!("epoch_millis"));
         object("range", object(&self.time_field, Value::Object(range)))
@@ -192,12 +270,20 @@ impl Search {
 
     /// A search body: the query within the bound, sorted by the time
     /// field, `size` documents. The total is not counted; no read needs it.
+    ///
+    /// The sort names the field's type for an index that does not map it
+    /// (`unmapped_type`). Without that, such an index fails its shard on
+    /// every search of a pattern it is part of - `logs-*` with one index
+    /// of another shape - and the answer is partial for ever, though
+    /// nothing is missing: an index without the field has no document the
+    /// time range could match.
     pub fn body(&self, bound: Bound, newest_first: bool, size: usize) -> Value {
         let order = if newest_first { "desc" } else { "asc" };
+        let by_time = json!({ "order": order, "unmapped_type": "date" });
         json!({
             "size": size,
             "track_total_hits": false,
-            "sort": [object(&self.time_field, json!({ "order": order }))],
+            "sort": [object(&self.time_field, by_time)],
             "query": { "bool": { "filter": [self.query, self.range(bound)] } },
         })
     }
@@ -328,13 +414,45 @@ pub fn date_fields(mapping: &Value) -> Vec<String> {
     out
 }
 
+/// What a read says beside its records: an answer that is only part of
+/// what matches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Partial {
+    /// Some shards failed while the rest answered; the first one's reason
+    /// (empty when the server gave none).
+    Shards(String),
+    /// The search ran out of time before every shard had answered.
+    TimedOut,
+}
+
+impl Partial {
+    fn of(page: &Page) -> Option<Partial> {
+        if page.failed_shards > 0 || page.shard_failure.is_some() {
+            Some(Partial::Shards(
+                page.shard_failure.clone().unwrap_or_default(),
+            ))
+        } else if page.timed_out {
+            Some(Partial::TimedOut)
+        } else {
+            None
+        }
+    }
+
+    /// The note the status line shows, in the tab's language.
+    pub fn sentence(&self, services: &Services) -> String {
+        match self {
+            Partial::Shards(why) if why.is_empty() => services.t("logs-elastic-partial-unsaid"),
+            Partial::Shards(why) => services
+                .i18n
+                .t_args("logs-elastic-partial", &[("reason", why)]),
+            Partial::TimedOut => services.t("logs-elastic-timed-out"),
+        }
+    }
+}
+
 /// An answer the reads can use: a pattern that matched no index is a
-/// failure, though the server does not call it one.
-///
-/// Shards that failed while others answered are not: in a pattern such as
-/// `logs-*` an index without the time field fails its shard, and the
-/// others' documents are still the log. When every shard fails the server
-/// refuses the search, and that is its own sentence.
+/// failure, though the server does not call it one. A partial answer is
+/// not - what came is the log - but it is said ([`Partial`]).
 fn checked(page: Page) -> Result<Page, Failure> {
     if page.shards == 0 {
         return Err(Failure::NoIndex);
@@ -342,25 +460,224 @@ fn checked(page: Page) -> Result<Page, Failure> {
     Ok(page)
 }
 
+/// A hit's time in epoch milliseconds, as the server sorted it.
+fn hit_millis(hit: &Hit) -> i64 {
+    hit.sort.first().map(sort_millis).unwrap_or(0)
+}
+
+/// Where a read in time order continues.
+///
+/// Sorted by time alone, two documents of one millisecond have no order
+/// the next request could name, so a page that ends inside a millisecond
+/// is continued *inside* it, by count (`from`), and only then past it.
+/// That reaches every document of a crowded millisecond - a whole second
+/// of them, where times are kept to the second - as long as they fit the
+/// server's result window. Inside a point in time Elasticsearch adds a
+/// tiebreaker to every hit's sort, and `search_after` continues exactly.
+#[derive(Debug, Clone, PartialEq)]
+enum Cursor {
+    /// From a time bound: the start of a read, or past a millisecond that
+    /// is done.
+    Bound(Bound),
+    /// Inside the millisecond `at`, past its first `from` documents.
+    Inside { at: i64, from: usize },
+    /// After a hit, by its whole sort: a time and the server's tiebreaker.
+    After { bound: Bound, sort: Vec<Value> },
+}
+
+/// One page of a read in time order, and where the read goes on.
+struct Step {
+    hits: Vec<Hit>,
+    /// `None` when the read reached its end.
+    next: Option<Cursor>,
+    partial: Option<Partial>,
+    /// A millisecond held more documents than the result window reaches,
+    /// and the rest of it was passed over.
+    passed_over: bool,
+    /// The point in time's id for the next page, when the server gave one.
+    pit_id: Option<String>,
+}
+
+/// Read one page at `cursor`: `size` documents at most, newest first or
+/// oldest first, inside the point in time `pit` when there is one.
+async fn step(
+    client: &Elastic,
+    search: &Search,
+    pit: Option<&str>,
+    cursor: &Cursor,
+    newest_first: bool,
+    size: usize,
+) -> Result<Step, Failure> {
+    // Past a millisecond, in the read's direction.
+    let past = |at: i64| {
+        Cursor::Bound(if newest_first {
+            Bound::Before(at)
+        } else {
+            Bound::From(at + 1)
+        })
+    };
+    let (body, want) = match cursor {
+        Cursor::Bound(bound) => (search.body(*bound, newest_first, size), size),
+        Cursor::After { bound, sort } => {
+            let mut body = search.body(*bound, newest_first, size);
+            body["search_after"] = Value::Array(sort.clone());
+            (body, size)
+        }
+        Cursor::Inside { at, from } => {
+            let want = size.min(RESULT_WINDOW.saturating_sub(*from));
+            if want == 0 {
+                return Ok(Step {
+                    hits: Vec::new(),
+                    next: Some(past(*at)),
+                    partial: None,
+                    passed_over: true,
+                    pit_id: None,
+                });
+            }
+            let mut body = search.body(Bound::At(*at), newest_first, want);
+            body["from"] = json!(from);
+            (body, want)
+        }
+    };
+    let page = match pit {
+        Some(id) => client.search_pit(id, body).await?,
+        None => client.search(&search.index, &body).await?,
+    };
+    let page = checked(page)?;
+    let partial = Partial::of(&page);
+    let next = if page.hits.len() < want {
+        match cursor {
+            // That millisecond is done; the read goes on past it.
+            Cursor::Inside { at, .. } => Some(past(*at)),
+            _ => None,
+        }
+    } else {
+        match (cursor, page.hits.last()) {
+            (Cursor::Inside { at, from }, _) => Some(Cursor::Inside {
+                at: *at,
+                from: from + page.hits.len(),
+            }),
+            (Cursor::Bound(bound) | Cursor::After { bound, .. }, Some(last))
+                if last.sort.len() > 1 =>
+            {
+                Some(Cursor::After {
+                    bound: *bound,
+                    sort: last.sort.clone(),
+                })
+            }
+            (_, Some(last)) => {
+                // The page ends inside this millisecond, having taken
+                // this many of its documents.
+                let at = hit_millis(last);
+                let taken = page
+                    .hits
+                    .iter()
+                    .rev()
+                    .take_while(|h| hit_millis(h) == at)
+                    .count();
+                (at > 0).then_some(Cursor::Inside { at, from: taken })
+            }
+            (_, None) => None,
+        }
+    };
+    Ok(Step {
+        hits: page.hits,
+        next,
+        partial,
+        passed_over: false,
+        pit_id: page.pit_id,
+    })
+}
+
+/// Whether any index of a mapping answer maps `field` (a dotted path).
+/// An answer that names no index says nothing either way.
+fn maps_field(mapping: &Value, field: &str) -> bool {
+    let Some(indices) = mapping.as_object().filter(|m| !m.is_empty()) else {
+        return true;
+    };
+    indices.values().any(|index| {
+        let mut properties = index.pointer("/mappings/properties");
+        let mut parts = field.split('.').peekable();
+        while let Some(part) = parts.next() {
+            let Some(node) = properties.and_then(|p| p.get(part)) else {
+                return false;
+            };
+            if parts.peek().is_none() {
+                return true;
+            }
+            properties = node.get("properties").or_else(|| node.get("fields"));
+        }
+        false
+    })
+}
+
+/// What one read brought.
+#[derive(Debug, Default, PartialEq)]
+pub struct Read {
+    /// The records not read before, oldest first.
+    pub records: Vec<Record>,
+    /// The read did not reach its end: there is more to ask for at once.
+    pub more: bool,
+    /// The answer was only part of what matches.
+    pub partial: Option<Partial>,
+    /// Documents of a millisecond too crowded to reach were passed over.
+    pub passed_over: bool,
+    /// The window Follow re-reads was shortened to bound what it remembers.
+    pub shortened: bool,
+}
+
 /// What a followed source remembers between reads.
+///
+/// Follow does not read "after the newest line": a document becomes
+/// searchable some time after its own timestamp - shards refresh a second
+/// apart, shippers batch, several hosts ship at once - so one that is
+/// older than the newest line held can still appear. Each interval
+/// therefore reads again from [`LAG_MS`] before the newest line (or
+/// before now, when a line is dated in the future), and drops what it
+/// already read by `_index` and `_id`.
 #[derive(Debug, Default)]
 pub struct Tail {
     /// Where the first read's window started, in epoch milliseconds.
     pub first_from: i64,
-    /// The newest time read, in epoch milliseconds; 0 before any.
+    /// The newest time read by a read that was whole, in epoch
+    /// milliseconds; 0 before any. A partial answer does not move it.
     pub newest: i64,
-    /// The documents read at the newest millisecond and the one before
-    /// it, by `_index` and `_id`: all the next poll's overlap can bring
-    /// again, so the set stays as small as a burst.
+    /// The lowest time Follow reads from: the oldest line of a first
+    /// read that was cut at History Lines (what is older is Load Older's),
+    /// raised when the documents remembered pass [`MAX_SEEN`].
+    floor: i64,
+    /// The documents read at or after the time the next interval starts
+    /// from, by `_index` and `_id`, with their times: all a re-read of
+    /// the lag window can bring again.
     seen: HashMap<(String, String), i64>,
-    /// Where the next poll starts instead of the overlap, after a page
-    /// that held nothing new (see [`Tail::poll`]).
-    skip: Option<Vec<Value>>,
+    /// Where the read under way continues; `None` between two reads.
+    cursor: Option<Cursor>,
+    /// The newest time any read has seen - `newest` takes it when a read
+    /// ends whole - and whether a page of the read under way was partial.
+    reading_newest: i64,
+    reading_partial: bool,
 }
 
 impl Tail {
+    /// Where an interval's read starts: [`LAG_MS`] before the newest line
+    /// read - before now, should that line be dated in the future - and
+    /// never below the floor.
+    fn since(&self, now: i64) -> i64 {
+        let lagged = if self.newest > 0 {
+            self.newest.min(now) - LAG_MS
+        } else {
+            self.first_from
+        };
+        lagged.max(self.floor)
+    }
+
+    /// How many documents are remembered for the dedupe.
+    pub fn remembered(&self) -> usize {
+        self.seen.len()
+    }
+
     /// The records of a page's hits that were not read before, in the
-    /// page's order; the newest time moves forward.
+    /// page's order.
     fn take(&mut self, hits: &[Hit], time_field: &str) -> Vec<Record> {
         let mut out = Vec::with_capacity(hits.len());
         for hit in hits {
@@ -370,12 +687,40 @@ impl Tail {
             }
             let (record, at) = record_of(hit, time_field);
             self.seen.insert(key, at);
-            self.newest = self.newest.max(at);
+            self.reading_newest = self.reading_newest.max(at);
             out.push(record);
         }
-        let overlap = self.newest - 1;
-        self.seen.retain(|_, at| *at >= overlap);
         out
+    }
+
+    /// Keep what is remembered within [`MAX_SEEN`]: when it is passed, the
+    /// floor is raised to the time above which that many documents are
+    /// left, and what is below it is forgotten - and no longer re-read.
+    /// `true` when the floor moved.
+    fn bound_seen(&mut self) -> bool {
+        if self.seen.len() <= MAX_SEEN {
+            return false;
+        }
+        let mut times: Vec<i64> = self.seen.values().copied().collect();
+        times.sort_unstable();
+        // Everything after this time is at most MAX_SEEN documents.
+        let cut = times[times.len() - MAX_SEEN - 1];
+        self.floor = self.floor.max(cut + 1);
+        let floor = self.floor;
+        self.seen.retain(|_, at| *at >= floor);
+        true
+    }
+
+    /// A read reached its end: the newest time moves, unless the read was
+    /// partial, and what the next read cannot bring again is forgotten.
+    fn finish(&mut self, now: i64) {
+        if !self.reading_partial {
+            self.newest = self.newest.max(self.reading_newest);
+        }
+        self.reading_partial = false;
+        let since = self.since(now);
+        // A document dated after now is kept: it is above any `since`.
+        self.seen.retain(|_, at| *at >= since);
     }
 
     /// The first read: the newest History Lines of the 24 hours before
@@ -384,49 +729,92 @@ impl Tail {
         client: &Elastic,
         search: &Search,
         now: i64,
-    ) -> Result<(Tail, Vec<Record>), Failure> {
+    ) -> Result<(Tail, Read), Failure> {
+        let first_from = now - FIRST_WINDOW_MS;
         let mut tail = Tail {
-            first_from: now - FIRST_WINDOW_MS,
+            first_from,
+            floor: first_from,
             ..Default::default()
         };
-        let body = search.body(Bound::From(tail.first_from), true, search.size);
+        let body = search.body(Bound::From(first_from), true, search.size);
         let page = checked(client.search(&search.index, &body).await?)?;
+        if page.hits.is_empty() {
+            // Nothing in the window. A time field no index of the pattern
+            // has reads the same, since an index without it is not an
+            // error (see `Search::body`): ask, and say so. A mapping that
+            // cannot be read leaves the window simply empty.
+            if let Ok(mapping) = client.mapping(&search.index).await
+                && !maps_field(&mapping, &search.time_field)
+            {
+                return Err(Failure::NoTimeField(search.time_field.clone()));
+            }
+        }
+        let partial = Partial::of(&page);
+        tail.reading_partial = partial.is_some();
         let mut records = tail.take(&page.hits, &search.time_field);
         records.reverse();
-        Ok((tail, records))
+        // Cut at History Lines: the oldest line's millisecond and what is
+        // before it are Load Older's to bring, not Follow's.
+        if page.hits.len() >= search.size
+            && let Some(oldest) = page.hits.last().map(hit_millis).filter(|at| *at > 0)
+        {
+            tail.floor = oldest + 1;
+        }
+        let shortened = tail.bound_seen();
+        tail.finish(now);
+        Ok((
+            tail,
+            Read {
+                records,
+                more: false,
+                partial,
+                passed_over: false,
+                shortened,
+            },
+        ))
     }
 
-    /// One page of what arrived since: the documents from a millisecond
-    /// before the newest one read, oldest first, less the ones already
-    /// read. `true` when the page was full, so there may be more to ask
-    /// for at once.
-    ///
-    /// The overlap means a burst within one millisecond is neither missed
-    /// nor shown twice. Should more documents share that millisecond than
-    /// a page holds, the page comes back full of documents already read;
-    /// the next page then starts after it, rather than being that page
-    /// again for ever.
+    /// One page of an interval's read: the documents from [`LAG_MS`]
+    /// before the newest line, oldest first, [`POLL_PAGE`] at a time,
+    /// less the ones already read. `more` says the read is not at its
+    /// end; the next call goes on from where this one stopped, in this
+    /// interval or the next.
     pub async fn poll(
         &mut self,
         client: &Elastic,
         search: &Search,
-    ) -> Result<(Vec<Record>, bool), Failure> {
-        let since = if self.newest > 0 {
-            self.newest - 1
-        } else {
-            self.first_from
+        now: i64,
+    ) -> Result<Read, Failure> {
+        let cursor = match self.cursor.take() {
+            Some(cursor) => cursor,
+            None => {
+                self.reading_partial = false;
+                Cursor::Bound(Bound::From(self.since(now)))
+            }
         };
-        let mut body = search.body(Bound::From(since), false, search.size);
-        if let Some(after) = self.skip.take() {
-            body["search_after"] = Value::Array(after);
+        let step = match step(client, search, None, &cursor, false, POLL_PAGE).await {
+            Ok(step) => step,
+            Err(e) => {
+                // The read is taken up again where it failed.
+                self.cursor = Some(cursor);
+                return Err(e);
+            }
+        };
+        self.reading_partial |= step.partial.is_some();
+        let records = self.take(&step.hits, &search.time_field);
+        let shortened = self.bound_seen();
+        let more = step.next.is_some();
+        self.cursor = step.next;
+        if !more {
+            self.finish(now);
         }
-        let page = checked(client.search(&search.index, &body).await?)?;
-        let full = page.hits.len() >= search.size;
-        let records = self.take(&page.hits, &search.time_field);
-        if full && records.is_empty() {
-            self.skip = page.hits.last().map(|h| h.sort.clone());
-        }
-        Ok((records, full))
+        Ok(Read {
+            records,
+            more,
+            partial: step.partial,
+            passed_over: step.passed_over,
+            shortened,
+        })
     }
 }
 
@@ -434,6 +822,7 @@ impl Tail {
 /// also when that read is dropped part-way because its tab stopped.
 struct Pit {
     client: Arc<Elastic>,
+    api: PitApi,
     id: Option<String>,
 }
 
@@ -441,7 +830,7 @@ impl Pit {
     async fn close(mut self) {
         if let Some(id) = self.id.take() {
             // One that already expired is closed; nothing to say either way.
-            let _ = self.client.close_pit(&id).await;
+            let _ = self.client.close_pit_as(self.api, &id).await;
         }
     }
 }
@@ -451,71 +840,126 @@ impl Drop for Pit {
         let Some(id) = self.id.take() else {
             return;
         };
-        let client = self.client.clone();
+        let (client, api) = (self.client.clone(), self.api);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
-                let _ = client.close_pit(&id).await;
+                let _ = client.close_pit_as(api, &id).await;
             });
         }
     }
 }
 
-/// The page before `before` (epoch milliseconds), oldest first: up to
-/// History Lines documents older than that, less the ones in `held`.
+/// Open a point in time for a Load Older, without asking the cluster's
+/// root which product this is: a key that may search an index may not
+/// read `GET /`. `known` is what an earlier Load Older of this tab found;
+/// with nothing known, each product's spelling is tried, and a server
+/// that refuses both has none.
+async fn open_pit(
+    client: &Arc<Elastic>,
+    index: &str,
+    known: Option<Option<PitApi>>,
+) -> Result<Option<Pit>, Failure> {
+    let spellings: &[PitApi] = match &known {
+        Some(None) => &[],
+        Some(Some(api)) => std::slice::from_ref(api),
+        None => &[PitApi::Elasticsearch, PitApi::OpenSearch],
+    };
+    for api in spellings {
+        if let Some(id) = client.open_pit_as(*api, index).await? {
+            return Ok(Some(Pit {
+                client: client.clone(),
+                api: *api,
+                id: Some(id),
+            }));
+        }
+    }
+    Ok(None)
+}
+
+/// Where a Load Older reads back from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OlderFrom {
+    /// The oldest millisecond the window holds: the documents of it that
+    /// are held are passed by count, the rest of it is read, then what is
+    /// before it.
+    Oldest(i64),
+    /// Strictly before this time: the window holds nothing.
+    Before(i64),
+}
+
+/// What a Load Older brought.
+#[derive(Debug, Default, PartialEq)]
+pub struct Older {
+    /// Up to History Lines records older than what is held, oldest first.
+    pub records: Vec<Record>,
+    pub partial: Option<Partial>,
+    pub passed_over: bool,
+    /// Which point-in-time API the server turned out to have, if any:
+    /// the tab keeps it, so the next Load Older does not try again.
+    pub pit: Option<PitApi>,
+}
+
+/// The page before what a window holds: up to History Lines documents,
+/// less the ones in `held` (the documents held at the oldest millisecond).
 ///
 /// Inside a point in time where the server has one, so the page is not
-/// skewed by documents indexed meanwhile; when the first search brings
-/// documents already held, the next continues after its last hit
-/// (`search_after`) until the page is full. A server without a point in
-/// time is asked once, by time alone.
+/// skewed by documents indexed meanwhile. It never ends on a page that
+/// was full and brought nothing new: the read goes on - inside the
+/// oldest millisecond first, then below it - until it has History Lines
+/// or reaches the index's start.
 pub async fn older(
     client: &Arc<Elastic>,
     search: &Search,
-    before: i64,
+    from: OlderFrom,
     held: &HashSet<(String, String)>,
-) -> Result<Vec<Record>, Failure> {
-    let mut pit = Pit {
-        client: client.clone(),
-        id: client.open_pit(&search.index).await?,
+    known_pit: Option<Option<PitApi>>,
+) -> Result<Older, Failure> {
+    let mut pit = open_pit(client, &search.index, known_pit).await?;
+    let mut out = Older {
+        pit: pit.as_ref().map(|p| p.api),
+        ..Default::default()
     };
-    let mut out: Vec<Record> = Vec::new();
-    let mut after: Option<Vec<Value>> = None;
+    let mut cursor = match from {
+        OlderFrom::Oldest(at) => Cursor::Inside {
+            at,
+            from: held.len(),
+        },
+        OlderFrom::Before(at) => Cursor::Bound(Bound::Before(at)),
+    };
     for _ in 0..MAX_PAGES {
-        let want = search.size - out.len();
-        let mut body = search.body(Bound::Before(before), true, want);
-        if let Some(after) = after.take() {
-            body["search_after"] = Value::Array(after);
-        }
-        let page = match &pit.id {
-            Some(id) => client.search_pit(id, body).await?,
-            None => client.search(&search.index, &body).await?,
-        };
-        // The server may hand back another id for the same point in time.
-        if page.pit_id.is_some() {
-            pit.id = page.pit_id.clone();
-        }
-        let page = match checked(page) {
-            Ok(page) => page,
+        let want = search.size - out.records.len();
+        let id = pit.as_ref().and_then(|p| p.id.as_deref());
+        let step = match step(client, search, id, &cursor, true, want).await {
+            Ok(step) => step,
             // Nothing matches any more: nothing older, not a failure.
             Err(Failure::NoIndex) => break,
             Err(e) => {
-                pit.close().await;
+                if let Some(pit) = pit {
+                    pit.close().await;
+                }
                 return Err(e);
             }
         };
-        for hit in &page.hits {
+        // The server may hand back another id for the same point in time.
+        if let (Some(pit), Some(id)) = (pit.as_mut(), step.pit_id) {
+            pit.id = Some(id);
+        }
+        out.partial = out.partial.or(step.partial);
+        out.passed_over |= step.passed_over;
+        for hit in &step.hits {
             if !held.contains(&(hit.index.clone(), hit.id.clone())) {
-                out.push(record_of(hit, &search.time_field).0);
+                out.records.push(record_of(hit, &search.time_field).0);
             }
         }
-        let last = page.hits.last().map(|h| h.sort.clone());
-        if page.hits.len() < want || out.len() >= search.size || pit.id.is_none() {
-            break;
+        match step.next {
+            Some(next) if out.records.len() < search.size => cursor = next,
+            _ => break,
         }
-        after = last;
     }
-    pit.close().await;
-    out.reverse();
+    if let Some(pit) = pit {
+        pit.close().await;
+    }
+    out.records.reverse();
     Ok(out)
 }
 
@@ -713,9 +1157,44 @@ mod tests {
         ));
     }
 
-    /// The first read's body, and the two others' bounds: newest first
-    /// from a time on, oldest first for a poll, before a time for Load
-    /// Older; always the source's query inside a filter with the range.
+    /// A search body copied from Kibana's Inspect has more beside its
+    /// query; it is read as a body, and its query is what is used. A
+    /// clause is still a clause, also one with a `query` key further in.
+    #[test]
+    fn a_pasted_search_body_is_read_as_its_query() {
+        let inspect = r#"{
+            "track_total_hits": false, "size": 500, "version": true,
+            "sort": [{ "@timestamp": { "order": "desc" } }],
+            "aggs": { "2": { "date_histogram": { "field": "@timestamp", "fixed_interval": "30s" } } },
+            "_source": false, "fields": [{ "field": "*" }], "highlight": { "fields": { "*": {} } },
+            "query": { "bool": { "filter": [{ "match_phrase": { "level": "ERROR" } }] } }
+        }"#;
+        assert_eq!(
+            user_query(inspect),
+            Ok(json!({ "bool": { "filter": [{ "match_phrase": { "level": "ERROR" } }] } }))
+        );
+        // A clause whose own body has a `query` key is not a search body.
+        for clause in [
+            json!({ "match": { "message": { "query": "refund issued", "operator": "and" } } }),
+            json!({ "bool": { "must": [{ "query_string": { "query": "level:error" } }] } }),
+            json!({ "nested": { "path": "items", "query": { "term": { "items.sku": "HS-1" } } } }),
+        ] {
+            assert_eq!(user_query(&clause.to_string()), Ok(clause));
+        }
+        // A `query` beside something that is no part of a search body is
+        // left as it was typed, for the server to refuse in its words.
+        let odd = json!({ "query": { "match_all": {} }, "term": { "level": "ERROR" } });
+        assert_eq!(user_query(&odd.to_string()), Ok(odd));
+        // A `query` that is not an object is no search body either.
+        let text = json!({ "query": "level:error" });
+        assert_eq!(user_query(&text.to_string()), Ok(text));
+    }
+
+    /// The first read's body, and the others' bounds: newest first from
+    /// a time on, oldest first for a poll, before a time for Load Older,
+    /// one millisecond for a crowded one; always the source's query
+    /// inside a filter with the range, and a sort an index without the
+    /// field does not fail.
     #[test]
     fn a_search_body_is_the_query_within_its_time_bound() {
         let s = Search::new(" hs-logs ", "level:ERROR", " ", 50_000).expect("search");
@@ -728,7 +1207,7 @@ mod tests {
             json!({
                 "size": 10_000,
                 "track_total_hits": false,
-                "sort": [{ "@timestamp": { "order": "desc" } }],
+                "sort": [{ "@timestamp": { "order": "desc", "unmapped_type": "date" } }],
                 "query": { "bool": { "filter": [
                     { "query_string": { "query": "level:ERROR" } },
                     { "range": { "@timestamp": { "gte": 1_000, "format": "epoch_millis" } } }
@@ -742,7 +1221,15 @@ mod tests {
             Some(&json!({ "lt": 2_000, "format": "epoch_millis" }))
         );
         let poll = s.body(Bound::From(3_000), false, 10);
-        assert_eq!(poll["sort"], json!([{ "@timestamp": { "order": "asc" } }]));
+        assert_eq!(
+            poll.pointer("/sort/0/@timestamp/order"),
+            Some(&json!("asc"))
+        );
+        let crowded = s.body(Bound::At(4_000), true, 10);
+        assert_eq!(
+            crowded.pointer("/query/bool/filter/1/range/@timestamp"),
+            Some(&json!({ "gte": 4_000, "lt": 4_001, "format": "epoch_millis" }))
+        );
     }
 
     #[test]
@@ -768,43 +1255,198 @@ mod tests {
         assert!(date_fields(&json!({})).is_empty());
     }
 
-    /// The overlap brings the newest millisecond's documents again: they
-    /// are dropped by `_index` and `_id`, and the set that remembers them
-    /// keeps only what the next overlap can bring.
-    #[test]
-    fn a_document_read_twice_is_dropped_by_index_and_id() {
-        let doc = |index: &str, id: &str, at: i64| Hit {
+    fn doc(index: &str, id: &str, at: i64) -> Hit {
+        Hit {
             index: index.into(),
             id: id.into(),
             score: None,
             source: json!({ "message": "same line" }),
             sort: vec![json!(at)],
+        }
+    }
+
+    /// A time in November 2026, in epoch milliseconds.
+    const T: i64 = 1_794_000_000_000;
+
+    /// Follow reads again from LAG before the newest line: a document
+    /// that became searchable late is inside that window. One read twice
+    /// is dropped by `_index` and `_id`, and what the next window cannot
+    /// bring again is forgotten.
+    #[test]
+    fn follow_reads_a_lag_window_again_and_drops_what_it_has_read() {
+        let mut tail = Tail {
+            first_from: T - FIRST_WINDOW_MS,
+            floor: T - FIRST_WINDOW_MS,
+            ..Default::default()
         };
-        let mut tail = Tail::default();
+        let now = T + 100_000;
         let first = tail.take(
             &[
-                doc("a", "1", 1_000),
-                doc("a", "2", 5_000),
-                doc("a", "3", 5_000),
+                doc("a", "1", T),
+                doc("a", "2", T + 50_000),
+                doc("a", "3", T + 50_000),
             ],
             "@timestamp",
         );
+        tail.finish(now);
         assert_eq!(first.len(), 3);
-        assert_eq!(tail.newest, 5_000);
-        assert_eq!(tail.seen.len(), 2, "only the newest millisecond's are kept");
-        // The same line in another document, and the same id in another
-        // index, are documents of their own.
+        assert_eq!(tail.newest, T + 50_000);
+        assert_eq!(tail.since(now), T + 50_000 - LAG_MS);
+        assert_eq!(tail.remembered(), 2, "the first is below the window");
+        // The window again: what was read is dropped; the same id in
+        // another index, and a document three seconds older than the
+        // newest line that was not there before, are new.
         let again = tail.take(
             &[
-                doc("a", "2", 5_000),
-                doc("a", "3", 5_000),
-                doc("a", "4", 5_000),
-                doc("b", "2", 5_000),
-                doc("a", "5", 5_001),
+                doc("a", "late", T + 47_000),
+                doc("a", "2", T + 50_000),
+                doc("a", "3", T + 50_000),
+                doc("b", "2", T + 50_000),
+                doc("a", "4", T + 51_000),
             ],
             "@timestamp",
         );
+        tail.finish(now);
         assert_eq!(again.len(), 3);
-        assert_eq!(tail.newest, 5_001);
+        assert_eq!(
+            again
+                .iter()
+                .filter_map(|r| r.field("_id"))
+                .collect::<Vec<_>>(),
+            ["late", "2", "4"]
+        );
+        assert_eq!(tail.newest, T + 51_000);
+        assert!(
+            tail.take(&[doc("a", "late", T + 47_000)], "@timestamp")
+                .is_empty()
+        );
+    }
+
+    /// A document dated in the future is shown once and does not carry
+    /// the window past now: lines with present times still arrive.
+    #[test]
+    fn a_future_dated_document_does_not_move_the_window_past_now() {
+        let mut tail = Tail::default();
+        let now = T;
+        let ahead = T + 3_600_000;
+        assert_eq!(
+            tail.take(&[doc("a", "fast-clock", ahead)], "@timestamp")
+                .len(),
+            1
+        );
+        tail.finish(now);
+        assert_eq!(tail.newest, ahead);
+        assert_eq!(tail.since(now), now - LAG_MS, "not an hour ahead");
+        // It is still remembered, however far the clock moves on.
+        tail.finish(now + 600_000);
+        assert!(
+            tail.take(&[doc("a", "fast-clock", ahead)], "@timestamp")
+                .is_empty()
+        );
+        assert_eq!(
+            tail.take(&[doc("a", "present", now + 600_001)], "@timestamp")
+                .len(),
+            1
+        );
+    }
+
+    /// A partial answer does not move the newest time: the next read
+    /// starts where this one did, so what a failed shard held is read
+    /// when it answers again.
+    #[test]
+    fn a_partial_read_does_not_move_the_newest_time() {
+        let mut tail = Tail::default();
+        tail.take(&[doc("a", "1", T)], "@timestamp");
+        tail.finish(T + 1_000);
+        assert_eq!(tail.newest, T);
+        tail.reading_partial = true;
+        tail.take(&[doc("a", "2", T + 60_000)], "@timestamp");
+        tail.finish(T + 61_000);
+        assert_eq!(tail.newest, T, "not moved");
+        assert_eq!(tail.since(T + 61_000), T - LAG_MS);
+        assert_eq!(tail.remembered(), 2, "what did arrive is not shown twice");
+        // The next whole read moves it.
+        tail.take(&[doc("a", "3", T + 61_000)], "@timestamp");
+        tail.finish(T + 62_000);
+        assert_eq!(tail.newest, T + 61_000);
+    }
+
+    /// What Follow remembers is bounded: past the cap the window's floor
+    /// is raised, and what is below it is forgotten and no longer read.
+    #[test]
+    fn what_follow_remembers_stays_bounded() {
+        let mut tail = Tail::default();
+        let now = T + 10_000;
+        // More documents inside one lag window than the cap, a
+        // millisecond apart in runs of twenty.
+        let extra = 5_000;
+        let hits: Vec<Hit> = (0..MAX_SEEN + extra)
+            .map(|i| doc("a", &i.to_string(), T + (i / 20) as i64))
+            .collect();
+        for page in hits.chunks(POLL_PAGE) {
+            tail.take(page, "@timestamp");
+            tail.bound_seen();
+            assert!(tail.remembered() <= MAX_SEEN);
+        }
+        tail.finish(now);
+        assert!(tail.remembered() <= MAX_SEEN);
+        assert!(tail.remembered() > MAX_SEEN - 20, "only what had to go");
+        assert!(tail.floor > T, "the window was shortened");
+        assert_eq!(tail.since(now), tail.floor);
+        // Many intervals on, with a steady trickle, it has not grown.
+        let mut at = T + 10_000;
+        for round in 0..200 {
+            at += 5_000;
+            tail.take(&[doc("a", &format!("r{round}"), at)], "@timestamp");
+            tail.bound_seen();
+            tail.finish(at + 1);
+        }
+        assert!(tail.remembered() <= 7, "{}", tail.remembered());
+    }
+
+    #[test]
+    fn a_mapping_says_whether_any_index_has_the_time_field() {
+        let mapping = json!({
+            "logs-a": { "mappings": { "properties": {
+                "@timestamp": { "type": "date" },
+                "event": { "properties": { "created": { "type": "date" } } }
+            } } },
+            "logs-b": { "mappings": { "properties": { "message": { "type": "text" } } } }
+        });
+        assert!(maps_field(&mapping, "@timestamp"));
+        assert!(maps_field(&mapping, "event.created"));
+        assert!(!maps_field(&mapping, "event.ingested"));
+        assert!(!maps_field(&mapping, "no_such_time"));
+        // No index named: nothing is known, and nothing is claimed.
+        assert!(maps_field(&json!({}), "@timestamp"));
+    }
+
+    /// A partial answer is told from a whole one.
+    #[test]
+    fn an_answer_that_is_only_part_of_what_matches_is_told() {
+        use hs_core::elastic::parse_page;
+        let failed = parse_page(&json!({
+            "_shards": { "total": 3, "successful": 2, "failed": 1, "failures": [
+                { "shard": 0, "index": "logs-b", "reason": {
+                    "type": "node_not_connected_exception", "reason": "node [n2] is not connected" } }
+            ] },
+            "hits": { "hits": [] }
+        }));
+        assert_eq!(
+            Partial::of(&failed),
+            Some(Partial::Shards("node [n2] is not connected".into()))
+        );
+        let slow = parse_page(&json!({
+            "timed_out": true,
+            "_shards": { "total": 3, "successful": 3, "failed": 0 },
+            "hits": { "hits": [] }
+        }));
+        assert_eq!(Partial::of(&slow), Some(Partial::TimedOut));
+        let whole = parse_page(&json!({
+            "timed_out": false,
+            "_shards": { "total": 3, "successful": 3, "failed": 0 },
+            "hits": { "hits": [] }
+        }));
+        assert_eq!(Partial::of(&whole), None);
     }
 }

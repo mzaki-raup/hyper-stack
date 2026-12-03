@@ -81,11 +81,26 @@ pub struct Shared {
 }
 
 /// What an Elasticsearch source knows beside its records.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ElasticInfo {
     /// Where the first read's window started, in epoch milliseconds: with
     /// no record held, Load Older reads the documents before it.
     pub first_from: i64,
+    /// Which point-in-time API the server has, once a Load Older has
+    /// tried: `Some(None)` is a server without one. Kept so that the next
+    /// Load Older neither tries again nor asks the cluster's root.
+    pub pit: Option<Option<hs_core::elastic::PitApi>>,
+    /// The last read's answer was only part of what matches; the status
+    /// line says so until a read is whole again.
+    pub partial: Option<crate::elastic::Partial>,
+    /// More arrives than one Follow interval reads: the tab is behind,
+    /// and the next interval goes on from where this one stopped.
+    pub behind: bool,
+    /// The window Follow reads again was shortened, to bound how many
+    /// documents it remembers.
+    pub shortened: bool,
+    /// Documents of a millisecond too crowded to reach were passed over.
+    pub passed_over: bool,
 }
 
 /// The file an HTTP server source is reading (docs/tools/logs.md §22).
@@ -1658,7 +1673,9 @@ pub async fn follow_elastic(
     stop: &AtomicBool,
     wake: &Arc<dyn Fn() + Send + Sync>,
 ) -> Result<(), crate::elastic::Failure> {
-    let feed = |records: Vec<Record>, status: Option<Status>| {
+    // Feed a read's records and change what the window says of the
+    // source, in one hold of its lock. `false` when the tab has stopped.
+    let feed = |records: Vec<Record>, tell: &mut dyn FnMut(&mut Shared)| {
         let mut sh = shared.lock();
         if stop.load(Ordering::Relaxed) {
             return false;
@@ -1666,35 +1683,34 @@ pub async fn follow_elastic(
         for rec in records {
             sh.push_service_record(rec);
         }
-        if let Some(status) = status {
-            sh.status = status;
-            sh.version += 1;
-        }
+        tell(&mut sh);
+        sh.version += 1;
         true
     };
-    if !feed(Vec::new(), Some(Status::Reading)) {
+    if !feed(Vec::new(), &mut |sh| sh.status = Status::Reading) {
         return Ok(());
     }
     wake();
     let now = Utc::now().timestamp_millis();
-    let Some(first) = or_stop(stop, crate::elastic::Tail::first(client, search, now)).await else {
+    let first = crate::elastic::Tail::first(client, search, now);
+    let Some(first) = or_stop(stop, first).await else {
         return Ok(());
     };
-    let (mut tail, records) = first?;
-    {
-        let mut sh = shared.lock();
-        if stop.load(Ordering::Relaxed) {
-            return Ok(());
-        }
+    let (mut tail, read) = first?;
+    let fed = feed(read.records, &mut |sh| {
         sh.elastic = Some(ElasticInfo {
             first_from: tail.first_from,
+            partial: read.partial.clone(),
+            shortened: read.shortened,
+            ..Default::default()
         });
-    }
-    if follow_secs == 0 {
-        feed(records, Some(Status::Done));
-        return Ok(());
-    }
-    if !feed(records, Some(Status::Following)) {
+        sh.status = if follow_secs == 0 {
+            Status::Done
+        } else {
+            Status::Following
+        };
+    });
+    if !fed || follow_secs == 0 {
         return Ok(());
     }
     wake();
@@ -1703,24 +1719,48 @@ pub async fn follow_elastic(
         if or_stop(stop, pause).await.is_none() {
             return Ok(());
         }
-        // A full page may not be all that arrived: ask on at once, but
-        // not for ever - the next interval takes up what is left.
+        // One interval reads so many pages at most (10,000 documents):
+        // when that is not the end of what arrived, the tab says it is
+        // behind and the next interval goes on from there.
+        let (mut behind, mut partial) = (true, None);
+        let (mut shortened, mut passed_over) = (false, false);
         for _ in 0..crate::elastic::MAX_PAGES {
-            let Some(page) = or_stop(stop, tail.poll(client, search)).await else {
+            let now = Utc::now().timestamp_millis();
+            let Some(read) = or_stop(stop, tail.poll(client, search, now)).await else {
                 return Ok(());
             };
-            let (records, more) = page?;
-            let arrived = !records.is_empty();
-            if !feed(records, None) {
+            let read = read?;
+            partial = partial.or(read.partial);
+            shortened |= read.shortened;
+            passed_over |= read.passed_over;
+            let arrived = !read.records.is_empty();
+            if !feed(read.records, &mut |_| {}) {
                 return Ok(());
             }
             if arrived {
                 wake();
             }
-            if !more {
+            if !read.more {
+                behind = false;
                 break;
             }
         }
+        let told = feed(Vec::new(), &mut |sh| {
+            if let Some(info) = sh.elastic.as_mut() {
+                // A read that ended whole takes the note away; one that
+                // has not ended yet only adds to it.
+                if partial.is_some() || !behind {
+                    info.partial = partial.clone();
+                }
+                info.behind = behind;
+                info.shortened = shortened;
+                info.passed_over |= passed_over;
+            }
+        });
+        if !told {
+            return Ok(());
+        }
+        wake();
     }
 }
 
@@ -1733,46 +1773,58 @@ pub async fn older_elastic(
     shared: &Mutex<Shared>,
     stop: &AtomicBool,
 ) -> Result<usize, crate::elastic::Failure> {
-    let (before, held) = {
+    use crate::elastic::OlderFrom;
+    let (from, held, pit) = {
         let sh = shared.lock();
+        // The first read has not answered yet.
+        let Some(info) = sh.elastic.as_ref() else {
+            return Ok(0);
+        };
         let oldest = sh
             .records
             .iter()
             .filter_map(|r| r.ts)
             .map(|t| t.timestamp_millis())
             .min();
-        match (oldest, sh.elastic) {
-            // The oldest millisecond is asked for again, whole - some of
-            // its documents may not be held - and what is held of it is
-            // dropped by `_index` and `_id`.
-            (Some(at), _) => {
+        match oldest {
+            // The documents held of the oldest millisecond are passed by
+            // their number, and dropped by `_index` and `_id` should the
+            // server give them again; the rest of it is read, then what
+            // is before it.
+            Some(at) => {
                 let held: HashSet<(String, String)> = sh
                     .records
                     .iter()
                     .filter(|r| r.ts.map(|t| t.timestamp_millis()) == Some(at))
                     .filter_map(crate::elastic::key_of)
                     .collect();
-                (at + 1, held)
+                (OlderFrom::Oldest(at), held, info.pit)
             }
             // Nothing held: the first read found nothing in its window,
             // and the page before it ends where that window started.
-            (None, Some(info)) => (info.first_from, HashSet::new()),
-            // The first read has not answered yet.
-            (None, None) => return Ok(0),
+            None => (OlderFrom::Before(info.first_from), HashSet::new(), info.pit),
         }
     };
-    let read = crate::elastic::older(client, search, before, &held);
+    let read = crate::elastic::older(client, search, from, &held, pit);
     let Some(page) = or_stop(stop, read).await else {
         return Ok(0);
     };
-    let records = page?;
-    let added = records.len();
+    let page = page?;
+    let added = page.records.len();
     let mut sh = shared.lock();
     // A window given to another read is not this one's to change.
     if stop.load(Ordering::Relaxed) {
         return Ok(0);
     }
-    sh.prepend(records);
+    sh.prepend(page.records);
+    if let Some(info) = sh.elastic.as_mut() {
+        info.pit = Some(page.pit);
+        if page.partial.is_some() {
+            info.partial = page.partial;
+        }
+        info.passed_over |= page.passed_over;
+    }
+    sh.version += 1;
     Ok(added)
 }
 

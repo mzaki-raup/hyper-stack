@@ -246,6 +246,24 @@ impl Product {
             Product::OpenSearch => "OpenSearch",
         }
     }
+
+    /// The product's spelling of the point-in-time API.
+    pub fn pit_api(self) -> PitApi {
+        match self {
+            Product::Elasticsearch => PitApi::Elasticsearch,
+            Product::OpenSearch => PitApi::OpenSearch,
+        }
+    }
+}
+
+/// Which product's spelling of the point-in-time API a request uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PitApi {
+    /// `POST /<index>/_pit` and `DELETE /_pit`, Elasticsearch 7.10 on.
+    Elasticsearch,
+    /// `POST /<index>/_search/point_in_time` and `DELETE` of the same,
+    /// OpenSearch 2.4 on.
+    OpenSearch,
 }
 
 /// What `GET /` says.
@@ -364,9 +382,15 @@ pub struct Page {
     pub took_ms: u64,
     /// How many shards were asked; none means the pattern matched no index.
     pub shards: u64,
+    /// How many of them failed while the rest answered: the page is then
+    /// only part of what matches.
+    pub failed_shards: u64,
     /// The first failed shard's reason, where some failed and the rest
     /// answered.
     pub shard_failure: Option<String>,
+    /// The search ran out of time before every shard had answered: the
+    /// page is only part of what matches.
+    pub timed_out: bool,
     /// The answer's aggregations, or null.
     pub aggregations: Value,
     /// The point in time to use for the next page, when the search ran in
@@ -542,14 +566,24 @@ impl Elastic {
     /// a build without the API behind a number that has it, a gateway
     /// that does not pass it on - has none either.
     pub async fn open_pit(&self, index: &str) -> Result<Option<String>> {
-        let index = index_seg(index)?;
+        index_seg(index)?;
         let info = self.info().await?;
         if !info.has_pit() {
             return Ok(None);
         }
-        let (path, key) = match info.product {
-            Product::Elasticsearch => (format!("/{index}/_pit?keep_alive={PIT_KEEP_ALIVE}"), "id"),
-            Product::OpenSearch => (
+        self.open_pit_as(info.product.pit_api(), index).await
+    }
+
+    /// Open a point in time in one product's spelling, without asking the
+    /// server which product it is: for a caller that may not read `GET /`
+    /// (an API key with no cluster privilege), or that already knows.
+    /// `None` when the server refuses the request with 400, 404 or 405 -
+    /// it has no such API, under that spelling at least.
+    pub async fn open_pit_as(&self, api: PitApi, index: &str) -> Result<Option<String>> {
+        let index = index_seg(index)?;
+        let (path, key) = match api {
+            PitApi::Elasticsearch => (format!("/{index}/_pit?keep_alive={PIT_KEEP_ALIVE}"), "id"),
+            PitApi::OpenSearch => (
                 format!("/{index}/_search/point_in_time?keep_alive={PIT_KEEP_ALIVE}"),
                 "pit_id",
             ),
@@ -587,9 +621,15 @@ impl Elastic {
 
     /// Close a point in time. One that already expired is not an error.
     pub async fn close_pit(&self, pit: &str) -> Result<()> {
-        let (path, body) = match self.info().await?.product {
-            Product::Elasticsearch => ("/_pit", json!({ "id": pit })),
-            Product::OpenSearch => ("/_search/point_in_time", json!({ "pit_id": [pit] })),
+        let api = self.info().await?.product.pit_api();
+        self.close_pit_as(api, pit).await
+    }
+
+    /// Close a point in time in the spelling it was opened with.
+    pub async fn close_pit_as(&self, api: PitApi, pit: &str) -> Result<()> {
+        let (path, body) = match api {
+            PitApi::Elasticsearch => ("/_pit", json!({ "id": pit })),
+            PitApi::OpenSearch => ("/_search/point_in_time", json!({ "pit_id": [pit] })),
         };
         let (status, text) = self
             .call(self.http.request(Method::DELETE, path).json(&body))
@@ -817,10 +857,15 @@ pub fn parse_page(v: &Value) -> Page {
             .pointer("/_shards/total")
             .and_then(Value::as_u64)
             .unwrap_or(0),
+        failed_shards: v
+            .pointer("/_shards/failed")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
         shard_failure: v
             .pointer("/_shards/failures/0/reason")
             .map(|r| s(r, "reason"))
             .filter(|r| !r.is_empty()),
+        timed_out: v.get("timed_out").and_then(Value::as_bool).unwrap_or(false),
         aggregations: v.get("aggregations").cloned().unwrap_or(Value::Null),
         pit_id: Some(s(v, "pit_id")).filter(|p| !p.is_empty()),
     }
@@ -1246,6 +1291,8 @@ mod tests {
             page.shard_failure.as_deref(),
             Some("No mapping found for [@timestamp] in order to sort on")
         );
+        assert_eq!((page.failed_shards, page.timed_out), (1, false));
+        assert!(parse_page(&json!({ "timed_out": true })).timed_out);
         assert_eq!(page.pit_id.as_deref(), Some("p1"));
         assert!(page.aggregations.get("levels").is_some());
         // A bare total, and an answer with nothing in it.

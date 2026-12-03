@@ -1262,9 +1262,10 @@ impl LogsTool {
     /// Elasticsearch source pages back once its first read has answered.
     fn older_state(&self, s: &Services) -> (bool, String) {
         if matches!(self.state.spec, Some(SourceSpec::Elasticsearch { .. })) {
-            return match self.shared.lock().elastic {
-                Some(_) => (true, s.t("logs-elastic-older-tip")),
-                None => (false, s.t("logs-elastic-older-wait")),
+            return if self.shared.lock().elastic.is_some() {
+                (true, s.t("logs-elastic-older-tip"))
+            } else {
+                (false, s.t("logs-elastic-older-wait"))
             };
         }
         if !matches!(self.state.spec, Some(SourceSpec::Http { .. })) {
@@ -4965,6 +4966,20 @@ impl LogsTool {
             ) => Some(hs_core::fmt::sentence(&e)),
             _ => None,
         };
+        // What an Elasticsearch source has to say of its reads (elk.md
+        // §5): an answer that was only part of what matches, an interval
+        // that could not keep up, and what had to be left out.
+        let elastic_notes: Vec<String> = match self.shared.lock().elastic.as_ref() {
+            Some(info) => info
+                .partial
+                .iter()
+                .map(|p| p.sentence(s))
+                .chain(info.behind.then(|| s.t("logs-elastic-behind")))
+                .chain(info.shortened.then(|| s.t("logs-elastic-shortened")))
+                .chain(info.passed_over.then(|| s.t("logs-elastic-passed-over")))
+                .collect(),
+            None => Vec::new(),
+        };
         // Air above the status line, so it is not flush against the time
         // strip (owner's CR-0040).
         ui.add_space(form::PANE_GAP);
@@ -5047,6 +5062,10 @@ impl LogsTool {
             if let Some(e) = stderr {
                 ui.separator();
                 ui.label(egui::RichText::new(e).small().color(theme.warning));
+            }
+            for note in &elastic_notes {
+                ui.separator();
+                ui.label(egui::RichText::new(note).small().color(theme.warning));
             }
             if let Some(e) = failed {
                 ui.separator();

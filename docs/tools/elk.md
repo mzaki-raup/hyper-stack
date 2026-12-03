@@ -168,12 +168,19 @@ HTTP server source's test in the same form is the one to follow.
 - **The query** is a Lucene query string (`level:error AND
   service:orders`), sent as `query_string`; empty matches everything. A
   query that starts with `{` is taken as a Query DSL object and sent as
-  it is. KQL is Kibana's language and Elasticsearch does not parse it;
-  see §11.
+  it is. A whole search body pasted there - Kibana's Inspect copies
+  `size`, `sort`, `aggs` and more beside the `query` - is read as its
+  query: an object with a top-level `query` and nothing else at the top
+  but a search body's own keys; the rest of the body is left out. KQL
+  is Kibana's language and Elasticsearch does not parse it; see §11.
 - **Reading**: a search sorted by the time field, newest first, with a
   `range` filter on it, `size` = History Lines; the page is reversed and
   fed oldest first. The first read covers the last 24 hours, as the
-  Grafana source does.
+  Grafana source does. History Lines sizes the first read and each Load
+  Older; Follow has a page size of its own. The sort names the field's
+  type for an index that does not map it (`unmapped_type`), so an index
+  of the pattern without the time field does not fail its shard on
+  every search: it has no document the range could match.
 - **A record** is one hit. Its text is the `message` field where there is
   one (else `log`, `msg`, `event.original`, else the `_source` on one
   line); its time is the time field; its **fields** are the `_source`
@@ -183,12 +190,48 @@ HTTP server source's test in the same form is the one to follow.
   (`hs_core::loglevel::level_span`, which `tool-logs` re-exports from
   its `parse` module). So the level colours, the structured view,
   statistics and highlights work as for any parsed source.
-- **Following** polls: each interval asks for the hits newer than the
-  newest one held, overlapping by a millisecond and dropping the hits
-  already held by `_index` and `_id`, so a burst within one millisecond
-  is neither missed nor shown twice. The key is (`_index`, `_id`), which
+- **Following** polls, and each interval reads a **lag window** again.
+  A document becomes searchable some time after its own timestamp -
+  shards refresh a second apart, shippers batch, several hosts ship at
+  once - so the hits "newer than the newest one held" are not all that
+  is new. Each interval asks from 30 seconds before the newest line
+  held (before now, when a line is dated in the future), oldest first,
+  and drops the hits already read by `_index` and `_id`. **A document
+  that becomes searchable up to 30 seconds late is still shown, once;
+  one that turns up later than that is not, until the source is
+  reopened.** A late line is appended where it arrives: it appears
+  below newer ones, with its own time, and the window is not re-sorted
+  for it. A document dated in the future is shown once and does not
+  carry Follow ahead of the clock. The key is (`_index`, `_id`), which
   a document always has - not the Grafana source's (time, text), which
   would fold two different documents with the same line into one.
+  - **Its own page size and bound**: an interval reads 500 documents a
+    page and 20 pages at most (10,000 documents). When that is not the
+    end of what arrived, the status line says the tab is behind, and
+    the next interval goes on from where this one stopped.
+  - **What it remembers is bounded**: the ids kept for the dedupe are
+    those of the lag window (and of lines dated in the future), 100,000
+    at most; past that the window is shortened for as long as it takes,
+    and the status line says a late document may be missed.
+- **A crowded millisecond is read whole.** Sorted by time alone, two
+  documents of one millisecond have no order a next request could
+  name - and where times are kept to the second, a whole second's
+  documents share one millisecond. A page that ends inside a
+  millisecond is continued *inside* it, by count (`from`), and only
+  then past it, in Follow and in Load Older alike: **every document of
+  a crowded millisecond is read, once, as long as that millisecond
+  holds no more than the server's result window (10,000); beyond that
+  the rest of it is passed over, and the status line says so.** Inside
+  a point in time Elasticsearch adds a tiebreaker to every hit's sort,
+  and `search_after` continues exactly, with nothing passed over.
+- **A partial answer is said.** When shards fail while others answer,
+  or the search runs out of time (`_shards.failed`, `timed_out`), **the
+  lines that came are shown, the status line says in the warning colour
+  that some shards did not answer and lines may be missing - with the
+  first failure's reason - and that poll does not move Follow on: the
+  next one reads from the same place, and what did arrive is not shown
+  twice.** The note goes when a read is whole again. The first read
+  and Load Older show what came and the same note.
 - **Stopping**: every read of the follow loop and of Load Older is
   wrapped in the engine's `or_stop`, which the HTTP server source
   brought (FEAT-0161): the stop flag is looked at five times a second,
@@ -198,15 +241,23 @@ HTTP server source's test in the same form is the one to follow.
   arm of `engine::older_page`, which already takes the tab's
   `stop: &AtomicBool`.
 - **Load Older** (the toolbar's button, as for Grafana and the HTTP
-  source) reads the page before the oldest hit held with `search_after`
-  from that hit's sort values, inside a point in time where the server
-  has one, so a page is not skewed by documents indexed meanwhile; it is
-  put in front and the window renumbered. Where the server has no
-  point-in-time API the page is asked for by time (`lt` the oldest) and
-  duplicates dropped by id.
+  source) reads the page before the oldest hit held, inside a point in
+  time where the server has one, so a page is not skewed by documents
+  indexed meanwhile; it is put in front and the window renumbered. It
+  starts inside the oldest millisecond held, past the documents of it
+  that are held, then goes on below it, and never ends on a page that
+  was full and brought nothing new. Whether the server has a point in
+  time is found by opening one - Elasticsearch's spelling, then
+  OpenSearch's - and falling back to paging by time when both are
+  refused; the cluster's root (`GET /`) is not asked, so a read-only
+  API key without the `monitor` privilege pages back as it reads. What
+  was found is kept with the tab for the next click.
 - **Errors** land in the tab's error state: a refused credential, an
   index pattern that matches nothing, a time field the pattern does not
-  have, and the server's own parse error for a bad query.
+  have, and the server's own parse error for a bad query. The server
+  answers the second and the third without an error (no shards; an
+  empty page), so the source says them itself: the third after an
+  empty first read, by asking the pattern's mapping.
 - **Guards**: the source only searches; a protected environment does not
   restrict it. The vault is read before the read starts, so a locked
   vault is the tab's sentence at once.
@@ -522,30 +573,41 @@ Load Older needs. It follows §5, with these differences and additions:
   with Load Older. Test Connection says both figures for this reason:
   how many documents the query matches, and how many of them are in the
   last 24 hours.
-- **Follow reads oldest first.** A poll asks for the documents from a
-  millisecond before the newest one read, oldest first, a page of
-  History Lines; a full page is followed by the next at once (20 pages
-  an interval at most), so a burst larger than a page is not cut. The
-  set of documents remembered for the dedupe holds only the newest
-  millisecond and the one before it - all the overlap can bring again -
-  so it stays as small as a burst. Should more documents share that
-  millisecond than a page holds, the page comes back full of documents
-  already read; the next one starts after it (`search_after`) rather
-  than being that page again for ever, at the price of the rest of
-  that one millisecond.
-- **Load Older asks for the oldest millisecond again, whole** (`lt` the
-  oldest time plus one millisecond) and drops what is held of it by
-  `_index` and `_id`: some documents of that millisecond may not be
-  held, and `lt` the oldest would lose them. Inside a point in time
-  the search that came back short for those duplicates is continued
-  with `search_after` from its last hit until History Lines are read;
-  without one it is a single search by time. The point in time is
-  closed when the read ends, and also when it is dropped because its
-  tab stopped. The sort names the time field only: Elasticsearch 7.12
-  and later add their own tiebreaker inside a point in time, and the
-  hit's whole sort array is what `search_after` is given; OpenSearch
-  has no such tiebreaker, so there a continued page can skip documents
-  that share the last hit's millisecond.
+- **Follow is the lag window of §5** (`Tail`; review of 2026-12-03 -
+  the first build read from a millisecond before the newest line, and
+  so never showed a document that became searchable late, and stood
+  still behind a line dated in the future). The constants are
+  `LAG_MS` 30,000, `POLL_PAGE` 500, `MAX_PAGES` 20, `MAX_SEEN` 100,000
+  and `RESULT_WINDOW` 10,000. Where a first read was cut at History
+  Lines, Follow starts after its oldest line's millisecond: what is
+  older is Load Older's to bring, not a "late" line. A read that fails
+  on the way is taken up at the same page by the next.
+- **One way of paging for every read** (`step`, `Cursor`): from a time
+  bound; inside one millisecond by count; after a hit by its whole
+  sort, where the server gave a tiebreaker. Follow and Load Older both
+  use it, so neither skips the rest of a crowded millisecond any more,
+  and Load Older no longer stops on a page of documents it already
+  holds. On OpenSearch, whose point in time adds no tiebreaker, the
+  paging inside a millisecond is by count inside the point in time.
+- **A partial answer** is `Partial` (the first failed shard's reason,
+  or the search timing out), kept in `Shared::elastic` for the status
+  line; a poll that was partial leaves `Tail::newest` where it was.
+  **An index of the pattern that lacks the time field is not one**:
+  the sort's `unmapped_type` keeps it from failing, which the bench's
+  `hs-*` (two of three indices without `@timestamp`) showed would
+  otherwise be a partial answer on every search for ever. The price is
+  that a time field *no* index has is answered with an empty page
+  rather than a refusal, so an empty first read asks the pattern's
+  mapping and says "No index of … has the time field …" itself; where
+  the mapping may not be read, the window is simply empty.
+- **Load Older** starts at `Cursor::Inside` the oldest millisecond held
+  (`from` = the documents of it that are held), then goes below it. It
+  opens its point in time with `Elastic::open_pit_as`, trying each
+  product's spelling, and keeps which one answered - or that none did -
+  in `Shared::elastic` (`ElasticInfo::pit`); no read of the source asks
+  `GET /`. The point in time is closed when the read ends, when a page
+  inside it is refused, and when the read is dropped because its tab
+  stopped.
 - **Times are epoch milliseconds on the wire** (`"format":
   "epoch_millis"` on every range), so a `date` and a `date_nanos` field
   are bounded alike; a hit's time is its sort value, which is
@@ -553,13 +615,12 @@ Load Older needs. It follows §5, with these differences and additions:
 - **A pattern that matches no index is an error the tab words itself.**
   Elasticsearch answers 200 with no shards for it, which would read as
   an empty log; a plain name that does not exist is the server's 404
-  sentence. Shards that fail while others answer are not an error: in
-  a pattern such as `logs-*` an index without the time field fails its
-  shard, and the others' documents are still the log. A time field no
-  index of the pattern has is refused by the server, in its words.
-- **The query**: a whole search body pasted from elsewhere (`{"query":
-  {...}}`) is read as its query. A text that starts with a brace and is
-  not a JSON object is refused in the tab before anything is sent.
+  sentence.
+- **The query**: a pasted search body is told from a clause by its
+  top-level keys (`BODY_KEYS` in `tool_logs::elastic`); an object with
+  a `query` beside anything that is not a search body's key is sent as
+  it is, for the server to refuse. A text that starts with a brace and
+  is not a JSON object is refused in the tab before anything is sent.
 - **A record's fields**: an object is flattened to dotted paths, an
   array or a number is its JSON text, a null is left out, and `_index`
   and `_id` come last. The text is parsed as any plain line is, so a
@@ -568,7 +629,11 @@ Load Older needs. It follows §5, with these differences and additions:
 - **Errors**: the toolbar's chip says Failed with the sentence as its
   tooltip, and the pane shows the sentence in place of the list; once
   lines are in the list a later failure is in the status line, in the
-  error colour - as the HTTP server source does (GOTCHAS, Logs).
+  error colour - as the HTTP server source does (GOTCHAS, Logs). What
+  is not a failure but should be known is in the status line in the
+  warning colour: a partial answer with its reason, a tab that is
+  behind, a lag window that was shortened, and a millisecond whose
+  rest was passed over.
 - **The form**: the Index Pattern's list is the cluster's open indices
   that are not the server's own (`.`-prefixed), read once per
   connection; the profile's Default Index Pattern starts the field.
@@ -585,10 +650,17 @@ Load Older needs. It follows §5, with these differences and additions:
   it. The vault is read before the read starts.
 - **Not in this item**: Open in Kibana on the Logs toolbar (FEAT-0170).
 - **Tests**: `tool-logs/tests/elastic_source.rs` on a mock server over
-  a real socket (the first read, the poll's overlap and dedupe, a
-  millisecond fuller than a page, Load Older with and without a point
-  in time and from an empty window, the refusals, Query DSL, a read and
-  a Load Older stopped part-way, the form's count),
-  `tool-logs/tests/elastic_live.rs` behind `HS_ELASTIC` (the bench's
-  `hs-logs` read whole, 360 records, page by page), and the unit tests
-  of `elastic.rs`, `source.rs` and `ui.rs`.
+  a real socket. Most of it reads from a small index that answers a
+  search by what it asks for (range, order, `from`, `size`,
+  `search_after`), so a read is checked by what it ends up holding: a
+  late document shown once, a future-dated one, the bounded memory, a
+  crowded millisecond in Follow, the drain across intervals with
+  History Lines 1 and 10,000, a partial poll, first read and Load
+  Older, Load Older with Elasticsearch's point in time, OpenSearch's
+  and none, a crowded second read back in each of the three, the
+  cluster's root never asked, an empty window, the refusals, Query
+  DSL, a read stopped in flight, an answer after the stop, a point in
+  time closed on a stop and on a refusal, and the form's count.
+  `tool-logs/tests/elastic_live.rs` behind `HS_ELASTIC` reads the
+  bench's `hs-logs` whole, 360 records, page by page; the unit tests
+  are in `elastic.rs`, `source.rs` and `ui.rs`.

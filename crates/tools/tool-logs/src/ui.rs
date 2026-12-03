@@ -408,11 +408,12 @@ fn ensure_elastic_indices(form: &Arc<Mutex<ElasticForm>>, s: &Services, conn_id:
             ..Default::default()
         };
     }
-    // The profile and the vault are read here, on the UI thread.
-    let client = crate::elastic::client(s, conn_id);
+    // The profile and the vault are read here, on the UI thread; the
+    // client, whose making reads the CA file, is built on the runtime.
+    let config = crate::elastic::config(s, conn_id);
     let (slot, conn, waker) = (form.clone(), conn_id.to_string(), s.runtime.waker());
     s.runtime.spawn(async move {
-        let result = match client {
+        let result = match config.and_then(hs_core::elastic::Elastic::new) {
             Ok(c) => c.indices().await.map(|list| {
                 Arc::new(
                     list.into_iter()
@@ -450,11 +451,11 @@ fn ensure_elastic_fields(form: &Arc<Mutex<ElasticForm>>, s: &Services, conn_id: 
         e.fields_for = (conn_id.to_string(), index.to_string());
         e.fields = Arc::default();
     }
-    let client = crate::elastic::client(s, conn_id);
+    let config = crate::elastic::config(s, conn_id);
     let key = (conn_id.to_string(), index.to_string());
     let (slot, waker) = (form.clone(), s.runtime.waker());
     s.runtime.spawn(async move {
-        let fields = match client {
+        let fields = match config.and_then(hs_core::elastic::Elastic::new) {
             Ok(c) => c
                 .mapping(&key.1)
                 .await
@@ -487,15 +488,19 @@ fn start_elastic_test(
         e.test = None;
         e.asked
     };
-    // The profile and the vault are read here, on the UI thread.
-    let ready = crate::elastic::client(s, conn_id).and_then(|client| {
+    // The profile and the vault are read here, on the UI thread; the
+    // client is built on the runtime.
+    let ready = crate::elastic::config(s, conn_id).and_then(|config| {
         crate::elastic::Search::new(index, query, time_field, 1)
-            .map(|search| (client, search))
+            .map(|search| (config, search))
             .map_err(|e| e.sentence(s, index))
     });
     let (slot, words, waker) = (form.clone(), s.clone(), s.runtime.waker());
     s.runtime.spawn(async move {
-        let out = match ready {
+        let built = ready.and_then(|(config, search)| {
+            hs_core::elastic::Elastic::new(config).map(|client| (client, search))
+        });
+        let out = match built {
             Ok((client, search)) => {
                 let now = chrono::Utc::now().timestamp_millis();
                 crate::elastic::count(&client, &search, now)

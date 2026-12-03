@@ -86,7 +86,6 @@ fn client(base: &str, auth: Auth) -> Elastic {
         auth,
         tls: Tls::default(),
         timeout: Duration::from_secs(5),
-        kibana_url: String::new(),
         index_pattern: String::new(),
     })
     .expect("client")
@@ -340,6 +339,103 @@ fn a_server_without_a_point_in_time_is_not_asked_for_one() {
         );
         assert_eq!(asked(&mock.seen.lock().unwrap()), ["GET /"], "{number}");
     }
+}
+
+/// A version that should have a point in time and a server that refuses
+/// to open one - a build without the API behind a 7.10 number, a proxy
+/// that does not pass it: the client says there is none, and the caller
+/// pages by time. The 405 is the sentence Elasticsearch gives a path it
+/// has no handler for, written from its reference; the 400 and the 404
+/// are a gateway's.
+#[test]
+fn a_refused_point_in_time_is_none_not_a_failure() {
+    for (status, body) in [
+        (
+            405,
+            r#"{"error":"Incorrect HTTP method for uri [/logs-*/_pit?keep_alive=1m] and method [POST], allowed: [GET, PUT, HEAD, DELETE]","status":405}"#,
+        ),
+        (
+            400,
+            r#"{"error":{"root_cause":[{"type":"illegal_argument_exception","reason":"request [/logs-*/_pit] contains unrecognized parameter: [keep_alive]"}],"type":"illegal_argument_exception","reason":"request [/logs-*/_pit] contains unrecognized parameter: [keep_alive]"},"status":400}"#,
+        ),
+        (404, r#"{"message":"no such route"}"#),
+    ] {
+        let mock = serve(Arc::new(move |r: &Seen| match r.path.as_str() {
+            "/" => reply(200, INFO_ES),
+            _ => reply(status, body),
+        }));
+        let es = client(&mock.base, Auth::None);
+        assert_eq!(
+            run(es.open_pit("logs-*")).expect("no pit"),
+            None,
+            "{status}"
+        );
+        assert_eq!(
+            asked(&mock.seen.lock().unwrap()),
+            ["GET /", "POST /logs-*/_pit?keep_alive=1m"],
+            "{status}"
+        );
+    }
+    // A refused credential is still a failure: there is nothing to page.
+    let mock = serve(Arc::new(|r: &Seen| match r.path.as_str() {
+        "/" => reply(200, INFO_ES),
+        _ => reply(401, UNAUTHORIZED),
+    }));
+    let es = client(&mock.base, Auth::None);
+    assert!(run(es.open_pit("logs-*")).is_err());
+}
+
+/// An index pattern is checked before it is put in a path: `..` would
+/// leave a base that has a path of its own, and a slash would reach
+/// another endpoint. What is refused is never sent.
+#[test]
+fn an_index_that_would_leave_its_path_is_refused_unsent() {
+    let mock = serve(Arc::new(|_: &Seen| reply(200, SEARCH)));
+    // A cluster behind a gateway, below a path.
+    let es = client(&format!("{}/es", mock.base), Auth::None);
+    for bad in [
+        "",
+        "  ",
+        ".",
+        "..",
+        "logs-*,..",
+        "logs-*,,app-*",
+        "../_cluster/settings",
+        "a/b",
+        "a\\b",
+        "a b",
+        "a?pretty",
+        "a#b",
+        "a\u{7}b",
+        "<logs-{now/d}>",
+    ] {
+        let e = run(es.search(bad, &json!({}))).unwrap_err();
+        assert!(e.starts_with("the index pattern"), "{bad:?}: {e}");
+        assert!(run(es.mapping(bad)).is_err(), "{bad:?}");
+    }
+    assert!(
+        mock.seen.lock().unwrap().is_empty(),
+        "nothing refused was sent"
+    );
+    for good in [
+        "hs-logs",
+        "logs-*,app-*",
+        ".kibana",
+        "-logs-old",
+        "logs-2026.12.03",
+    ] {
+        run(es.search(good, &json!({}))).unwrap_or_else(|e| panic!("{good}: {e}"));
+    }
+    assert_eq!(
+        asked(&mock.seen.lock().unwrap()),
+        [
+            "POST /es/hs-logs/_search",
+            "POST /es/logs-*,app-*/_search",
+            "POST /es/.kibana/_search",
+            "POST /es/-logs-old/_search",
+            "POST /es/logs-2026.12.03/_search",
+        ]
+    );
 }
 
 #[test]

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use chrono::DateTime;
 use hs_core::Services;
-use hs_core::elastic::{Elastic, ElasticFields, Hit, Page};
+use hs_core::elastic::{Elastic, ElasticConfig, ElasticFields, Hit, Page, SIGN_IN_IN_ADDRESS};
 use hs_core::service_auth::AuthError;
 use serde_json::{Map, Value, json};
 
@@ -36,23 +36,30 @@ const TEXT_FIELDS: [&str; 4] = ["message", "log", "msg", "event.original"];
 /// The fields a hit's level is taken from, in order.
 const LEVEL_FIELDS: [&str; 3] = ["log.level", "level", "severity"];
 
-/// The client for a saved `elasticsearch` profile. The vault is read
-/// here, on the calling thread, so a locked vault is a sentence rather
-/// than a task that never answers.
-pub fn client(services: &Services, conn_id: &str) -> Result<Elastic, String> {
+/// A saved `elasticsearch` profile resolved for the client. The profile,
+/// the environment's variables and the vault are read here, on the
+/// calling thread, so a locked vault is a sentence rather than a task
+/// that never answers.
+///
+/// The client itself is built from this on the runtime
+/// (`Elastic::new`): building it reads the profile's CA file, and a file
+/// on a share that does not answer must not hold the window.
+pub fn config(services: &Services, conn_id: &str) -> Result<ElasticConfig, String> {
     let Some(profile) = services.connections.read().by_id(conn_id).cloned() else {
         return Err(services.t("logs-no-profile"));
     };
     let envs = services.environments.read().clone();
     let env_id = profile.environment.clone();
     let lookup = move |v: &str| envs.substitute(v, env_id.as_deref(), &[]);
-    let cfg = ElasticFields::from_table(&profile.fields)
+    ElasticFields::from_table(&profile.fields)
         .resolve(services.secrets.as_ref(), &lookup)
         .map_err(|e| match e {
             AuthError::VaultLocked => services.t("logs-vault-locked"),
+            AuthError::Secret(why) if why == SIGN_IN_IN_ADDRESS => {
+                services.t("conn-elastic-url-sign-in")
+            }
             other => other.to_string(),
-        })?;
-    Elastic::new(cfg)
+        })
 }
 
 /// The profile's Default Index Pattern, which the Add Source form starts

@@ -325,7 +325,7 @@ fn the_elasticsearch_form_shows_only_the_chosen_credentials_fields() {
     assert!(!shown(elastic_state("token", "", ""), "Username"));
     assert!(shown(elastic_state("api-key", "", ""), "API Key"));
     assert!(!shown(elastic_state("api-key", "", ""), "Header"));
-    // Test Connection is offered, and the saved profile has somewhere to open.
+    // Test Connection is offered, and so is Use Saved Credential.
     assert!(crate::conn_test::testable("elasticsearch"));
     assert!(crate::credentials::accepts("elasticsearch"));
 }
@@ -354,6 +354,15 @@ fn a_saved_elasticsearch_secret_is_in_the_vault_and_nowhere_else() {
         h.get_by_label("Save").click();
         h.run();
         let saved = s.connections.read().by_id(&id).cloned().expect("saved");
+        // No activity opens the kind as a connection yet (the NoSQL one
+        // will, with its Search tab): the save leads nowhere it cannot go.
+        assert!(
+            !h.state()
+                .effects
+                .iter()
+                .any(|e| matches!(e, SettingsEffect::OpenConnection { .. })),
+            "{auth}: nothing is opened"
+        );
         let f = ElasticFields::from_table(&saved.fields);
         let reference = hs_core::secrets::SecretRef::parse(&f.credential.secret)
             .unwrap_or_else(|| panic!("{auth}: the profile keeps a reference"));
@@ -422,6 +431,64 @@ fn a_locked_vault_refuses_to_save_an_elasticsearch_secret() {
             "{} holds the typed secret",
             file.display()
         );
+    }
+}
+
+/// A sign-in typed into the cluster's address, or Kibana's, would be
+/// written to the profile in plain text and shown as its host: the form
+/// says so under the field, the save is refused with the reason, and
+/// nothing of it reaches the data folder.
+#[test]
+fn an_elasticsearch_address_with_a_sign_in_is_not_saved() {
+    let password = "changeme-91c3";
+    for in_kibana in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let boot = boot(dir.path());
+        let s = &boot.services;
+        s.secrets
+            .initialize(&secrecy::SecretString::from("master".to_string()))
+            .unwrap();
+        let mut state = elastic_state("none", "", "");
+        let id = state.conn_selected.clone().unwrap();
+        {
+            let (draft, _) = state.conn_draft.as_mut().unwrap();
+            let mut f = hs_core::elastic::ElasticFields::from_table(&draft.fields);
+            if in_kibana {
+                f.kibana_url = format!("https://elastic:{password}@kibana.example.com");
+            } else {
+                f.url = format!("https://elastic:{password}@127.0.0.1:9200");
+            }
+            f.write_into(&mut draft.fields);
+        }
+        let mut h = harness(s, state);
+        h.run();
+        let sentence = s.t("conn-elastic-url-sign-in");
+        assert!(sentence.starts_with("Put the sign-in in the Credential fields"));
+        assert!(
+            h.query_all_by_label_contains(&sentence).next().is_some(),
+            "the form says why under the field (Kibana: {in_kibana})"
+        );
+        h.get_by_label("Save").click();
+        h.run();
+        assert!(s.connections.read().by_id(&id).is_none(), "nothing saved");
+        let st = h.state();
+        assert!(
+            st.effects.iter().any(|e| matches!(
+                e,
+                SettingsEffect::Toast(hs_core::tool::ToastLevel::Warning, why) if *why == sentence
+            )),
+            "the refusal is said"
+        );
+        assert!(st.state.conn_draft.is_some(), "the form stays open");
+        s.secrets.lock();
+        for file in files_under(dir.path()) {
+            let bytes = std::fs::read(&file).unwrap();
+            assert!(
+                !String::from_utf8_lossy(&bytes).contains(password),
+                "{} holds the address's password",
+                file.display()
+            );
+        }
     }
 }
 

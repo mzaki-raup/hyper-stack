@@ -69,6 +69,10 @@ pub struct Row {
     pub key_secret: Password,
     /// Key material that is not itself a secret: the SSH key file.
     pub key: String,
+    /// What kind of credential the secret is, where the profile says so
+    /// (`password`, `token`, `api-key`): an Elasticsearch profile's. Empty
+    /// for every source that keeps a user and a password and no kind.
+    pub auth: String,
 }
 
 fn port(p: u16) -> String {
@@ -122,9 +126,14 @@ pub fn row(profile: &ConnectionProfile) -> Option<Row> {
         }
         "elasticsearch" => {
             let v = hs_core::elastic::ElasticFields::from_table(f);
-            r.host = v.url;
+            // A profile written by hand can hold a sign-in in its
+            // address, which the form refuses: it is not shown.
+            r.host = hs_core::elastic::without_sign_in(&v.url);
             r.user = v.credential.user;
             r.password = Password::read(&v.credential.secret);
+            // A token and an API key are not a password another
+            // connection could sign in with (`offered`).
+            r.auth = v.credential.auth;
         }
         kind if hs_core::connections::is_automation_kind(kind) => {
             let v = tool_automation::profile::AutomationFields::from_table(kind, f);
@@ -231,6 +240,7 @@ fn blank(id: String, name: String, kind: &str) -> Row {
         password: Password::None,
         key_secret: Password::None,
         key: String::new(),
+        auth: String::new(),
     }
 }
 
@@ -274,11 +284,25 @@ pub fn rows_from(
     out
 }
 
+/// Whether a saved credential is offered to a connection of `kind` in Use
+/// Saved Credential: like for like. A row that says it is a token or an
+/// API key is offered only where the kind it is travels with it - an
+/// Elasticsearch profile, whose credential takes the saved one's kind
+/// ([`apply`]); everywhere else it would be sent as a password.
+pub fn offered(row: &Row, kind: &str) -> bool {
+    kind == "elasticsearch" || matches!(row.auth.as_str(), "" | "password")
+}
+
 /// Write a user and a password reference into a profile, in the fields its
 /// kind keeps them in: what [`row`] reads, written back (FEAT-0125, a
 /// saved credential reused in another connection). False for a kind that
 /// keeps no user and password.
-pub fn apply(profile: &mut ConnectionProfile, user: &str, secret: &str) -> bool {
+///
+/// `auth` is the saved credential's kind ([`Row::auth`]; empty reads as a
+/// password). An Elasticsearch profile takes it with the secret, so a
+/// password reused on a profile set to API Key is not sent as an API key.
+/// The other kinds keep the kind they had, as before.
+pub fn apply(profile: &mut ConnectionProfile, auth: &str, user: &str, secret: &str) -> bool {
     let f = &mut profile.fields;
     // A credential with no kind yet signs in with a password.
     let set = |c: &mut hs_core::service_auth::Credential| {
@@ -316,7 +340,12 @@ pub fn apply(profile: &mut ConnectionProfile, user: &str, secret: &str) -> bool 
         }
         "elasticsearch" => {
             let mut v = hs_core::elastic::ElasticFields::from_table(f);
-            set(&mut v.credential);
+            v.credential.user = user.to_string();
+            v.credential.secret = secret.to_string();
+            v.credential.auth = match auth {
+                "token" | "api-key" => auth.to_string(),
+                _ => "password".into(),
+            };
             v.write_into(f);
         }
         kind if hs_core::connections::is_automation_kind(kind) => {
@@ -380,7 +409,7 @@ pub fn accepts(kind: &str) -> bool {
         kind: kind.to_string(),
         ..Default::default()
     };
-    apply(&mut probe, "", "")
+    apply(&mut probe, "", "", "")
 }
 
 /// Every saved credential the services know of, for Settings → Security.
@@ -433,7 +462,7 @@ mod tests {
         ] {
             assert!(accepts(kind), "{kind} keeps a credential");
             let mut p = profile(kind, "");
-            assert!(apply(&mut p, "ada", "secret:01COPY"));
+            assert!(apply(&mut p, "", "ada", "secret:01COPY"));
             let r = row(&p).unwrap_or_else(|| panic!("{kind} is listed"));
             assert_eq!(r.user, "ada", "{kind}");
             assert_eq!(
@@ -447,6 +476,68 @@ mod tests {
             "a cluster's token is not a user and password"
         );
         assert!(!accepts("api"));
+    }
+
+    /// A saved credential keeps its kind when it is reused on an
+    /// Elasticsearch profile: a password put on a profile set to API Key
+    /// would otherwise be sent as `Authorization: ApiKey <password>`. And
+    /// a token or an API key is not offered where it would be a password.
+    #[test]
+    fn a_reused_credential_keeps_its_kind_on_an_elasticsearch_profile() {
+        use hs_core::elastic::ElasticFields;
+        let elastic = |auth: &str| {
+            profile(
+                "elasticsearch",
+                &format!(
+                    "[elasticsearch]\nurl = \"https://es:9200\"\nauth = \"{auth}\"\nsecret = \"secret:01OLD\"\n"
+                ),
+            )
+        };
+        for (was, saved, becomes) in [
+            ("api-key", "", "password"),
+            ("api-key", "password", "password"),
+            ("password", "api-key", "api-key"),
+            ("none", "token", "token"),
+        ] {
+            let mut p = elastic(was);
+            assert!(apply(&mut p, saved, "ada", "secret:01COPY"));
+            let c = ElasticFields::from_table(&p.fields).credential;
+            assert_eq!(c.auth, becomes, "{was} given a saved {saved:?}");
+            assert_eq!(
+                (c.user.as_str(), c.secret.as_str()),
+                ("ada", "secret:01COPY")
+            );
+        }
+        // The row says which kind it is, and only like is offered for like.
+        let key = row(&elastic("api-key")).expect("listed");
+        assert_eq!(key.auth, "api-key");
+        assert!(offered(&key, "elasticsearch"));
+        assert!(
+            !offered(&key, "db"),
+            "an API key is not a database password"
+        );
+        let password = row(&elastic("password")).expect("listed");
+        assert!(offered(&password, "db") && offered(&password, "elasticsearch"));
+        // A source that keeps no kind is a user and a password, as before.
+        let db = row(&profile(
+            "db",
+            "[db]\nuser = \"app\"\npassword = \"secret:01HQ\"\n",
+        ))
+        .expect("listed");
+        assert_eq!(db.auth, "");
+        assert!(offered(&db, "ssh") && offered(&db, "elasticsearch"));
+    }
+
+    /// A sign-in in a hand-written profile's address is not shown on the
+    /// credentials page.
+    #[test]
+    fn an_elasticsearch_rows_host_never_shows_a_sign_in() {
+        let r = row(&profile(
+            "elasticsearch",
+            "[elasticsearch]\nurl = \"https://elastic:changeme@es.example.com:9200\"\n",
+        ))
+        .expect("listed");
+        assert_eq!(r.host, "https://es.example.com:9200");
     }
 
     #[test]

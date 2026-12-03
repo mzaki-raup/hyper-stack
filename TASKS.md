@@ -237,7 +237,7 @@ Change Request : CR-0104
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the bench Elasticsearch: add the connection with a password and again with the API key, Test Connection, a wrong password's sentence; the form through *Checking a screen*
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** until FEAT-0169 the NoSQL activity cannot open the kind: `tool_for_kind` already answers `nosql`, so Connect, and the save of a new profile, land on its "not a document store" sentence. Docs so far (2026-12-03): the spec's *As built*, CHANGELOG, GOTCHAS and `bench/README.md` (`HS_ELASTIC_API_KEY`); README and CHECKLIST are still to do, so the box stays open. `fmt`, `clippy -D warnings` and the tests of `hs-core` and `hyperstack` ran; the whole gate did not.
+- **Notes:** until FEAT-0169 no activity opens the kind as a connection, and `tool_for_kind("elasticsearch")` answers nothing (review, 2026-12-03: the arm had answered `nosql`, which sent Connect and a new profile's save to a tab that could not open it); the arm moves to `nosql` with FEAT-0169. The review's other fixes, same day: an address that carries a sign-in is refused and never saved, an index pattern is checked before it is put in a path, a point in time the server refuses falls back to paging by time (the OSS build is not asked), the client is built on the runtime, the Kibana URL no longer holds up the cluster's resolve, and a reused credential keeps its kind. Docs so far (2026-12-03): the spec's *As built*, CHANGELOG, GOTCHAS and `bench/README.md` (`HS_ELASTIC_API_KEY`); README and CHECKLIST are still to do, so the box stays open. `fmt`, `clippy -D warnings` and the tests of `hs-core` and `hyperstack` ran; the whole gate did not.
 
 ### FEAT-0168 · Logs: an Elasticsearch source
 - **State:** In-Progress · **Spec:** docs/tools/elk.md §5 (and the source row in docs/tools/logs.md §4) · **Phase:** M
@@ -268,6 +268,7 @@ Change Request : CR-0104
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the bench Elasticsearch: the three seeded indices with their figures, a mapping read, a `match` query on `hs-orders` and a page of it, an aggregation, a hit beside the list, the column hidden, shown and dragged; the tab through *Checking a screen*, at the default size and a narrow window
 - [ ] Docs: spec (an *As built* note) · docs/tools/nosql.md · README (feature text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** this item also moves the launcher: `launcher::tool_for_kind("elasticsearch")` answers nothing until the Search tab can open the kind, and its arm goes to `nosql` here, with `tool-nosql`'s `KINDS` - the launcher's test `kinds_map_to_their_tools` fails as soon as `KINDS` lists the kind and the arm has not moved. `Index::docs` from `_cat/indices` counts nested objects (the bench's `hs-orders` reads 185 for 60 orders): the Overview says which count it shows.
 
 ### FEAT-0170 · Kibana: Open in Kibana and saved objects
 - **State:** Pending · **Spec:** docs/tools/elk.md §7 · **Phase:** M

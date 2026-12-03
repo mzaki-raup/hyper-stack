@@ -30,9 +30,12 @@ pub fn tool_for_kind(kind: &str) -> Option<&'static str> {
         "s3" | "webdav" | "nexus" => Some("s3"),
         "db" => Some("db"),
         "redis" | "valkey" => Some("redis"),
-        // An Elasticsearch or OpenSearch cluster opens in the NoSQL
-        // activity too, in a tab of its own shape (docs/tools/elk.md §6).
-        "mongodb" | "couchdb" | "qdrant" | "elasticsearch" => Some("nosql"),
+        // Not `elasticsearch` yet: the NoSQL activity opens it once its
+        // Search tab is built (FEAT-0169, docs/tools/elk.md §6). Until
+        // then no activity takes the profile as a connection - the Logs
+        // activity picks it in Add Source - and an answer here would send
+        // Connect to a tab that cannot open it.
+        "mongodb" | "couchdb" | "qdrant" => Some("nosql"),
         // Every container kind opens in the Container activity, so a
         // host pinned to Home or saved from Settings has somewhere to
         // go and its rail entry is un-hidden on save (ADR-026).
@@ -510,10 +513,16 @@ mod tests {
         for k in hs_core::connections::TRACKER_KINDS {
             assert_eq!(tool_for_kind(k), Some("tracker"), "{k}");
         }
-        // A cluster of indices opens there too (FEAT-0167).
-        assert_eq!(tool_for_kind("elasticsearch"), Some("nosql"));
-        // No tool opens this kind yet.
+        // No tool opens these kinds as a connection yet. An Elasticsearch
+        // profile is read by the Logs activity's Add Source; the NoSQL
+        // activity opens it with FEAT-0169, and nothing may send Connect
+        // there before it can.
         assert_eq!(tool_for_kind("cassandra"), None);
+        assert_eq!(tool_for_kind("elasticsearch"), None);
+        assert!(
+            !tool_nosql::ui::KINDS.contains(&"elasticsearch"),
+            "the NoSQL activity lists the kind: the launcher's arm moves to it"
+        );
     }
 
     #[test]

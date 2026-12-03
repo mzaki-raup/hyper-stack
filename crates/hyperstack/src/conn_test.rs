@@ -515,9 +515,23 @@ fn probe(
         "elasticsearch" => {
             let cfg = hs_core::elastic::ElasticFields::from_table(fields)
                 .resolve(secrets, &lookup)
-                .map_err(elastic_error)?;
-            let client = hs_core::elastic::Elastic::new(cfg).map_err(Outcome::Failed)?;
+                .map_err(|e| match e {
+                    // The one refusal the form words itself.
+                    hs_core::service_auth::AuthError::Secret(why)
+                        if why == hs_core::elastic::SIGN_IN_IN_ADDRESS =>
+                    {
+                        Outcome::Failed(s.t("conn-elastic-url-sign-in"))
+                    }
+                    other => elastic_error(other),
+                })?;
             Ok(Box::pin(async move {
+                // Built here, on the runtime: making the client reads the
+                // profile's CA file, and one on a share that does not
+                // answer must not hold the window.
+                let client = match hs_core::elastic::Elastic::new(cfg) {
+                    Ok(client) => client,
+                    Err(e) => return Outcome::Failed(e),
+                };
                 match client.info().await {
                     Ok(info) => Outcome::Ok(info.describe()),
                     Err(e) => Outcome::Failed(e),
@@ -677,6 +691,57 @@ mod tests {
             ])),
             Outcome::MissingVariables("es_url".into())
         );
+    }
+
+    /// Starting a test of an Elasticsearch profile touches no file: the
+    /// CA file is read where the client is built, in the future the
+    /// runtime runs, so a file that cannot be read is that future's
+    /// answer and not something the window waited for.
+    #[test]
+    fn an_elasticsearch_test_reads_its_ca_file_on_the_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = hs_core::paths::DataDir::resolve(Some(&dir.path().join("data"))).unwrap();
+        let boot = crate::bootstrap::services(
+            paths,
+            Arc::new(hs_core::runtime::NoopWaker),
+            hs_core::secrets::KdfParams::FAST,
+        )
+        .unwrap();
+        let elastic = |url: &str| {
+            let f = hs_core::elastic::ElasticFields {
+                url: url.into(),
+                ca_file: dir.path().join("none.pem").to_string_lossy().to_string(),
+                ..Default::default()
+            };
+            let mut profile = ConnectionProfile {
+                name: "es".into(),
+                kind: "elasticsearch".into(),
+                ..Default::default()
+            };
+            f.write_into(&mut profile.fields);
+            profile
+        };
+        let realms = Arc::new(Mutex::new(Vec::new()));
+        let probe_of = |url: &str| probe(&boot.services, &elastic(url), realms.clone());
+        let Ok(future) = probe_of("https://127.0.0.1:9200") else {
+            panic!("the profile resolves without its CA file being read");
+        };
+        let handle = boot.services.runtime.spawn(future);
+        let outcome = boot.services.runtime.handle().block_on(handle).unwrap();
+        assert!(
+            matches!(&outcome, Outcome::Failed(e) if e.contains("could not be read")),
+            "{outcome:?}"
+        );
+        // A sign-in in the address is refused before anything is tried,
+        // in the form's own words.
+        let Err(refused) = probe_of("https://elastic:changeme@127.0.0.1:9200") else {
+            panic!("an address with a sign-in is not tested");
+        };
+        let Outcome::Failed(why) = refused else {
+            panic!("{refused:?}");
+        };
+        assert!(why.starts_with("Put the sign-in"), "{why}");
+        assert!(!why.contains("changeme"));
     }
 
     #[test]

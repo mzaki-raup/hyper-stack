@@ -25,7 +25,6 @@ fn client(url: &str, auth: Auth) -> Elastic {
         auth,
         tls: Tls::default(),
         timeout: Duration::from_secs(30),
-        kibana_url: String::new(),
         index_pattern: String::new(),
     })
     .expect("client")

@@ -5876,7 +5876,9 @@ conn-tracker-hint-redmine-key = Your API key (My account → API access key), se
 
 ## Elasticsearch connection form (docs/tools/elk.md §3)
 conn-elastic-url-hint = One node or the load balancer of an Elasticsearch or OpenSearch cluster, starting with http:// or https://. Variables are allowed.
+conn-elastic-url-sign-in = Put the sign-in in the Credential fields, not in the address. An address with a user name or a password in it is not saved.
 conn-elastic-hint-none = For a cluster with security turned off: nothing is sent to sign in.
+conn-elastic-hint-password = A user of the cluster and its password, sent as HTTP Basic. The password is stored in the vault.
 conn-elastic-hint-token = A bearer token, such as a service-account token. Stored in the vault.
 conn-elastic-hint-api-key = The encoded key the server shows once when the key is made, sent as Authorization: ApiKey. Stored in the vault.
 conn-elastic-verify-tls-off = The server's certificate is not checked. Use a CA file instead where you can.

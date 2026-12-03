@@ -5234,6 +5234,15 @@ fn save_draft(
                 draft.fields = table.clone();
             } else if is_elastic {
                 let mut f = hs_core::elastic::ElasticFields::from_table(&table);
+                // A sign-in typed into an address would be written to the
+                // profile as it is, in plain text: nothing is saved.
+                if f.address_has_sign_in() {
+                    effects.push(SettingsEffect::Toast(
+                        hs_core::tool::ToastLevel::Warning,
+                        s.t("conn-elastic-url-sign-in"),
+                    ));
+                    return false;
+                }
                 secrets_ok = store_typed_secrets(s, &draft.name, f.secret_fields(), effects);
                 f.write_into(&mut table);
                 draft.fields = table.clone();
@@ -5279,11 +5288,14 @@ fn save_draft(
 
 /// The Use Saved Credential dropdown (FEAT-0125): every other saved
 /// credential held in the vault, by name, user and kind - never its
-/// secret. Read only while the list is open, not every frame.
+/// secret. Read only while the list is open, not every frame. A token or
+/// an API key is offered only to a `kind` that takes it as one
+/// (`credentials::offered`), and its row says which it is.
 fn reuse_credential_pick(
     ui: &mut egui::Ui,
     s: &Services,
     own_id: &str,
+    kind: &str,
 ) -> Option<crate::credentials::Row> {
     use crate::credentials::Password;
     let mut picked = None;
@@ -5294,12 +5306,18 @@ fn reuse_credential_pick(
             let rows: Vec<_> = crate::credentials::rows(s)
                 .into_iter()
                 .filter(|r| r.id != own_id && matches!(r.password, Password::Vault(_)))
+                .filter(|r| crate::credentials::offered(r, kind))
                 .collect();
             if rows.is_empty() {
                 ui.label(s.t("conn-reuse-credential-none"));
             }
             for r in rows {
-                let kind = credential_type(s, &r);
+                let mut kind = credential_type(s, &r);
+                match r.auth.as_str() {
+                    "token" => kind = format!("{kind} · {}", s.t("conn-queue-auth-token")),
+                    "api-key" => kind = format!("{kind} · {}", s.t("conn-queue-auth-api-key")),
+                    _ => {}
+                }
                 let label = if r.user.is_empty() {
                     format!("{} · {kind}", r.name)
                 } else {
@@ -5340,7 +5358,7 @@ fn reuse_credential(
     });
     match copied {
         Ok(new) => {
-            crate::credentials::apply(draft, &from.user, &new.to_string_ref());
+            crate::credentials::apply(draft, &from.auth, &from.user, &new.to_string_ref());
             effects.push(SettingsEffect::Toast(
                 ToastLevel::Info,
                 s.i18n
@@ -5474,7 +5492,7 @@ fn conn_detail(
             ui.end_row();
             if crate::credentials::accepts(&draft.kind) {
                 form::label(ui, &s.t("conn-reuse-credential"));
-                reused = reuse_credential_pick(ui, s, &draft.id);
+                reused = reuse_credential_pick(ui, s, &draft.id, &draft.kind);
                 ui.end_row();
                 form::row_hint(ui, theme, &s.t("conn-reuse-credential-hint"));
             }
@@ -11946,6 +11964,9 @@ fn elastic_form(
             changed |= form::text_field(ui, &mut f.url, "https://es.example.com:9200").changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("conn-elastic-url-hint"));
+            if hs_core::elastic::has_sign_in(&f.url) {
+                sign_in_warning(ui, theme, s);
+            }
         });
     });
     form::section(ui, theme, &s.t("conn-ssh-section-auth"), |ui| {
@@ -11992,7 +12013,7 @@ fn elastic_form(
                 ui,
                 theme,
                 &s.t(match c.auth.as_str() {
-                    "password" => "conn-ssh-secret-hint",
+                    "password" => "conn-elastic-hint-password",
                     "token" => "conn-elastic-hint-token",
                     "api-key" => "conn-elastic-hint-api-key",
                     _ => "conn-elastic-hint-none",
@@ -12015,6 +12036,9 @@ fn elastic_form(
                 form::text_field(ui, &mut f.kibana_url, "https://kibana.example.com").changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("conn-elastic-kibana-url-hint"));
+            if hs_core::elastic::has_sign_in(&f.kibana_url) {
+                sign_in_warning(ui, theme, s);
+            }
             form::label(ui, &s.t("conn-elastic-index-pattern"));
             changed |= form::text_field(ui, &mut f.index_pattern, "logs-*").changed();
             ui.end_row();
@@ -12024,6 +12048,24 @@ fn elastic_form(
     if changed {
         f.write_into(&mut draft.fields);
     }
+}
+
+/// Why the profile will not be saved, on a row of its own under the
+/// address that carries a user name or a password (`form::field_grid`).
+fn sign_in_warning(ui: &mut egui::Ui, theme: &Theme, s: &Services) {
+    form::label(ui, "");
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(format!(
+                "{} {}",
+                hs_ui::icons::WARNING,
+                s.t("conn-elastic-url-sign-in")
+            ))
+            .color(theme.warning),
+        )
+        .wrap(),
+    );
+    ui.end_row();
 }
 
 /// Verify TLS and CA File, the same rows on every form that has them

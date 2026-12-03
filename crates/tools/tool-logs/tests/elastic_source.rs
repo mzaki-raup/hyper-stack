@@ -134,7 +134,6 @@ fn client(base: &str) -> Arc<Elastic> {
             auth: Auth::None,
             tls: Tls::default(),
             timeout: Duration::from_secs(10),
-            kibana_url: String::new(),
             index_pattern: String::new(),
         })
         .expect("client"),
@@ -512,6 +511,64 @@ fn a_server_without_a_point_in_time_is_paged_by_time_alone() {
     assert_eq!(bound(older), ("lt".into(), T + 10_001));
     assert_eq!(older.get("pit"), None);
     assert_eq!(ids(&shared.lock().records), ["o1", "o2", "k1"]);
+}
+
+/// A 7.10 that has no point in time after all - the OSS build, which is
+/// not asked, and a server that refuses the request, which is asked once:
+/// Load Older does not fail on either, it pages by time (§5).
+#[test]
+fn a_point_in_time_the_server_does_not_have_falls_back_to_paging_by_time() {
+    for (flavor, asked) in [
+        (
+            "oss",
+            vec!["POST /hs-logs/_search", "GET /", "POST /hs-logs/_search"],
+        ),
+        (
+            "default",
+            vec![
+                "POST /hs-logs/_search",
+                "GET /",
+                "POST /hs-logs/_pit?keep_alive=1m",
+                "POST /hs-logs/_search",
+            ],
+        ),
+    ] {
+        let root = json!({
+            "cluster_name": "search",
+            "version": { "number": "7.10.2", "build_flavor": flavor }
+        })
+        .to_string();
+        let mock = serve(Arc::new(move |r: &Seen| {
+            match (r.method.as_str(), r.path.as_str()) {
+                ("GET", "/") => (200, root.clone()),
+                ("POST", "/hs-logs/_search") if bound(&r.body).0 == "gte" => {
+                    (200, page(vec![hit("k1", T + 10_000, "INFO", "kept")]))
+                }
+                ("POST", "/hs-logs/_search") => (
+                    200,
+                    page(vec![hit("o1", T + 8_000, "INFO", "older one")]),
+                ),
+                // As Elasticsearch refuses a path it has no handler for.
+                _ => (
+                    405,
+                    r#"{"error":"Incorrect HTTP method for uri [/hs-logs/_pit?keep_alive=1m] and method [POST], allowed: [GET, PUT, HEAD, DELETE]","status":405}"#.to_string(),
+                ),
+            }
+        }));
+        let es = client(&mock.base);
+        let s = search("", 3);
+        let shared = Window::new(Shared::default());
+        let stop = AtomicBool::new(false);
+        let added = runtime().block_on(async {
+            engine::follow_elastic(&es, &s, 0, &shared, &stop, &wake())
+                .await
+                .expect("the first read");
+            engine::older_elastic(&es, &s, &shared, &stop).await
+        });
+        assert_eq!(added, Ok(1), "{flavor}");
+        assert_eq!(mock.asked(), asked, "{flavor}");
+        assert_eq!(ids(&shared.lock().records), ["o1", "k1"], "{flavor}");
+    }
 }
 
 /// A first read that finds nothing in its 24 hours leaves the window

@@ -73,9 +73,38 @@ pub struct ElasticConfig {
     pub auth: Auth,
     pub tls: Tls,
     pub timeout: Duration,
-    /// Kibana's base, without a trailing slash; empty for none.
-    pub kibana_url: String,
     pub index_pattern: String,
+}
+
+/// What an address that carries a user name or a password is told. A
+/// sign-in there would be saved as plain text and sent as Basic behind
+/// the form's back; the form says the same in its own language
+/// (`conn-elastic-url-sign-in`).
+pub const SIGN_IN_IN_ADDRESS: &str =
+    "Put the sign-in in the Credential fields, not in the address.";
+
+/// Where an address's sign-in is: the bytes of `user:password@` before its
+/// host, where it has one. Read from the text, so an address that is not
+/// one yet (no scheme, a `{{variable}}`) is still looked at.
+fn sign_in_span(url: &str) -> Option<std::ops::Range<usize>> {
+    let start = url.find("://").map_or(0, |i| i + 3);
+    let rest = &url[start..];
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    authority.rfind('@').map(|at| start..start + at + 1)
+}
+
+/// Whether an address carries a user name or a password.
+pub fn has_sign_in(url: &str) -> bool {
+    sign_in_span(url).is_some()
+}
+
+/// An address without its user name and password, for anywhere it is
+/// shown: a profile written by hand can hold one the form would refuse.
+pub fn without_sign_in(url: &str) -> String {
+    match sign_in_span(url) {
+        Some(span) => format!("{}{}", &url[..span.start], &url[span.end..]),
+        None => url.to_string(),
+    }
 }
 
 impl ElasticFields {
@@ -124,25 +153,55 @@ impl ElasticFields {
         self.credential.secret_fields()
     }
 
-    /// Resolve the fields, the environment's variables and the vault
-    /// secret into the client's config.
-    pub fn resolve(
-        &self,
-        secrets: &dyn SecretStore,
+    /// Whether the cluster's address or Kibana's carries a sign-in, as the
+    /// form holds them: such a profile is not saved.
+    pub fn address_has_sign_in(&self) -> bool {
+        has_sign_in(&self.url) || has_sign_in(&self.kibana_url)
+    }
+
+    /// An address with its variables put in, trimmed, without a trailing
+    /// slash: `http` or `https`, and no sign-in.
+    fn address(
+        raw: &str,
         lookup: &dyn Fn(&str) -> std::result::Result<String, Vec<String>>,
-    ) -> std::result::Result<ElasticConfig, AuthError> {
-        let address = |raw: &str| {
-            lookup(raw)
-                .map(|u| u.trim().trim_end_matches('/').to_string())
-                .map_err(AuthError::MissingVariables)
-        };
-        let url = address(&self.url)?;
+    ) -> std::result::Result<String, AuthError> {
+        let url = lookup(raw)
+            .map(|u| u.trim().trim_end_matches('/').to_string())
+            .map_err(AuthError::MissingVariables)?;
+        if has_sign_in(&url) {
+            return Err(AuthError::Secret(SIGN_IN_IN_ADDRESS.into()));
+        }
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             return Err(AuthError::Secret(
                 "The server's address must start with http:// or https://.".into(),
             ));
         }
-        let kibana_url = address(&self.kibana_url)?;
+        Ok(url)
+    }
+
+    /// Kibana's base (or OpenSearch Dashboards'), without a trailing
+    /// slash; empty when the profile names none. Resolved where a link is
+    /// built, not with the cluster: a variable it names and the
+    /// environment lacks is no reason for the cluster not to open.
+    pub fn kibana_url(
+        &self,
+        lookup: &dyn Fn(&str) -> std::result::Result<String, Vec<String>>,
+    ) -> std::result::Result<String, AuthError> {
+        if self.kibana_url.trim().is_empty() {
+            return Ok(String::new());
+        }
+        Self::address(&self.kibana_url, lookup)
+    }
+
+    /// Resolve the fields, the environment's variables and the vault
+    /// secret into the client's config. Nothing is read from disk here:
+    /// the CA file is opened when the client is built, on the runtime.
+    pub fn resolve(
+        &self,
+        secrets: &dyn SecretStore,
+        lookup: &dyn Fn(&str) -> std::result::Result<String, Vec<String>>,
+    ) -> std::result::Result<ElasticConfig, AuthError> {
+        let url = Self::address(&self.url, lookup)?;
         let auth = self
             .credential
             .clone()
@@ -167,7 +226,6 @@ impl ElasticFields {
                     .map(std::path::PathBuf::from),
             },
             timeout: TIMEOUT,
-            kibana_url,
             index_pattern: self.index_pattern.trim().to_string(),
         })
     }
@@ -198,6 +256,10 @@ pub struct Info {
     pub version: String,
     /// The cluster's name.
     pub cluster: String,
+    /// Elasticsearch's `version.build_flavor`: `default`, or `oss` for the
+    /// build without the licensed features. Empty where the server names
+    /// none.
+    pub flavor: String,
 }
 
 impl Info {
@@ -206,11 +268,14 @@ impl Info {
         crate::grafana::parse_version(&self.version).unwrap_or_default()
     }
 
-    /// Whether this server has a point-in-time API: Elasticsearch from
-    /// 7.10, OpenSearch from 2.4.
+    /// Whether this server should have a point-in-time API: Elasticsearch
+    /// from 7.10 - but not its OSS build, which never had one, nor the
+    /// managed domains made from it - and OpenSearch from 2.4. A server
+    /// that refuses to open one all the same is answered in
+    /// [`Elastic::open_pit`].
     pub fn has_pit(&self) -> bool {
         match self.product {
-            Product::Elasticsearch => self.numbers() >= [7, 10, 0],
+            Product::Elasticsearch => self.numbers() >= [7, 10, 0] && self.flavor != "oss",
             Product::OpenSearch => self.numbers() >= [2, 4, 0],
         }
     }
@@ -430,7 +495,7 @@ impl Elastic {
     /// `GET /<index>/_mapping`: each index the name or pattern matches,
     /// with its mappings.
     pub async fn mapping(&self, index: &str) -> Result<Value> {
-        self.get(&format!("/{}/_mapping", index_seg(index))).await
+        self.get(&format!("/{}/_mapping", index_seg(index)?)).await
     }
 
     /// Every alias, by name.
@@ -443,8 +508,8 @@ impl Elastic {
     /// neither for it (a 400 or a 404).
     pub async fn lifecycle(&self, index: &str) -> Result<Option<Value>> {
         let path = match self.info().await?.product {
-            Product::Elasticsearch => format!("/{}/_ilm/explain", index_seg(index)),
-            Product::OpenSearch => format!("/_plugins/_ism/explain/{}", index_seg(index)),
+            Product::Elasticsearch => format!("/{}/_ilm/explain", index_seg(index)?),
+            Product::OpenSearch => format!("/_plugins/_ism/explain/{}", index_seg(index)?),
         };
         let (status, text) = self.call(self.http.request(Method::GET, &path)).await?;
         if matches!(status.as_u16(), 400 | 404) {
@@ -461,7 +526,7 @@ impl Elastic {
     /// `POST /<index>/_search` with a body. It reads, whatever the body
     /// says.
     pub async fn search(&self, index: &str, body: &Value) -> Result<Page> {
-        let path = format!("/{}/_search", index_seg(index));
+        let path = format!("/{}/_search", index_seg(index)?);
         let v = self
             .json(self.http.request(Method::POST, &path).json(body))
             .await?;
@@ -471,25 +536,33 @@ impl Elastic {
     /// Open a point in time over an index or pattern, so a run of pages
     /// is not skewed by documents indexed meanwhile. `None` on a server
     /// that has no point-in-time API; the caller pages by time alone.
+    ///
+    /// The version says which servers should have one, and the server has
+    /// the last word: one that answers the request with 400, 404 or 405 -
+    /// a build without the API behind a number that has it, a gateway
+    /// that does not pass it on - has none either.
     pub async fn open_pit(&self, index: &str) -> Result<Option<String>> {
+        let index = index_seg(index)?;
         let info = self.info().await?;
         if !info.has_pit() {
             return Ok(None);
         }
         let (path, key) = match info.product {
-            Product::Elasticsearch => (
-                format!("/{}/_pit?keep_alive={PIT_KEEP_ALIVE}", index_seg(index)),
-                "id",
-            ),
+            Product::Elasticsearch => (format!("/{index}/_pit?keep_alive={PIT_KEEP_ALIVE}"), "id"),
             Product::OpenSearch => (
-                format!(
-                    "/{}/_search/point_in_time?keep_alive={PIT_KEEP_ALIVE}",
-                    index_seg(index)
-                ),
+                format!("/{index}/_search/point_in_time?keep_alive={PIT_KEEP_ALIVE}"),
                 "pit_id",
             ),
         };
-        let v = self.json(self.http.request(Method::POST, &path)).await?;
+        let (status, text) = self.call(self.http.request(Method::POST, &path)).await?;
+        if matches!(status.as_u16(), 400 | 404 | 405) {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            return Err(error_sentence(status, &text));
+        }
+        let v: Value = serde_json::from_str(&text)
+            .map_err(|e| format!("the server's answer was not JSON: {e}"))?;
         let id = s(&v, key);
         if id.is_empty() {
             return Err("the server opened no point in time".into());
@@ -530,15 +603,40 @@ impl Elastic {
 }
 
 /// An index name, a pattern or a comma-separated list as one path
-/// segment: `*` and `,` stay as they are, everything else that is not a
-/// plain character is percent-encoded, so a name can never reach another
-/// endpoint. Empty reads as every index.
-pub fn index_seg(index: &str) -> String {
+/// segment, or why it cannot be one.
+///
+/// It is checked before it is encoded, because encoding alone does not
+/// keep it in its place: `..` has nothing to encode, and a URL parser
+/// takes it for "one folder up", out of a base that has a path of its
+/// own. So an empty pattern, an empty part of a list, `.` and `..` as a
+/// whole name, and a name holding what no index name may hold and a path
+/// would read (`/`, `\`, `?`, `#`, a space, a control character) are
+/// refused - date math (`<logs-{now/d}>`) with them, since it holds a
+/// slash. What is left is percent-encoded but for `*` and `,`.
+pub fn index_seg(index: &str) -> Result<String> {
     let index = index.trim();
     if index.is_empty() {
-        return "_all".into();
+        return Err("the index pattern is empty".into());
     }
-    seg(index).replace("%2A", "*").replace("%2C", ",")
+    for part in index.split(',') {
+        if part.is_empty() {
+            return Err("the index pattern has an empty name between its commas".into());
+        }
+        if matches!(part, "." | "..") {
+            return Err(format!(
+                "the index pattern cannot name {part}: it is not an index"
+            ));
+        }
+        if let Some(c) = part
+            .chars()
+            .find(|c| matches!(c, '/' | '\\' | '?' | '#' | ' ') || c.is_control())
+        {
+            return Err(format!(
+                "the index pattern holds {c:?}, which an index name cannot"
+            ));
+        }
+    }
+    Ok(seg(index).replace("%2A", "*").replace("%2C", ","))
 }
 
 /// A refusal in words: the server's own explanation
@@ -617,6 +715,7 @@ pub fn parse_info(v: &Value) -> Info {
         },
         version: s(&version, "number"),
         cluster: s(v, "cluster_name"),
+        flavor: s(&version, "build_flavor"),
     }
 }
 
@@ -817,7 +916,6 @@ mod tests {
             .resolve(&Locked, &same)
             .expect("resolved");
         assert_eq!(cfg.url, "https://es.example.com:9200");
-        assert_eq!(cfg.kibana_url, "https://kibana.example.com/s/ops");
         assert_eq!(cfg.index_pattern, "logs-*");
         assert_eq!(
             cfg.auth,
@@ -871,6 +969,58 @@ mod tests {
         );
     }
 
+    /// A sign-in typed into the address would be saved as plain text and
+    /// sent as Basic behind the form's back: it is refused, and the
+    /// refusal does not repeat it.
+    #[test]
+    fn an_address_with_a_sign_in_is_refused() {
+        for url in [
+            "https://elastic:changeme@es.example.com:9200",
+            "https://elastic@es.example.com:9200/",
+            " http://:changeme@127.0.0.1:9200 ",
+        ] {
+            let mut f = fields("none", "", "");
+            f.url = url.into();
+            let e = f.resolve(&Locked, &same).unwrap_err();
+            assert!(
+                matches!(&e, AuthError::Secret(m) if m.starts_with("Put the sign-in")),
+                "{url}: {e}"
+            );
+            assert!(!e.to_string().contains("changeme"), "{e}");
+        }
+        // An `@` further on is not a sign-in.
+        let mut f = fields("none", "", "");
+        f.url = "https://es.example.com:9200/a@b".into();
+        assert!(f.resolve(&Locked, &same).is_ok());
+    }
+
+    /// The Kibana address is optional and is not the cluster's: a variable
+    /// it names and the environment lacks does not stop the cluster's
+    /// profile from resolving.
+    #[test]
+    fn the_cluster_resolves_whatever_the_kibana_address_is() {
+        let mut f = fields("none", "", "");
+        f.kibana_url = "{{KIBANA}}".into();
+        let env = |v: &str| match v {
+            "{{KIBANA}}" => Err(vec!["KIBANA".to_string()]),
+            other => Ok(other.to_string()),
+        };
+        assert!(f.resolve(&Locked, &env).is_ok());
+    }
+
+    /// Resolving a profile reads nothing from disk, so it can run where
+    /// the form is drawn: a CA file that is not there is found when the
+    /// client is built, and that is done on the runtime.
+    #[test]
+    fn the_ca_file_is_read_when_the_client_is_built_not_when_the_profile_resolves() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut f = fields("none", "", "");
+        f.ca_file = dir.path().join("none.pem").to_string_lossy().to_string();
+        let cfg = f.resolve(&Locked, &same).expect("resolved without it");
+        let e = Elastic::new(cfg).err().expect("no such file");
+        assert!(e.contains("could not be read"), "{e}");
+    }
+
     #[test]
     fn ntlm_is_not_a_kind_this_client_sends() {
         let mut table = toml::Table::new();
@@ -908,13 +1058,21 @@ mod tests {
         let at = |product, version: &str| Info {
             product,
             version: version.into(),
-            cluster: String::new(),
+            ..Default::default()
         };
         assert!(at(Product::Elasticsearch, "7.10.2").has_pit());
         assert!(!at(Product::Elasticsearch, "7.9.3").has_pit());
         assert!(at(Product::OpenSearch, "2.4.0").has_pit());
         assert!(!at(Product::OpenSearch, "1.3.14").has_pit());
         assert!(!at(Product::Elasticsearch, "").has_pit());
+        // The OSS build of 7.10 - and the managed domains made from it -
+        // never had one, whatever its number says.
+        let oss = parse_info(&json!({
+            "cluster_name": "search",
+            "version": { "number": "7.10.2", "build_flavor": "oss" }
+        }));
+        assert_eq!(oss.product, Product::Elasticsearch);
+        assert!(!oss.has_pit());
     }
 
     #[test]
@@ -971,16 +1129,96 @@ mod tests {
     }
 
     #[test]
-    fn an_index_pattern_is_one_path_segment() {
-        assert_eq!(index_seg("hs-logs"), "hs-logs");
-        assert_eq!(index_seg(" logs-*,app-* "), "logs-*,app-*");
-        // Date math, and anything that would leave the segment.
-        assert_eq!(index_seg("<logs-{now/d}>"), "%3Clogs-%7Bnow%2Fd%7D%3E");
+    fn an_index_pattern_is_one_path_segment_or_refused() {
+        let ok = |index: &str| index_seg(index).expect("a segment");
+        assert_eq!(ok("hs-logs"), "hs-logs");
+        assert_eq!(ok(" logs-*,app-* "), "logs-*,app-*");
+        // A dot inside a name, a hidden index and an exclusion are names.
+        assert_eq!(ok("logs-2026.12.03"), "logs-2026.12.03");
+        assert_eq!(ok(".kibana"), ".kibana");
+        assert_eq!(ok("logs-*,-logs-old"), "logs-*,-logs-old");
+        // What is left over is encoded, not sent as it is.
+        assert_eq!(ok("a%2Fb"), "a%252Fb");
+        // What would leave the segment, or is no index at all.
+        for bad in [
+            "",
+            " ",
+            ".",
+            "..",
+            "logs-*,..",
+            "logs-*,",
+            "../_cluster/settings",
+            "a/b",
+            "a\\b",
+            "a b",
+            "a?b",
+            "a#b",
+            "a\nb",
+            "<logs-{now/d}>",
+        ] {
+            let e = index_seg(bad).unwrap_err();
+            assert!(e.starts_with("the index pattern"), "{bad:?}: {e}");
+        }
+    }
+
+    /// A sign-in is found in the text of an address, and taken out of one
+    /// that is shown.
+    #[test]
+    fn a_sign_in_is_found_in_an_address_and_taken_out() {
+        for (url, shown) in [
+            (
+                "https://elastic:changeme@es.example.com:9200",
+                "https://es.example.com:9200",
+            ),
+            ("http://elastic@127.0.0.1:9200/", "http://127.0.0.1:9200/"),
+            // No scheme yet, as it is while being typed.
+            ("elastic:changeme@es:9200", "es:9200"),
+            // A password with an `@` of its own.
+            ("https://u:p@ss@es:9200/x", "https://es:9200/x"),
+        ] {
+            assert!(has_sign_in(url), "{url}");
+            assert_eq!(without_sign_in(url), shown);
+        }
+        for url in [
+            "https://es.example.com:9200",
+            "https://es.example.com:9200/path@x?q=a@b",
+            "{{ES_URL}}",
+            "",
+        ] {
+            assert!(!has_sign_in(url), "{url}");
+            assert_eq!(without_sign_in(url), url);
+        }
+    }
+
+    /// Kibana's address is resolved on its own, when a link needs it.
+    #[test]
+    fn the_kibana_address_is_resolved_where_it_is_used() {
+        let f = fields("none", "", "");
         assert_eq!(
-            index_seg("../_cluster/settings"),
-            "..%2F_cluster%2Fsettings"
+            f.kibana_url(&same).as_deref(),
+            Ok("https://kibana.example.com/s/ops")
         );
-        assert_eq!(index_seg(""), "_all");
+        let mut none = fields("none", "", "");
+        none.kibana_url = "  ".into();
+        assert_eq!(none.kibana_url(&same).as_deref(), Ok(""));
+        let mut var = fields("none", "", "");
+        var.kibana_url = "{{KIBANA}}".into();
+        let env = |v: &str| match v {
+            "{{KIBANA}}" => Err(vec!["KIBANA".to_string()]),
+            other => Ok(other.to_string()),
+        };
+        assert_eq!(
+            var.kibana_url(&env),
+            Err(AuthError::MissingVariables(vec!["KIBANA".into()]))
+        );
+        let mut signed = fields("none", "", "");
+        signed.kibana_url = "https://elastic:changeme@kibana.example.com".into();
+        assert_eq!(
+            signed.kibana_url(&same),
+            Err(AuthError::Secret(SIGN_IN_IN_ADDRESS.into()))
+        );
+        assert!(signed.address_has_sign_in());
+        assert!(!f.address_has_sign_in());
     }
 
     #[test]

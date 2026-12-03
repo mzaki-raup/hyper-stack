@@ -76,7 +76,9 @@ itself.
 - Cloud id, several node URLs, client certificates and an SSH tunnel
   (listed in nosql.md §11) are not in this phase.
 - The saved profile appears in Settings → Security → Credentials, and the
-  launcher opens the kind in the NoSQL activity.
+  launcher opens the kind in the NoSQL activity once that activity has
+  its Search tab (FEAT-0169); before that it opens nowhere, and Connect
+  says so.
 
 **What the kind joins.** The kind's name, label, glyph and logo exist
 (`hs_core::connections::KINDS` and `kind_label`, `hs_ui::icons`); no
@@ -90,7 +92,7 @@ profile a working one:
 | `hyperstack/src/settings_ui.rs` | `new_kind_draft` (the kind's defaults); the form's branch in `conn_detail`, before the raw-fields fallback; `save_draft` - the kind joins the forms that write `draft.fields` themselves, and its secret goes through `store_typed_secrets`, which must succeed before the profile is written (a locked vault is an error, never a dropped value); `apply_secret_edit`, so Settings → Security can change the secret. It does **not** join `is_nosql` or the `mongodb`, `couchdb`, `qdrant` arms, which read `NoSqlFields` |
 | `hyperstack/src/credentials.rs` | a read arm in `row` and a write arm in `apply`; `accepts` follows from `apply`, and that is what offers Use Saved Credential on the form |
 | `hyperstack/src/conn_test.rs` | `testable`, an arm in `probe`, and the kind in the test's list |
-| `hyperstack/src/launcher.rs` | `tool_for_kind` answers `nosql`; its test asserts today that no tool opens the kind |
+| `hyperstack/src/launcher.rs` | `tool_for_kind` answers `nosql` **once the NoSQL activity can open the kind** - with FEAT-0169, not before: until then it answers nothing, as its test asserts, so Connect and a new profile's save lead to no tab that cannot open it |
 | `tool-nosql/src/ui.rs` | `KINDS` (§6, §10) |
 | `locales/en.ftl` | the form's labels and hints |
 
@@ -399,9 +401,14 @@ crate, `settings_ui::elastic_form` with the kind's arms in `save_draft`,
 and additions:
 
 - **`info` is asked once per client** and kept; it is what decides a
-  spelling. `open_pit` answers *none* for Elasticsearch before 7.10 and
-  OpenSearch before 2.4 without asking the server for one, and
-  `lifecycle` asks ILM or ISM by the product. A page inside a point in
+  spelling. `open_pit` answers *none* for Elasticsearch before 7.10,
+  for its OSS build of any version (`version.build_flavor: "oss"`,
+  which never had the API - the managed domains made from 7.10 are
+  that build) and for OpenSearch before 2.4, without asking the server
+  for one. The server has the last word all the same: one that is
+  asked and answers 400, 404 or 405 has none either, and the caller
+  pages by time as §5 says, rather than failing. `lifecycle` asks ILM
+  or ISM by the product. A page inside a point in
   time is `search_pit`: `POST /_search` with the point in time's id and
   a keep-alive of a minute in the body. A root answer with no
   `version.number` is a sentence ("this address answered, but not as
@@ -421,10 +428,40 @@ and additions:
 - **Reads are capped**: an answer over 64 MiB is refused with a
   sentence rather than held, and a refusal's body is read only as far
   as 64 KiB.
-- **An index name or pattern is one path segment**: `*` and `,` are
-  kept, everything else that is not a plain character is
-  percent-encoded (date math, a slash), so a name cannot reach another
-  endpoint; an empty one is every index.
+- **An index name or pattern is checked, then made one path segment**
+  (`index_seg`). Encoding alone does not keep a name in its place: `..`
+  has nothing to encode, and the URL parser reads it as "one folder
+  up", out of a base that has a path of its own (`https://gw/es`). So
+  an empty pattern, an empty part of a comma-separated list, `.` and
+  `..` as a whole name, and a name holding `/`, `\`, `?`, `#`, a space
+  or a control character are refused with a sentence, before anything
+  is sent. Date math (`<logs-{now/d}>`) holds a slash and is refused
+  with them; the spec does not ask for it. What is left is
+  percent-encoded but for `*` and `,`.
+- **An address is not where a sign-in goes.** A URL or a Kibana URL
+  that carries a user name or a password (`https://elastic:pw@es:9200`)
+  would be written to the profile as plain text, shown as its host in
+  Settings → Security, and sent as Basic by the HTTP client behind the
+  form's back. The form says so under the field and refuses the save;
+  `resolve` refuses it for a profile written by hand, so Test
+  Connection and the Logs source do too; and the address the
+  credentials page shows has any sign-in taken out
+  (`without_sign_in`).
+- **The Kibana URL is not part of the cluster's config.** It is
+  resolved by `ElasticFields::kibana_url` where a link is built (§7),
+  so a variable it names and the environment lacks does not stop the
+  cluster from opening or Test Connection from passing.
+- **The client is built on the runtime.** Building it reads the CA
+  file; `resolve` reads nothing from disk, and Test Connection, the
+  Logs source and its form all make the client inside the task they
+  spawn, so a CA file on a share that does not answer cannot hold the
+  window.
+- **A reused credential keeps its kind.** Use Saved Credential sets the
+  profile's credential kind to the saved one's (a password is not sent
+  as an API key because the profile was set to API Key), and a saved
+  token or API key of this kind is offered only to another
+  Elasticsearch profile - anywhere else it would be taken for a
+  password. The other kinds' forms keep the kind they had, as before.
 - **A credential half filled in is refused before any request**
   ("Enter the username.", "Enter the token.", "Enter the API key.");
   `ntlm` in a hand-written profile reads as no credential.
@@ -449,10 +486,13 @@ and additions:
   tab has no TLS Not Verified badge to promise). Test Connection tests
   what is on the form and answers "Elasticsearch 8.15.3 ·
   docker-cluster".
-- **Until FEAT-0169 the kind has nowhere to open.** `tool_for_kind`
-  answers `nosql` as §3 asks, so saving a new profile, and Connect,
-  open the NoSQL activity - which says it cannot open the kind until
-  the Search tab is built.
+- **Until FEAT-0169 no activity opens the kind as a connection**, and
+  the launcher says so: `tool_for_kind("elasticsearch")` answers
+  nothing, Connect is disabled with its reason, and saving a new
+  profile opens no tab. The Logs activity reads the profile in Add
+  Source. The arm moves to `nosql` with the Search tab; the launcher's
+  test fails the day the NoSQL activity lists the kind and the arm has
+  not moved.
 - **Guards**: nothing in this item writes to a cluster, so a protected
   environment needs no guard here.
 - **Tests**: `hs-core/tests/elastic_mock.rs` (a mock server over a real

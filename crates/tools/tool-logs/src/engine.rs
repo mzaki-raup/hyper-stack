@@ -1198,7 +1198,10 @@ pub async fn older_page(
     {
         // The search clamps History Lines to what one search returns.
         let lines = u32::try_from(max_lines).unwrap_or(u32::MAX);
-        let client = Arc::new(crate::elastic::client(services, conn_id)?);
+        // On the runtime already: the client, whose making reads the CA
+        // file, is built here and not where the button was pressed.
+        let config = crate::elastic::config(services, conn_id)?;
+        let client = Arc::new(hs_core::elastic::Elastic::new(config)?);
         let search = crate::elastic::Search::new(index, query, time_field, lines)
             .map_err(|e| e.sentence(services, index))?;
         return older_elastic(&client, &search, &shared, stop)
@@ -1602,12 +1605,12 @@ fn start_elastic(
     // The profile, the environment's variables and the vault are read on
     // this thread, so a locked vault is a sentence in the tab at once -
     // and so is a query that cannot be sent.
-    let ready = crate::elastic::client(services, conn_id).and_then(|client| {
+    let ready = crate::elastic::config(services, conn_id).and_then(|config| {
         crate::elastic::Search::new(index, query, time_field, tail_lines)
-            .map(|search| (client, search))
+            .map(|search| (config, search))
             .map_err(|e| e.sentence(services, index))
     });
-    let (client, search) = match ready {
+    let (config, search) = match ready {
         Ok(ready) => ready,
         Err(e) => {
             set_status(&shared, Status::Failed(e));
@@ -1617,7 +1620,14 @@ fn start_elastic(
     };
     let words = services.clone();
     services.runtime.spawn(async move {
-        let out = follow_elastic(&client, &search, follow_secs, &shared, &stop, &wake).await;
+        // The client is built here, on the runtime: making it reads the
+        // profile's CA file, which must not hold the window.
+        let out = match hs_core::elastic::Elastic::new(config) {
+            Ok(client) => {
+                follow_elastic(&client, &search, follow_secs, &shared, &stop, &wake).await
+            }
+            Err(e) => Err(crate::elastic::Failure::Said(e)),
+        };
         if let Err(e) = out {
             // Under the window's lock: a tab that stopped has given the
             // window to another read, and this is not its failure.

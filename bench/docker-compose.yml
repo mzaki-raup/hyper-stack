@@ -815,12 +815,17 @@ services:
   # creates the superuser cassandra/cassandra; seed/seed-cassandra.sh changes
   # that password and creates the roles, so the healthcheck asks with the new
   # password first and with the image's default until the seed has run.
+  # The node tells drivers to reach it at CASSANDRA_BROADCAST_RPC_ADDRESS;
+  # left to the image it is the container's own address, which the host
+  # cannot reach, and a driver that finds the node through 127.0.0.1 then
+  # loses it. A client on another machine sets it to this host's address.
   cassandra:
     <<: *defaults
     image: cassandra:5.0
     profiles: [cassandra]
     environment:
       CASSANDRA_CLUSTER_NAME: hs-bench
+      CASSANDRA_BROADCAST_RPC_ADDRESS: ${CASSANDRA_BROADCAST_RPC_ADDRESS:-127.0.0.1}
       CASSANDRA_DC: dc1
       CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
       MAX_HEAP_SIZE: 512M

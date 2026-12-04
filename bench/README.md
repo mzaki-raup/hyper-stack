@@ -239,6 +239,15 @@ docker compose --profile cassandra up -d cassandra
 - **How HyperStack connects:** contact point `<host>`, port 9042, datacenter
   `dc1`, keyspace `shop`, username `$CASSANDRA_USER`, password
   `$CASSANDRA_PASSWORD`.
+- **The address the node gives drivers** is `127.0.0.1`
+  (`CASSANDRA_BROADCAST_RPC_ADDRESS`, a default in the compose file, not a
+  key in `.env`). A driver reads the node's address from the node itself
+  after the first connect; left to the image it is the container's own
+  address, which Windows cannot reach, so the connect failed. To use the
+  bench from another machine, start the service with
+  `CASSANDRA_BROADCAST_RPC_ADDRESS=<this host's address>` in the
+  environment. Changing it recreates the container; the data and roles stay
+  on the `cassandra-data` volume.
 - **Live test variable:**
   `HS_CASSANDRA=<host>:9042:$CASSANDRA_USER:$CASSANDRA_PASSWORD:shop`
   (host:port:user:password:keyspace, like `HS_PG`). The live tests write to

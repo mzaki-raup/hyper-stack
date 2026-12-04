@@ -206,6 +206,7 @@ pub fn testable(kind: &str) -> bool {
             | "mongodb"
             | "couchdb"
             | "qdrant"
+            | "cassandra"
             | "elasticsearch"
             | "docker"
             | "podman"
@@ -510,6 +511,21 @@ fn probe(
                 }
             }))
         }
+        // Cassandra or ScyllaDB: a real CQL query of `system.local` names
+        // the release, the cluster and the datacenter the session reached.
+        // The session (and the TLS configuration, which reads the CA
+        // file) is built inside the future, on the runtime.
+        "cassandra" => {
+            let cfg = tool_nosql::profile::NoSqlFields::from_table("cassandra", fields)
+                .resolve_cassandra(read_only, secrets, &lookup)
+                .map_err(nosql_error)?;
+            Ok(Box::pin(async move {
+                match tool_nosql::cassandra::CassandraStore::connect(&cfg).await {
+                    Ok(store) => Outcome::Ok(store.describe()),
+                    Err(e) => Outcome::Failed(e.to_string()),
+                }
+            }))
+        }
         // Elasticsearch or OpenSearch: `GET /` says which, its version and
         // the cluster's name (docs/tools/elk.md §3).
         "elasticsearch" => {
@@ -617,6 +633,7 @@ mod tests {
             "mongodb",
             "couchdb",
             "qdrant",
+            "cassandra",
             "elasticsearch",
             "docker",
             "podman",

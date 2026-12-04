@@ -18,6 +18,10 @@ pub enum StoreKind {
     /// Qdrant: collections of points. A vector database, but the shapes
     /// line up - a point is a document with an id (2026-10-24).
     Qdrant,
+    /// Apache Cassandra and ScyllaDB, one kind: both speak CQL over the
+    /// same native protocol through the `scylla` driver (ADR-040). A
+    /// keyspace is a database, a table a container, a row a document.
+    Cassandra,
 }
 
 impl StoreKind {
@@ -27,6 +31,7 @@ impl StoreKind {
             StoreKind::Mongo => "mongodb",
             StoreKind::Couch => "couchdb",
             StoreKind::Qdrant => "qdrant",
+            StoreKind::Cassandra => "cassandra",
         }
     }
 
@@ -35,6 +40,7 @@ impl StoreKind {
             StoreKind::Mongo => "MongoDB",
             StoreKind::Couch => "CouchDB",
             StoreKind::Qdrant => "Qdrant",
+            StoreKind::Cassandra => "Cassandra",
         }
     }
 
@@ -46,6 +52,8 @@ impl StoreKind {
             // Qdrant's own word, and it is a different shape from the
             // other two: `{"must":[{"key":..,"match":{..}}]}`.
             StoreKind::Qdrant => "filter",
+            // What follows `WHERE` in a CQL `SELECT` (nosql.md, Cassandra).
+            StoreKind::Cassandra => "where",
         }
     }
 
@@ -57,6 +65,7 @@ impl StoreKind {
             StoreKind::Mongo => r#"{"status": "failed"}"#,
             StoreKind::Couch => r#"{"status": {"$eq": "failed"}}"#,
             StoreKind::Qdrant => r#"{"must": [{"key": "author", "match": {"value": "ada"}}]}"#,
+            StoreKind::Cassandra => "customer_id = 42 AND day >= '2026-12-01'",
         }
     }
 
@@ -362,5 +371,9 @@ mod tests {
         assert_eq!(StoreKind::Mongo.query_label(), "filter");
         assert_eq!(StoreKind::Couch.query_label(), "selector");
         assert_eq!(StoreKind::Couch.label(), "CouchDB");
+        assert_eq!(StoreKind::Cassandra.connection_kind(), "cassandra");
+        assert_eq!(StoreKind::Cassandra.label(), "Cassandra");
+        // Its filter is CQL after WHERE, not JSON.
+        assert!(!StoreKind::Cassandra.filter_example().starts_with('{'));
     }
 }

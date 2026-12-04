@@ -493,6 +493,129 @@ fn an_elasticsearch_address_with_a_sign_in_is_not_saved() {
     }
 }
 
+/// A Cassandra form open on a draft, the typed password still plain text
+/// as it is until Save (FEAT-0172).
+fn cassandra_state(tls: bool, password: &str) -> SettingsState {
+    let f = tool_nosql::profile::NoSqlFields {
+        kind: "cassandra".into(),
+        host: "127.0.0.1".into(),
+        port: 9042,
+        user: "dev".into(),
+        password: password.into(),
+        database: "shop".into(),
+        datacenter: "dc1".into(),
+        tls,
+        ..Default::default()
+    };
+    let mut c = ConnectionProfile {
+        name: "bench cassandra".into(),
+        kind: "cassandra".into(),
+        ..Default::default()
+    };
+    f.write_into(&mut c.fields);
+    SettingsState {
+        page: settings_ui::page_for_kind("cassandra"),
+        conn_selected: Some(c.id.clone()),
+        conn_draft: Some((c, String::new())),
+        ..Default::default()
+    }
+}
+
+/// The kind has the NoSQL form with only what this store needs: contact
+/// points, a keyspace and a datacenter, no URL to paste and no SSH tunnel;
+/// Verify TLS and CA File only while TLS is on (docs/tools/nosql.md,
+/// Cassandra).
+#[test]
+fn the_cassandra_form_shows_only_its_own_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    assert!(settings_ui::page_for_kind("cassandra") == Page::Connections);
+    let shown = |state: SettingsState, label: &str| {
+        let mut h = harness(&boot.services, state);
+        h.run();
+        h.query_all_by_label(label).next().is_some()
+    };
+    for label in [
+        "Contact Points",
+        "Port",
+        "Keyspace",
+        "Datacenter",
+        "User",
+        "Password",
+        "TLS",
+    ] {
+        assert!(shown(cassandra_state(false, ""), label), "{label}");
+    }
+    for label in [
+        "Paste a URL",
+        "SSH Tunnel",
+        "Host",
+        "Database",
+        "Verify TLS",
+        "CA File",
+        "Kind-Specific Fields (TOML)",
+    ] {
+        assert!(!shown(cassandra_state(false, ""), label), "{label}");
+    }
+    assert!(shown(cassandra_state(true, ""), "Verify TLS"));
+    assert!(shown(cassandra_state(true, ""), "CA File"));
+    // Test Connection is offered, and so is Use Saved Credential.
+    assert!(crate::conn_test::testable("cassandra"));
+    assert!(crate::credentials::accepts("cassandra"));
+}
+
+/// Security: a Cassandra password typed into the form is moved into the
+/// vault by Save, the profile keeps a reference, Settings → Security
+/// lists it, and the typed text is nowhere in the data folder afterwards.
+#[test]
+fn a_saved_cassandra_password_is_in_the_vault_and_nowhere_else() {
+    use secrecy::ExposeSecret;
+    let typed = "cass-pw-5d02b7e9";
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let s = &boot.services;
+    s.secrets
+        .initialize(&secrecy::SecretString::from("master".to_string()))
+        .unwrap();
+    let state = cassandra_state(false, typed);
+    let id = state.conn_selected.clone().unwrap();
+    let mut h = harness(s, state);
+    h.run();
+    h.get_by_label("Save").click();
+    h.run();
+    let saved = s.connections.read().by_id(&id).cloned().expect("saved");
+    // A new profile's save opens it in the NoSQL activity.
+    assert!(
+        h.state().effects.iter().any(|e| matches!(
+            e,
+            SettingsEffect::OpenConnection { tool, id: opened }
+                if tool == "nosql" && *opened == id
+        )),
+        "Save asked to open the new profile in NoSQL"
+    );
+    let f = tool_nosql::profile::NoSqlFields::from_table("cassandra", &saved.fields);
+    assert_eq!(f.datacenter, "dc1", "the form's own fields are kept");
+    let reference = hs_core::secrets::SecretRef::parse(&f.password).expect("a reference");
+    assert_eq!(s.secrets.get(&reference).unwrap().expose_secret(), typed);
+    let row = crate::credentials::row(&saved).expect("listed");
+    assert_eq!(row.user, "dev");
+    assert_eq!(row.password, crate::credentials::Password::Vault(reference));
+    s.secrets.lock();
+    let files = files_under(dir.path());
+    assert!(files.iter().any(|p| {
+        p.extension().is_some_and(|e| e == "toml")
+            && p.parent().is_some_and(|d| d.ends_with("cassandra"))
+    }));
+    for file in files {
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains(typed),
+            "{} holds the typed password",
+            file.display()
+        );
+    }
+}
+
 /// CR-0038: the database form states what Oracle and Db2 need on this
 /// machine, in the bundled locale, whether or not the driver is installed.
 #[test]

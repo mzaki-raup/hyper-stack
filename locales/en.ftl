@@ -3904,6 +3904,12 @@ conn-nosql-tls = TLS
 conn-nosql-direct = Direct Connection
 conn-nosql-direct-hint = Talk to this server only, rather than discovering the replica set
 conn-nosql-url-hint = mongodb://user:password@host:27017/db or http://user:password@host:5984/db fills the fields in, and sets the kind.
+conn-nosql-contact-points = Contact Points
+conn-nosql-contact-points-hint = One or several hosts, separated by commas. A host without :port uses the port below; the driver finds the cluster's other nodes from them.
+conn-nosql-keyspace = Keyspace
+conn-nosql-keyspace-hint = Optional: the keyspace the session opens first.
+conn-nosql-datacenter = Datacenter
+conn-nosql-datacenter-hint = Optional: the local datacenter, by the name the server reports (dc1 on the bench); only its nodes are used. Empty prefers the datacenter of the contact point that answers first.
 
 # Browser: favourites and saved logins
 browser-favorites = Favorites

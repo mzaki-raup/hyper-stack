@@ -40,7 +40,9 @@ pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
 /// pane serves it unchanged. Elasticsearch joined on 2026-12-04 with a
 /// tab of its own shape, the Search tab (docs/tools/elk.md §6): a cluster
 /// of indices is not a database of containers, so it has no `StoreKind`.
-pub const KINDS: &[&str] = &["mongodb", "couchdb", "qdrant", SEARCH_KIND];
+/// Cassandra (and ScyllaDB, the same kind) joined on 2026-12-04
+/// (FEAT-0172): a keyspace is a database and a table a container.
+pub const KINDS: &[&str] = &["mongodb", "couchdb", "qdrant", "cassandra", SEARCH_KIND];
 
 /// The kind that opens the Search tab instead of a document store.
 pub const SEARCH_KIND: &str = "elasticsearch";
@@ -54,11 +56,7 @@ fn profile_place(c: &hs_core::connections::ConnectionProfile, with_user: bool) -
         return hs_core::elastic::ElasticFields::from_table(&c.fields).host();
     }
     let f = NoSqlFields::from_table(&c.kind, &c.fields);
-    if with_user {
-        f.label()
-    } else {
-        format!("{}:{}", f.host, f.port)
-    }
+    if with_user { f.label() } else { f.place() }
 }
 
 /// Why an Elasticsearch profile could not be resolved, in the reader's
@@ -487,9 +485,9 @@ impl NoSqlTool {
         self.conn_name = name;
         self.session_user = fields.user.clone();
         self.session_label = if fields.user.is_empty() {
-            format!("{}:{}", fields.host, fields.port)
+            fields.place()
         } else {
-            format!("{}@{}:{}", fields.user, fields.host, fields.port)
+            format!("{}@{}", fields.user, fields.place())
         };
         self.read_only_profile = read_only;
         self.env_id = env_id.clone();
@@ -521,7 +519,7 @@ impl NoSqlTool {
             ProfileError::MissingVariables(v) => s
                 .i18n
                 .t_args("nosql-missing-vars", &[("names", &v.join(", "))]),
-            ProfileError::Secret(e) => e,
+            ProfileError::Secret(e) | ProfileError::Invalid(e) => e,
             ProfileError::UnknownKind(k) => s.i18n.t_args("nosql-unknown-kind", &[("kind", &k)]),
         };
         // The tunnel, when the profile names one, moves the host to a local
@@ -584,6 +582,27 @@ impl NoSqlTool {
                 };
                 Box::pin(async move {
                     crate::qdrant::QdrantStore::connect(&cfg)
+                        .await
+                        .map(|s| Box::new(s) as Box<dyn DocStore>)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            // No SSH tunnel for this store (nosql.md, Cassandra): the
+            // driver reaches every node it discovers. The session, and
+            // its TLS configuration with the CA file, are built inside
+            // the future, on the runtime.
+            StoreKind::Cassandra => {
+                let cfg = match fields.resolve_cassandra(read_only_now, s.secrets.as_ref(), &lookup)
+                {
+                    Ok(c) => c,
+                    Err(e) => {
+                        self.waiting_for_vault = e == ProfileError::VaultLocked;
+                        self.conn_error = Some(say(e));
+                        return;
+                    }
+                };
+                Box::pin(async move {
+                    crate::cassandra::CassandraStore::connect(&cfg)
                         .await
                         .map(|s| Box::new(s) as Box<dyn DocStore>)
                         .map_err(|e| e.to_string())
@@ -2223,7 +2242,10 @@ mod tests {
     /// nowhere when clicked.
     #[test]
     fn every_kind_the_tool_lists_is_one_it_can_open() {
-        assert_eq!(KINDS, &["mongodb", "couchdb", "qdrant", "elasticsearch"]);
+        assert_eq!(
+            KINDS,
+            &["mongodb", "couchdb", "qdrant", "cassandra", "elasticsearch"]
+        );
         assert_eq!(DESCRIPTOR.id, "nosql");
         // Elasticsearch is no document store: `connect` opens it in the
         // Search tab, and it has no `StoreKind` to open it any other way.
@@ -2255,13 +2277,18 @@ mod tests {
     #[test]
     fn each_store_shows_its_own_filter_example() {
         use crate::store::StoreKind;
-        let mut seen: Vec<&str> = [StoreKind::Mongo, StoreKind::Couch, StoreKind::Qdrant]
-            .iter()
-            .map(|k| k.filter_example())
-            .collect();
+        let mut seen: Vec<&str> = [
+            StoreKind::Mongo,
+            StoreKind::Couch,
+            StoreKind::Qdrant,
+            StoreKind::Cassandra,
+        ]
+        .iter()
+        .map(|k| k.filter_example())
+        .collect();
         seen.sort_unstable();
         seen.dedup();
-        assert_eq!(seen.len(), 3, "no two stores share an example");
+        assert_eq!(seen.len(), 4, "no two stores share an example");
         assert!(StoreKind::Qdrant.filter_example().contains("must"));
         // Qdrant has neither a projection nor a sort.
         assert!(!StoreKind::Qdrant.has_projection_and_sort());

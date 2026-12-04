@@ -26,6 +26,7 @@ async-trait = { workspace = true }
 futures-util = { workspace = true }
 mongodb = { workspace = true }
 bson = { workspace = true }
+scylla = { workspace = true }
 reqwest = { workspace = true }
 base64 = { workspace = true }
 

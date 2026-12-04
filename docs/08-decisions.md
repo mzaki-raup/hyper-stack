@@ -1578,3 +1578,83 @@ proves nothing about whether a phone reads the code.
   password is never saved with the tab's state.
 - If `qrcode` is ever replaced, the round-trip tests through `rqrr` say
   whether the replacement still makes codes that scan.
+
+## ADR-040 · Cassandra and ScyllaDB through the `scylla` driver, TLS through the workspace's own rustls configuration
+
+**Date** 2026-12-04 · **Status** accepted · **Ledger** FEAT-0172 (with
+FEAT-0173 and FEAT-0174 built on it) · **Spec** `docs/tools/nosql.md`
+(*Cassandra / ScyllaDB*).
+
+**Context.** Depth phase I opens Apache Cassandra (3.11 and later) and
+ScyllaDB in the NoSQL activity. Both speak CQL over the native binary
+protocol, which neither `reqwest` nor any crate in the workspace speaks.
+ADR-008b named `scylla` for it; the driver criteria on record are those
+of ADR-027, ADR-030 and ADR-033 - pure Rust, rustls with the **ring**
+provider, no C toolchain at build time (the exe is `+crt-static`,
+ADR-004), and every crate passing `cargo deny`.
+
+**Options.**
+
+| Option | For | Against |
+|---|---|---|
+| **`scylla` 1.10, `default-features = false`, feature `rustls-023`** | pure Rust on tokio; the driver ScyllaDB maintains, which also tests against Cassandra; paging by paging state (`query_single_page` / `PagingState`), cluster metadata (keyspaces, tables, partition and clustering keys), datacenter-aware load balancing; MIT or Apache-2.0; TLS opt-in, taking the application's own `rustls::ClientConfig` | a large crate family (four crates of its own); its `rustls` dependency line does not turn rustls's default features off |
+| `scylla` with `openssl-010` | the driver's other TLS backend | OpenSSL: a C library to build or ship, against the single static exe |
+| `cdrs-tokio` | pure Rust, async | a community driver with no database vendor behind it, where `scylla` is maintained by ScyllaDB and already named by ADR-008b; nothing this phase needs that `scylla` lacks (judged from the documentation; no build was tried) |
+| The DataStax C/C++ driver (`cassandra-cpp` bindings) | the reference client | a C++ library and its libuv to build or ship, and a C toolchain at build time |
+
+**Decision.**
+
+- `scylla = { version = "1.10", default-features = false, features =
+  ["rustls-023"] }` in `[workspace.dependencies]`, used by `tool-nosql`
+  only, behind `cassandra.rs`. No screen imports it. `openssl-010` is
+  never enabled; the value features (`chrono-04`, `num-bigint-04`,
+  `bigdecimal-04`) are left to FEAT-0173, which maps the CQL types.
+- **TLS goes through `hs_core::tls::client_config`** - ring named
+  explicitly with `builder_with_provider`, the platform's roots plus the
+  profile's CA file - and the `Arc<ClientConfig>` becomes the driver's
+  `TlsContext`. The driver's source has no `get_default`,
+  `install_default` or `ClientConfig::builder()` call, so nothing asks
+  for a process-default provider and the double-provider panic of
+  GOTCHAS ("mysql_async + rustls") cannot happen on this path; a unit
+  test builds the context both ways, and the live test runs TLS against
+  a plaintext port and gets a sentence back.
+- The configuration is built inside the connect future, on the runtime,
+  because it reads the CA file (GOTCHAS, "Building an HTTP client reads
+  the CA file").
+- ScyllaDB is the same connection kind, `cassandra`: it is told apart at
+  connect by `system.versions`, a table only ScyllaDB has, and named in
+  Test Connection's line.
+
+**What the checks showed (2026-12-04).**
+
+- `Cargo.lock` gained six packages and moved no version: `scylla`
+  1.10.0, `scylla-cql` 3.0.0, `scylla-cql-core` 1.10.0, `scylla-macros`
+  1.10.0, `lz4_flex` 0.14.2 (pure-Rust LZ4, its one dependency
+  `twox-hash` already present - so this LZ4 is not the C codec the
+  Kafka crates were trimmed of) and a second `rand_pcg` (0.9.0 beside
+  0.10.2).
+- `cargo deny check`: licences, bans and sources ok with no new
+  exception; advisories reported only `pin-project-lite` 0.2.17 as
+  yanked, which is not from this crate (the lock diff does not touch it)
+  and fails the same way on `main` at 513d550.
+- `cargo tree -i openssl-sys`: no such package. `cargo tree -p
+  tool-nosql -i aws-lc-rs` and `-i ring`: the same two providers as
+  before (both were already in `tool-nosql`'s tree through `reqwest`,
+  `mongodb` and `hs-core`), with `scylla` as one more dependent of
+  `rustls` and `tokio-rustls`; rustls's `aws_lc_rs` feature was already
+  on through `reqwest`, so the driver's default features add no provider.
+- Cost: the first `cargo check -p tool-nosql` with the crate took 47 s,
+  the first `cargo test -p tool-nosql` build 311 s (`-j 4`, this
+  machine).
+
+**Consequences.**
+
+- The driver queries each node at the address the node advertises
+  (`broadcast_rpc_address`), not at the contact point it was found
+  through. A node in a container advertises its container address: the
+  session opens and every query then fails. The connect error names the
+  advertised addresses when they are not the contact points, and the
+  server has to advertise an address this machine reaches (found on the
+  bench, whose node advertises `172.19.0.9`).
+- The tab's runner has no cancel yet (`runner.rs`): FEAT-0173 and
+  FEAT-0174 add one for a statement in flight.

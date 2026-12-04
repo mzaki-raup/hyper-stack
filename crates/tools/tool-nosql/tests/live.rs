@@ -1,7 +1,9 @@
 //! Driver tests against real servers, skipped unless the environment names
-//! them: `HS_MONGO=127.0.0.1:27017` and
-//! `HS_COUCH=http://admin:password@127.0.0.1:5984`. Both write only inside a
-//! database called `hstest` and clean up after themselves.
+//! them: `HS_MONGO=127.0.0.1:27017`,
+//! `HS_COUCH=http://admin:password@127.0.0.1:5984` and
+//! `HS_CASSANDRA=127.0.0.1:9042:dev:password:shop` (bench/README.md; the
+//! Cassandra test only reads). The MongoDB and CouchDB tests write only
+//! inside a database called `hstest` and clean up after themselves.
 //!
 //! `docker run -d -p 27017:27017 mongo:7` and
 //! `docker run -d -p 5984:5984 -e COUCHDB_USER=admin -e COUCHDB_PASSWORD=… couchdb:3`
@@ -9,6 +11,7 @@
 
 use std::time::Duration;
 
+use tool_nosql::cassandra::{self, CassandraStore};
 use tool_nosql::couch::{self, CouchStore};
 use tool_nosql::mongo::{self, MongoStore};
 use tool_nosql::store::{ContainerRef, DocStore, Document, PutMode, Query, Scope};
@@ -235,5 +238,128 @@ fn couch_documents_round_trip_with_their_revisions() {
             .basic_auth(&cfg.user, cfg.password.clone())
             .send()
             .await;
+    });
+}
+
+/// `HS_CASSANDRA=host:port:user:password:keyspace` (bench/README.md). The
+/// password may hold colons: the keyspace is taken from the right.
+fn cassandra_config() -> Option<cassandra::ConnectConfig> {
+    let spec = std::env::var("HS_CASSANDRA").ok()?;
+    let (host, rest) = spec.split_once(':')?;
+    let (port, rest) = rest.split_once(':')?;
+    let (user, rest) = rest.split_once(':')?;
+    let (password, keyspace) = rest.rsplit_once(':')?;
+    Some(cassandra::ConnectConfig {
+        contact_points: vec![format!("{host}:{port}")],
+        user: user.to_string(),
+        password: Some(password.to_string()),
+        keyspace: keyspace.to_string(),
+        tls_verify: true,
+        connect_timeout: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(30),
+        ..Default::default()
+    })
+}
+
+/// FEAT-0172: the connection only - the session, the server's release,
+/// cluster and datacenter from `system.local`, the keyspaces. Nothing is
+/// written. Needs the node's advertised address (`broadcast_rpc_address`)
+/// to be reachable from here: the driver queries a node at that address,
+/// not at the contact point it was found through.
+#[test]
+fn cassandra_connects_names_the_server_and_lists_its_keyspaces() {
+    let Some(cfg) = cassandra_config() else {
+        eprintln!("HS_CASSANDRA not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let mut s = CassandraStore::connect(&cfg).await.expect("connect");
+        assert_eq!(s.kind(), tool_nosql::store::StoreKind::Cassandra);
+        assert!(!s.version().is_empty(), "system.local names a release");
+        assert_eq!(s.product(), &cassandra::Product::Cassandra);
+        assert!(!s.cluster().is_empty() && !s.datacenter().is_empty());
+        let described = s.describe();
+        assert!(described.starts_with(s.version()), "{described}");
+        assert!(described.contains(s.datacenter()), "{described}");
+        eprintln!("Test Connection would say: Connected. {described}");
+        let keyspaces = s.databases().await.expect("keyspaces");
+        for k in ["shop", "audit", "hstest"] {
+            assert!(keyspaces.iter().any(|x| x == k), "{k}: {keyspaces:?}");
+        }
+        let first_system = keyspaces.iter().position(|k| k.starts_with("system"));
+        let last_user = keyspaces.iter().rposition(|k| !k.starts_with("system"));
+        assert!(first_system > last_user, "{keyspaces:?}");
+        // The parts FEAT-0173 builds say so.
+        let not_yet = s
+            .containers(&Scope {
+                database: "shop".into(),
+            })
+            .await
+            .unwrap_err();
+        assert!(not_yet.message.contains("cannot be browsed"), "{not_yet}");
+        // The datacenter the server reports is accepted by name.
+        let named = cassandra::ConnectConfig {
+            datacenter: s.datacenter().to_string(),
+            ..cfg.clone()
+        };
+        CassandraStore::connect(&named)
+            .await
+            .expect("the reported datacenter");
+    });
+}
+
+/// FEAT-0172: what is refused comes back as a sentence, never a panic - a
+/// wrong password (without the password in it), a datacenter the cluster
+/// lacks (naming the ones it has), and TLS against the bench's plaintext
+/// port, where rustls runs on the client side with the workspace's ring
+/// configuration. No role's password is changed (Cassandra 5 allows one
+/// change in five seconds).
+#[test]
+fn cassandra_refusals_are_sentences() {
+    let Some(cfg) = cassandra_config() else {
+        eprintln!("HS_CASSANDRA not set; skipping");
+        return;
+    };
+    let password = cfg.password.clone().unwrap_or_default();
+    runtime().block_on(async {
+        let wrong_dc = cassandra::ConnectConfig {
+            datacenter: "no-such-dc".into(),
+            ..cfg.clone()
+        };
+        let e = CassandraStore::connect(&wrong_dc)
+            .await
+            .err()
+            .expect("a datacenter the cluster lacks is refused");
+        eprintln!("a wrong datacenter says: {e}");
+        assert!(e.message.contains("no-such-dc"), "{e}");
+        assert!(e.message.contains("it has"), "{e}");
+
+        let wrong_pw = cassandra::ConnectConfig {
+            password: Some(format!("{password}-wrong")),
+            ..cfg.clone()
+        };
+        let e = CassandraStore::connect(&wrong_pw)
+            .await
+            .err()
+            .expect("a wrong password is refused");
+        eprintln!("a wrong password says: {e}");
+        assert!(!e.message.is_empty());
+        assert!(
+            password.is_empty() || !e.message.contains(&password),
+            "the refusal must not carry the password"
+        );
+
+        let tls = cassandra::ConnectConfig {
+            tls: true,
+            tls_verify: false,
+            connect_timeout: Duration::from_secs(5),
+            ..cfg.clone()
+        };
+        let e = CassandraStore::connect(&tls)
+            .await
+            .err()
+            .expect("TLS to a plaintext port fails");
+        eprintln!("TLS to the plaintext port says: {e}");
+        assert!(!e.message.is_empty());
     });
 }

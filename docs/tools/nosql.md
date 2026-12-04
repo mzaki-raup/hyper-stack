@@ -364,7 +364,8 @@ is a resizable panel that can be hidden from the toolbar's first item
 
 ## Cassandra / ScyllaDB (depth phase I, 2026-12-03)
 
-**Not built yet (FEAT-0172 to FEAT-0174); this section is the design.**
+**This section is the design; the connection (FEAT-0172) is built, see
+*As built* at its end; FEAT-0173 and FEAT-0174 are not yet.**
 `kind = "cassandra"` opens in this activity for Apache Cassandra 3.11
 and later and for ScyllaDB, through the `scylla` crate (ADR-008b; pinned,
 with its TLS feature, by an ADR written with FEAT-0172 once `cargo deny`
@@ -440,6 +441,37 @@ sentence is shown with the reason - the pane never adds
   authentication, a seeded keyspace with every column type above) and
   `HS_CASSANDRA`; the type mapping and the statement classifier are unit
   tests; a saved password is grepped clean from the data folder.
+
+**As built (FEAT-0172, 2026-12-04).** The connection. `scylla` 1.10 with
+`rustls-023` only (ADR-040); TLS is `hs_core::tls::client_config` (ring),
+built inside the connect future because it reads the CA file. The
+profile is `[cassandra]` in the shared NoSQL table: `host` holds the
+contact points (`10.0.0.1, 10.0.0.2:9043`, IPv6 as `[::1]:9042` or bare
+`::1`), `port` (9042) is for the points that name none, `database` is
+the keyspace, and `datacenter`, `tls_verify` and `ca_file` are written
+for this kind only. The Settings form shows Contact Points, Port,
+Keyspace, Datacenter, User, Password and TLS, with Verify TLS and CA
+File while TLS is on, and no URL import or SSH tunnel. The session is
+token-aware; a named datacenter is the only one it sends to, and one the
+cluster lacks is refused naming the ones it has; with none named, the
+datacenter of the node that answered `system.local` becomes the
+preferred one, with the others as a fallback (the design above says the
+first contact point's: the node that answers is a contact point, but the
+one the driver picked, not necessarily the first). **Test Connection** runs
+`SELECT release_version, cluster_name, data_center FROM system.local`
+and shows `release · cluster · datacenter`. ScyllaDB is the same kind,
+told apart by `system.versions` (a table only it has) and shown as
+`ScyllaDB <version>`; no ScyllaDB server was at hand to see it. The tab
+names the version in its header and lists the keyspaces, the user's
+first and the `system*` ones last (not yet muted); tables, rows, Find,
+Count, editing and Indexes answer that they cannot be browsed in this
+version yet, until FEAT-0173. The driver queries a node at the address
+the node advertises (`broadcast_rpc_address`), not at the contact point:
+a node in a container that advertises its container address opens a
+session whose queries then fail, and the error names the advertised
+addresses. The bench's node does exactly that (`172.19.0.9`); with a
+temporary address translator, removed again, the live test read
+`5.0.9 · hs-bench · dc1` and the keyspaces from it.
 
 ## Elasticsearch / OpenSearch (depth phase M, 2026-12-03)
 

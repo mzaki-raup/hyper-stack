@@ -37,6 +37,30 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-04: ELK - the Elasticsearch source, the Search tab, the health card (FEAT-0167 to FEAT-0171)
+
+Taken from the `feat/depth-m-elk` debug build on the scratch data folder
+at 1736 x 900, against the bench's Elasticsearch 8.15.3 and Kibana on
+the local machine (ports 9200 and 5601). The log lines are made up: a
+script writes one document every two seconds to a `live-logs` index,
+every seventh dated five seconds back so that one arrives late.
+
+- `logs-elasticsearch.png` - the Logs activity following the `live-logs`
+  Elasticsearch source: 951 lines with their levels coloured, the Time
+  Strip, and Open in Kibana in the toolbar.
+- `nosql-elastic-search.png` - the NoSQL activity's Search tab on the
+  bench cluster: the target `hs-orders`, the quick query `status:paid`,
+  33 hits in the table, and the preview column open on the hit `o-0002`.
+- `nosql-elastic-health.png` - the NoSQL dashboard: the Elasticsearch
+  connection's card with "Green · 1 node · 0 unassigned", and Refresh
+  Cluster Health in Start Here.
+
+Like the Forge screenshot below, these were not taken with
+`gui-smoke.ps1`: the window was driven from behind the others with
+posted input and captured with `PrintWindow`, as the Logs HTTP Server
+entry describes, then quantised with
+`magick <in> -colors 256 -depth 8 <out>`.
+
 ## 2026-12-03: the Forge section of the Git activity (FEAT-0163 to FEAT-0166)
 
 Taken from the `feat/depth-j-forge` debug build on the scratch data

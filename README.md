@@ -119,8 +119,8 @@ the fixtures behind them.
 | [Containers](#containers-docker-podman-kubernetes) | Docker, Podman, Kubernetes and Windows containers: engines and clusters, containers, images, volumes, networks, Compose and Swarm, pods and workloads, logs into Logs, a shell in a container or pod, saved commands and Compose files |
 | [SQL databases](#sql-databases-postgresql-mysql--mariadb-sqlite) | Browser, completion, results, transactions, guards |
 | [Redis](#redis) | Key tree, type viewers, console, Info dashboard, Slowlog / clients / big keys / bulk ops, Pub/Sub, Streams; **Valkey** too |
-| [NoSQL](#nosql-mongodb-and-couchdb) | Containers, find, aggregate, indexes, documents; **Qdrant** too |
-| [Logs](#logs) | Local, SSH, command, journald, Windows Event Log, Grafana, web-server (HTTP) and pasted sources; merge, statistics, alerts; parsers, filters, find, bookmarks |
+| [NoSQL](#nosql-mongodb-and-couchdb) | Containers, find, aggregate, indexes, documents; **Qdrant** too; an **Elasticsearch / OpenSearch** cluster's Search tab with Kibana's saved objects, and its health on the dashboard |
+| [Logs](#logs) | Local, SSH, command, journald, Windows Event Log, Grafana, **Elasticsearch / OpenSearch**, web-server (HTTP) and pasted sources; merge, statistics, alerts; parsers, filters, find, bookmarks; Open in Kibana |
 | [Queue](#queue) | RabbitMQ, Kafka, Redis Streams, NATS and MQTT: destinations with depth, peek without consuming, publish, consumer lag, guarded purge |
 | [Automation](#automation) | Jenkins, TeamCity, GitHub Actions, GitLab CI, Forgejo Actions, AWX and Puppet: jobs and runs, run with parameters, follow the log, guarded cancel |
 | [Tracker](#tracker) | Jira, Redmine, GitHub, GitLab and Forgejo issues and Confluence pages: queries, read, change status, edit with a review, comment, file new items |
@@ -484,6 +484,28 @@ a JSON object on the next line with the following record running straight
 on from its closing brace — is read as one record per line with the
 object's keys as its fields, from any source.
 
+![Following an Elasticsearch index pattern](docs/screenshots/logs-elasticsearch.png)
+
+**Elasticsearch / OpenSearch** — Add Source → Elasticsearch (Index
+Pattern) follows an index, a pattern or a data stream on a saved
+`elasticsearch` connection: the Index Pattern and the Time Field are
+picked from the cluster (typed when it cannot be reached), the Query is a
+Lucene query string or, starting with a brace, Query DSL, and History
+Lines goes up to 10,000. Test Connection says how many documents match
+and how many of them the first read covers. The first read is the last
+24 hours, newest last; each hit is a record with its time, its level and
+the document's fields flattened to dotted paths, plus `_index` and `_id`.
+**Follow** polls, reading the last 30 seconds again each time so a
+document that becomes searchable late is still shown, once; **Load
+Older** pages back inside a point in time where the server has one. A
+partial answer (shards that did not answer) is said in the status line,
+and a bad query or a missing index is the tab's error in the server's
+own words. With a Kibana URL on the connection, **Open in Kibana** opens
+Discover in the Browser on the pattern's data view with the same query
+and the time range the tab has read; it is drawn disabled with its
+reason while it cannot act. The source only reads; OpenSearch has not
+been tried against a server here.
+
 ### Automation
 
 One tab per build server or automation controller: **Jenkins**, **TeamCity**, **GitHub Actions**, **GitLab CI**, **Forgejo Actions**, **AWX** (Ansible Automation Platform) and **Puppet** (PuppetDB, with a Puppet Enterprise orchestrator for runs). The home tab is a dashboard of the saved servers with what the open ones are running and what failed today; Settings → Automation holds the servers and the limits.
@@ -607,6 +629,32 @@ One tab per message broker: **RabbitMQ** (through its management API), **Kafka**
 Click a document in Find or Aggregate and its JSON opens in a resizable
 column to the right of the results; the database column can be hidden
 from the toolbar and resized.
+
+| | |
+|---|---|
+| ![The Search tab on an Elasticsearch cluster](docs/screenshots/nosql-elastic-search.png) | ![The cluster's health on the dashboard](docs/screenshots/nosql-elastic-health.png) |
+| **Elasticsearch / OpenSearch** - a cluster opens in a **Search** tab: the header names the product, version, cluster and health; the browse column lists indices with their health, aliases, data streams and Kibana's saved objects, with a filter and **Show Hidden**; the views are Overview, Search, Mappings, Aliases and Lifecycle | **Health on the dashboard** - each cluster's card says its health, nodes and unassigned shards (`Green · 1 node · 0 unassigned`), asked when the dashboard is shown and on **Refresh Cluster Health** |
+
+An `elasticsearch` connection is set up in Settings → Connections: the
+**URL** of a node or load balancer, a credential of None, Username and
+Password, Token or **API Key** (sent as `Authorization: ApiKey`), the
+secret kept in the vault, **Verify TLS** and a **CA File**, an optional
+**Kibana URL** (with its space path; one pasted from Kibana's address bar
+is cut back to its base) and an optional **Default Index Pattern**, which
+the Search tab and the Logs source start with. Test Connection names the
+product, its version and the cluster. In the Search tab, **Search** takes
+a Query DSL body (Run on Ctrl+Enter, a job you can cancel) or a Lucene
+line in the quick bar with a Size; the hits are a table, a tree or JSON
+with `_id` and `_score` first, the picked hit's JSON beside them, **Load
+More** up to 10,000 hits, the aggregations, and the total and time in
+the status line. **Mappings** lists each field's type, analyzer and
+options beside the raw JSON; **Aliases** and **Lifecycle** (ILM, or ISM
+on OpenSearch) are tables. The tab reads: a body goes to `_search` and
+nowhere else. With a Kibana URL, **Saved Objects** in the browse column
+lists Kibana's dashboards, saved searches and data views, each opened in
+the Browser, and **Open in Kibana** opens Discover on the target with
+the body's query. OpenSearch and OpenSearch Dashboards have not been
+tried against a server here.
 
 ### API client
 
@@ -815,7 +863,7 @@ Full reasoning in [docs/08-decisions.md](docs/08-decisions.md).
 | Code editor | [tools/editor.md](docs/tools/editor.md) | Yes |
 | Database client | [tools/database.md](docs/tools/database.md) | Yes |
 | Redis cache viewer | [tools/redis.md](docs/tools/redis.md) | Yes |
-| NoSQL / document DB client (MongoDB, CouchDB, Elasticsearch, DynamoDB, …) | [tools/nosql.md](docs/tools/nosql.md) | Yes (MongoDB, CouchDB) |
+| NoSQL / document DB client (MongoDB, CouchDB, Elasticsearch, DynamoDB, …) | [tools/nosql.md](docs/tools/nosql.md), [tools/elk.md](docs/tools/elk.md) | Yes (MongoDB, CouchDB, Qdrant, Elasticsearch / OpenSearch) |
 | Log tail viewer | [tools/logs.md](docs/tools/logs.md) | Yes (local + SSH sources) |
 | API client (REST / WebSocket / GraphQL / gRPC) | [tools/api-client.md](docs/tools/api-client.md) | Yes (REST) |
 | SSH + SFTP | [tools/ssh-sftp.md](docs/tools/ssh-sftp.md) | Yes |

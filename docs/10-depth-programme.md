@@ -62,7 +62,7 @@ is its summary.
 | J — Forge integration | In-Progress (repository listing, Files view and clone shipped under FEAT-0100 to FEAT-0102; pull requests, issues and CI status built 2026-12-03, FEAT-0162 to FEAT-0166, and seen on screen against the bench Forgejo; open: the row menus and the Checks view after a run has ended, not yet seen on screen, and the gate) |
 | K — Automation activity | Completed (closed 2026-12-02; AWX was only ever driven against a mock server) |
 | L — Queue activity | Completed (closed 2026-12-02; Kafka over TLS and OAUTHBEARER never run against a broker) |
-| M — ELK | Pending (specified 2026-12-03, [tools/elk.md](tools/elk.md); FEAT-0167 to FEAT-0171) |
+| M — ELK | In-Progress (built 2026-12-03/04 as FEAT-0167 to FEAT-0171, [tools/elk.md](tools/elk.md): the connection, the Logs source, the NoSQL Search tab, Kibana links and Saved Objects, the health card; seen on screen against the bench's Elasticsearch and Kibana; open: OpenSearch untested here, Discover after a Kibana sign-in not seen, and the gate) |
 | N — Tracker activity | Completed (closed 2026-12-02; Jira and Confluence only ever driven against a mock server) |
 | O — Scratchpad folders | Completed |
 | P — IDM activity | In-Progress (Keycloak, FEAT-0109 to FEAT-0116, and the LDAP provider, FEAT-0117, shipped; the Active Directory mode, FEAT-0118, is open) |

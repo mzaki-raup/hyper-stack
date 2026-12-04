@@ -1,6 +1,6 @@
 # Tool spec — ELK (Elasticsearch, OpenSearch and Kibana)
 
-**Status:** built - the connection and the client, the Logs source, the Search tab, Kibana and the health card (FEAT-0167 to FEAT-0171); not yet seen in the running app · **Last updated:** 2026-12-04 (corrected on 2026-12-03 after a survey of the code) · **Phase:** M of `docs/10-depth-programme.md`
+**Status:** built - the connection and the client, the Logs source, the Search tab, Kibana and the health card (FEAT-0167 to FEAT-0171); seen in the running app against the bench Elasticsearch 8.15.3 and Kibana on 2026-12-04, OpenSearch untested here and Discover after a Kibana sign-in not seen · **Last updated:** 2026-12-04 (corrected on 2026-12-03 after a survey of the code) · **Phase:** M of `docs/10-depth-programme.md`
 
 ## 1. Purpose
 
@@ -858,6 +858,20 @@ follows §6, with these differences and additions:
     gives way to the index's name; shard and time-out warnings are
     notes. Keyboard navigation of the browse rows and the tree waits for
     a shared helper (FEAT-0169's Notes).
+- **The split with the hit's preview** (found on screen 2026-12-04,
+  690c4dd and 4df8fea): the view is drawn in a central panel of its own,
+  laid out in the width the split leaves it and clipped to it, so
+  nothing of it is drawn over the preview; the preview opens at 420 px
+  and cannot be opened or dragged so wide that the view keeps less than
+  `VIEW_MIN_WIDTH` (360 px: the quick bar's label and its field at their
+  least on one row). The quick bar reads what is left of its row; where
+  its field cannot fit beside Size and Search, the field takes the row
+  and the two go to the next one whole. Seen on screen at 1736 x 900
+  after the fix: every part of the view stays in its column.
+- **Seen on screen 2026-12-04** against the bench's Elasticsearch 8.15.3:
+  the header band, the Overview of four indices, a `status:paid` search
+  on `hs-orders` (33 hits) with the preview, Mappings and Lifecycle.
+  OpenSearch is untested here: there is none on the bench.
 
 ### As built (FEAT-0170, 2026-12-04)
 

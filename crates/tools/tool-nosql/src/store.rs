@@ -284,6 +284,11 @@ pub struct IndexInfo {
     pub unique: bool,
 }
 
+/// Keyspace (database) → table (container) → its columns, the key first:
+/// what the CQL console completes from.
+pub type Catalog =
+    std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<String>>>;
+
 /// A future that opens a store: the connection is made on the runtime, and
 /// the tool hands this to the runner.
 pub type Opening = std::pin::Pin<
@@ -363,6 +368,23 @@ pub trait DocStore: Send {
     /// Run a statement the review showed, as it was shown.
     async fn run_reviewed(&mut self, _c: &ContainerRef, _statement: &str) -> Result<()> {
         Err(Error::msg("this store saves without a review"))
+    }
+
+    /// The console: run one statement of the store's own language, a page
+    /// of its rows at a time (`page` as [`Query::page`]). The tab has
+    /// classified it and asked first where the guards say so.
+    async fn run_statement(
+        &mut self,
+        _statement: &str,
+        _limit: i64,
+        _page: Option<Vec<u8>>,
+    ) -> Result<(Vec<Document>, FindSummary)> {
+        Err(Error::msg("this store has no console"))
+    }
+
+    /// The schema, for the console's completion.
+    async fn catalog(&mut self) -> Result<Catalog> {
+        Ok(Catalog::new())
     }
 }
 

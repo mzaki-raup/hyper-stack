@@ -364,9 +364,9 @@ is a resizable panel that can be hidden from the toolbar's first item
 
 ## Cassandra / ScyllaDB (depth phase I, 2026-12-03)
 
-**This section is the design; the connection (FEAT-0172) and the
-keyspaces, tables and rows (FEAT-0173) are built, see the *As built*
-notes at its end; the CQL console (FEAT-0174) is not yet.**
+**This section is the design; the connection (FEAT-0172), the
+keyspaces, tables and rows (FEAT-0173) and the CQL console (FEAT-0174)
+are built, see the *As built* notes at its end.**
 `kind = "cassandra"` opens in this activity for Apache Cassandra 3.11
 and later and for ScyllaDB, through the `scylla` crate (ADR-008b; pinned,
 with its TLS feature, by an ADR written with FEAT-0172 once `cargo deny`
@@ -552,6 +552,45 @@ tables and views.
   button shows for every store's reads, a MongoDB aggregation included.
   **NoSQL: Next Page** and **NoSQL: Previous Page** are palette commands
   for every store.
+
+**As built (FEAT-0174, 2026-12-04).** The CQL console.
+
+- A **CQL Console** sub-tab beside Find, Aggregate and Indexes, for a
+  Cassandra connection only (palette **NoSQL: Open the CQL Console**).
+  One statement in the shared editor engine (SQL highlighting), **Run**
+  on the rebindable `run` shortcut (Ctrl+Enter by default; palette
+  **NoSQL: Run the CQL Statement**), the rows in the shared `DataTable`
+  in the server's column order, a page at a time by the driver's paging
+  state with **Previous**, **Page n** and **Next** as in Find, and
+  **Cancel** for a read in flight. A statement that returns no rows (a
+  write, a schema change) says so; a refusal is the pane's error state
+  with the server's own sentence. The console's results are its own, not
+  Find's.
+- **One statement**: a `;` may end it; anything after it is refused,
+  except inside `BEGIN BATCH … APPLY BATCH`.
+- **Classified by its first keyword**, comments (`--`, `//`, `/* */`) and
+  leading whitespace skipped and strings kept whole: `SELECT`,
+  `DESCRIBE`, `LIST` and `USE` run at once; `INSERT`, `UPDATE`, `DELETE`
+  and `BATCH` are asked first, the statement shown; `TRUNCATE`, `DROP`,
+  `ALTER`, `CREATE`, `GRANT`, `REVOKE` - and any keyword not known - are
+  asked with the object's name typed (the keyspace's or table's as
+  written, `hstest.scratch`; the keyword itself when none is named). A
+  read-only profile runs only reads, also in the session itself. On a
+  protected environment every non-read is refused until Allow Writes,
+  and `TRUNCATE` and `DROP` are refused whatever the toggle says. The
+  guard is asked again when the confirmed statement runs. After a schema
+  change the tree and completion read the schema again.
+- **Completion** (Ctrl+Space, or two letters typed) from the session's
+  schema metadata: after `FROM`, `INTO`, `UPDATE`, `TABLE` or `TRUNCATE`
+  the connection keyspace's tables and the keyspaces; after `ks.` that
+  keyspace's tables; after `KEYSPACE` or `USE` the keyspaces; elsewhere
+  the columns of the statement's table, then CQL functions and keywords.
+  A name CQL would fold is offered quoted.
+- **History** under the editor: the statements run in this tab, newest
+  first, each with its row count and whether it ran - never the rows; a
+  `PASSWORD '…'` is masked. A click puts one back in the editor; its rows
+  have Open in the Editor and Remove, its heading Clear History behind a
+  confirmation. It lives with the tab and is not saved.
 
 ## Elasticsearch / OpenSearch (depth phase M, 2026-12-03)
 

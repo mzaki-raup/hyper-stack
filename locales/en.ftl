@@ -3699,6 +3699,25 @@ nosql-cql-review-update = This saves what changed in the row of { $container }, 
 nosql-cql-review-insert = This adds a row to { $container }. CQL's INSERT overwrites a row that has the same primary key.
 nosql-cql-review-delete = This deletes the row of { $container } with this primary key:
 nosql-cql-run = Run
+nosql-tab-cql = CQL Console
+nosql-cql-run-tip = Run the statement ({ $key }).
+nosql-cql-console-hint = Type one CQL statement and press Run. Ctrl+Space completes keyspaces, tables, columns, functions and keywords.
+nosql-cql-done = The statement ran. It returns no rows.
+nosql-cql-history = History ({ $n })
+nosql-cql-history-empty = No statements have run in this tab yet.
+nosql-cql-history-rows = { $n ->
+    [one] { $n } row
+   *[other] { $n } rows
+}
+nosql-cql-history-open = Open in the Editor
+nosql-cql-history-remove = Remove
+nosql-cql-history-clear = Clear History
+nosql-cql-history-clear-body = Clear every statement this tab's History holds? This cannot be undone.
+nosql-cql-ask-write = This statement writes. It runs as it is shown:
+nosql-cql-ask-schema = This statement changes the schema or the permissions. It runs as it is shown:
+nosql-cql-ask-destroy = This statement removes data or a whole object, and it cannot be undone. It runs as it is shown:
+nosql-cql-type-name = Type { $name } to confirm.
+nosql-cql-destroy-protected = { $env } is protected: TRUNCATE and DROP are not run there, even with writes allowed.
 nosql-page-number = Page { $n }
 nosql-cancel-tip = Stop waiting for this read.
 nosql-cancelled = Cancelled.

@@ -8,6 +8,7 @@
 //! a document ([`value`]), and writes as statements ([`cql`]) that the
 //! tab reviews before they run.
 
+pub mod console;
 pub mod cql;
 pub mod value;
 
@@ -320,6 +321,42 @@ fn shape_from(state: &ClusterState, c: &ContainerRef) -> Option<TableShape> {
     })
 }
 
+/// A page's rows as documents, with the column names in the server's
+/// order. A row's id is its key when the table is known, else its number.
+fn documents(
+    rows: &scylla::response::query_result::QueryRowsResult,
+    shape: Option<&TableShape>,
+) -> Result<(Vec<Document>, Vec<String>)> {
+    let names: Vec<String> = rows
+        .column_specs()
+        .iter()
+        .map(|spec| spec.name().to_string())
+        .collect();
+    let mut docs = Vec::new();
+    for (i, row) in rows.rows::<Row>().map_err(server)?.enumerate() {
+        let row = row.map_err(server)?;
+        let map: Map<String, Value> = names
+            .iter()
+            .zip(row.columns.iter())
+            .map(|(n, v)| (n.clone(), value::to_json(v.as_ref())))
+            .collect();
+        let id = match shape {
+            Some(s) => key_id(s, &map),
+            None => (i + 1).to_string(),
+        };
+        docs.push(Document::new(Value::Object(map), id, None));
+    }
+    Ok((docs, names))
+}
+
+/// The state the next page starts from, when there is one.
+fn next_state(next: PagingStateResponse) -> Option<Vec<u8>> {
+    match next {
+        PagingStateResponse::HasMorePages { state } => state.as_bytes_slice().map(|b| b.to_vec()),
+        PagingStateResponse::NoMorePages => None,
+    }
+}
+
 /// A row's id: its key values, in key order, `42 · 2026-12-01T… · 6f1c…`.
 pub fn key_id(shape: &TableShape, row: &Map<String, Value>) -> String {
     shape
@@ -564,34 +601,14 @@ impl DocStore for CassandraStore {
             .await
             .map_err(server)?;
         let rows = result.into_rows_result().map_err(server)?;
-        let names: Vec<String> = rows
-            .column_specs()
-            .iter()
-            .map(|spec| spec.name().to_string())
-            .collect();
-        let mut docs = Vec::new();
-        for row in rows.rows::<Row>().map_err(server)? {
-            let row = row.map_err(server)?;
-            let map: Map<String, Value> = names
-                .iter()
-                .zip(row.columns.iter())
-                .map(|(n, v)| (n.clone(), value::to_json(v.as_ref())))
-                .collect();
-            let id = key_id(&shape, &map);
-            docs.push(Document::new(Value::Object(map), id, None));
-        }
+        let (docs, names) = documents(&rows, Some(&shape))?;
         // An empty page still has its columns, for the table's header.
         let names = if names.is_empty() {
             shape.columns.iter().map(|(n, _)| n.clone()).collect()
         } else {
             names
         };
-        let next_page = match next {
-            PagingStateResponse::HasMorePages { state } => {
-                state.as_bytes_slice().map(|b| b.to_vec())
-            }
-            PagingStateResponse::NoMorePages => None,
-        };
+        let next_page = next_state(next);
         let summary = FindSummary {
             returned: docs.len(),
             elapsed: started.elapsed(),
@@ -601,6 +618,72 @@ impl DocStore for CassandraStore {
             keys: shape.keys().cloned().collect(),
         };
         Ok((docs, summary))
+    }
+
+    async fn run_statement(
+        &mut self,
+        statement: &str,
+        limit: i64,
+        page: Option<Vec<u8>>,
+    ) -> Result<(Vec<Document>, FindSummary)> {
+        console::one_statement(statement).map_err(Error::msg)?;
+        // The tab has asked first; a read-only profile's session still
+        // runs nothing but reads.
+        if self.read_only && console::classify(statement).class != console::Class::Read {
+            return Err(Error::msg("this connection is read-only"));
+        }
+        let size = limit.clamp(1, MAX_PAGE) as i32;
+        let st = Statement::new(statement.trim().trim_end_matches(';')).with_page_size(size);
+        let state = match &page {
+            Some(bytes) => PagingState::new_from_raw_bytes(bytes.as_slice()),
+            None => PagingState::default(),
+        };
+        let started = Instant::now();
+        let (result, next) = self
+            .session
+            .query_single_page(st, (), state)
+            .await
+            .map_err(server)?;
+        let (docs, names) = match result.into_rows_result() {
+            Ok(rows) => documents(&rows, None)?,
+            // A write or a schema change answers with no rows.
+            Err(scylla::response::query_result::IntoRowsResultError::ResultNotRows(_)) => {
+                (Vec::new(), Vec::new())
+            }
+            Err(e) => return Err(server(e)),
+        };
+        let next_page = next_state(next);
+        let summary = FindSummary {
+            returned: docs.len(),
+            elapsed: started.elapsed(),
+            more: next_page.is_some(),
+            next_page,
+            columns: names,
+            keys: Vec::new(),
+        };
+        Ok((docs, summary))
+    }
+
+    /// Every keyspace's tables and views with their columns, the key first,
+    /// from the session's schema metadata (refreshed first, so a table the
+    /// console just made is there).
+    async fn catalog(&mut self) -> Result<console::Catalog> {
+        self.refresh().await?;
+        let state = self.session.get_cluster_state();
+        let mut out = console::Catalog::new();
+        for (ks, keyspace) in state.keyspaces_iter() {
+            let names = keyspace.tables.keys().chain(keyspace.views.keys());
+            let tables = out.entry(ks.to_string()).or_default();
+            for name in names {
+                if let Some(shape) = shape_from(&state, &ContainerRef::new(ks, name.as_str())) {
+                    tables.insert(
+                        name.clone(),
+                        shape.columns.into_iter().map(|(n, _)| n).collect(),
+                    );
+                }
+            }
+        }
+        Ok(out)
     }
 
     async fn count(&mut self, c: &ContainerRef, filter: &str) -> Result<u64> {

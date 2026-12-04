@@ -678,3 +678,106 @@ fn cassandra_writes_go_through_a_reviewed_statement() {
         assert!(e.message.contains("MODIFY"), "{e}");
     });
 }
+
+/// FEAT-0174: the CQL console's run path - a read a page at a time, a
+/// server-side DESCRIBE, the schema for completion, and a scratch table in
+/// `hstest` made, written, truncated and dropped (the tab asks first; the
+/// session runs what it is given, and a read-only one only reads). More
+/// than one statement is refused.
+#[test]
+fn cassandra_console_runs_one_statement_at_a_time() {
+    let Some(cfg) = cassandra_config() else {
+        eprintln!("HS_CASSANDRA not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let mut s = CassandraStore::connect(&cfg).await.expect("connect");
+        let (p1, s1) = s
+            .run_statement(
+                "SELECT * FROM shop.orders_by_customer WHERE customer_id = 42;",
+                100,
+                None,
+            )
+            .await
+            .expect("read");
+        assert_eq!(p1.len(), 100);
+        assert_eq!(s1.columns[0], "customer_id");
+        let (p2, _) = s
+            .run_statement(
+                "SELECT * FROM shop.orders_by_customer WHERE customer_id = 42;",
+                100,
+                s1.next_page.clone(),
+            )
+            .await
+            .expect("page 2");
+        assert_eq!(p2.len(), 100);
+        assert_ne!(p1[0].json, p2[0].json);
+
+        let (described, _) = s
+            .run_statement("DESCRIBE KEYSPACES", 100, None)
+            .await
+            .expect("describe");
+        eprintln!("DESCRIBE KEYSPACES: {} rows", described.len());
+        assert!(!described.is_empty());
+
+        let catalog = s.catalog().await.expect("catalog");
+        assert_eq!(
+            catalog["shop"]["orders_by_customer"][..3],
+            ["customer_id", "placed_at", "order_id"]
+        );
+
+        let two = s
+            .run_statement(
+                "SELECT * FROM shop.products; DROP TABLE shop.products",
+                10,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(two.message.contains("one statement"), "{two}");
+
+        let run = |text: &'static str| text;
+        for stmt in [
+            run("DROP TABLE IF EXISTS hstest.console_scratch"),
+            run("CREATE TABLE hstest.console_scratch (k int PRIMARY KEY, v text)"),
+            run("INSERT INTO hstest.console_scratch (k, v) VALUES (1, 'one')"),
+        ] {
+            let (rows, sum) = s.run_statement(stmt, 10, None).await.expect(stmt);
+            assert!(rows.is_empty() && sum.columns.is_empty(), "{stmt}");
+        }
+        let (rows, _) = s
+            .run_statement("SELECT * FROM hstest.console_scratch", 10, None)
+            .await
+            .expect("read back");
+        assert_eq!(rows[0].json["v"], "one");
+
+        // A read-only profile's session runs only reads.
+        let ro = cassandra::ConnectConfig {
+            read_only: true,
+            ..cfg.clone()
+        };
+        let mut r = CassandraStore::connect(&ro).await.expect("connect");
+        let e = r
+            .run_statement("TRUNCATE hstest.console_scratch", 10, None)
+            .await
+            .unwrap_err();
+        assert!(e.message.contains("read-only"), "{e}");
+        assert!(
+            r.run_statement("SELECT * FROM hstest.console_scratch", 10, None)
+                .await
+                .is_ok()
+        );
+
+        s.run_statement("TRUNCATE hstest.console_scratch", 10, None)
+            .await
+            .expect("truncate");
+        let (rows, _) = s
+            .run_statement("SELECT * FROM hstest.console_scratch", 10, None)
+            .await
+            .expect("read");
+        assert!(rows.is_empty());
+        s.run_statement("DROP TABLE hstest.console_scratch", 10, None)
+            .await
+            .expect("drop");
+    });
+}

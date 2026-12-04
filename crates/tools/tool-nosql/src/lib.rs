@@ -9,6 +9,7 @@
 
 pub mod cassandra;
 pub mod couch;
+mod cql_ui;
 pub mod flatten;
 pub mod health;
 pub mod mongo;

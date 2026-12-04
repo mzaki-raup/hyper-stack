@@ -15,8 +15,8 @@ use parking_lot::Mutex;
 use tokio::sync::{mpsc, watch};
 
 use crate::store::{
-    BulkSummary, ContainerInfo, ContainerRef, DocStore, Document, Error, FindSummary, IndexInfo,
-    PutMode, Query, Scope, StoreKind,
+    BulkSummary, Catalog, ContainerInfo, ContainerRef, DocStore, Document, Error, FindSummary,
+    IndexInfo, PutMode, Query, Scope, StoreKind,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -102,6 +102,30 @@ pub enum Cmd {
         statement: String,
         what: WriteKind,
     },
+    /// The console: one statement, a page at a time. Only a `read` can be
+    /// cancelled; a write or a schema change is never dropped half way.
+    Console {
+        statement: String,
+        limit: i64,
+        page: Option<Vec<u8>>,
+        read: bool,
+    },
+    /// The schema, for the console's completion.
+    Catalog,
+}
+
+/// The console's own results, apart from Find's (a sub-tab keeps its own
+/// state).
+#[derive(Debug, Clone, Default)]
+pub struct Console {
+    pub running: bool,
+    pub docs: Vec<Document>,
+    pub summary: Option<FindSummary>,
+    pub error: Option<String>,
+    /// Bumped when a run ends, so the grid resets and History records it.
+    pub run_id: u64,
+    /// The last run: its statement, its row count, whether it ran.
+    pub last: Option<(String, usize, bool)>,
 }
 
 /// What a reviewed statement does, for its review's words and its toast.
@@ -158,6 +182,8 @@ pub struct Shared {
     pub last_write: Option<WriteKind>,
     /// A save whose edit changed nothing: a note, not a failure.
     pub nothing_changed: bool,
+    pub console: Console,
+    pub catalog: Option<Catalog>,
     /// (ok, text) drained as toasts.
     pub messages: Vec<(bool, String)>,
     /// Bumped when `docs` is replaced, so the view resets its selection.
@@ -435,6 +461,44 @@ async fn serve(
             }
             Err(e) => shared.lock().fail("delete", &e),
         },
+        Cmd::Console {
+            statement,
+            limit,
+            page,
+            read,
+        } => {
+            shared.lock().console.running = true;
+            let run = store.run_statement(&statement, limit, page);
+            let r = if read {
+                cancellable(cancel, run).await
+            } else {
+                run.await
+            };
+            let mut sh = shared.lock();
+            let c = &mut sh.console;
+            c.running = false;
+            c.run_id += 1;
+            match r {
+                Ok((docs, summary)) => {
+                    c.last = Some((statement, docs.len(), true));
+                    c.docs = docs;
+                    c.summary = Some(summary);
+                    c.error = None;
+                }
+                Err(e) if is_cancel(&e) => {}
+                Err(e) => {
+                    c.last = Some((statement, 0, false));
+                    c.docs.clear();
+                    c.summary = None;
+                    c.error = Some(e.to_string());
+                }
+            }
+        }
+        Cmd::Catalog => {
+            if let Ok(c) = store.catalog().await {
+                shared.lock().catalog = Some(c);
+            }
+        }
         Cmd::RunReviewed {
             container,
             statement,

@@ -201,15 +201,16 @@ Change Request : CR-0104
 - [ ] Docs: spec (an *As built* note) · README (feature text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
 
 ### FEAT-0174 · NoSQL: the CQL console
-- **State:** Pending · **Spec:** docs/tools/nosql.md (*Cassandra / ScyllaDB*: the CQL console), §12 · **Phase:** I
+- **State:** In-Progress · **Spec:** docs/tools/nosql.md (*Cassandra / ScyllaDB*: the CQL console), §12 · **Phase:** I
 - **Branch:** feat/depth-i-cassandra
 - **Depends on:** FEAT-0173
+- **Notes:** 2026-12-04: History is kept with the tab, not saved (a statement can hold a secret; a password is masked anyway). A keyword the classifier does not know is treated as a schema change (typed confirmation), never as a read. The typed name is the object as written in the statement (`hstest.scratch`), the keyword when none is named. No new dependency.
 - **Scope:** a CQL sub-tab for a Cassandra connection: one statement in `hs-editor` with completion from the schema (keywords, keyspaces, tables, the columns of the table named after `FROM` or `INTO`, functions); Run on Ctrl+Enter with the rows in the shared grid, paged by the driver, and Cancel; the statement classified by its first keyword before it is sent - reads run, `INSERT` / `UPDATE` / `DELETE` / `BATCH` ask first, `TRUNCATE` / `DROP` / `ALTER` / `CREATE` / `GRANT` / `REVOKE` ask with a typed confirmation; on a protected environment every write refused until Allow Writes and `TRUNCATE` and `DROP` refused outright; History keeps the statement and the row count, never the rows; the palette commands and a rebindable Run
-- [ ] The sub-tab, the editor, Run, paged results, Cancel
-- [ ] Completion from the schema
-- [ ] The statement classifier and its guards
-- [ ] History; palette commands
-- [ ] Test: the classifier over every keyword class, comments and leading whitespace included; completion candidates for a keyspace, a table and a column position; `TRUNCATE` and `DROP` refused on a protected environment whatever the tab's toggle says; history holds no row
+- [x] The sub-tab, the editor, Run, paged results, Cancel — 2026-12-04: live `cassandra_console_runs_one_statement_at_a_time` (customer 42 in two pages of 100 by state, DESCRIBE KEYSPACES 10 rows); the read's cancel is the runner's (unit-tested in FEAT-0173); not yet seen on screen
+- [x] Completion from the schema — 2026-12-04: unit tests by position (after FROM, `ks.`, USE, a column of the statement's table, functions, keywords, a quoted name); the live catalog lists `shop.orders_by_customer` key first; the popup not yet seen on screen
+- [x] The statement classifier and its guards — 2026-12-04: unit tests for every keyword class, comments, leading whitespace, the typed-confirmation name, one statement only, and the guard (`the_console_guard_follows_the_spec`); live: a read-only session refuses TRUNCATE, and a scratch table in `hstest` made, written, truncated and dropped
+- [x] History; palette commands — 2026-12-04: History keeps the statement and the row count with a password masked (unit tests); NoSQL: Open the CQL Console and NoSQL: Run the CQL Statement (on the rebindable `run`) in the palette list; History's menu and Clear confirmation not yet seen on screen
+- [x] Test: the classifier over every keyword class, comments and leading whitespace included; completion candidates for a keyspace, a table and a column position; `TRUNCATE` and `DROP` refused on a protected environment whatever the tab's toggle says; history holds no row — 2026-12-04: all unit tests in `cassandra::console`, `cql_ui` and `ui`; 6 of 6 Cassandra live tests pass on the bench
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the bench Cassandra: a `SELECT` paged, completion offered, an `UPDATE` asked for and run, a `TRUNCATE` behind its typed confirmation on a scratch table and refused on a protected environment
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS

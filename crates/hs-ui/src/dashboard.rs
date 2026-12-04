@@ -364,13 +364,24 @@ fn item_button_art(
         egui::StrokeKind::Inside,
     );
     let mut x = rect.left() + PAD;
-    let top = rect.top() + 16.0;
-    // The mark sits level with the middle of the two text lines, or with
-    // the one line when there is no second (CR-0049).
+    // A card of a grid with statuses that has none of its own centres its
+    // two lines in the taller card; one with a status fills it with its
+    // three (ui.md: list cards are centred vertically).
+    let shift = if matches!(status, Some(None)) {
+        STATUS_LINE / 2.0
+    } else {
+        0.0
+    };
+    let top = rect.top() + 16.0 + shift;
+    // The mark sits level with the middle of the text lines - the two, or
+    // the three with a status - or with the one line when there is no
+    // second (CR-0049).
     let mid = if subtitle.is_empty() {
         top
+    } else if matches!(status, Some(Some(_))) {
+        rect.center().y
     } else {
-        rect.top() + HEIGHT / 2.0
+        rect.top() + HEIGHT / 2.0 + shift
     };
     if let Some(uri) = image {
         let size = egui::Vec2::splat(ICON + 2.0);
@@ -401,7 +412,7 @@ fn item_button_art(
     );
     if !subtitle.is_empty() {
         painter.galley(
-            egui::pos2(x, rect.top() + 28.0),
+            egui::pos2(x, rect.top() + 28.0 + shift),
             one_line(ui, subtitle, 11.5, theme.text_muted, text_width),
             theme.text_muted,
         );
@@ -666,6 +677,12 @@ pub fn saved_dashboard_with_status(
                         statuses.map(|s| s.get(&e.id)),
                         w,
                     );
+                    // A status line cut to the card's width is read whole
+                    // on hover.
+                    let card = match statuses.and_then(|s| s.get(&e.id)) {
+                        Some(status) => card.on_hover_text(&status.text),
+                        None => card,
+                    };
                     if card.clicked() {
                         pick = Some(Pick::Open(e.id.clone()));
                     }
@@ -1123,31 +1140,98 @@ mod tests {
         );
         assert_eq!(d.iter().filter(|(_, c)| *c == theme.warning).count(), 1);
 
-        // Without statuses the page is saved_dashboard's, text for text.
-        let (plain, plain_dots) = draw(None);
-        let ctx = egui::Context::default();
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1200.0, 800.0),
-            )),
-            ..Default::default()
+        // Fixed expectations of where everything is (review of 2026-12-04:
+        // the first test compared the page with itself). Cards are the
+        // grid's cell-wide rects stroked in the border colour, in order.
+        let cards = |shapes: &[egui::epaint::ClippedShape]| {
+            fn walk(shape: &egui::Shape, border: egui::Color32, out: &mut Vec<egui::Rect>) {
+                match shape {
+                    egui::Shape::Rect(r)
+                        if r.stroke.color == border
+                            && r.stroke.width == 1.0
+                            && (r.rect.width() - CELL_WIDTH).abs() < 0.5 =>
+                    {
+                        out.push(r.rect)
+                    }
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, border, out)),
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            shapes
+                .iter()
+                .for_each(|c| walk(&c.shape, theme.border, &mut out));
+            out
         };
-        let out = ctx.run_ui(input, |ui| {
-            saved_dashboard(ui, &theme, &page, &[], &[], &entries);
-        });
-        assert_eq!(texts(&out.shapes), plain);
-        assert_eq!(dots(&out.shapes), plain_dots);
+        let run = |with: Option<&std::collections::HashMap<String, CardStatus>>| {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| match with {
+                Some(st) => {
+                    saved_dashboard_with_status(ui, &theme, &page, &[], &[], &entries, Some(st));
+                }
+                None => {
+                    saved_dashboard(ui, &theme, &page, &[], &[], &entries);
+                }
+            });
+            (texts(&out.shapes), cards(&out.shapes))
+        };
+        let at = |t: &[(String, egui::Rect, egui::Color32)], s: &str| {
+            t.iter().find(|(x, _, _)| x == s).expect(s).1
+        };
+
+        // With statuses: every card 66 px, the status card's three lines
+        // and its mark on their middle, the other card's two lines centred.
+        let (t, rects) = run(Some(&statuses));
+        assert_eq!(rects.len(), 2);
+        let (es, mongo) = (rects[0], rects[1]);
+        assert_eq!((es.height(), mongo.height()), (66.0, 66.0));
+        assert!(
+            (at(&t, "Bench Search").top() - es.top() - 8.0).abs() < 0.5,
+            "{}",
+            at(&t, "Bench Search").top() - es.top()
+        );
+        assert!(
+            (at(&t, "127.0.0.1:9200").top() - es.top() - 28.0).abs() < 0.5,
+            "{}",
+            at(&t, "127.0.0.1:9200").top() - es.top()
+        );
+        let line = at(&t, "Yellow · 1 node · 3 unassigned");
+        assert!(line.top() - es.top() >= 46.0 && line.bottom() <= es.bottom() - 2.0);
+        assert!((at(&t, "E").center().y - es.center().y).abs() < 1.0);
+        assert!(
+            (at(&t, "Orders").top() - mongo.top() - 16.0).abs() < 0.5,
+            "{}",
+            at(&t, "Orders").top() - mongo.top()
+        );
+        assert!(
+            (at(&t, "127.0.0.1:27017").top() - mongo.top() - 36.0).abs() < 0.5,
+            "{}",
+            at(&t, "127.0.0.1:27017").top() - mongo.top()
+        );
+        assert!((at(&t, "M").center().y - mongo.center().y).abs() < 1.0);
+
+        // Without: 50 px cards, the lines where they always were.
+        let (plain, rects) = run(None);
+        assert_eq!(rects.len(), 2);
+        assert_eq!((rects[0].height(), rects[1].height()), (50.0, 50.0));
+        assert!(
+            (at(&plain, "Bench Search").top() - rects[0].top() - 8.0).abs() < 0.5,
+            "{}",
+            at(&plain, "Bench Search").top() - rects[0].top()
+        );
+        assert!(
+            (at(&plain, "127.0.0.1:9200").top() - rects[0].top() - 28.0).abs() < 0.5,
+            "{}",
+            at(&plain, "127.0.0.1:9200").top() - rects[0].top()
+        );
+        assert!((at(&plain, "E").center().y - rects[0].center().y).abs() < 1.0);
         assert!(!plain.iter().any(|(x, _, _)| x.contains("unassigned")));
-        // And its cards are the height they always were: the next section
-        // starts higher than on the page with statuses.
-        let open = |t: &[(String, egui::Rect, egui::Color32)]| {
-            t.iter()
-                .find(|(x, _, _)| x == "Open Here")
-                .expect("Open Here")
-                .1
-                .top()
-        };
-        assert!((open(&t) - open(&plain) - STATUS_LINE).abs() < 0.5);
     }
 }

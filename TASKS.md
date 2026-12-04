@@ -282,7 +282,7 @@ Change Request : CR-0104
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the bench Kibana: Open in Kibana from a Logs tab and from the Search tab lands in Discover on the same pattern, query and range; the data view `HyperStack logs` listed and opened
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** `fmt`, `clippy -D warnings` and the tests of `hs-core`, `tool-logs`, `tool-nosql` and `hyperstack` ran (2026-12-04); the whole gate did not, and nothing was seen on screen. Docs so far: the spec's *As built*, docs/tools/nosql.md, CHANGELOG and `bench/README.md` (`HS_KIBANA`); README and CHECKLIST are still to do. Not checked against a server and so for the App box: whether Kibana 8.15 opens the data view from `dataSource` (8.14 on) or `index` (both are written), and the custom-filter shape a Query DSL clause goes in as. §3's "Empty hides Open in Kibana" is built as a disabled button with its reason (ui.md).
+- **Notes:** `fmt`, `clippy -D warnings` and the tests of `hs-core`, `tool-logs`, `tool-nosql` and `hyperstack` ran (2026-12-04); the whole gate did not, and nothing was seen on screen. Docs so far: the spec's *As built*, docs/tools/nosql.md, CHANGELOG and `bench/README.md` (`HS_KIBANA`); README and CHECKLIST are still to do. Not checked against a server and so for the App box: whether Kibana 8.15 opens the data view from `dataSource` (8.14 on) or `index` (both are written), and the custom-filter shape a Query DSL clause goes in as. §3's "Empty hides Open in Kibana" is built as a disabled button with its reason (ui.md). Review of 2026-12-04, fixed the same day: the closest data view with exclusions honoured, the data views read on their own, a pasted Kibana URL cut back to its base, "Kibana was not reached" in the tooltip, the Search tab's Refresh re-reading the Kibana URL, toasts for the palette command, the Logs tooltip worded per state change; §3 and §7 say so.
 
 ### FEAT-0171 · Elasticsearch: cluster health on the dashboard
 - **State:** In-Progress · **Spec:** docs/tools/elk.md §8 · **Phase:** M
@@ -295,7 +295,7 @@ Change Request : CR-0104
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the bench cluster's card (yellow on one node) and a stopped cluster's
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST
-- **Notes:** `fmt`, `clippy -D warnings` and the tests of `hs-ui`, `tool-nosql` and `hyperstack` ran (2026-12-04); the whole gate did not, and nothing was seen on screen. Docs so far: the spec's *As built*, docs/tools/nosql.md and CHANGELOG; README and CHECKLIST are still to do.
+- **Notes:** `fmt`, `clippy -D warnings` and the tests of `hs-ui`, `tool-nosql` and `hyperstack` ran (2026-12-04); the whole gate did not, and nothing was seen on screen. Docs so far: the spec's *As built*, docs/tools/nosql.md and CHANGELOG; README and CHECKLIST are still to do. Review of 2026-12-04, fixed the same day: locked cards asked again after an unlock, a read in flight waited for and the last answer kept while it refreshes, a 15 s read, lines worded per change not per frame, cards centred with the status as tooltip, one health colour mapping, "Refresh Cluster Health" for both; the unreachable case is now tested with a closed port through the real read path (`the_dashboard_shows_each_clusters_health_once_per_showing`).
 
 ## v0.17.0 — Planned
 

@@ -459,7 +459,12 @@ fn saved_objects_are_listed_and_open_in_kibana_opens_discover() {
     let mut h = open(s, &base);
     wait_for(&mut h, &s.t("nosql-kibana-section-no-url"));
     assert_eq!(count(&h, &s.t("nosql-open-kibana")), 1, "drawn, disabled");
-    assert!(command(&mut h, "nosql.kibana").is_empty());
+    // The palette's command opens nothing, and says why in a toast - the
+    // disabled button's own reason (review of 2026-12-04).
+    match command(&mut h, "nosql.kibana").as_slice() {
+        [Action::Toast { text, .. }] => assert_eq!(text, &s.t("nosql-kibana-no-url")),
+        other => panic!("{other:?}"),
+    }
 
     let mut h = open_fields(
         s,
@@ -551,6 +556,21 @@ fn the_dashboard_shows_each_clusters_health_once_per_showing() {
         }),
     );
     save("Orders", "mongodb", None);
+    // A cluster that is not there: a port nothing listens on, read
+    // through the same path as the others (review of 2026-12-04).
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    save(
+        "Stopped Search",
+        "elasticsearch",
+        Some(ElasticFields {
+            url: format!("http://127.0.0.1:{closed}"),
+            ..Default::default()
+        }),
+    );
 
     let mut tool = tool_nosql::NoSqlFactory.create(s, None);
     let mut actions = Vec::new();
@@ -580,6 +600,18 @@ fn the_dashboard_shows_each_clusters_health_once_per_showing() {
     );
     // Two lines, one a cluster's: the document store's card has none.
     assert_eq!(h.query_all_by_label_contains(" unassigned").count(), 1);
+    // The stopped cluster's card says nothing answered, on its card.
+    let stopped = format!("Stopped Search · No health: Nothing answered at 127.0.0.1:{closed}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while h.query_all_by_label_contains(&stopped).count() == 0 && Instant::now() < deadline {
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        h.query_all_by_label_contains(&stopped).count(),
+        1,
+        "{stopped}"
+    );
     assert_eq!(
         h.query_all_by_label_contains(&s.t("nosql-health-refresh"))
             .count(),

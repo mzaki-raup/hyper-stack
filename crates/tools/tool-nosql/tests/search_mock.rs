@@ -591,10 +591,14 @@ fn a_refused_kibana_leaves_the_rest_of_the_tab_working() {
         assert_eq!(s.indices.ready().map(Vec::len), Some(3));
         assert_eq!(s.aliases.ready().map(Vec::len), Some(1));
     });
+    // The list and the data views' own read, both refused.
+    let mut asked = refusing.asked();
+    asked.sort();
     assert_eq!(
-        refusing.asked(),
+        asked,
         [
-            "GET /api/saved_objects/_find?type=dashboard&type=search&type=index-pattern&fields=title&fields=name&per_page=1000"
+            "GET /api/saved_objects/_find?type=dashboard&type=search&type=index-pattern&fields=title&fields=name&per_page=1000",
+            "GET /api/saved_objects/_find?type=index-pattern&fields=title&fields=name&per_page=1000",
         ]
     );
     // The cluster was not asked anything of Kibana's.
@@ -621,7 +625,7 @@ fn a_refused_kibana_leaves_the_rest_of_the_tab_working() {
     assert_eq!(session.saved_loading(), None);
     run(session.load_saved(saved + 1));
     assert_eq!(session.read(|s| s.saved.clone()), Load::Idle);
-    assert_eq!(answering.asked().len(), 1);
+    assert_eq!(answering.asked().len(), 2, "the list and the data views");
 }
 
 /// A cluster whose searches never answer: what is running stays running

@@ -270,6 +270,11 @@ impl Session {
         })
     }
 
+    /// The cluster's resolved profile.
+    pub fn config(&self) -> &ElasticConfig {
+        &self.config
+    }
+
     /// Kibana beside the cluster, as the connection names it.
     pub fn set_kibana(&self, setup: KibanaSetup) {
         *self.kibana.lock() = setup;
@@ -1341,12 +1346,23 @@ pub fn kibana_button(
     }
     match saved {
         Load::Idle | Load::Loading => (false, "nosql-kibana-reading", Vec::new()),
-        Load::Failed(e) => (true, "nosql-kibana-tip-unread", vec![("error", e.clone())]),
+        // Kibana was not reached: Discover still opens, and it signs in
+        // in the Browser; the reason is inside the tooltip's sentence.
+        Load::Failed(e) => (
+            true,
+            "nosql-kibana-tip-unread",
+            vec![("error", hs_core::fmt::in_sentence(e))],
+        ),
         Load::Ready(saved) if saved.product == Dashboards::OpenSearch => {
             (false, "nosql-kibana-osd", Vec::new())
         }
-        Load::Ready(saved) => match data_view_for(&saved.objects, target) {
+        Load::Ready(saved) => match data_view_for(&saved.views, target) {
             Some(view) => (true, "nosql-kibana-tip", vec![("view", view.title.clone())]),
+            None if saved.views_full => (
+                true,
+                "nosql-kibana-tip-many",
+                vec![("pattern", target.trim().to_string())],
+            ),
             None => (
                 true,
                 "nosql-kibana-tip-default",
@@ -1366,7 +1382,7 @@ pub fn discover_address(
     body: &Value,
 ) -> Result<String, String> {
     let query = body.get("query").map(Value::to_string).unwrap_or_default();
-    let objects = saved.map(|s| s.objects.as_slice()).unwrap_or_default();
+    let objects = saved.map(|s| s.views.as_slice()).unwrap_or_default();
     hs_core::elastic::kibana::discover_for(
         base,
         objects,
@@ -1911,15 +1927,22 @@ mod tests {
     /// The bench Kibana's data view, with a dashboard and a saved search
     /// written from the API's reference beside it.
     fn kibana_saved() -> Saved {
+        let objects = hs_core::elastic::kibana::parse_saved_objects(&json!({ "saved_objects": [
+            { "type": "index-pattern", "id": "eb7f55dc-945e-4fe3-8405-82687953be34",
+              "attributes": { "title": "hs-logs", "name": "HyperStack logs" } },
+            { "type": "dashboard", "id": "d-1", "attributes": { "title": "Orders Overview" } },
+            { "type": "search", "id": "s-1", "attributes": { "title": "Payment errors" } }
+        ] }));
         Saved {
             product: Dashboards::Kibana,
-            objects: hs_core::elastic::kibana::parse_saved_objects(&json!({ "saved_objects": [
-                { "type": "index-pattern", "id": "eb7f55dc-945e-4fe3-8405-82687953be34",
-                  "attributes": { "title": "hs-logs", "name": "HyperStack logs" } },
-                { "type": "dashboard", "id": "d-1", "attributes": { "title": "Orders Overview" } },
-                { "type": "search", "id": "s-1", "attributes": { "title": "Payment errors" } }
-            ] })),
+            views: objects
+                .iter()
+                .filter(|o| o.kind == SavedKind::DataView)
+                .cloned()
+                .collect(),
+            objects,
             total: 3,
+            views_full: false,
         }
     }
 

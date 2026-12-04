@@ -147,12 +147,8 @@ fn hit_view_command_key(view: HitView) -> &'static str {
 /// The colour a health wears: the theme's success, warning and error for
 /// green, yellow and red, and the muted text colour for none.
 pub fn health_colour(theme: &Theme, health: &str) -> egui::Color32 {
-    match health.to_ascii_lowercase().as_str() {
-        "green" => theme.success,
-        "yellow" => theme.warning,
-        "red" => theme.error,
-        _ => theme.text_muted,
-    }
+    // The one mapping, shared with the dashboard's cards.
+    crate::health::tone_colour(theme, crate::health::tone_of(health))
 }
 
 /// The picture a saved object of Kibana's leads its row with: its kind's
@@ -454,6 +450,8 @@ pub(crate) struct SearchTab {
     /// object - for the tool, which holds the context that opens it; or
     /// why none could be built.
     open_url: Option<Result<String, String>>,
+    /// The profile the tab is of, for its Kibana URL.
+    conn_id: String,
 }
 
 impl Drop for SearchTab {
@@ -495,6 +493,7 @@ impl SearchTab {
             refusal: None,
             derived: Derived::default(),
             open_url: None,
+            conn_id: String::new(),
         };
         tab.load_cluster(s);
         tab
@@ -502,7 +501,9 @@ impl SearchTab {
 
     /// Kibana beside the cluster, once the tool resolved the connection's
     /// Kibana URL: its saved objects are read, on the runtime.
-    pub fn set_kibana(&mut self, s: &Services, setup: KibanaSetup) {
+    pub fn set_kibana(&mut self, s: &Services, conn_id: &str) {
+        self.conn_id = conn_id.to_string();
+        let setup = crate::ui::kibana_setup(s, conn_id, self.session.config());
         self.session.set_kibana(setup);
         self.load_saved(s);
     }
@@ -525,6 +526,9 @@ impl SearchTab {
     /// §7): only an address is built here, from what was read already.
     pub fn open_kibana(&mut self, s: &Services) {
         if !self.derived.kibana_can {
+            // The palette's command says what the disabled button's
+            // tooltip says, rather than nothing.
+            self.open_url = Some(Err(self.derived.kibana_tip.clone()));
             return;
         }
         let KibanaSetup::Ready(cfg) = self.session.kibana() else {
@@ -562,7 +566,10 @@ impl SearchTab {
     pub fn reload(&mut self, s: &Services) {
         self.session.forget_target();
         self.load_cluster(s);
-        self.load_saved(s);
+        // The Kibana URL is read again too: one added in Settings since
+        // the tab connected is used from here on.
+        let conn_id = self.conn_id.clone();
+        self.set_kibana(s, &conn_id);
     }
 
     /// The product's name with its version, once the cluster said.
@@ -1359,7 +1366,12 @@ impl SearchTab {
                 // Kibana's saved objects, each opened in the Browser
                 // (docs/tools/elk.md §7). A Kibana that refuses says so
                 // here; the sections above are not touched by it.
-                section(ui, "nosql-kibana-saved", d.saved_rows.len());
+                // The count once there is one to give.
+                if matches!(d.saved_state, SavedState::Rows { .. }) {
+                    section(ui, "nosql-kibana-saved", d.saved_rows.len());
+                } else {
+                    form::subsection(ui, theme, &s.t("nosql-kibana-saved-title"));
+                }
                 match &d.saved_state {
                     SavedState::NoUrl => form::hint(ui, theme, &s.t("nosql-kibana-section-no-url")),
                     SavedState::Failed(e) => form::note(ui, theme, ph::WARNING, e),

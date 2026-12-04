@@ -67,7 +67,7 @@ fn profile_place(c: &hs_core::connections::ConnectionProfile, with_user: bool) -
 /// the address; a credential half filled in and an address that is not
 /// `http` or `https` have their own. What the vault itself said (a secret
 /// it does not hold) is shown as the document stores show it.
-fn auth_sentence(s: &Services, e: &hs_core::service_auth::AuthError) -> String {
+pub(crate) fn auth_sentence(s: &Services, e: &hs_core::service_auth::AuthError) -> String {
     use hs_core::elastic::{
         ADDRESS_SCHEME, ENTER_API_KEY, ENTER_TOKEN, ENTER_USERNAME, SIGN_IN_IN_ADDRESS,
     };
@@ -85,6 +85,28 @@ fn auth_sentence(s: &Services, e: &hs_core::service_auth::AuthError) -> String {
             ADDRESS_SCHEME => s.t("nosql-elastic-scheme"),
             other => hs_core::fmt::sentence(other),
         },
+    }
+}
+
+/// The profile's Kibana, resolved on its own: a Kibana URL that cannot be
+/// used is said in the Saved Objects section alone, not as the
+/// connection's failure. Read from the saved profile each time, so the
+/// Search tab's Refresh picks up a Kibana URL added in Settings.
+pub(crate) fn kibana_setup(
+    s: &Services,
+    conn_id: &str,
+    cluster: &hs_core::elastic::ElasticConfig,
+) -> KibanaSetup {
+    let Some(profile) = s.connections.read().by_id(conn_id).cloned() else {
+        return KibanaSetup::NoUrl;
+    };
+    let envs = s.environments.read().clone();
+    let env_id = profile.environment.clone();
+    let lookup = move |v: &str| envs.substitute(v, env_id.as_deref(), &[]);
+    match hs_core::elastic::ElasticFields::from_table(&profile.fields).kibana_url(&lookup) {
+        Ok(base) if base.is_empty() => KibanaSetup::NoUrl,
+        Ok(base) => KibanaSetup::Ready(KibanaConfig::for_cluster(cluster, &base)),
+        Err(e) => KibanaSetup::Unusable(auth_sentence(s, &e)),
     }
 }
 
@@ -197,6 +219,16 @@ pub struct NoSqlTool {
     /// This is the activity's home tab, the dashboard: only it lists
     /// Refresh Cluster Health, the one place that command acts.
     home: bool,
+    /// The saved Elasticsearch profiles' ids; `None` once the connections
+    /// changed, to be read again.
+    cluster_ids: Option<Vec<String>>,
+    /// The cards' status lines, and the board version and theme colours
+    /// they were worded for.
+    #[allow(clippy::type_complexity)] // a cache key beside what it keys
+    cards: Option<(
+        (u64, egui::Color32, egui::Color32),
+        std::collections::HashMap<String, hs_ui::dashboard::CardStatus>,
+    )>,
 }
 
 impl NoSqlTool {
@@ -228,6 +260,8 @@ impl NoSqlTool {
             search: None,
             health: crate::health::Board::default(),
             home: false,
+            cluster_ids: None,
+            cards: None,
         }
     }
 
@@ -235,28 +269,35 @@ impl NoSqlTool {
     /// (docs/tools/elk.md §8). The profile, the environment's variables
     /// and the vault are read here, as Connect reads them, so a locked
     /// vault is said at once and the master password is never asked for.
-    fn ask_health(&mut self, s: &Services, profiles: &[hs_core::connections::ConnectionProfile]) {
+    fn ask_health(&mut self, s: &Services, ids: &[String]) {
         use crate::health::Read;
         use hs_core::service_auth::AuthError;
         let envs = s.environments.read().clone();
-        for profile in profiles {
+        for id in ids {
+            // A read still on its way is waited for, not asked again.
+            if !self.health.wants(id) {
+                continue;
+            }
+            let Some(profile) = s.connections.read().by_id(id).cloned() else {
+                continue;
+            };
             let env_id = profile.environment.clone();
             let lookup = |v: &str| envs.substitute(v, env_id.as_deref(), &[]);
             let config = hs_core::elastic::ElasticFields::from_table(&profile.fields)
                 .resolve(s.secrets.as_ref(), &lookup);
-            let config = match config {
+            let mut config = match config {
                 Ok(config) => config,
                 Err(AuthError::VaultLocked) => {
-                    self.health.start(&profile.id, Read::VaultLocked);
+                    self.health.set(id, Read::VaultLocked);
                     continue;
                 }
                 Err(other) => {
-                    self.health
-                        .start(&profile.id, Read::Failed(auth_sentence(s, &other)));
+                    self.health.set(id, Read::Failed(auth_sentence(s, &other)));
                     continue;
                 }
             };
-            let writer = self.health.start(&profile.id, Read::Asking);
+            config.timeout = crate::health::HEALTH_TIMEOUT;
+            let writer = self.health.start(id);
             // The client is built on the runtime: it opens the CA file.
             s.runtime.spawn(async move {
                 let answer = async { hs_core::elastic::Elastic::new(config)?.health().await }.await;
@@ -266,6 +307,65 @@ impl NoSqlTool {
                 });
             });
         }
+        self.health.asked_all();
+    }
+
+    /// The saved Elasticsearch profiles' ids, read again when the
+    /// connections changed; and their cards' status lines, worded again
+    /// when a read landed, the profiles changed or the theme did - never
+    /// in every frame.
+    fn health_cards(
+        &mut self,
+        s: &Services,
+        theme: &Theme,
+    ) -> Option<&std::collections::HashMap<String, hs_ui::dashboard::CardStatus>> {
+        if self.cluster_ids.is_none() {
+            self.cluster_ids = Some(
+                s.connections
+                    .read()
+                    .all()
+                    .iter()
+                    .filter(|c| c.kind == SEARCH_KIND)
+                    .map(|c| c.id.clone())
+                    .collect(),
+            );
+            self.cards = None;
+        }
+        let ids = self.cluster_ids.clone().unwrap_or_default();
+        if ids.is_empty() {
+            return None;
+        }
+        let key = (
+            self.health.version(),
+            crate::health::tone_colour(theme, crate::health::Tone::Muted),
+            theme.success,
+        );
+        if self.cards.as_ref().is_none_or(|(k, _)| *k != key) {
+            let cards = self
+                .health
+                .reads()
+                .into_iter()
+                .filter(|(id, _)| ids.contains(id))
+                .map(|(id, (read, refreshing))| {
+                    let (tone, key, args) = crate::health::card_status(&read);
+                    let args: Vec<(&str, &str)> =
+                        args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                    let mut text = s.i18n.t_args(key, &args);
+                    if refreshing {
+                        text = s.i18n.t_args("nosql-health-refreshing", &[("line", &text)]);
+                    }
+                    (
+                        id,
+                        hs_ui::dashboard::CardStatus {
+                            colour: crate::health::tone_colour(theme, tone),
+                            text,
+                        },
+                    )
+                })
+                .collect();
+            self.cards = Some((key, cards));
+        }
+        self.cards.as_ref().map(|(_, cards)| cards)
     }
 
     /// The connection kind on screen, for its mark: the store's, or the
@@ -291,15 +391,9 @@ impl NoSqlTool {
         match fields.resolve(s.secrets.as_ref(), &lookup) {
             Ok(config) => {
                 tracing::info!("nosql: opening {} ({SEARCH_KIND})", self.conn_name);
-                // Kibana's address is resolved on its own: one that cannot
-                // be used is said in the Saved Objects section alone.
-                let kibana = match fields.kibana_url(&lookup) {
-                    Ok(base) if base.is_empty() => KibanaSetup::NoUrl,
-                    Ok(base) => KibanaSetup::Ready(KibanaConfig::for_cluster(&config, &base)),
-                    Err(e) => KibanaSetup::Unusable(auth_sentence(s, &e)),
-                };
                 let mut tab = SearchTab::new(s, config, &mut self.state.search);
-                tab.set_kibana(s, kibana);
+                // Its Kibana, read again by the tab's Refresh.
+                tab.set_kibana(s, &profile.id);
                 self.search = Some(tab);
             }
             Err(e) => {
@@ -623,6 +717,16 @@ impl Tool for NoSqlTool {
     /// A renamed profile renames its tab. The name is the only thing
     /// taken: a rename must not disturb a live session.
     fn on_event(&mut self, ev: &hs_core::events::Event, cx: &mut ToolContext) {
+        match ev {
+            // The dashboard reads its clusters' ids again.
+            hs_core::events::Event::ConnectionsChanged => self.cluster_ids = None,
+            // Cards that said the vault was locked are asked again.
+            hs_core::events::Event::VaultUnlocked => {
+                self.health.unlocked();
+                cx.services.runtime.waker().request_repaint();
+            }
+            _ => {}
+        }
         if matches!(ev, hs_core::events::Event::ConnectionsChanged)
             && let Some(id) = self.state.conn_id.clone()
             && let Some(name) = cx
@@ -996,43 +1100,14 @@ impl NoSqlTool {
         let theme = Theme::from_settings(&s.settings.read().appearance);
         let tabs = s.open_tabs.of("nosql");
         // The Elasticsearch cards' health: asked on the first frame of a
-        // showing and after Refresh, on the runtime (elk.md §8).
-        let clusters: Vec<hs_core::connections::ConnectionProfile> = s
-            .connections
-            .read()
-            .all()
-            .iter()
-            .filter(|c| c.kind == SEARCH_KIND)
-            .cloned()
-            .collect();
-        if !clusters.is_empty() && self.health.showing(ui.ctx().cumulative_frame_nr()) {
-            self.ask_health(s, &clusters);
+        // showing, after Refresh and after an unlock, on the runtime
+        // (elk.md §8).
+        let has_clusters = self.health_cards(s, &theme).is_some();
+        if has_clusters && self.health.showing(ui.ctx().cumulative_frame_nr()) {
+            let ids = self.cluster_ids.clone().unwrap_or_default();
+            self.ask_health(s, &ids);
         }
-        let statuses: Option<std::collections::HashMap<String, hs_ui::dashboard::CardStatus>> =
-            (!clusters.is_empty()).then(|| {
-                self.health
-                    .reads()
-                    .iter()
-                    .map(|(id, read)| {
-                        let (tone, key, args) = crate::health::card_status(read);
-                        let args: Vec<(&str, &str)> =
-                            args.iter().map(|(k, v)| (*k, v.as_str())).collect();
-                        let colour = match tone {
-                            crate::health::Tone::Success => theme.success,
-                            crate::health::Tone::Warning => theme.warning,
-                            crate::health::Tone::Error => theme.error,
-                            crate::health::Tone::Muted => theme.text_muted,
-                        };
-                        (
-                            id.clone(),
-                            hs_ui::dashboard::CardStatus {
-                                colour,
-                                text: s.i18n.t_args(key, &args),
-                            },
-                        )
-                    })
-                    .collect()
-            });
+        let clusters = self.health_cards(s, &theme).is_some();
         let saved: Vec<hs_ui::dashboard::Entry> = {
             let conns = s.connections.read();
             conns
@@ -1071,7 +1146,7 @@ impl NoSqlTool {
             format!("{} {}", hs_ui::icons::ph::PLUS, s.t("nosql-add")),
             format!("{} {}", hs_ui::icons::ph::PLUS, s.t("nosql-add-elastic")),
         ];
-        if !clusters.is_empty() {
+        if clusters {
             buttons.push(format!(
                 "{} {}",
                 hs_ui::icons::ph::ARROWS_CLOCKWISE,
@@ -1096,7 +1171,11 @@ impl NoSqlTool {
             ],
             &buttons,
             &saved,
-            statuses.as_ref(),
+            if clusters {
+                self.cards.as_ref().map(|(_, cards)| cards)
+            } else {
+                None
+            },
         );
         match pick {
             // Refresh Health, third when there is a cluster to ask.

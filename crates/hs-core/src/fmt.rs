@@ -622,9 +622,56 @@ pub fn sentence(text: &str) -> String {
     }
 }
 
+/// Names a message may start with that keep their capital inside a
+/// sentence: the products whose servers the messages are about.
+const NAMES: [&str; 6] = [
+    "Kibana",
+    "Kibana's",
+    "Elasticsearch",
+    "OpenSearch",
+    "Grafana",
+    "Git",
+];
+
+/// A message as it reads inside another sentence - in a parenthetical,
+/// after a colon: its first letter lower case, unless its first word is
+/// an acronym written in capitals (`TLS`, `HTTP`) or a product's name
+/// (`Kibana`), and no full stop at its end - the reverse of [`sentence`].
+pub fn in_sentence(text: &str) -> String {
+    let text = text.trim().trim_end_matches('.');
+    let first_word = text.split_whitespace().next().unwrap_or("");
+    let letters = || first_word.chars().filter(|c| c.is_alphabetic());
+    let keep =
+        (letters().count() > 1 && letters().all(char::is_uppercase)) || NAMES.contains(&first_word);
+    let mut c = text.chars();
+    match c.next() {
+        Some(first) if !keep => first.to_lowercase().chain(c).collect(),
+        Some(_) => text.to_string(),
+        None => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_inside_a_sentence_starts_lower_case() {
+        assert_eq!(
+            in_sentence("Kibana refused this connection's credential (401)"),
+            "Kibana refused this connection's credential (401)"
+        );
+        assert_eq!(
+            in_sentence("The server answered 502"),
+            "the server answered 502"
+        );
+        assert_eq!(
+            in_sentence("Nothing answered at k:5601."),
+            "nothing answered at k:5601"
+        );
+        assert_eq!(in_sentence("TLS handshake failed"), "TLS handshake failed");
+        assert_eq!(in_sentence(""), "");
+    }
 
     #[test]
     fn json_takes_the_indent_it_is_given() {

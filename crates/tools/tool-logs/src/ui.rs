@@ -947,6 +947,9 @@ pub struct LogsTool {
     /// a new slot each start, so an answer for what the tab read before
     /// lands nowhere.
     kibana: Arc<Mutex<crate::elastic::KibanaLink>>,
+    /// Open in Kibana's state, whether it acts and its tooltip, as last
+    /// worded.
+    kibana_tip: Option<((usize, u8), bool, String)>,
 }
 
 /// What Open in Kibana's button says, and whether it acts: the Fluent key
@@ -964,18 +967,45 @@ fn kibana_button(
         KibanaLink::Ready {
             saved: Ok(saved), ..
         } if saved.product == Dashboards::OpenSearch => (false, "logs-kibana-osd", Vec::new()),
-        KibanaLink::Ready { saved: Err(e), .. } => {
-            (true, "logs-kibana-tip-unread", vec![("error", e.clone())])
-        }
+        // Kibana was not reached: Discover still opens, and it signs in
+        // in the Browser; the reason is inside the tooltip's sentence.
+        KibanaLink::Ready { saved: Err(e), .. } => (
+            true,
+            "logs-kibana-tip-unread",
+            vec![("error", hs_core::fmt::in_sentence(e))],
+        ),
         KibanaLink::Ready {
             view: Some(view), ..
         } => (true, "logs-kibana-tip", vec![("view", view.clone())]),
+        KibanaLink::Ready {
+            saved: Ok(saved),
+            view: None,
+            ..
+        } if saved.views_full => (
+            true,
+            "logs-kibana-tip-many",
+            vec![("pattern", pattern.to_string())],
+        ),
         KibanaLink::Ready { view: None, .. } => (
             true,
             "logs-kibana-tip-default",
             vec![("pattern", pattern.to_string())],
         ),
     }
+}
+
+/// Which state a source's Kibana link is in, to tell when its button's
+/// tooltip is to be worded again: the slot (a new one each start) and the
+/// variant (a slot moves from Reading to Ready once).
+fn kibana_key(slot: &Arc<Mutex<crate::elastic::KibanaLink>>) -> (usize, u8) {
+    use crate::elastic::KibanaLink;
+    let tag = match &*slot.lock() {
+        KibanaLink::NoUrl => 0,
+        KibanaLink::Unusable(_) => 1,
+        KibanaLink::Reading => 2,
+        KibanaLink::Ready { .. } => 3,
+    };
+    (Arc::as_ptr(slot) as usize, tag)
 }
 
 /// What the Statistics panel shows for the filtered window
@@ -1165,6 +1195,7 @@ impl LogsTool {
             older_read: None,
             browse: crate::browse::Browse::default(),
             kibana: Arc::new(Mutex::new(crate::elastic::KibanaLink::NoUrl)),
+            kibana_tip: None,
         };
         t.bind_connection(services);
         t
@@ -1513,7 +1544,13 @@ impl LogsTool {
             return;
         };
         let link = self.kibana.lock().clone();
-        if !kibana_button(&link, &index).0 {
+        let (can, key, args) = kibana_button(&link, &index);
+        if !can {
+            // The palette's command says what the disabled button's
+            // tooltip says, rather than nothing.
+            let args: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let why = cx.services.i18n.t_args(key, &args);
+            cx.toast(ToastLevel::Info, why);
             return;
         }
         let crate::elastic::KibanaLink::Ready { base, saved, .. } = link else {
@@ -1540,7 +1577,7 @@ impl LogsTool {
                 self.state.follow,
             )
         };
-        let objects = saved.map(|s| s.objects).unwrap_or_default();
+        let objects = saved.map(|s| s.views).unwrap_or_default();
         match hs_core::elastic::kibana::discover_for(&base, &objects, &index, &query, time) {
             Ok((url, _)) => cx.open("browser", Some(OpenRequest::Url { url })),
             Err(e) => {
@@ -3177,16 +3214,20 @@ impl Tool for LogsTool {
             }
             // Open in Kibana leaves the tab too: an Elasticsearch source's,
             // drawn disabled with its reason when it cannot act (§7).
-            let kibana = match &self.state.spec {
-                Some(SourceSpec::Elasticsearch { index, .. }) => {
-                    Some(kibana_button(&self.kibana.lock(), index))
+            // Worded when the link's state changes, not every frame.
+            if let Some(SourceSpec::Elasticsearch { index, .. }) = &self.state.spec {
+                let key = kibana_key(&self.kibana);
+                if self.kibana_tip.as_ref().is_none_or(|(k, _, _)| *k != key) {
+                    let (can, tip, args) = kibana_button(&self.kibana.lock(), index);
+                    let args: Vec<(&str, &str)> =
+                        args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                    self.kibana_tip = Some((key, can, s.i18n.t_args(tip, &args)));
                 }
-                _ => None,
-            };
-            if let Some((can, key, args)) = kibana {
-                let args: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
-                let why = s.i18n.t_args(key, &args);
-                if hs_ui::toolbar::btn_enabled(
+            } else {
+                self.kibana_tip = None;
+            }
+            if let Some((_, can, why)) = self.kibana_tip.clone()
+                && hs_ui::toolbar::btn_enabled(
                     ui,
                     &theme,
                     can,
@@ -3196,9 +3237,8 @@ impl Tool for LogsTool {
                 .tip(why.clone())
                 .tip_disabled(why)
                 .clicked()
-                {
-                    self.run_command("logs.open_kibana", cx);
-                }
+            {
+                self.run_command("logs.open_kibana", cx);
             }
         }
         // The assistant is the same control in every tool, so it sits in

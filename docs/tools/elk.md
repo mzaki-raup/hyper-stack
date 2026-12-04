@@ -321,7 +321,16 @@ With a Kibana URL on the profile:
   `OpenRequest::Url`, with the index pattern, the query and the time
   range on screen carried in the address (`…/app/discover#/?_g=(time:…)&_a=(query:…)`).
   The address never carries a credential; Kibana asks for its own
-  sign-in in the Browser.
+  sign-in in the Browser. Discover names a **data view**, not a pattern:
+  the one whose pattern is the tab's, else for a plain index the closest
+  data view that names it (the longest literal start, then the fewest
+  wildcards, then the title; a `-` part of a data view excludes what it
+  matches), read in a `_find` of the data views alone so a page full of
+  dashboards cannot hide them; where there is none - or Kibana keeps more
+  data views than one read brings - the tooltip says so and Discover
+  opens on its default one. A Kibana URL pasted from the address bar
+  (`https://k/s/team/app/home#/`) is cut back to its base, the space path
+  kept. (Corrected 2026-12-04 after the review.)
 - **Saved Objects** in the Search tab's browse column: Kibana's
   dashboards, saved searches and data views, read through
   `GET <kibana>/api/saved_objects/_find` with the profile's credential,
@@ -337,15 +346,20 @@ With a Kibana URL on the profile:
   coloured dot with the word), nodes and unassigned shards. Its detail
   line is the URL's host, since the `host:port` the other kinds' cards
   show comes from `NoSqlFields`, which this kind does not have.
-- **The read** is asked once per showing of the dashboard and again on
-  Refresh - never on a timer, and never holding the frame. The dashboard
+- **The read** is asked once per showing of the dashboard, again on
+  Refresh, and - for the cards that said the vault was locked - after
+  the vault is unlocked; never on a timer, and never holding the frame.
+  A profile whose read is still on its way is not asked again (its
+  answer is waited for), its card keeps its last answer marked as being
+  refreshed until the new one lands, and a read waits 15 s at most. The dashboard
   keeps an "asked" flag: the first frame that finds it unset sets it and
   spawns one `health` read per saved profile on the runtime; the answers
   are kept in the tool's state and the runtime's waker repaints. That is
   how the Identity dashboard reads its Recent Changes (`DashState.asked`
-  in `tool-idm`'s `ui/dashboard.rs`). Refresh clears the flag; it is a
-  second Start Here button beside Add, since the shared dashboard has no
-  Refresh of its own. An unreachable cluster says so on its card, and so
+  in `tool-idm`'s `ui/dashboard.rs`). Refresh clears the flag; it is the
+  third Start Here button, after Add NoSQL and Add Elasticsearch, named
+  Refresh Cluster Health as its palette command is, since the shared
+  dashboard has no Refresh of its own. An unreachable cluster says so on its card, and so
   does a locked vault; the dashboard never asks for the master password.
   (Corrected 2026-12-03 after a survey of the code: this named the
   Identity dashboard's `Pending`, which is a confirmation waiting for
@@ -364,8 +378,11 @@ With a Kibana URL on the profile:
   becomes the sibling called with no statuses, and the card is still
   the private `item_button_art`, which takes the optional status. A grid
   that has statuses draws every card one line taller, so its rows line
-  up; a grid without them is drawn exactly as today, and no other
-  dashboard changes.
+  up: a card with a status centres its mark on its three lines, and one
+  without (a document store's) centres its two lines in the taller card;
+  a grid without statuses is drawn exactly as today, and no other
+  dashboard changes. A status line cut to the card's width is read whole
+  in the card's tooltip.
 - **The status** is green in `success`, yellow in `warning` and red in
   `error`, each with the word, the nodes and the unassigned shards
   (`Yellow · 1 node · 3 unassigned`); a card with no health to show -
@@ -931,6 +948,21 @@ these differences and additions:
   `hyperstack`'s `nosql_tests` (the section without a Kibana URL, the
   rows, and the command handing Discover's address to the Browser).
 
+- **The review of 2026-12-04** (fixed in one commit): Discover's data
+  view is the closest that names the index, with `-` exclusions honoured
+  (`data_view_for`); the data views are read in a `_find` of their own,
+  and a page of them that is full is said in the tooltip
+  (`Saved::views`, `views_full`); a Kibana URL pasted from the address
+  bar is cut back to its base (`kibana_base`), and `Kibana::new` itself
+  refuses an address with a sign-in; when Kibana is not reached the
+  tooltip says so and why, the reason inside the sentence in lower case
+  (`hs_core::fmt::in_sentence`); the Search tab's Refresh reads the
+  profile's Kibana URL again, and its hint says so; Open in Kibana from
+  the palette says in a toast why it cannot act; the Logs button's
+  tooltip is worded when its state changes, not every frame; an
+  undefined variable in the Logs source is a sentence of the locale's;
+  the Saved Objects heading gives its count only once objects are read.
+
 ### As built (FEAT-0171, 2026-12-04)
 
 The code is `hs_ui::dashboard::saved_dashboard_with_status` with
@@ -975,3 +1007,16 @@ additions:
   `egui_kittest` (a mock cluster's yellow line, a locked vault's, no
   line on a MongoDB card, one request across frames and one more after
   Refresh).
+- **The review of 2026-12-04** (fixed in one commit): cards that said
+  the vault was locked are asked again once it is unlocked
+  (`Event::VaultUnlocked`, `Board::unlocked`); a profile whose read is on
+  its way is not asked again and keeps its last answer, marked
+  "refreshing…", and a read waits `HEALTH_TIMEOUT` (15 s, Kibana's) where
+  it waited the cluster client's 60 s; the cards' lines are worded when a
+  read lands, the profiles change or the theme does, not every frame;
+  cards are centred on the lines they have and a status is the card's
+  tooltip too; the health colours are one mapping (`health::tone_of`),
+  used by the cards and the Search tab's dots; the button and the
+  palette both say Refresh Cluster Health. Tested in
+  `tool_nosql::health`, in `hs-ui` against fixed card positions, and
+  through `egui_kittest` with a cluster at a closed port.

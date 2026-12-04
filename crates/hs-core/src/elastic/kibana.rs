@@ -93,6 +93,20 @@ pub struct Saved {
     /// How many Kibana has of the three kinds: more than `objects` holds
     /// when there are more than one read asks for.
     pub total: u64,
+    /// The data views, read on their own: on a Kibana with more than a
+    /// page of dashboards and searches they may all fall past the list's
+    /// page, and Open in Kibana looks a pattern's data view up here.
+    pub views: Vec<SavedObject>,
+    /// Kibana has more data views than one read brings: a pattern's data
+    /// view may be among those not read.
+    pub views_full: bool,
+}
+
+/// One `_find` read's answer: Kibana's JSON, or OpenSearch Dashboards
+/// recognised by its header.
+enum Found {
+    Kibana(Value),
+    OpenSearch,
 }
 
 /// The saved-objects client.
@@ -104,8 +118,11 @@ impl Kibana {
     /// Build the client. This opens the profile's CA file: call it on the
     /// runtime, as `Elastic::new` is.
     pub fn new(cfg: KibanaConfig) -> Result<Kibana> {
+        // The base is checked here too - no sign-in, no app route - so no
+        // caller can build a client that would send either.
+        let url = kibana_base(&cfg.url)?;
         let http = Http::with_tls(
-            &cfg.url,
+            &url,
             wire_auth(&cfg.auth),
             TokenAs::Bearer,
             cfg.timeout,
@@ -121,12 +138,44 @@ impl Kibana {
     }
 
     /// The dashboards, saved searches and data views of the space the
-    /// base names: `GET <base>/api/saved_objects/_find`. A refusal is a
-    /// sentence; OpenSearch Dashboards is named and not read.
+    /// base names: `GET <base>/api/saved_objects/_find`, the list and -
+    /// in a read of their own, so a page full of dashboards cannot push
+    /// them out - the data views. A refusal is a sentence; OpenSearch
+    /// Dashboards is named and not read.
+    ///
+    /// Neither read is sorted by the server: Kibana 8.15 refuses
+    /// `sort_field=title` ("Fielddata is disabled"), so the objects are put
+    /// in order here.
     pub async fn saved_objects(&self) -> Result<Saved> {
+        let (list, views) = tokio::join!(
+            self.find("type=dashboard&type=search&type=index-pattern"),
+            self.find("type=index-pattern"),
+        );
+        let (list, views) = match (list?, views?) {
+            (Found::Kibana(list), Found::Kibana(views)) => (list, views),
+            _ => {
+                return Ok(Saved {
+                    product: Dashboards::OpenSearch,
+                    ..Default::default()
+                });
+            }
+        };
+        let views_total = views.get("total").and_then(Value::as_u64).unwrap_or(0);
+        let views = parse_saved_objects(&views);
+        Ok(Saved {
+            product: Dashboards::Kibana,
+            objects: parse_saved_objects(&list),
+            total: list.get("total").and_then(Value::as_u64).unwrap_or(0),
+            views_full: views_total > views.len() as u64,
+            views,
+        })
+    }
+
+    /// One `_find` read of the types `types` names, a page of
+    /// [`SAVED_OBJECTS_PAGE`].
+    async fn find(&self, types: &str) -> Result<Found> {
         let path = format!(
-            "/api/saved_objects/_find?type=dashboard&type=search&type=index-pattern\
-             &fields=title&fields=name&per_page={SAVED_OBJECTS_PAGE}"
+            "/api/saved_objects/_find?{types}&fields=title&fields=name&per_page={SAVED_OBJECTS_PAGE}"
         );
         let mut resp = self
             .http
@@ -138,10 +187,7 @@ impl Kibana {
         // OpenSearch Dashboards names itself in every answer's headers,
         // where Kibana sends `kbn-name`.
         if resp.headers().contains_key("osd-name") {
-            return Ok(Saved {
-                product: Dashboards::OpenSearch,
-                ..Default::default()
-            });
+            return Ok(Found::OpenSearch);
         }
         let mut body: Vec<u8> = Vec::new();
         while let Some(chunk) = resp.chunk().await.map_err(|e| transport_sentence(&e))? {
@@ -162,11 +208,7 @@ impl Kibana {
         if v.get("saved_objects").is_none() {
             return Err(not_kibana().into());
         }
-        Ok(Saved {
-            product: Dashboards::Kibana,
-            objects: parse_saved_objects(&v),
-            total: v.get("total").and_then(Value::as_u64).unwrap_or(0),
-        })
+        Ok(Found::Kibana(v))
     }
 }
 
@@ -239,49 +281,83 @@ pub fn parse_saved_objects(v: &Value) -> Vec<SavedObject> {
     out
 }
 
-/// Whether an index name is one a pattern names: the name itself, a
-/// pattern with `*`, or one of a comma-separated list of either.
-pub fn pattern_matches(pattern: &str, name: &str) -> bool {
-    fn glob(pattern: &str, name: &str) -> bool {
-        let mut parts = pattern.split('*');
-        let first = parts.next().unwrap_or("");
-        let Some(mut rest) = name.strip_prefix(first) else {
-            return false;
-        };
-        let mut parts: Vec<&str> = parts.collect();
-        let Some(last) = parts.pop() else {
-            // No `*` at all: the whole name.
-            return rest.is_empty();
-        };
-        for part in parts {
-            match rest.find(part) {
-                Some(at) => rest = &rest[at + part.len()..],
-                None => return false,
-            }
+/// One part of a pattern as a glob: the name itself, or `*` for any run
+/// of characters.
+fn glob(pattern: &str, name: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or("");
+    let Some(mut rest) = name.strip_prefix(first) else {
+        return false;
+    };
+    let mut parts: Vec<&str> = parts.collect();
+    let Some(last) = parts.pop() else {
+        // No `*` at all: the whole name.
+        return rest.is_empty();
+    };
+    for part in parts {
+        match rest.find(part) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
         }
-        rest.ends_with(last)
     }
-    pattern
+    rest.ends_with(last)
+}
+
+/// Whether an index name is one a pattern names: the name itself, a
+/// pattern with `*`, or one of a comma-separated list of either - less
+/// what a `-` part excludes (`logs-*,-logs-old` does not name
+/// `logs-old`).
+pub fn pattern_matches(pattern: &str, name: &str) -> bool {
+    let parts = || pattern.split(',').map(str::trim).filter(|p| !p.is_empty());
+    let included = parts()
+        .filter(|p| !p.starts_with('-'))
+        .any(|p| glob(p, name));
+    let excluded = parts()
+        .filter_map(|p| p.strip_prefix('-'))
+        .any(|p| glob(p, name));
+    included && !excluded
+}
+
+/// How closely a data view's pattern names one index: the longest literal
+/// start of a part that names it, then the fewest wildcards. `hs-*` is
+/// closer to `hs-logs` than `*` is.
+fn closeness(pattern: &str, name: &str) -> (usize, std::cmp::Reverse<usize>) {
+    let prefix = pattern
         .split(',')
         .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .any(|p| glob(p, name))
+        .filter(|p| !p.is_empty() && !p.starts_with('-') && glob(p, name))
+        .map(|p| p.find('*').unwrap_or(p.len()))
+        .max()
+        .unwrap_or(0);
+    (prefix, std::cmp::Reverse(pattern.matches('*').count()))
 }
 
 /// The data view Discover should open for an index pattern: the one whose
 /// own pattern is that very text, else - for a plain index name - the
-/// first whose pattern covers it (`hs-*` for `hs-logs`). None when Kibana
-/// has no such data view; Discover then opens on its default one.
+/// closest of those that name it (`hs-*` over `*` for `hs-logs`; one that
+/// excludes it does not name it), by title where two are as close. None
+/// when Kibana has no such data view; Discover then opens on its default
+/// one.
 pub fn data_view_for<'a>(objects: &'a [SavedObject], pattern: &str) -> Option<&'a SavedObject> {
     let pattern = pattern.trim();
     if pattern.is_empty() {
         return None;
     }
     let views = || objects.iter().filter(|o| o.kind == SavedKind::DataView);
-    views().find(|o| o.pattern.trim() == pattern).or_else(|| {
-        let plain = !pattern.contains(['*', ',']);
-        views().find(|o| plain && pattern_matches(&o.pattern, pattern))
-    })
+    if let Some(exact) = views().find(|o| o.pattern.trim() == pattern) {
+        return Some(exact);
+    }
+    if pattern.contains(['*', ',']) {
+        return None;
+    }
+    views()
+        .filter(|o| pattern_matches(&o.pattern, pattern))
+        .max_by(|a, b| {
+            closeness(&a.pattern, pattern)
+                .cmp(&closeness(&b.pattern, pattern))
+                // Of two as close, the first by title wins.
+                .then_with(|| b.title.cmp(&a.title))
+        })
 }
 
 /// The time range a Discover address opens on.
@@ -308,21 +384,46 @@ pub struct Discover<'a> {
     pub time: DiscoverTime,
 }
 
-/// Kibana's base as an address is built on it: trimmed, no trailing
-/// slash, `http` or `https`, and no sign-in - an address that would carry
-/// a user name or a password is refused, not cleaned.
-fn base_of(base: &str) -> Result<&str> {
-    let base = base.trim().trim_end_matches('/');
-    if base.is_empty() {
+/// The routes of Kibana's own pages: a Kibana URL copied from the
+/// address bar ends in one of them, and the base is what comes before.
+const APP_ROUTES: [&str; 4] = ["app", "login", "status", "logout"];
+
+/// Kibana's base as a link or a read is built on it: trimmed, `http` or
+/// `https`, and no sign-in - an address that would carry a user name or a
+/// password is refused, not cleaned. One pasted from the address bar is
+/// cut back to the base: no fragment or query (`#/`, `?…`), and no route
+/// of Kibana's own pages (`/app/home`, `/login`), so that
+/// `https://k/s/team/app/home#/` is `https://k/s/team`. The space path
+/// stays.
+pub fn kibana_base(url: &str) -> Result<String> {
+    let url = url.trim();
+    if url.is_empty() {
         return Err("this connection has no Kibana URL".into());
     }
-    if has_sign_in(base) {
+    if has_sign_in(url) {
         return Err(SIGN_IN_IN_ADDRESS.into());
     }
-    if !(base.starts_with("http://") || base.starts_with("https://")) {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("the Kibana URL must start with http:// or https://".into());
     }
-    Ok(base)
+    let url = &url[..url.find(['#', '?']).unwrap_or(url.len())];
+    let after_scheme = url.find("://").map_or(0, |i| i + 3);
+    let path_at = url[after_scheme..]
+        .find('/')
+        .map_or(url.len(), |i| after_scheme + i);
+    let (origin, path) = url.split_at(path_at);
+    let mut kept: Vec<&str> = Vec::new();
+    for segment in path.split('/').filter(|p| !p.is_empty()) {
+        if APP_ROUTES.contains(&segment) {
+            break;
+        }
+        kept.push(segment);
+    }
+    Ok(if kept.is_empty() {
+        origin.to_string()
+    } else {
+        format!("{origin}/{}", kept.join("/"))
+    })
 }
 
 /// A string as Rison writes it: in single quotes, with `!` before a quote
@@ -428,7 +529,7 @@ fn date_math(text: &str) -> String {
 /// why no address can be built: a base that is not one, or that carries
 /// a sign-in, or a query that starts as JSON and is not.
 pub fn discover_url(base: &str, discover: &Discover<'_>) -> Result<String> {
-    let base = base_of(base)?;
+    let base = kibana_base(base)?;
     let clause = user_query(discover.query)
         .map_err(|e| format!("the query starts as JSON but is not valid JSON: {e}"))?;
     let mut app: Vec<String> = Vec::new();
@@ -498,7 +599,7 @@ pub fn discover_url(base: &str, discover: &Discover<'_>) -> Result<String> {
 /// The address a saved object opens at: a dashboard in Dashboards, a
 /// saved search in Discover, a data view as Discover on it.
 pub fn saved_object_url(base: &str, object: &SavedObject) -> Result<String> {
-    let root = base_of(base)?;
+    let root = kibana_base(base)?;
     match object.kind {
         SavedKind::Dashboard => Ok(format!("{root}/app/dashboards#/view/{}", seg(&object.id))),
         SavedKind::Search => Ok(format!("{root}/app/discover#/view/{}", seg(&object.id))),
@@ -913,5 +1014,102 @@ mod tests {
             refusal_sentence(StatusCode::BAD_GATEWAY, "<html>Bad Gateway</html>"),
             "the server answered 502"
         );
+    }
+
+    fn view(title: &str, pattern: &str) -> SavedObject {
+        SavedObject {
+            kind: SavedKind::DataView,
+            id: format!("id-{title}"),
+            title: title.into(),
+            pattern: pattern.into(),
+        }
+    }
+
+    /// Of several data views that name an index, the closest: an exact
+    /// pattern, else the longest literal start, then the fewest wildcards,
+    /// then the title; a view that excludes the index does not name it
+    /// (review of 2026-12-04: `*` was taken over `hs-*` by title order).
+    #[test]
+    fn the_closest_data_view_is_picked_and_an_excluded_index_is_not_named() {
+        let found = |views: &[SavedObject], pattern: &str| {
+            data_view_for(views, pattern).map(|v| v.title.clone())
+        };
+        let two = [view("All", "*"), view("HyperStack", "hs-*")];
+        assert_eq!(found(&two, "hs-logs").as_deref(), Some("HyperStack"));
+        let three = [
+            view("All", "*"),
+            view("Logs and more", "hs-*,*-logs"),
+            view("HyperStack logs", "hs-log*"),
+        ];
+        assert_eq!(found(&three, "hs-logs").as_deref(), Some("HyperStack logs"));
+        // As close: fewer wildcards, then the title.
+        let tie = [view("B", "hs-*-*"), view("A", "hs-*"), view("C", "hs-*")];
+        assert_eq!(found(&tie, "hs-x-y").as_deref(), Some("A"));
+        // The exact pattern wins over a closer cover.
+        let exact = [view("Narrow", "hs-logs*"), view("Exact", "hs-logs")];
+        assert_eq!(found(&exact, "hs-logs").as_deref(), Some("Exact"));
+        // An exclusion keeps the index out of the view.
+        let excluding = [
+            view("Recent logs", "logs-*,-logs-old"),
+            view("Everything", "*"),
+        ];
+        assert_eq!(found(&excluding, "logs-old").as_deref(), Some("Everything"));
+        assert_eq!(
+            found(&excluding, "logs-new").as_deref(),
+            Some("Recent logs")
+        );
+        assert!(!pattern_matches("logs-*,-logs-old", "logs-old"));
+        assert!(pattern_matches("logs-*,-logs-old", "logs-2026"));
+    }
+
+    /// A Kibana URL pasted from the address bar is cut back to the base:
+    /// no fragment, no query, no route of Kibana's own pages; a space path
+    /// stays (review of 2026-12-04).
+    #[test]
+    fn a_pasted_kibana_address_is_cut_back_to_its_base() {
+        for (pasted, base) in [
+            ("https://k/app/home#/", "https://k"),
+            ("https://k:5601/app/discover#/?_g=()", "https://k:5601"),
+            ("https://k/s/team/app/dashboards#/list", "https://k/s/team"),
+            (
+                "https://gw/kibana/s/ops/app/home",
+                "https://gw/kibana/s/ops",
+            ),
+            ("https://k/login?next=%2Fapp%2Fhome", "https://k"),
+            ("https://k/status", "https://k"),
+            (" https://k/s/team/ ", "https://k/s/team"),
+            ("http://127.0.0.1:5601", "http://127.0.0.1:5601"),
+        ] {
+            assert_eq!(kibana_base(pasted).as_deref(), Ok(base), "{pasted}");
+        }
+        let bare = Discover {
+            data_view: None,
+            query: "",
+            time: DiscoverTime::Default,
+        };
+        assert_eq!(
+            discover_url("https://k/app/home#/", &bare).unwrap(),
+            "https://k/app/discover#/"
+        );
+    }
+
+    /// The client is never built on an address with a sign-in in it,
+    /// whichever caller builds it (review of 2026-12-04).
+    #[test]
+    fn the_client_refuses_an_address_with_a_sign_in() {
+        let cfg = |url: &str| KibanaConfig {
+            url: url.into(),
+            auth: Auth::None,
+            tls: Tls::default(),
+            timeout: KIBANA_TIMEOUT,
+        };
+        assert_eq!(
+            Kibana::new(cfg("https://elastic:pw@k:5601"))
+                .err()
+                .as_deref(),
+            Some(SIGN_IN_IN_ADDRESS)
+        );
+        let pasted = Kibana::new(cfg("https://k:5601/s/team/app/home#/")).expect("a client");
+        assert_eq!(pasted.base(), "https://k:5601/s/team");
     }
 }

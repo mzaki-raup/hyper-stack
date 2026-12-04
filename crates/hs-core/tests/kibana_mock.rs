@@ -29,6 +29,13 @@ const UNAUTHORIZED: &str = r#"{"statusCode":401,"error":"Unauthorized","message"
 
 const PATH: &str = "/s/team/api/saved_objects/_find?type=dashboard&type=search&type=index-pattern&fields=title&fields=name&per_page=1000";
 
+/// The data views' own read.
+const VIEWS_PATH: &str =
+    "/s/team/api/saved_objects/_find?type=index-pattern&fields=title&fields=name&per_page=1000";
+
+/// The bench Kibana's data view, as the views' own read answers it.
+const VIEWS: &str = r#"{"page":1,"per_page":1000,"total":1,"saved_objects":[{"type":"index-pattern","id":"eb7f55dc-945e-4fe3-8405-82687953be34","attributes":{"title":"hs-logs","name":"HyperStack logs"},"references":[],"score":0}]}"#;
+
 fn reply(status: u16, body: &str) -> (u16, &'static str, Vec<u8>) {
     (status, "application/json", body.as_bytes().to_vec())
 }
@@ -47,6 +54,7 @@ fn kibana(base: &str, auth: Auth) -> Kibana {
 fn saved_objects_are_read_under_the_space_with_the_profiles_credential() {
     let mock = serve(Arc::new(|r: &Seen| match r.path.as_str() {
         PATH => reply(200, FIND),
+        VIEWS_PATH => reply(200, VIEWS),
         _ => reply(
             404,
             r#"{"statusCode":404,"error":"Not Found","message":"Not Found"}"#,
@@ -99,14 +107,17 @@ fn saved_objects_are_read_under_the_space_with_the_profiles_credential() {
         );
         assert_eq!(saved.objects[2].pattern, "hs-logs");
         let seen = mock.seen.lock().unwrap().clone();
-        assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].method, "GET");
-        assert_eq!(seen[0].path, PATH);
-        assert_eq!(
-            seen[0].headers.get("authorization").map(String::as_str),
-            header
-        );
-        assert!(!seen[0].headers.contains_key("x-api-key"));
+        // The list, and the data views on their own.
+        let mut paths: Vec<&str> = seen.iter().map(|r| r.path.as_str()).collect();
+        paths.sort();
+        assert_eq!(paths, [PATH, VIEWS_PATH]);
+        for r in &seen {
+            assert_eq!(r.method, "GET");
+            assert_eq!(r.headers.get("authorization").map(String::as_str), header);
+            assert!(!r.headers.contains_key("x-api-key"));
+        }
+        assert_eq!(saved.views.len(), 1);
+        assert!(!saved.views_full);
     }
 }
 
@@ -152,4 +163,44 @@ fn an_address_that_is_not_kibana_is_said() {
     let mock = serve(Arc::new(|_: &Seen| reply(200, r#"{"status":"ok"}"#)));
     let e = run(kibana(&mock.base, Auth::None).saved_objects()).unwrap_err();
     assert!(e.contains("not as Kibana does"), "{e}");
+}
+
+/// A Kibana with more dashboards and searches than one page holds: the
+/// list's page is full of them, and the data views are still found,
+/// because they are read on their own (review of 2026-12-04).
+#[test]
+fn the_data_views_are_found_past_a_page_full_of_dashboards() {
+    let dashboards: Vec<String> = (0..1000)
+        .map(|i| {
+            format!(
+                r#"{{"type":"dashboard","id":"d-{i}","attributes":{{"title":"Board {i:04}"}}}}"#
+            )
+        })
+        .collect();
+    let list = format!(
+        r#"{{"page":1,"per_page":1000,"total":1500,"saved_objects":[{}]}}"#,
+        dashboards.join(",")
+    );
+    let list: &'static str = Box::leak(list.into_boxed_str());
+    let mock = serve(Arc::new(move |r: &Seen| match r.path.as_str() {
+        PATH => reply(200, list),
+        VIEWS_PATH => reply(200, VIEWS),
+        _ => reply(404, "{}"),
+    }));
+    let saved = run(kibana(&mock.base, Auth::None).saved_objects()).expect("saved objects");
+    assert_eq!((saved.objects.len(), saved.total), (1000, 1500));
+    assert!(saved.objects.iter().all(|o| o.kind == SavedKind::Dashboard));
+    let view = hs_core::elastic::kibana::data_view_for(&saved.views, "hs-logs").expect("found");
+    assert_eq!(view.title, "HyperStack logs");
+
+    // More data views than one read brings: said, not taken for none.
+    let many = serve(Arc::new(|r: &Seen| match r.path.as_str() {
+        PATH => reply(200, FIND),
+        _ => reply(
+            200,
+            r#"{"page":1,"per_page":1000,"total":1200,"saved_objects":[{"type":"index-pattern","id":"v","attributes":{"title":"other-*"}}]}"#,
+        ),
+    }));
+    let saved = run(kibana(&many.base, Auth::None).saved_objects()).expect("saved objects");
+    assert!(saved.views_full);
 }

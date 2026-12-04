@@ -75,13 +75,28 @@ pub fn config(services: &Services, conn_id: &str) -> Result<ElasticConfig, Strin
     let lookup = move |v: &str| envs.substitute(v, env_id.as_deref(), &[]);
     ElasticFields::from_table(&profile.fields)
         .resolve(services.secrets.as_ref(), &lookup)
-        .map_err(|e| match e {
-            AuthError::VaultLocked => services.t("logs-vault-locked"),
-            AuthError::Secret(why) if why == SIGN_IN_IN_ADDRESS => {
-                services.t("conn-elastic-url-sign-in")
-            }
-            other => other.to_string(),
-        })
+        .map_err(|e| auth_sentence(services, &e))
+}
+
+/// Why an Elasticsearch profile could not be resolved, in the reader's
+/// language (review of 2026-12-04: an undefined variable was shown in the
+/// client's English). What the vault itself said is shown as it said it.
+pub fn auth_sentence(services: &Services, e: &AuthError) -> String {
+    use hs_core::elastic::{ADDRESS_SCHEME, ENTER_API_KEY, ENTER_TOKEN, ENTER_USERNAME};
+    match e {
+        AuthError::VaultLocked => services.t("logs-vault-locked"),
+        AuthError::MissingVariables(v) => services
+            .i18n
+            .t_args("logs-missing-vars", &[("names", &v.join(", "))]),
+        AuthError::Secret(why) => match why.as_str() {
+            SIGN_IN_IN_ADDRESS => services.t("conn-elastic-url-sign-in"),
+            ENTER_USERNAME => services.t("logs-elastic-enter-user"),
+            ENTER_TOKEN => services.t("logs-elastic-enter-token"),
+            ENTER_API_KEY => services.t("logs-elastic-enter-api-key"),
+            ADDRESS_SCHEME => services.t("logs-elastic-scheme"),
+            other => hs_core::fmt::sentence(other),
+        },
+    }
 }
 
 /// The profile's Default Index Pattern, which the Add Source form starts
@@ -978,12 +993,9 @@ pub fn kibana_config(services: &Services, conn_id: &str) -> Result<Option<Kibana
     let envs = services.environments.read().clone();
     let env_id = profile.environment.clone();
     let lookup = move |v: &str| envs.substitute(v, env_id.as_deref(), &[]);
-    let base = fields.kibana_url(&lookup).map_err(|e| match e {
-        AuthError::Secret(why) if why == SIGN_IN_IN_ADDRESS => {
-            services.t("conn-elastic-url-sign-in")
-        }
-        other => other.to_string(),
-    })?;
+    let base = fields
+        .kibana_url(&lookup)
+        .map_err(|e| auth_sentence(services, &e))?;
     let cluster = config(services, conn_id)?;
     Ok(Some(KibanaConfig::for_cluster(&cluster, &base)))
 }
@@ -999,7 +1011,7 @@ pub async fn read_kibana(cfg: KibanaConfig, pattern: String) -> KibanaLink {
     let view = saved
         .as_ref()
         .ok()
-        .and_then(|s| data_view_for(&s.objects, &pattern))
+        .and_then(|s| data_view_for(&s.views, &pattern))
         .map(|v| v.title.clone());
     KibanaLink::Ready { base, saved, view }
 }

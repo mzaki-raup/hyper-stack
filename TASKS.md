@@ -150,13 +150,35 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.19.0
-Features : FEAT-0174
+Version : v0.20.0
+Features : FEAT-0175
 Bugs : BUG-0103
 Change Request : CR-0104
 ```
 
 ---
+
+## v0.20.0 — Planned
+
+> **Cassandra address translation**, the owner's request of 2026-12-04
+> after phase I shipped: a node that advertises an address this machine
+> cannot reach (Docker, NAT) made the session fail although the contact
+> point answered; the bench needed `CASSANDRA_BROADCAST_RPC_ADDRESS` to
+> work around it (bb31978).
+
+### FEAT-0175 · NoSQL: address translation for a Cassandra connection
+- **State:** Pending · **Spec:** docs/tools/nosql.md (*Cassandra / ScyllaDB*: Address Translation) · **Phase:** I
+- **Branch:** feat/cassandra-address-translation
+- **Depends on:** FEAT-0172
+- **Source:** owner, 2026-12-04 ("add an address-translation option to the connection")
+- **Scope:** the profile's translation list (advertised IP[:port] → reachable host[:port], variables allowed, port defaulting to the profile's) with its round trip; the driver's address translator built from it when the session opens (the reachable side resolved then); the Settings form's **Address Translation** editable table under Server, rows that do not parse said under it and blocking Save; the connect / Test Connection error that names an unreachable advertised address and offers **Add a Translation** (a row from it to the first contact point); Fluent strings
+- [ ] The profile field, its parse and round trip; the translator from it
+- [ ] The Settings form's Address Translation table, its validation and Save guard
+- [ ] The unreachable-address error naming the address, and Add a Translation
+- [ ] Test: parse (IP with and without port, IPv6, a host name refused on the advertised side, variables), the translator's mapping (in the list, not in the list, the default port), the profile round trip; live against `HS_CASSANDRA`: a list that sends the bench node to a wrong port fails naming the translated address, one that maps it to `localhost:9042` (a host name, resolved when the session opens) connects - `127.0.0.2` does not reach the bench here (WSL forwards 127.0.0.1 only)
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench Cassandra: the table in the form, a bad row refused, a translation that breaks the connect and its error with Add a Translation, a working one; the form through *Checking a screen*
+- [ ] Docs: spec (*As built*) · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ## v0.19.0 — Planned
 

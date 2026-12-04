@@ -399,6 +399,27 @@ cluster's name from `system.local`. No SSH tunnel in this phase: the
 driver reaches every node it discovers, which one forwarded port does
 not carry.
 
+**Address Translation** (FEAT-0175, owner's request 2026-12-04). After
+the first connect the driver reaches each node at the address the node
+advertises (`broadcast_rpc_address`), not at the contact point. A node
+in a container, behind NAT or in another network advertises an address
+this machine cannot reach, and the session then fails although the
+contact point answered. The form gains an **Address Translation** list
+under Server: rows of **Advertised Address** → **Reachable Address**
+(an editable table, one row per node), each `host:port` with the port
+optional (the profile's Port when left out). The advertised side is an
+IP address, as the node reports it; the reachable side is a host name or
+an IP address, resolved when the session opens, and either side may hold
+`{{variables}}`. The driver's address translator maps a node whose
+advertised address is in the list to its reachable one; a node not in the
+list is reached as it advertises. An empty list changes nothing.
+When Test Connection or a connect fails because a node's advertised
+address does not answer, the error names that address and offers **Add
+a Translation**, which adds a row from it to the first contact point
+(the usual fix for one node in Docker on this machine) for the user to
+check and save. Rows that do not parse are said under the list and
+block Save; the list is saved in the profile, never a secret.
+
 **There is no skip.** CQL pages forwards with a paging state, never by
 an offset. The page size stays; **Next** asks for the page after the
 state the last one returned, **Previous** shows a page already read

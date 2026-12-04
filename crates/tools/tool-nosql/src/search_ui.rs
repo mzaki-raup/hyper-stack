@@ -117,6 +117,47 @@ fn changes(
     })
 }
 
+/// The narrowest the view column is left beside the hit's preview: the
+/// quick bar's label and its field at their least on one row, with the
+/// pane's margins; the preview cannot be dragged or opened wider than
+/// leaves it this much.
+const VIEW_MIN_WIDTH: f32 = form::FIELD_MIN_WIDTH + 100.0;
+
+/// How wide the hit's preview starts, and its narrowest.
+const PREVIEW_WIDTH: f32 = 420.0;
+const PREVIEW_MIN: f32 = 280.0;
+
+/// The view and, when `preview` is on, the picked hit's column to its
+/// right. The view is drawn in a central panel of its own: laid out in
+/// the width the split leaves it and clipped to it, so nothing of it is
+/// drawn over the preview (ui.md: columns never draw over each other).
+/// The preview's column rect, where there is one.
+fn hit_split(
+    ui: &mut egui::Ui,
+    preview: bool,
+    draw_preview: impl FnOnce(&mut egui::Ui),
+    draw_view: impl FnOnce(&mut egui::Ui),
+) -> Option<egui::Rect> {
+    let mut preview_rect = None;
+    if preview {
+        let room = ui.available_width();
+        let widest = (room - VIEW_MIN_WIDTH).max(PREVIEW_MIN);
+        preview_rect = Some(
+            egui::Panel::right(ui.id().with("nosql-search-hit-column"))
+                .resizable(true)
+                .default_size(PREVIEW_WIDTH.min(widest))
+                .size_range(PREVIEW_MIN..=widest.min(900.0))
+                .show(ui, draw_preview)
+                .response
+                .rect,
+        );
+    }
+    egui::CentralPanel::default()
+        .frame(egui::Frame::NONE)
+        .show(ui, |ui| form::pane(ui, draw_view));
+    preview_rect
+}
+
 /// A row of a field's height whose buttons and labels are never squeezed:
 /// laid out whole (`TextWrapMode::Extend`), and what does not fit goes to
 /// the next row (ui.md: "Columns never draw over each other").
@@ -174,7 +215,11 @@ fn quick_bar(
         // the row and they go to the next one, whole - never a field
         // pushed past the column's edge and a button squeezed after it.
         let spacing = 3.0 * ui.spacing().item_spacing.x;
-        let available = ui.available_width();
+        // What is left of this row after the label: in a wrapping row
+        // `available_width` is the whole row's, label and all (on screen,
+        // 2026-12-04: the row ran 41 px past its column, the Search
+        // button under the preview).
+        let available = ui.available_size_before_wrap().x;
         let left = available - button - size_label - SIZE_WIDTH - spacing;
         let width = if left >= form::FIELD_MIN_WIDTH {
             left.min(form::FIELD_MAX_WIDTH)
@@ -187,6 +232,7 @@ fn quick_bar(
                 .desired_width(width)
                 .font(egui::TextStyle::Monospace),
         );
+
         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             out.run = true;
         }
@@ -196,6 +242,7 @@ fn quick_bar(
             egui::DragValue::new(size).range(1..=search::MAX_RESULT_WINDOW as u32),
         );
         let b = form::button(ui, theme, ph::LIGHTNING, &words.run).tip(&words.run_tip);
+
         out.button = b.rect;
         if b.clicked() {
             out.run = true;
@@ -1299,20 +1346,27 @@ impl SearchTab {
         }
         // The picked hit sits in a resizable column right of the hits
         // (ui.md: picking an item shows it beside the list).
-        if state.view == Sub::Search && self.picked.is_some() {
-            egui::Panel::right(ui.id().with("nosql-search-hit-column"))
-                .resizable(true)
-                .default_size(420.0)
-                .size_range(280.0..=900.0)
-                .show(ui, |ui| self.hit_pane(ui, theme, s));
-        }
-        form::pane(ui, |ui| match state.view {
-            Sub::Overview => self.overview(ui, theme, s, state),
-            Sub::Search => self.search_view(ui, theme, s, state),
-            Sub::Mappings => self.mappings(ui, theme, s, state),
-            Sub::Aliases => self.aliases_view(ui, theme, s, state),
-            Sub::Lifecycle => self.lifecycle_view(ui, theme, s, state),
-        });
+        let preview = state.view == Sub::Search && self.picked.is_some();
+        // Split borrows: the preview and the view are both the tab's.
+        let this = std::cell::RefCell::new(self);
+        let state = std::cell::RefCell::new(state);
+        hit_split(
+            ui,
+            preview,
+            |ui| this.borrow_mut().hit_pane(ui, theme, s),
+            |ui| {
+                let mut this = this.borrow_mut();
+                let mut state = state.borrow_mut();
+                let state: &mut SearchState = &mut state;
+                match state.view {
+                    Sub::Overview => this.overview(ui, theme, s, state),
+                    Sub::Search => this.search_view(ui, theme, s, state),
+                    Sub::Mappings => this.mappings(ui, theme, s, state),
+                    Sub::Aliases => this.aliases_view(ui, theme, s, state),
+                    Sub::Lifecycle => this.lifecycle_view(ui, theme, s, state),
+                }
+            },
+        );
     }
 
     /// A read that is on its way, on a row of its own.
@@ -2331,6 +2385,110 @@ mod tests {
                 "{width}: the row ran to {}",
                 used.right()
             );
+        }
+    }
+
+    /// The search view beside the hit's preview stays in its column: the
+    /// target row, the quick bar with a long query, the body, the hits'
+    /// view switch and a seven-column table all end before the preview
+    /// begins (on screen, 2026-12-04: the quick bar's row ran under the
+    /// preview, and everything after it with it).
+    #[test]
+    fn the_search_view_stays_inside_its_column_beside_the_preview() {
+        let theme = Theme::dark();
+        let ctx = egui::Context::default();
+        hs_ui::icons::install_fonts(&ctx);
+        let words = QuickWords {
+            label: "Quick".into(),
+            hint: "status:paid".into(),
+            size: "Size".into(),
+            run: "Search".into(),
+            run_tip: String::new(),
+        };
+        let mut quick =
+            "status:paid AND customer:Linus AND total:>50 AND items.sku:HS-1003".to_string();
+        let mut size = 50u32;
+        let mut target = "hs-orders".to_string();
+        let mut buf = hs_editor::buffer::Buffer::from_text(&search::default_body());
+        let mut cursors = hs_editor::cursor::Cursors::default();
+        let mut view = EditorView::new(
+            egui::Id::new("split-body"),
+            languages::by_extension("json"),
+            true,
+            13.0,
+        );
+        let cols: Vec<ColumnSpec> = (0..7)
+            .map(|i| ColumnSpec::new(format!("column {i}"), if i == 0 { 200.0 } else { 160.0 }))
+            .collect();
+        let rows: Vec<Vec<String>> = (0..5)
+            .map(|r| (0..7).map(|c| format!("row {r} cell {c}")).collect())
+            .collect();
+        let mut table_state = TableState::default();
+        for width in [1100.0, 900.0, 1736.0] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 900.0),
+                )),
+                ..Default::default()
+            };
+            let mut rights: Vec<(&str, f32)> = Vec::new();
+            let mut preview = None;
+            // Twice: the fonts are ready on the second pass.
+            for _ in 0..2 {
+                rights.clear();
+                let _ = ctx.run_ui(input.clone(), |ui| {
+                    preview = hit_split(
+                        ui,
+                        true,
+                        |ui| {
+                            ui.label("Document");
+                        },
+                        |ui| {
+                            let r = form::centred_row(ui, |ui| {
+                                ui.label("Index or Pattern");
+                                form::pick_field(ui, &theme, &mut target, &[], "hint")
+                            });
+                            rights.push(("target", r.response.rect.right()));
+                            let bar = quick_bar(ui, &theme, &words, &mut quick, &mut size);
+                            rights.push(("search button", bar.button.right()));
+                            let ed = EditorTheme::for_theme(&theme);
+                            form::well(ui, &theme, Some(BODY_HEIGHT), |ui| {
+                                view.show(ui, &mut buf, &mut cursors, &ed);
+                            });
+                            rights.push(("body", ui.min_rect().right()));
+                            hs_ui::toolbar::sub_strip(ui, |ui| {
+                                for k in ["Table", "Tree", "JSON", "Aggregations"] {
+                                    hs_ui::toolbar::tab(ui, &theme, false, ph::TABLE, k);
+                                }
+                                ui.label("33 of 33 hits · 3 ms");
+                            });
+                            let table = DataTable {
+                                theme: &theme,
+                                columns: &cols,
+                                rows: &rows,
+                                row_height: hs_ui::table::ROW_HEIGHT,
+                                show_filter: false,
+                                copy_row_label: "Copy",
+                                built_in_menu: true,
+                                row_icons: None,
+                                empty_hint: None,
+                            };
+                            table.show(ui, &mut table_state);
+                            rights.push(("everything", ui.min_rect().right()));
+                        },
+                    );
+                });
+            }
+            let edge = preview.expect("the preview is open").left();
+            for (what, right) in &rights {
+                assert!(
+                    *right <= edge + 0.5,
+                    "{width}: {what} ends at {right}, the preview begins at {edge}"
+                );
+            }
+            // The view keeps at least what its quick bar needs.
+            assert!(edge >= VIEW_MIN_WIDTH - 0.5, "{width}: {edge}");
         }
     }
 }

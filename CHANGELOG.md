@@ -20,6 +20,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 - Email: the attachment mark sits beside the unread mark at the head of the list, where a narrow list column still shows it; it was past the column's right edge (FEAT-0148)
 - Email: a failed request or Test Connection says which server did not answer and why (refused, closed, timed out, TLS, the status with the server's own words) in a sentence from the locale, never the request's URL, which holds the search text (FEAT-0148)
+- Email: the list leads with the subject, its widest column, so beside the message column a subject shows whole; From, Received, Size and To follow (FEAT-0149)
+- Email: the HTML preview and a text derived from HTML keep their blocks apart - headings, paragraphs, list items and line breaks start new lines - where they ran into one line (FEAT-0149)
 - Text in a script the bundled fonts lack (Chinese, Japanese, Korean) draws with an installed CJK font as the last fallback of every family, where the machine has one, instead of empty boxes (BUG-0105)
 
 ## 0.164.0 — 2026-12-04

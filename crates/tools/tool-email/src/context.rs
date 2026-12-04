@@ -51,7 +51,7 @@ pub fn ai_context(
     ));
     if share_body {
         let body = if m.text.trim().is_empty() {
-            hs_core::html::strip_tags(&m.html)
+            hs_core::html::to_text(&m.html)
         } else {
             m.text.clone()
         };

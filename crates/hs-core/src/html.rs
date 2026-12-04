@@ -147,6 +147,105 @@ pub fn strip_tags(html: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// HTML as sanitised text that keeps its blocks apart (FEAT-0149, the
+/// mail preview): a heading, a paragraph, a list, a quote, a table or a
+/// rule is set apart by one blank line; a line break, a list item and a
+/// table row start a new line (an item led by "• "); inline markup stays
+/// in its line. `<head>`, `<script>` and `<style>` are dropped with their
+/// content, character references are decoded, and nothing is fetched or
+/// run. [`strip_tags`] keeps the API Client's one-line preview.
+pub fn to_text(html: &str) -> String {
+    const PARAGRAPH: &[&str] = &[
+        "p",
+        "div",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "ul",
+        "ol",
+        "table",
+        "blockquote",
+        "hr",
+        "pre",
+        "section",
+        "article",
+        "header",
+        "footer",
+        "dl",
+    ];
+    const LINE: &[&str] = &["br", "tr", "dt", "dd"];
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::with_capacity(html.len());
+    let mut at = 0;
+    while at < html.len() {
+        let Some(lt) = html[at..].find('<').map(|i| at + i) else {
+            push_text(&mut out, &html[at..]);
+            break;
+        };
+        push_text(&mut out, &html[at..lt]);
+        let Some(gt) = html[lt..].find('>').map(|i| lt + i) else {
+            break;
+        };
+        let tag = &lower[lt + 1..gt];
+        let closing = tag.starts_with('/');
+        let name: String = tag
+            .trim_start_matches('/')
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect();
+        at = gt + 1;
+        // A block whose content is never text: skip to its end tag.
+        if !closing && matches!(name.as_str(), "head" | "script" | "style" | "title") {
+            let end = format!("</{name}");
+            match lower[at..].find(&end) {
+                Some(i) => {
+                    let close = at + i;
+                    at = lower[close..]
+                        .find('>')
+                        .map_or(html.len(), |j| close + j + 1);
+                }
+                None => break,
+            }
+            continue;
+        }
+        if PARAGRAPH.contains(&name.as_str()) {
+            out.push_str("\n\n");
+        } else if LINE.contains(&name.as_str()) {
+            out.push('\n');
+        } else if name == "li" && !closing {
+            out.push_str("\n• ");
+        } else if name == "li" || name == "td" || name == "th" {
+            out.push(' ');
+        }
+    }
+    // Source whitespace is a space; only the blocks above break lines.
+    let mut lines: Vec<String> = Vec::new();
+    for line in unescape(&out.replace("&nbsp;", " ")).split('\n') {
+        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let blank = line.is_empty();
+        if blank && lines.last().is_none_or(|l: &String| l.is_empty()) {
+            continue;
+        }
+        lines.push(line);
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
+/// Text between tags: its line breaks and tabs are spaces, since in HTML
+/// only the markup breaks a line.
+fn push_text(out: &mut String, text: &str) {
+    out.extend(
+        text.chars()
+            .map(|c| if c.is_whitespace() { ' ' } else { c }),
+    );
+}
+
 /// The common character references, decoded: what an `href` written in
 /// HTML holds (`&amp;` between query parameters above all).
 pub fn unescape(text: &str) -> String {
@@ -215,6 +314,18 @@ mod tests {
             "<html><head><style>b{}</style><script>alert(1)</script></head><body><h1>Hi</h1> <p>there</p></body></html>",
         );
         assert_eq!(t, "Hi there");
+    }
+
+    #[test]
+    fn the_text_keeps_blocks_apart_and_inline_markup_in_line() {
+        assert_eq!(
+            to_text(
+                "<h1>Weekly report</h1>\n<p>Orders: <b>42</b>\n and   more</p><p></p><ul><li>A</li><li>B &amp; C</li></ul>x<br/>y<script>z()</script>"
+            ),
+            "Weekly report\n\nOrders: 42 and more\n\n• A\n• B & C\n\nx\ny"
+        );
+        assert_eq!(to_text("plain"), "plain");
+        assert_eq!(to_text(""), "");
     }
 
     #[test]

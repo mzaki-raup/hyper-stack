@@ -165,12 +165,12 @@ impl MessageView {
             }
         };
         self.derived = m.text.trim().is_empty() && !m.html.trim().is_empty();
+        self.preview = hs_core::html::to_text(&m.html);
         self.text = if self.derived {
-            hs_core::html::strip_tags(&m.html)
+            self.preview.clone()
         } else {
             m.text.clone()
         };
-        self.preview = hs_core::html::strip_tags(&m.html);
         self.links = hs_core::html::links(&m.html);
         self.picked_link = None;
         self.html_source = (!m.html.trim().is_empty())
@@ -721,7 +721,7 @@ mod tests {
         let mut v = MessageView::new("m1", true, 13.0);
         v.accept("m1", Ok(read()), &i);
         assert!(v.derived, "no text part: derived from the HTML");
-        assert_eq!(v.text, "Hello Ada Reset");
+        assert_eq!(v.text, "Hello Ada\n\nReset");
         assert!(!v.preview.contains("alert") && !v.preview.contains('<'));
         assert_eq!(
             v.links,
@@ -740,6 +740,29 @@ mod tests {
         let mut w = MessageView::new("m2", true, 13.0);
         w.accept("m1", Ok(read()), &i);
         assert!(w.message.is_none());
+    }
+
+    /// F2 of the FEAT-0149 screen check: the report's preview ran its
+    /// blocks into one line. Each block starts a line, a paragraph is set
+    /// apart by one blank line, inline markup stays in its line.
+    #[test]
+    fn the_preview_keeps_the_blocks_apart() {
+        let i = I18n::load("en");
+        let mut r = read();
+        r.0.html = concat!(
+            "<html><head><title>T</title></head><body><h1>Weekly report</h1>\n",
+            "<p>Orders: <b>42</b></p><p><img src=\"cid:c\" alt=\"chart\"></p>",
+            "<p><a href=\"https://bench.test/reports/weekly\">Open the report</a></p>",
+            "<ul><li>One</li><li>Two &amp; three</li></ul>Line<br>break</body></html>"
+        )
+        .into();
+        let mut v = MessageView::new("m1", true, 13.0);
+        v.accept("m1", Ok(r), &i);
+        assert_eq!(
+            v.preview,
+            "Weekly report\n\nOrders: 42\n\nOpen the report\n\n• One\n• Two & three\n\nLine\nbreak"
+        );
+        assert_eq!(v.text, v.preview, "the derived text reads the same");
     }
 
     fn harness(v: MessageView, caps: Caps) -> Harness<'static, (MessageView, Option<Ask>)> {

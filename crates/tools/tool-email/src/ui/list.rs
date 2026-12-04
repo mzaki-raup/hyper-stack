@@ -174,18 +174,19 @@ impl ListView {
             r.push(if s.read == Some(false) { "●" } else { "" }.to_string());
         }
         r.push(if s.attachments > 0 { ph::PAPERCLIP } else { "" }.to_string());
-        r.push(s.from.shown().to_string());
-        r.push(addresses_text(&s.to));
         r.push(s.subject.clone());
+        r.push(s.from.shown().to_string());
         r.push(received_text(s));
         r.push(size_text(s.size));
+        r.push(addresses_text(&s.to));
         r
     }
 
     /// The columns of §3.3: the two marks first, where a narrow column
     /// still shows them - the unread mark only where the server keeps the
-    /// flag (§4.1: the column is left out, not drawn empty) - then the
-    /// message's facts.
+    /// flag (§4.1: the column is left out, not drawn empty) - then Subject,
+    /// the widest, which a reader scans by, From and Received; Size and To
+    /// last (To is in the message's facts too).
     pub fn columns(&self, i18n: &I18n) -> Vec<ColumnSpec> {
         let mut c = Vec::with_capacity(7);
         if self.caps.read_flag.shown() {
@@ -193,11 +194,11 @@ impl ListView {
         }
         c.extend([
             ColumnSpec::new(ph::PAPERCLIP, 34.0),
-            ColumnSpec::new(i18n.t("email-col-from"), 190.0),
-            ColumnSpec::new(i18n.t("email-col-to"), 170.0),
             ColumnSpec::new(i18n.t("email-col-subject"), 260.0),
-            ColumnSpec::new(i18n.t("email-col-received"), 140.0),
-            ColumnSpec::new(i18n.t("email-col-size"), 80.0).numeric(),
+            ColumnSpec::new(i18n.t("email-col-from"), 180.0),
+            ColumnSpec::new(i18n.t("email-col-received"), 132.0),
+            ColumnSpec::new(i18n.t("email-col-size"), 76.0).numeric(),
+            ColumnSpec::new(i18n.t("email-col-to"), 170.0),
         ]);
         c
     }
@@ -466,9 +467,10 @@ mod tests {
         assert_eq!(v.rows[1][0], "");
         assert_eq!(v.rows[1][1], ph::PAPERCLIP);
         assert_eq!(v.rows[0][1], "");
-        assert_eq!(v.rows[0][2], "app@shop.test");
-        assert_eq!(v.rows[0][3], "ana@example.test");
-        assert_eq!(v.rows[0][6], "2.0 KB");
+        assert_eq!(v.rows[0][2], "Message m0");
+        assert_eq!(v.rows[0][3], "app@shop.test");
+        assert_eq!(v.rows[0][5], "2.0 KB");
+        assert_eq!(v.rows[0][6], "ana@example.test");
     }
 
     /// E1 of the FEAT-0148 screen check: the invoice's mark was off to the
@@ -496,6 +498,36 @@ mod tests {
         assert_eq!(v.rows[0][at], ph::PAPERCLIP);
         let right: f32 = columns[..=at].iter().map(|c| c.width.max(40.0) + 8.0).sum();
         assert!(right <= 360.0 - 24.0, "the mark ends at {right} px");
+    }
+
+    /// F1 of the FEAT-0149 screen check: beside the message column the
+    /// list is about 530 px, and Subject showed six letters behind From
+    /// and To. Subject comes first after the marks, is the widest column,
+    /// and ends inside 530 px, with Received in view after From.
+    #[test]
+    fn the_subject_leads_and_is_in_view_beside_the_message() {
+        let i = I18n::load("en");
+        let v = loaded(page(1, 1));
+        let columns = v.columns(&i);
+        let names: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
+        let subject = names.iter().position(|n| *n == "Subject").expect("Subject");
+        assert_eq!(subject, 2, "{names:?}");
+        let widest = columns
+            .iter()
+            .max_by(|a, b| a.width.total_cmp(&b.width))
+            .map(|c| c.name.as_str());
+        assert_eq!(widest, Some("Subject"));
+        let edge =
+            |n: usize| -> f32 { columns[..=n].iter().map(|c| c.width.max(40.0) + 8.0).sum() };
+        assert!(
+            edge(subject) <= 530.0 - 24.0,
+            "Subject ends at {}",
+            edge(subject)
+        );
+        let from = names.iter().position(|n| *n == "From").expect("From");
+        assert_eq!(from, 3, "{names:?}");
+        assert_eq!(v.rows[0][subject], "Message m0");
+        assert_eq!(v.rows[0][from], "app@shop.test");
     }
 
     #[test]
@@ -557,7 +589,7 @@ mod tests {
         v.accept(v.query.clone(), Ok(page(2, 2)));
         assert_eq!(v.columns(&i).len(), 6);
         assert_eq!(v.rows[0].len(), 6);
-        assert_eq!(v.rows[0][1], "app@shop.test");
+        assert_eq!(v.rows[0][2], "app@shop.test");
         assert_eq!(v.status(&i), "2 messages");
     }
 

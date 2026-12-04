@@ -83,8 +83,10 @@ and its address; the grip to reorder; right-click Open, Edit, Delete
   drawn disabled with the reason as its tooltip, never left out.
 - **The list** (left, resizable, hideable): a search field, then a
   `DataTable` - the unread mark and the attachment mark first, where a
-  narrow column still shows them, then From, To, Subject, Received and
-  Size - newest first, with the status line under it (count
+  narrow column still shows them, then Subject (the widest, what a reader
+  scans by), From, Received, Size and To (the screen check of FEAT-0149:
+  beside the message column, Subject behind From and To showed six
+  letters) - newest first, with the status line under it (count
   and unread). A server with **mailboxes** (smtp4dev, Inbucket) has a
   `form::pick_field` for the mailbox above the search field (§4.2).
 - **The message** (right, beside the list, where long content has room -
@@ -515,7 +517,9 @@ pick by id; the message and its headers are read when it is picked, the
 source when Raw is opened, a part when its preview is shown; everything
 is laid out when it arrives. Text shows the text part in a well, or the
 HTML's text with a note that it is derived; HTML shows the sanitised
-preview, the links (`hs_core::html::links`: an `<a>`'s http, https and
+preview (`hs_core::html::to_text`: each block on its own line, a
+paragraph set apart by one blank line - the API Client keeps
+`strip_tags`' one line), the links (`hs_core::html::links`: an `<a>`'s http, https and
 mailto addresses, decoded, each once - each with Copy, Open in Browser
 and a pick for Copy Link) and the source in the read-only editor;
 Headers is a filterable `DataTable`; Raw the source in the read-only

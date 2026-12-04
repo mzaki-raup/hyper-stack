@@ -151,7 +151,8 @@ impl CqlConsole {
                 .get("run")
                 .map(|k| k.display())
                 .unwrap_or_default();
-            if hs_ui::toolbar::btn(ui, theme, ph::PLAY, &s.t("nosql-cql-run"))
+            // The accent button, as Find's Run is.
+            if form::primary_button(ui, theme, &format!("{} {}", ph::PLAY, s.t("nosql-cql-run")))
                 .tip(s.i18n.t_args("nosql-cql-run-tip", &[("key", &key)]))
                 .clicked()
             {

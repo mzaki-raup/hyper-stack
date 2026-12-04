@@ -1658,31 +1658,27 @@ impl NoSqlTool {
             // column rather than in the toolbar: the toolbar belongs
             // to the whole tab, this belongs to this pane (owner's
             // requirement, 2026-10-27).
-            if let Some(c) = self.container() {
+            if let Some((text, kind, glyph)) = self.breadcrumb() {
                 // Material icons on: the collection picture its tree
                 // row wears, in place of the glyph.
                 let material = s.settings.read().appearance.material_icons("nosql");
-                ui.horizontal(|ui| {
-                    match hs_ui::fileicons::item_icon(material, "collection", ph::TABLE) {
+                ui.horizontal(
+                    |ui| match hs_ui::fileicons::item_icon(material, kind, glyph) {
                         hs_ui::tree::TreeIcon::Image(src) => {
                             ui.add(
                                 egui::Image::new(src).fit_to_exact_size(egui::Vec2::splat(12.0)),
                             );
-                            ui.label(
-                                egui::RichText::new(c.display())
-                                    .small()
-                                    .color(theme.text_muted),
-                            );
+                            ui.label(egui::RichText::new(&text).small().color(theme.text_muted));
                         }
                         hs_ui::tree::TreeIcon::Glyph(g) => {
                             ui.label(
-                                egui::RichText::new(format!("{g} {}", c.display()))
+                                egui::RichText::new(format!("{g} {text}"))
                                     .small()
                                     .color(theme.text_muted),
                             );
                         }
-                    }
-                });
+                    },
+                );
                 ui.add_space(2.0);
                 ui.separator();
                 ui.add_space(2.0);
@@ -1697,6 +1693,19 @@ impl NoSqlTool {
                 Tab::Console => self.find_tab(ui, &theme, cx),
             }
         });
+    }
+
+    /// What the line over the right column names: the open container -
+    /// or, on the CQL console, which is not bound to a table, the keyspace
+    /// the session uses (nothing when it uses none). With its item kind
+    /// and glyph.
+    fn breadcrumb(&self) -> Option<(String, &'static str, &'static str)> {
+        if self.state.tab == Tab::Console && self.kind == Some(StoreKind::Cassandra) {
+            return (!self.cql_keyspace.is_empty())
+                .then(|| (self.cql_keyspace.clone(), "database", ph::DATABASE));
+        }
+        self.container()
+            .map(|c| (c.display(), "collection", ph::TABLE))
     }
 
     /// The CQL console's sub-tab: the pane draws, the tab acts on what it
@@ -3235,6 +3244,20 @@ mod tests {
             d(Class::Schema, true, false, false),
             Decision::Refuse("nosql-refused-read-only")
         );
+    }
+
+    /// The console is not bound to the table last picked: its line names
+    /// the session's keyspace, or nothing (FEAT-0174 fix round).
+    #[test]
+    fn the_console_names_its_keyspace_not_the_last_table() {
+        let mut t = NoSqlTool::new(State::default());
+        t.kind = Some(StoreKind::Cassandra);
+        t.pick_container("hstest".into(), "orders".into());
+        assert_eq!(t.breadcrumb().map(|b| b.0), Some("hstest.orders".into()));
+        t.state.tab = Tab::Console;
+        assert_eq!(t.breadcrumb(), None);
+        t.cql_keyspace = "shop".into();
+        assert_eq!(t.breadcrumb().map(|b| b.0), Some("shop".into()));
     }
 
     #[test]

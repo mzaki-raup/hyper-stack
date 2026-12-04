@@ -115,10 +115,11 @@ pub fn row(profile: &ConnectionProfile) -> Option<Row> {
             r.user = v.user;
             r.password = Password::read(&v.password);
         }
-        "mongodb" | "couchdb" | "qdrant" => {
+        "mongodb" | "couchdb" | "qdrant" | "cassandra" => {
             let v = tool_nosql::profile::NoSqlFields::from_table(&profile.kind, f);
             // A URI wins over host and port in the driver, so it is what
-            // this profile actually points at.
+            // this profile actually points at. Cassandra's host is its
+            // list of contact points.
             r.host = if v.uri.is_empty() { v.host } else { v.uri };
             r.port = port(v.port);
             r.user = v.user;
@@ -332,7 +333,7 @@ pub fn apply(profile: &mut ConnectionProfile, auth: &str, user: &str, secret: &s
             v.password = secret.to_string();
             v.write_into(f);
         }
-        "mongodb" | "couchdb" | "qdrant" => {
+        "mongodb" | "couchdb" | "qdrant" | "cassandra" => {
             let mut v = tool_nosql::profile::NoSqlFields::from_table(&profile.kind, f);
             v.user = user.to_string();
             v.password = secret.to_string();

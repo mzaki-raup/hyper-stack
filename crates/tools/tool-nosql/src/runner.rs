@@ -1,16 +1,22 @@
 //! The tab's session, owned by one task on the tokio runtime. The UI sends
 //! [`Cmd`]s through a bounded channel and reads [`Shared`] at frame start;
 //! nothing here ever runs on the UI thread (ADR-013).
+//!
+//! A read (the tree, a page, a count, the indexes) can be cancelled: the
+//! UI bumps the [`Cancel`] it holds, and the read in flight is dropped -
+//! the driver stops waiting for it - and says so. Dropping the tab drops
+//! that handle, which cancels whatever is still reading. A write is never
+//! cancelled half way.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use parking_lot::Mutex;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::store::{
-    BulkSummary, ContainerInfo, ContainerRef, DocStore, Document, Error, FindSummary, IndexInfo,
-    PutMode, Query, Scope, StoreKind,
+    BulkSummary, Catalog, ContainerInfo, ContainerRef, DocStore, Document, Error, FindSummary,
+    IndexInfo, PutMode, Query, Scope, StoreKind,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,6 +83,75 @@ pub enum Cmd {
         container: ContainerRef,
         query: Query,
     },
+    /// The statement that would save a document (a store that reviews its
+    /// writes): an insert when `original` is `None`. It lands in
+    /// [`Shared::review`]; nothing is written.
+    Plan {
+        container: ContainerRef,
+        original: Option<Document>,
+        edited: Document,
+    },
+    /// The statement that would delete a document, for the review.
+    PlanDelete {
+        container: ContainerRef,
+        doc: Document,
+    },
+    /// Run the statement the review showed, as it was shown.
+    RunReviewed {
+        container: ContainerRef,
+        statement: String,
+        what: WriteKind,
+    },
+    /// The console: one statement, a page at a time. Only a `read` can be
+    /// cancelled; a write or a schema change is never dropped half way.
+    Console {
+        statement: String,
+        limit: i64,
+        page: Option<Vec<u8>>,
+        read: bool,
+    },
+    /// The schema, for the console's completion.
+    Catalog,
+}
+
+/// The console's own results, apart from Find's (a sub-tab keeps its own
+/// state).
+#[derive(Debug, Clone, Default)]
+pub struct Console {
+    pub running: bool,
+    pub docs: Vec<Document>,
+    pub summary: Option<FindSummary>,
+    pub error: Option<String>,
+    /// Bumped when a run ends, so the grid resets and History records it.
+    pub run_id: u64,
+    /// The last run: its statement, its row count, whether it ran.
+    pub last: Option<(String, usize, bool)>,
+}
+
+/// What a reviewed statement does, for its review's words and its toast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteKind {
+    Insert,
+    Update,
+    Delete,
+}
+
+/// A statement waiting for the user's look before it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Review {
+    pub container: ContainerRef,
+    pub statement: String,
+    pub what: WriteKind,
+}
+
+/// The UI's side of a read's cancel: [`Cancel::cancel`] drops the read in
+/// flight. Dropping it cancels too.
+pub struct Cancel(watch::Sender<u64>);
+
+impl Cancel {
+    pub fn cancel(&self) {
+        self.0.send_modify(|n| *n = n.wrapping_add(1));
+    }
 }
 
 /// What the UI reads each frame.
@@ -95,6 +170,20 @@ pub struct Shared {
     pub explain: Option<serde_json::Value>,
     /// A bulk delete's count, waiting for the dialog.
     pub bulk: Option<BulkSummary>,
+    /// A count is being read (it can be a full scan).
+    pub counting: bool,
+    /// Why the last Find failed, for the pane's error state.
+    pub find_error: Option<String>,
+    /// A planned write, waiting for its review.
+    pub review: Option<Review>,
+    /// Bumped after a reviewed write ran, so the tab reads its page again
+    /// and says which write it was ([`Shared::last_write`]).
+    pub written: u64,
+    pub last_write: Option<WriteKind>,
+    /// A save whose edit changed nothing: a note, not a failure.
+    pub nothing_changed: bool,
+    pub console: Console,
+    pub catalog: Option<Catalog>,
     /// (ok, text) drained as toasts.
     pub messages: Vec<(bool, String)>,
     /// Bumped when `docs` is replaced, so the view resets its selection.
@@ -112,13 +201,15 @@ impl Shared {
     }
 }
 
-/// Connect and serve commands until the channel closes.
+/// Connect and serve commands until the channel closes. The [`Cancel`]
+/// cancels the read in flight.
 pub fn spawn(
     runtime: &hs_core::runtime::AppRuntime,
     open: impl std::future::Future<Output = Result<Box<dyn DocStore>, String>> + Send + 'static,
     shared: Arc<Mutex<Shared>>,
-) -> mpsc::Sender<Cmd> {
+) -> (mpsc::Sender<Cmd>, Cancel) {
     let (tx, mut rx) = mpsc::channel::<Cmd>(16);
+    let (cancel_tx, cancel_rx) = watch::channel(0_u64);
     let waker = runtime.waker();
     shared.lock().status = Some(Status::Connecting);
     runtime.spawn(async move {
@@ -139,45 +230,75 @@ pub fn spawn(
             sh.databases = Load::Loading;
         }
         waker.request_repaint();
-        match store.databases().await {
-            Ok(mut dbs) => {
-                dbs.sort();
-                shared.lock().databases = Load::Ready(dbs);
-            }
-            Err(e) => shared.lock().databases = Load::Failed(e.to_string()),
-        }
+        load_databases(store.as_mut(), &shared).await;
         waker.request_repaint();
         while let Some(cmd) = rx.recv().await {
-            serve(cmd, store.as_mut(), &shared).await;
+            let mut cancel = cancel_rx.clone();
+            cancel.mark_unchanged();
+            serve(cmd, store.as_mut(), &shared, &mut cancel).await;
             shared.lock().busy = false;
             waker.request_repaint();
         }
     });
-    tx
+    (tx, Cancel(cancel_tx))
 }
 
-async fn serve(cmd: Cmd, store: &mut dyn DocStore, shared: &Arc<Mutex<Shared>>) {
-    match cmd {
-        Cmd::Databases => {
-            shared.lock().databases = Load::Loading;
-            match store.databases().await {
-                Ok(mut dbs) => {
-                    dbs.sort();
-                    shared.lock().databases = Load::Ready(dbs);
-                }
-                Err(e) => shared.lock().databases = Load::Failed(e.to_string()),
+/// The databases, sorted - except a store that orders its own (Cassandra
+/// puts the user's keyspaces before the `system*` ones).
+async fn load_databases(store: &mut dyn DocStore, shared: &Arc<Mutex<Shared>>) {
+    shared.lock().databases = Load::Loading;
+    match store.databases().await {
+        Ok(mut dbs) => {
+            if store.kind() != StoreKind::Cassandra {
+                dbs.sort();
             }
+            shared.lock().databases = Load::Ready(dbs);
         }
+        Err(e) => shared.lock().databases = Load::Failed(e.to_string()),
+    }
+}
+
+/// What a cancelled read says. It is no failure: a page or a count that
+/// was cancelled shows no error, and a tree or Indexes pane that was
+/// cancelled words it through Fluent.
+pub const CANCELLED: &str = "cancelled";
+
+fn is_cancel(e: &Error) -> bool {
+    e.message == CANCELLED
+}
+
+/// Run `read`, or stop waiting for it when the tab cancels (or is gone).
+/// The cancel is checked first, so a read whose answer is already there
+/// still loses to a cancel that came before it (GOTCHAS: `select!` picks
+/// at random among ready branches).
+async fn cancellable<T>(
+    cancel: &mut watch::Receiver<u64>,
+    read: impl std::future::Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    tokio::select! {
+        biased;
+        _ = cancel.changed() => Err(Error::msg(CANCELLED)),
+        r = read => r,
+    }
+}
+
+async fn serve(
+    cmd: Cmd,
+    store: &mut dyn DocStore,
+    shared: &Arc<Mutex<Shared>>,
+    cancel: &mut watch::Receiver<u64>,
+) {
+    match cmd {
+        Cmd::Databases => load_databases(store, shared).await,
         Cmd::Containers { database } => {
             shared
                 .lock()
                 .containers
                 .insert(database.clone(), Load::Loading);
-            let r = store
-                .containers(&Scope {
-                    database: database.clone(),
-                })
-                .await;
+            let scope = Scope {
+                database: database.clone(),
+            };
+            let r = cancellable(cancel, store.containers(&scope)).await;
             let load = match r {
                 Ok(c) => Load::Ready(c),
                 Err(e) => Load::Failed(e.to_string()),
@@ -186,7 +307,7 @@ async fn serve(cmd: Cmd, store: &mut dyn DocStore, shared: &Arc<Mutex<Shared>>) 
         }
         Cmd::Find { container, query } => {
             shared.lock().finding = true;
-            let r = store.find(&container, &query).await;
+            let r = cancellable(cancel, store.find(&container, &query)).await;
             let mut sh = shared.lock();
             sh.finding = false;
             sh.count = None;
@@ -195,18 +316,29 @@ async fn serve(cmd: Cmd, store: &mut dyn DocStore, shared: &Arc<Mutex<Shared>>) 
                 Ok((docs, summary)) => {
                     sh.docs = docs;
                     sh.summary = Some(summary);
+                    sh.find_error = None;
                 }
+                // A cancelled read leaves the page that was there.
+                Err(e) if is_cancel(&e) => {}
+                // Said in the pane, as its error state, not as a toast.
                 Err(e) => {
                     sh.docs.clear();
                     sh.summary = None;
-                    sh.fail("find", &e);
+                    sh.find_error = Some(e.to_string());
                 }
             }
         }
-        Cmd::Count { container, filter } => match store.count(&container, &filter).await {
-            Ok(n) => shared.lock().count = Some(n),
-            Err(e) => shared.lock().fail("count", &e),
-        },
+        Cmd::Count { container, filter } => {
+            shared.lock().counting = true;
+            let r = cancellable(cancel, store.count(&container, &filter)).await;
+            let mut sh = shared.lock();
+            sh.counting = false;
+            match r {
+                Ok(n) => sh.count = Some(n),
+                Err(e) if is_cancel(&e) => {}
+                Err(e) => sh.fail("count", &e),
+            }
+        }
         Cmd::Save {
             container,
             doc,
@@ -258,7 +390,7 @@ async fn serve(cmd: Cmd, store: &mut dyn DocStore, shared: &Arc<Mutex<Shared>>) 
         },
         Cmd::Indexes { container } => {
             shared.lock().indexes = Load::Loading;
-            let load = match store.indexes(&container).await {
+            let load = match cancellable(cancel, store.indexes(&container)).await {
                 Ok(i) => Load::Ready(i),
                 Err(e) => Load::Failed(e.to_string()),
             };
@@ -270,7 +402,7 @@ async fn serve(cmd: Cmd, store: &mut dyn DocStore, shared: &Arc<Mutex<Shared>>) 
             limit,
         } => {
             shared.lock().finding = true;
-            let r = store.aggregate(&container, &pipeline, limit).await;
+            let r = cancellable(cancel, store.aggregate(&container, &pipeline, limit)).await;
             let mut sh = shared.lock();
             sh.finding = false;
             sh.run_id += 1;
@@ -280,9 +412,11 @@ async fn serve(cmd: Cmd, store: &mut dyn DocStore, shared: &Arc<Mutex<Shared>>) 
                         returned: docs.len(),
                         elapsed: std::time::Duration::ZERO,
                         more: false,
+                        ..Default::default()
                     });
                     sh.docs = docs;
                 }
+                Err(e) if is_cancel(&e) => {}
                 Err(e) => {
                     sh.docs.clear();
                     sh.fail("aggregate", &e);
@@ -292,6 +426,97 @@ async fn serve(cmd: Cmd, store: &mut dyn DocStore, shared: &Arc<Mutex<Shared>>) 
         Cmd::Explain { container, query } => match store.explain(&container, &query).await {
             Ok(v) => shared.lock().explain = Some(v),
             Err(e) => shared.lock().fail("explain", &e),
+        },
+        Cmd::Plan {
+            container,
+            original,
+            edited,
+        } => {
+            let what = if original.is_some() {
+                WriteKind::Update
+            } else {
+                WriteKind::Insert
+            };
+            match store.plan_put(&container, original.as_ref(), &edited).await {
+                Ok(statement) => {
+                    shared.lock().review = Some(Review {
+                        container,
+                        statement,
+                        what,
+                    })
+                }
+                Err(e) if e.message == crate::cassandra::cql::NOTHING_CHANGED => {
+                    shared.lock().nothing_changed = true
+                }
+                Err(e) => shared.lock().fail("save", &e),
+            }
+        }
+        Cmd::PlanDelete { container, doc } => match store.plan_delete(&container, &doc).await {
+            Ok(statement) => {
+                shared.lock().review = Some(Review {
+                    container,
+                    statement,
+                    what: WriteKind::Delete,
+                })
+            }
+            Err(e) => shared.lock().fail("delete", &e),
+        },
+        Cmd::Console {
+            statement,
+            limit,
+            page,
+            read,
+        } => {
+            shared.lock().console.running = true;
+            let run = store.run_statement(&statement, limit, page);
+            let r = if read {
+                cancellable(cancel, run).await
+            } else {
+                run.await
+            };
+            let mut sh = shared.lock();
+            let c = &mut sh.console;
+            c.running = false;
+            c.run_id += 1;
+            match r {
+                Ok((docs, summary)) => {
+                    c.last = Some((statement, docs.len(), true));
+                    c.docs = docs;
+                    c.summary = Some(summary);
+                    c.error = None;
+                }
+                Err(e) if is_cancel(&e) => {}
+                Err(e) => {
+                    c.last = Some((statement, 0, false));
+                    c.docs.clear();
+                    c.summary = None;
+                    c.error = Some(e.to_string());
+                }
+            }
+        }
+        Cmd::Catalog => {
+            if let Ok(c) = store.catalog().await {
+                shared.lock().catalog = Some(c);
+            }
+        }
+        Cmd::RunReviewed {
+            container,
+            statement,
+            what,
+        } => match store.run_reviewed(&container, &statement).await {
+            Ok(()) => {
+                let mut sh = shared.lock();
+                sh.last_write = Some(what);
+                sh.written += 1;
+            }
+            Err(e) => shared.lock().fail(
+                if what == WriteKind::Delete {
+                    "delete"
+                } else {
+                    "save"
+                },
+                &e,
+            ),
         },
     }
 }
@@ -308,6 +533,47 @@ mod tests {
         assert_eq!(l.ready().map(|v| v.len()), Some(1));
         let l: Load<Vec<String>> = Load::Failed("nope".into());
         assert!(l.ready().is_none());
+    }
+
+    /// A read waits for its answer unless the tab cancels it, and a cancel
+    /// that came first wins even over an answer that is already there.
+    #[test]
+    fn a_cancel_stops_waiting_for_a_read() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (tx, rx) = watch::channel(0_u64);
+            let cancel = Cancel(tx);
+            let mut r = rx.clone();
+            r.mark_unchanged();
+            let ok = cancellable(&mut r, async { Ok::<_, Error>(7) }).await;
+            assert_eq!(ok, Ok(7));
+            // A read that never answers is cut off by the cancel.
+            let mut r = rx.clone();
+            r.mark_unchanged();
+            let waiting = cancellable(&mut r, std::future::pending::<Result<u8, Error>>());
+            cancel.cancel();
+            assert_eq!(waiting.await, Err(Error::msg(CANCELLED)));
+            // Cancelled before a ready answer: the cancel wins.
+            let mut r = rx.clone();
+            r.mark_unchanged();
+            cancel.cancel();
+            assert_eq!(
+                cancellable(&mut r, async { Ok::<_, Error>(1) }).await,
+                Err(Error::msg(CANCELLED))
+            );
+            // The tab gone (its handle dropped) cancels too.
+            let mut r = rx.clone();
+            r.mark_unchanged();
+            drop(cancel);
+            assert!(
+                cancellable(&mut r, std::future::pending::<Result<u8, Error>>())
+                    .await
+                    .is_err()
+            );
+        });
     }
 
     #[test]

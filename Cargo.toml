@@ -235,6 +235,10 @@ mongodb = { version = "3.9", default-features = false, features = [
     "compat-3-3-0",
     "bson-3",
 ] }
+# Cassandra and ScyllaDB (ADR-040): the CQL native protocol in pure Rust.
+# TLS is opt-in; `rustls-023` takes the application's own rustls
+# ClientConfig (hs_core::tls, ring), and `openssl-010` stays off.
+scylla = { version = "1.10", default-features = false, features = ["rustls-023"] }
 # Message brokers (ADR-027). No C-bound crate: rskafka and kafka-protocol
 # without their lz4 and zstd codecs (C libraries), async-nats on the same
 # rustls + ring stack. MQTT is tool-queue's own small client.

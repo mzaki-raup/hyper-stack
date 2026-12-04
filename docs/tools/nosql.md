@@ -362,9 +362,24 @@ stays in view while one document is read or edited. The database column
 is a resizable panel that can be hidden from the toolbar's first item
 (palette **NoSQL: Toggle Database Column**).
 
+## Addendum (2026-12-04): what depth phase I changed for every store
+
+Three changes made for Cassandra apply to MongoDB, CouchDB and Qdrant
+too: a failed **Find** is said in the pane as its error state (the
+store's sentence) rather than as a toast over an empty list; each
+container keeps **its own filter**, restored when it is picked again,
+so one collection's filter is never run on another; and a read in
+flight - the tree, a page, Count, Indexes, an aggregation - can be
+cancelled (**Cancel** beside the spinner, **NoSQL: Cancel the Read**, and
+on closing the tab), the driver no longer waited for. A view in the tree
+wears an eye glyph, and **NoSQL: Next Page** / **Previous Page** are
+palette commands for every store.
+
 ## Cassandra / ScyllaDB (depth phase I, 2026-12-03)
 
-**Not built yet (FEAT-0172 to FEAT-0174); this section is the design.**
+**This section is the design; the connection (FEAT-0172), the
+keyspaces, tables and rows (FEAT-0173) and the CQL console (FEAT-0174)
+are built, see the *As built* notes at its end.**
 `kind = "cassandra"` opens in this activity for Apache Cassandra 3.11
 and later and for ScyllaDB, through the `scylla` crate (ADR-008b; pinned,
 with its TLS feature, by an ADR written with FEAT-0172 once `cargo deny`
@@ -440,6 +455,155 @@ sentence is shown with the reason - the pane never adds
   authentication, a seeded keyspace with every column type above) and
   `HS_CASSANDRA`; the type mapping and the statement classifier are unit
   tests; a saved password is grepped clean from the data folder.
+
+**As built (FEAT-0172, 2026-12-04).** The connection. `scylla` 1.10 with
+`rustls-023` only (ADR-040); TLS is `hs_core::tls::client_config` (ring),
+built inside the connect future because it reads the CA file. The
+profile is `[cassandra]` in the shared NoSQL table: `host` holds the
+contact points (`10.0.0.1, 10.0.0.2:9043`, IPv6 as `[::1]:9042` or bare
+`::1`), `port` (9042) is for the points that name none, `database` is
+the keyspace, and `datacenter`, `tls_verify` and `ca_file` are written
+for this kind only. The Settings form shows Contact Points, Port,
+Keyspace, Datacenter, User, Password and TLS, with Verify TLS and CA
+File while TLS is on, and no URL import or SSH tunnel; Keyspace and
+Datacenter are pick fields filled from the keyspaces and datacenters the
+last successful Test Connection of the form listed (plain text before
+one). The session is
+token-aware; a named datacenter is the only one it sends to, and one the
+cluster lacks is refused naming the ones it has; with none named, the
+datacenter of the node that answered `system.local` becomes the
+preferred one, with the others as a fallback (the design above says the
+first contact point's: the node that answers is a contact point, but the
+one the driver picked, not necessarily the first). **Test Connection** runs
+`SELECT release_version, cluster_name, data_center FROM system.local`
+and shows `product release · cluster · datacenter` (`Cassandra 5.0.9 ·
+hs-bench · dc1`), worded by Fluent. ScyllaDB is the same kind,
+told apart by `system.versions` (a table only it has) and shown as
+`ScyllaDB <version>`; no ScyllaDB server was at hand to see it. The tab
+names the version in its header and lists the keyspaces, the user's
+first and the `system*` ones last (not yet muted), in a column headed
+**Keyspaces** (toolbar toggle **Keyspaces**, **Reload Keyspaces**); an
+expanded keyspace says in a muted note that its tables come in a later
+version, and asks the driver for nothing. Find, Count, editing and
+Indexes answer that they cannot be browsed in this version yet, until
+FEAT-0173. The driver queries a node at the address
+the node advertises (`broadcast_rpc_address`), not at the contact point:
+a node in a container that advertises its container address opens a
+session whose queries then fail, and the error names the advertised
+addresses. The bench's node does exactly that (`172.19.0.9`); with a
+temporary address translator, removed again, the live test read
+`5.0.9 · hs-bench · dc1` and the keyspaces from it.
+
+**As built (FEAT-0173, 2026-12-04).** Keyspaces, tables and rows. This
+replaces FEAT-0172's note under an expanded keyspace: it now lists its
+tables and views.
+
+- **The tree** reads tables and views from the session's schema metadata
+  (read again once when a table is not there yet); a table's tooltip names
+  its partition key and clustering columns, a view wears an eye glyph
+  (for every store's views), and Cassandra's own keyspaces (`system` and
+  `system_…`, not a user's `systems`) come after the user's, muted. The runner no
+  longer sorts Cassandra's keyspaces, which had put a keyspace named `zoo`
+  after them.
+- **Find** is `SELECT * FROM "ks"."table"` with the filter box after
+  `WHERE`. A `;` outside a string in the filter is refused (it would start
+  another statement); `ALLOW FILTERING` is never added, and the server's
+  refusal is said in the pane as its error state (the server's own
+  sentence, without the driver's framing, and for a filter that needs
+  `ALLOW FILTERING` why the pane does not add it). Projection, Sort and
+  Skip are hidden for this store. A filter belongs to its table: picking
+  another table brings that table's own filter (or none), and coming back
+  restores it (every store). The status line counts rows ("1 row", "50
+  rows"), and a page with no rows keeps its table's header with "This
+  table has no rows that match." under it.
+- **Paging** is the driver's: one `query_single_page` per page with the
+  page size as the limit (at most 10 000), **Next** from the state the
+  page returned, **Previous** by reading a walked page again from the
+  state it started at (the tab keeps up to 200 starts, on the tab and
+  never in the saved state), and **Page n** in place of the skip count. A
+  page that ends at the last row may hand back a state whose next page is
+  empty; that is an empty page. A page state belongs to its query, so the
+  walk keeps the filter and page size it started with: editing the boxes
+  and pressing Next or Previous goes on with the walk's query, and Run
+  starts a new one.
+- **A row as a document** follows the type table above. A `time` keeps
+  its nanoseconds; a `timestamp` reads `2026-12-01T13:30:54.234Z`;
+  `decimal` and `varint` are converted from their bytes without a big
+  number crate; `NaN` and `±Infinity` are strings; a `vector` is an
+  array and read-only. The table view puts the columns in the server's
+  order (the key first) and marks the key columns with a key glyph; the
+  JSON editor stays in name order (*What is implemented*, above).
+- **Writes are statements, reviewed.** Save asks the session for the
+  statement and shows it in **Review the Statement** - an `UPDATE … SET`
+  of only the columns that changed, on the whole primary key, or for
+  **New Row** an `INSERT` with the sentence that it overwrites a row with
+  the same key - and **Run** sends that same text. **Delete** is a
+  `DELETE … WHERE` on the whole key in the same review, whose Delete
+  button is the confirmation. A column taken out of the JSON is left as
+  it is, never set to null. Refused in words: an edited key column, an
+  edited counter, `INSERT` into a table with counters, a column the
+  table does not have, any write to a materialised view, and a `blob`
+  edited as shown (it is shown shortened; a new value typed as `0x…` hex
+  is taken). The guard (read-only profile, protected environment until
+  Allow Writes) is checked before the statement is asked for and again
+  before it runs; the session itself refuses a reviewed write on a
+  read-only profile and anything that is not an `INSERT`, `UPDATE` or
+  `DELETE`.
+- **Count** is `SELECT COUNT(*)`, with the full-scan note as its tooltip;
+  **Delete Matching** is drawn disabled with its reason.
+- **Indexes**: `PRIMARY KEY` with its partition and clustering columns
+  and their clustering order (`((customer_id), placed_at DESC, order_id
+  ASC)`), then each secondary index's target and kind
+  (`stock · sai` for a storage-attached index on Cassandra 5,
+  `category · COMPOSITES` for a legacy one).
+- **Cancel**: the tab's reads (the tree, a page, Count, Indexes) can be
+  cancelled - the Cancel button beside the spinner, or **NoSQL: Cancel
+  the Read** - and so can whatever is in flight when the tab closes or
+  reconnects; the driver stops waiting for it. A cancelled page or count
+  leaves what was on screen and raises no error; a cancelled tree or
+  Indexes read says "Cancelled.". A write is not cancelled. The Cancel
+  button shows for every store's reads, a MongoDB aggregation included.
+  **NoSQL: Next Page** and **NoSQL: Previous Page** are palette commands
+  for every store.
+
+**As built (FEAT-0174, 2026-12-04).** The CQL console.
+
+- A **CQL Console** sub-tab beside Find, Aggregate and Indexes, for a
+  Cassandra connection only (palette **NoSQL: Open the CQL Console**).
+  One statement in the shared editor engine (SQL highlighting), **Run**
+  on the rebindable `run` shortcut (Ctrl+Enter by default; palette
+  **NoSQL: Run the CQL Statement**), the rows in the shared `DataTable`
+  in the server's column order, a page at a time by the driver's paging
+  state with **Previous**, **Page n** and **Next** as in Find, and
+  **Cancel** for a read in flight. A statement that returns no rows (a
+  write, a schema change) says so; a refusal is the pane's error state
+  with the server's own sentence. The console's results are its own, not
+  Find's.
+- **One statement**: a `;` may end it; anything after it is refused,
+  except inside `BEGIN BATCH … APPLY BATCH`.
+- **Classified by its first keyword**, comments (`--`, `//`, `/* */`) and
+  leading whitespace skipped and strings kept whole: `SELECT`,
+  `DESCRIBE`, `LIST` and `USE` run at once; `INSERT`, `UPDATE`, `DELETE`
+  and `BATCH` are asked first, the statement shown; `TRUNCATE`, `DROP`,
+  `ALTER`, `CREATE`, `GRANT`, `REVOKE` - and any keyword not known - are
+  asked with the object's name typed (the keyspace's or table's as
+  written, `hstest.scratch`; the keyword itself when none is named). A
+  read-only profile runs only reads, also in the session itself. On a
+  protected environment every non-read is refused until Allow Writes,
+  and `TRUNCATE` and `DROP` are refused whatever the toggle says. The
+  guard is asked again when the confirmed statement runs. After a schema
+  change the tree and completion read the schema again.
+- **Completion** (Ctrl+Space, or two letters typed) from the session's
+  schema metadata: after `FROM`, `INTO`, `UPDATE`, `TABLE` or `TRUNCATE`
+  the connection keyspace's tables and the keyspaces; after `ks.` that
+  keyspace's tables; after `KEYSPACE` or `USE` the keyspaces; elsewhere
+  the columns of the statement's table, then CQL functions and keywords.
+  A name CQL would fold is offered quoted.
+- **History** under the editor: the statements run in this tab, newest
+  first, each with its row count and whether it ran - never the rows; a
+  `PASSWORD '…'` is masked. A click puts one back in the editor; its rows
+  have Open in the Editor and Remove, its heading Clear History behind a
+  confirmation. It lives with the tab and is not saved.
 
 ## Elasticsearch / OpenSearch (depth phase M, 2026-12-03)
 

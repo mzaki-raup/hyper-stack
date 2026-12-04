@@ -5091,7 +5091,10 @@ fn save_draft(
     let mut saved = false;
     let is_http_store = matches!(draft.kind.as_str(), "webdav" | "nexus");
     let is_redis = draft.kind == "redis";
-    let is_nosql = matches!(draft.kind.as_str(), "mongodb" | "couchdb" | "qdrant");
+    let is_nosql = matches!(
+        draft.kind.as_str(),
+        "mongodb" | "couchdb" | "qdrant" | "cassandra"
+    );
     let is_queue = hs_core::connections::is_queue_kind(&draft.kind);
     let is_automation = hs_core::connections::is_automation_kind(&draft.kind);
     let is_tracker = hs_core::connections::is_tracker_kind(&draft.kind);
@@ -5517,8 +5520,19 @@ fn conn_detail(
         webdav_form(ui, theme, s, draft, fields_text);
     } else if draft.kind == "nexus" {
         nexus_form(ui, theme, s, draft, fields_text);
-    } else if matches!(draft.kind.as_str(), "mongodb" | "couchdb" | "qdrant") {
-        nosql_form(ui, theme, s, draft, fields_text);
+    } else if matches!(
+        draft.kind.as_str(),
+        "mongodb" | "couchdb" | "qdrant" | "cassandra"
+    ) {
+        // What the last Test Connection of this profile listed (a
+        // Cassandra cluster's keyspaces and datacenters), for its pickers.
+        let lists = state
+            .conn_test
+            .as_ref()
+            .filter(|t| t.profile_id == draft.id)
+            .map(|t| t.server_lists())
+            .unwrap_or_default();
+        nosql_form(ui, theme, s, &lists, draft, fields_text);
     } else if hs_core::connections::is_container_kind(&draft.kind) {
         container_form(ui, theme, s, draft, fields_text);
     } else if hs_core::connections::is_queue_kind(&draft.kind) {
@@ -6595,7 +6609,7 @@ fn apply_secret_edit(
             f.write_into(&mut table);
             ok
         }
-        "mongodb" | "couchdb" | "qdrant" => {
+        "mongodb" | "couchdb" | "qdrant" | "cassandra" => {
             let mut f = tool_nosql::profile::NoSqlFields::from_table(&profile.kind, &table);
             if profile.kind == "qdrant" {
                 f.api_key = std::mem::take(password);
@@ -10970,10 +10984,14 @@ fn redis_form(
 /// The `kind = "mongodb"` and `kind = "couchdb"` form: server or URI,
 /// credentials (password into the vault on save), TLS, the database the tree
 /// opens on, and an SSH tunnel.
+/// `lists` is what the last Test Connection of this profile listed: the
+/// Keyspace and Datacenter fields are pick fields filled from it, plain
+/// text before a test or when it failed.
 fn nosql_form(
     ui: &mut egui::Ui,
     theme: &Theme,
     s: &Services,
+    lists: &crate::conn_test::ServerLists,
     draft: &mut ConnectionProfile,
     scratch: &mut String,
 ) {
@@ -10982,54 +11000,87 @@ fn nosql_form(
     let mut changed = false;
     let is_mongo = draft.kind == "mongodb";
     let is_qdrant = draft.kind == "qdrant";
+    // Cassandra / ScyllaDB (FEAT-0172): contact points rather than one
+    // host, a keyspace and a datacenter; no URL to paste and no SSH
+    // tunnel, which one forwarded port cannot carry to every node.
+    let is_cassandra = draft.kind == "cassandra";
     let url_id = egui::Id::new(("nosql-url", draft.id.clone()));
     let mut url: String = ui.data_mut(|d| d.get_temp(url_id).unwrap_or_default());
     form::section(ui, theme, &s.t("conn-nosql-section-server"), |ui| {
         form::field_grid(ui, "nosql-server", |ui| {
-            form::label(ui, &s.t("conn-nosql-url"));
-            ui.horizontal(|ui| {
-                ui.add(
-                    hs_ui::form::line_edit(&mut url)
-                        .hint_text(if is_mongo {
-                            "mongodb://user@host:27017/shop"
-                        } else {
-                            "http://admin@host:5984/orders"
+            if !is_cassandra {
+                form::label(ui, &s.t("conn-nosql-url"));
+                ui.horizontal(|ui| {
+                    ui.add(
+                        hs_ui::form::line_edit(&mut url)
+                            .hint_text(if is_mongo {
+                                "mongodb://user@host:27017/shop"
+                            } else {
+                                "http://admin@host:5984/orders"
+                            })
+                            .desired_width(form::FIELD_MIN_WIDTH - 70.0),
+                    );
+                    if ui
+                        .add_enabled_ui(!url.trim().is_empty(), |ui| {
+                            form::button(
+                                ui,
+                                theme,
+                                hs_ui::icons::ph::LINK,
+                                &s.t("conn-nosql-import"),
+                            )
                         })
-                        .desired_width(form::FIELD_MIN_WIDTH - 70.0),
-                );
-                if ui
-                    .add_enabled_ui(!url.trim().is_empty(), |ui| {
-                        form::button(ui, theme, hs_ui::icons::ph::LINK, &s.t("conn-nosql-import"))
-                    })
-                    .inner
-                    .clicked()
-                {
-                    if let Some(parsed) = parse_url(&url) {
-                        let tunnel = std::mem::take(&mut f.tunnel_ssh);
-                        f = parsed;
-                        f.tunnel_ssh = tunnel;
-                        // The profile's kind follows the URL that was pasted.
-                        draft.kind = f.kind.clone();
-                        changed = true;
+                        .inner
+                        .clicked()
+                    {
+                        if let Some(parsed) = parse_url(&url) {
+                            let tunnel = std::mem::take(&mut f.tunnel_ssh);
+                            f = parsed;
+                            f.tunnel_ssh = tunnel;
+                            // The profile's kind follows the URL that was pasted.
+                            draft.kind = f.kind.clone();
+                            changed = true;
+                        }
+                        url.clear();
                     }
-                    url.clear();
-                }
-            });
-            ui.end_row();
-            form::row_hint(ui, theme, &s.t("conn-nosql-url-hint"));
-            form::label(ui, &s.t("conn-nosql-host"));
-            changed |= form::text_field(ui, &mut f.host, "127.0.0.1").changed();
-            ui.end_row();
+                });
+                ui.end_row();
+                form::row_hint(ui, theme, &s.t("conn-nosql-url-hint"));
+            }
+            if is_cassandra {
+                form::label(ui, &s.t("conn-nosql-contact-points"));
+                changed |= form::text_field(ui, &mut f.host, "cass1, cass2:9043").changed();
+                ui.end_row();
+                form::row_hint(ui, theme, &s.t("conn-nosql-contact-points-hint"));
+            } else {
+                form::label(ui, &s.t("conn-nosql-host"));
+                changed |= form::text_field(ui, &mut f.host, "127.0.0.1").changed();
+                ui.end_row();
+            }
             form::label(ui, &s.t("conn-nosql-port"));
             let mut port = f.port.to_string();
-            if form::text_field(ui, &mut port, "27017").changed() {
+            let port_hint = NoSqlFields::default_port(&draft.kind).to_string();
+            if form::text_field(ui, &mut port, &port_hint).changed() {
                 f.port = port.trim().parse().unwrap_or(f.port);
                 changed = true;
             }
             ui.end_row();
-            form::label(ui, &s.t("conn-nosql-database"));
-            changed |= form::text_field(ui, &mut f.database, "shop").changed();
-            ui.end_row();
+            if is_cassandra {
+                form::label(ui, &s.t("conn-nosql-keyspace"));
+                changed |= form::pick_field(ui, theme, &mut f.database, &lists.keyspaces, "shop")
+                    .changed();
+                ui.end_row();
+                form::row_hint(ui, theme, &s.t("conn-nosql-keyspace-hint"));
+                form::label(ui, &s.t("conn-nosql-datacenter"));
+                changed |=
+                    form::pick_field(ui, theme, &mut f.datacenter, &lists.datacenters, "dc1")
+                        .changed();
+                ui.end_row();
+                form::row_hint(ui, theme, &s.t("conn-nosql-datacenter-hint"));
+            } else {
+                form::label(ui, &s.t("conn-nosql-database"));
+                changed |= form::text_field(ui, &mut f.database, "shop").changed();
+                ui.end_row();
+            }
         });
     });
     form::section(ui, theme, &s.t("conn-ssh-section-auth"), |ui| {
@@ -11062,56 +11113,75 @@ fn nosql_form(
                     .changed();
                 ui.end_row();
             }
-            form::label(ui, &s.t("conn-db-tunnel"));
-            let hosts: Vec<(String, String, hs_ui::icons::ConnIcon)> = s
-                .connections
-                .read()
-                .of_kind("ssh")
-                .map(|c| {
-                    (
-                        c.id.clone(),
-                        c.name.clone(),
-                        hs_ui::icons::profile_conn_icon(c),
-                    )
-                })
-                .collect();
-            let none = s.t("conn-db-no-tunnel");
-            let none_mark = form::Mark::glyph(
-                hs_ui::icons::connection_icon("ssh", ""),
-                Some(theme.text_muted),
-            );
-            let current = hosts.iter().find(|(id, ..)| *id == f.tunnel_ssh);
-            let current_mark = current.map_or(none_mark.clone(), |(.., icon)| {
-                form::Mark::conn(*icon, theme)
-            });
-            let current = current
-                .map(|(_, n, _)| n.clone())
-                .unwrap_or_else(|| none.clone());
-            form::mark_combo(
-                ui,
-                egui::ComboBox::from_id_salt("nosql-tunnel").width(form::FIELD_MIN_WIDTH),
-                current_mark,
-                current,
-                |ui| {
-                    if form::mark_selectable(ui, f.tunnel_ssh.is_empty(), none_mark, none.clone())
+            if !is_cassandra {
+                form::label(ui, &s.t("conn-db-tunnel"));
+                let hosts: Vec<(String, String, hs_ui::icons::ConnIcon)> = s
+                    .connections
+                    .read()
+                    .of_kind("ssh")
+                    .map(|c| {
+                        (
+                            c.id.clone(),
+                            c.name.clone(),
+                            hs_ui::icons::profile_conn_icon(c),
+                        )
+                    })
+                    .collect();
+                let none = s.t("conn-db-no-tunnel");
+                let none_mark = form::Mark::glyph(
+                    hs_ui::icons::connection_icon("ssh", ""),
+                    Some(theme.text_muted),
+                );
+                let current = hosts.iter().find(|(id, ..)| *id == f.tunnel_ssh);
+                let current_mark = current.map_or(none_mark.clone(), |(.., icon)| {
+                    form::Mark::conn(*icon, theme)
+                });
+                let current = current
+                    .map(|(_, n, _)| n.clone())
+                    .unwrap_or_else(|| none.clone());
+                form::mark_combo(
+                    ui,
+                    egui::ComboBox::from_id_salt("nosql-tunnel").width(form::FIELD_MIN_WIDTH),
+                    current_mark,
+                    current,
+                    |ui| {
+                        if form::mark_selectable(
+                            ui,
+                            f.tunnel_ssh.is_empty(),
+                            none_mark,
+                            none.clone(),
+                        )
                         .clicked()
-                    {
-                        f.tunnel_ssh.clear();
-                        changed = true;
-                    }
-                    for (id, name, icon) in hosts {
-                        let mark = form::Mark::conn(icon, theme);
-                        if form::mark_selectable(ui, f.tunnel_ssh == id, mark, name).clicked() {
-                            f.tunnel_ssh = id;
+                        {
+                            f.tunnel_ssh.clear();
                             changed = true;
                         }
-                    }
-                },
-            );
-            ui.end_row();
+                        for (id, name, icon) in hosts {
+                            let mark = form::Mark::conn(icon, theme);
+                            if form::mark_selectable(ui, f.tunnel_ssh == id, mark, name).clicked() {
+                                f.tunnel_ssh = id;
+                                changed = true;
+                            }
+                        }
+                    },
+                );
+                ui.end_row();
+            }
             form::row_hint(ui, theme, &s.t("conn-ssh-secret-hint"));
         });
     });
+    // Verify TLS and CA File, the rows every TLS form shares, while TLS
+    // is on.
+    if is_cassandra && f.tls {
+        changed |= tls_section(
+            ui,
+            theme,
+            s,
+            &mut f.tls_verify,
+            &mut f.ca_file,
+            "conn-elastic-verify-tls-off",
+        );
+    }
     ui.data_mut(|d| d.insert_temp(url_id, url));
     if changed {
         // The kind may have moved with a pasted URL.

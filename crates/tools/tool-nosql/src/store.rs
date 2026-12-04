@@ -18,6 +18,10 @@ pub enum StoreKind {
     /// Qdrant: collections of points. A vector database, but the shapes
     /// line up - a point is a document with an id (2026-10-24).
     Qdrant,
+    /// Apache Cassandra and ScyllaDB, one kind: both speak CQL over the
+    /// same native protocol through the `scylla` driver (ADR-040). A
+    /// keyspace is a database, a table a container, a row a document.
+    Cassandra,
 }
 
 impl StoreKind {
@@ -27,6 +31,7 @@ impl StoreKind {
             StoreKind::Mongo => "mongodb",
             StoreKind::Couch => "couchdb",
             StoreKind::Qdrant => "qdrant",
+            StoreKind::Cassandra => "cassandra",
         }
     }
 
@@ -35,6 +40,7 @@ impl StoreKind {
             StoreKind::Mongo => "MongoDB",
             StoreKind::Couch => "CouchDB",
             StoreKind::Qdrant => "Qdrant",
+            StoreKind::Cassandra => "Cassandra",
         }
     }
 
@@ -46,6 +52,8 @@ impl StoreKind {
             // Qdrant's own word, and it is a different shape from the
             // other two: `{"must":[{"key":..,"match":{..}}]}`.
             StoreKind::Qdrant => "filter",
+            // What follows `WHERE` in a CQL `SELECT` (nosql.md, Cassandra).
+            StoreKind::Cassandra => "where",
         }
     }
 
@@ -57,14 +65,34 @@ impl StoreKind {
             StoreKind::Mongo => r#"{"status": "failed"}"#,
             StoreKind::Couch => r#"{"status": {"$eq": "failed"}}"#,
             StoreKind::Qdrant => r#"{"must": [{"key": "author", "match": {"value": "ada"}}]}"#,
+            StoreKind::Cassandra => "customer_id = 42 AND day >= '2026-12-01'",
         }
     }
 
     /// Qdrant has neither a projection nor a sort: its scroll returns
     /// whole points in id order. Showing those boxes with Mongo
-    /// examples would invite input the store ignores.
+    /// examples would invite input the store ignores. Cassandra reads
+    /// `SELECT *` in key order: neither box means anything to it either.
     pub fn has_projection_and_sort(self) -> bool {
-        !matches!(self, StoreKind::Qdrant)
+        !matches!(self, StoreKind::Qdrant | StoreKind::Cassandra)
+    }
+
+    /// CQL has no skip: it pages forwards by the page state the last page
+    /// returned (nosql.md, *Cassandra*: "There is no skip").
+    pub fn pages_by_state(self) -> bool {
+        matches!(self, StoreKind::Cassandra)
+    }
+
+    /// Delete Matching counts first; for Cassandra that count is itself a
+    /// full scan, so it is not offered.
+    pub fn has_delete_matching(self) -> bool {
+        !matches!(self, StoreKind::Cassandra)
+    }
+
+    /// A save or delete is turned into a statement, shown in a review, and
+    /// that statement is what runs.
+    pub fn reviews_writes(self) -> bool {
+        matches!(self, StoreKind::Cassandra)
     }
 }
 
@@ -109,6 +137,15 @@ pub enum ContainerKind {
     View,
     /// A CouchDB database: it holds documents directly.
     Database,
+    /// A Cassandra table.
+    Table,
+}
+
+/// A Cassandra table's key, for the tree's tooltip.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeyColumns {
+    pub partition: Vec<String>,
+    pub clustering: Vec<String>,
 }
 
 /// One database (Mongo) or one database's worth of documents (Couch).
@@ -125,6 +162,9 @@ pub struct ContainerInfo {
     /// Documents, exact or estimated depending on the store.
     pub count: Option<u64>,
     pub size_bytes: Option<u64>,
+    /// The partition key and clustering columns (Cassandra); `None` for
+    /// the stores whose containers have no such thing.
+    pub keys: Option<KeyColumns>,
 }
 
 /// Where a document lives.
@@ -185,6 +225,10 @@ pub struct Query {
     pub sort: String,
     pub limit: i64,
     pub skip: i64,
+    /// Where the page starts, for a store that pages by state
+    /// ([`StoreKind::pages_by_state`]): the state the previous page
+    /// returned, `None` for the first page. Never persisted.
+    pub page: Option<Vec<u8>>,
 }
 
 impl Query {
@@ -202,6 +246,14 @@ pub struct FindSummary {
     pub elapsed: Duration,
     /// The limit cut the result short, so there is probably more.
     pub more: bool,
+    /// The state the next page starts from, when there is one (a store
+    /// that pages by state).
+    pub next_page: Option<Vec<u8>>,
+    /// The columns in the store's own order, when it has one (Cassandra:
+    /// the key columns first); the view sorts its columns by it.
+    pub columns: Vec<String>,
+    /// The primary key's columns, which the view marks.
+    pub keys: Vec<String>,
 }
 
 /// How a write is applied.
@@ -231,6 +283,11 @@ pub struct IndexInfo {
     pub definition: String,
     pub unique: bool,
 }
+
+/// Keyspace (database) → table (container) → its columns, the key first:
+/// what the CQL console completes from.
+pub type Catalog =
+    std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<String>>>;
 
 /// A future that opens a store: the connection is made on the runtime, and
 /// the tool hands this to the runner.
@@ -289,6 +346,45 @@ pub trait DocStore: Send {
     /// The plan for a query, rendered as JSON.
     async fn explain(&mut self, _c: &ContainerRef, _q: &Query) -> Result<serde_json::Value> {
         Err(Error::msg("this store cannot explain a query"))
+    }
+
+    /// The statement that would save `edited` ([`StoreKind::reviews_writes`]):
+    /// an insert when `original` is `None`, else what changed since it was
+    /// read. Nothing is written.
+    async fn plan_put(
+        &mut self,
+        _c: &ContainerRef,
+        _original: Option<&Document>,
+        _edited: &Document,
+    ) -> Result<String> {
+        Err(Error::msg("this store saves without a review"))
+    }
+
+    /// The statement that would delete `doc`. Nothing is written.
+    async fn plan_delete(&mut self, _c: &ContainerRef, _doc: &Document) -> Result<String> {
+        Err(Error::msg("this store deletes without a review"))
+    }
+
+    /// Run a statement the review showed, as it was shown.
+    async fn run_reviewed(&mut self, _c: &ContainerRef, _statement: &str) -> Result<()> {
+        Err(Error::msg("this store saves without a review"))
+    }
+
+    /// The console: run one statement of the store's own language, a page
+    /// of its rows at a time (`page` as [`Query::page`]). The tab has
+    /// classified it and asked first where the guards say so.
+    async fn run_statement(
+        &mut self,
+        _statement: &str,
+        _limit: i64,
+        _page: Option<Vec<u8>>,
+    ) -> Result<(Vec<Document>, FindSummary)> {
+        Err(Error::msg("this store has no console"))
+    }
+
+    /// The schema, for the console's completion.
+    async fn catalog(&mut self) -> Result<Catalog> {
+        Ok(Catalog::new())
     }
 }
 
@@ -362,5 +458,16 @@ mod tests {
         assert_eq!(StoreKind::Mongo.query_label(), "filter");
         assert_eq!(StoreKind::Couch.query_label(), "selector");
         assert_eq!(StoreKind::Couch.label(), "CouchDB");
+        assert_eq!(StoreKind::Cassandra.connection_kind(), "cassandra");
+        assert_eq!(StoreKind::Cassandra.label(), "Cassandra");
+        // Its filter is CQL after WHERE, not JSON; it pages by state, has
+        // no Delete Matching and reviews its writes.
+        assert!(!StoreKind::Cassandra.filter_example().starts_with('{'));
+        assert!(StoreKind::Cassandra.pages_by_state() && !StoreKind::Mongo.pages_by_state());
+        assert!(
+            !StoreKind::Cassandra.has_delete_matching() && StoreKind::Couch.has_delete_matching()
+        );
+        assert!(StoreKind::Cassandra.reviews_writes() && !StoreKind::Qdrant.reviews_writes());
+        assert!(!StoreKind::Cassandra.has_projection_and_sort());
     }
 }

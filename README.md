@@ -119,7 +119,7 @@ the fixtures behind them.
 | [Containers](#containers-docker-podman-kubernetes) | Docker, Podman, Kubernetes and Windows containers: engines and clusters, containers, images, volumes, networks, Compose and Swarm, pods and workloads, logs into Logs, a shell in a container or pod, saved commands and Compose files |
 | [SQL databases](#sql-databases-postgresql-mysql--mariadb-sqlite) | Browser, completion, results, transactions, guards |
 | [Redis](#redis) | Key tree, type viewers, console, Info dashboard, Slowlog / clients / big keys / bulk ops, Pub/Sub, Streams; **Valkey** too |
-| [NoSQL](#nosql-mongodb-and-couchdb) | Containers, find, aggregate, indexes, documents; **Qdrant** too; an **Elasticsearch / OpenSearch** cluster's Search tab with Kibana's saved objects, and its health on the dashboard |
+| [NoSQL](#nosql-mongodb-and-couchdb) | Containers, find, aggregate, indexes, documents; **Qdrant** too; **Cassandra / ScyllaDB** keyspaces, tables and rows with reviewed writes and a CQL console; an **Elasticsearch / OpenSearch** cluster's Search tab with Kibana's saved objects, and its health on the dashboard |
 | [Logs](#logs) | Local, SSH, command, journald, Windows Event Log, Grafana, **Elasticsearch / OpenSearch**, web-server (HTTP) and pasted sources; merge, statistics, alerts; parsers, filters, find, bookmarks; Open in Kibana |
 | [Queue](#queue) | RabbitMQ, Kafka, Redis Streams, NATS and MQTT: destinations with depth, peek without consuming, publish, consumer lag, guarded purge |
 | [Automation](#automation) | Jenkins, TeamCity, GitHub Actions, GitLab CI, Forgejo Actions, AWX and Puppet: jobs and runs, run with parameters, follow the log, guarded cancel |
@@ -656,6 +656,41 @@ the Browser, and **Open in Kibana** opens Discover on the target with
 the body's query. OpenSearch and OpenSearch Dashboards have not been
 tried against a server here.
 
+| | |
+|---|---|
+| ![Cassandra rows, paged by state](docs/screenshots/nosql-cassandra-rows.png) | ![The CQL console](docs/screenshots/nosql-cassandra-console.png) |
+| **Cassandra / ScyllaDB** - keyspaces (the `system` ones last, muted) and their tables and views, each table's key in its tooltip; a table's rows a page at a time by the driver's paging state (**Next**, **Previous**, **Page n**), the key columns first with a key glyph, and the filter box taking what follows `WHERE` in CQL | **CQL Console** - one statement with completion from the schema (Ctrl+Space), **Run** on Ctrl+Enter, the rows in the grid a page at a time, **Cancel**, and **History** of the statements and their row counts |
+
+A `cassandra` connection (Apache Cassandra 3.11 and later, and ScyllaDB)
+is set up in Settings → Connections: **Contact Points** (one or several
+`host` or `host:port`, separated by commas), **Port** (9042 for the points
+that name none), **Keyspace** and **Datacenter** (both pick fields filled
+by the last Test Connection), **User** and **Password** (in the vault),
+and **TLS** with **Verify TLS** and a **CA File**; no URL import and no
+SSH tunnel. Test Connection runs a CQL query and says the product, its
+release, the cluster and the datacenter (`Cassandra 5.0.9 · hs-bench ·
+dc1`); a datacenter the cluster lacks is refused naming the ones it has.
+Each row is a document (decimals and varints whole, nanosecond times,
+`NaN` and `Infinity` as strings); **Save**, **New Row** and **Delete**
+show the CQL in **Review the Statement** and run exactly that text - an
+`UPDATE` of only what changed on the whole primary key, an `INSERT` that
+says it overwrites a row with the same key, a `DELETE` on the whole key;
+key columns, counters and shortened blobs are refused in words. A filter
+the server refuses (one that needs `ALLOW FILTERING`, which the pane
+never adds) is said in the pane; **Count** warns that it is a full scan;
+**Delete Matching** is not offered; **Indexes** lists the primary key and
+the secondary indexes. In the console a statement is classified before
+it is sent: reads run, `INSERT` / `UPDATE` / `DELETE` / `BATCH` are asked
+first, and `TRUNCATE`, `DROP`, `ALTER`, `CREATE`, `GRANT` and `REVOKE`
+ask for the object's name to be typed. A read-only profile, and a
+protected environment until Allow Writes, refuse every write; there
+`TRUNCATE` and `DROP` are refused outright. ScyllaDB is the same kind,
+named in Test Connection, but has not been tried against a server here.
+
+For every store, a failed Find is said in the pane, each table or
+collection keeps its own filter, and a read in flight can be cancelled
+(**Cancel** beside the spinner, or **NoSQL: Cancel the Read**).
+
 ### API client
 
 | | |
@@ -863,7 +898,7 @@ Full reasoning in [docs/08-decisions.md](docs/08-decisions.md).
 | Code editor | [tools/editor.md](docs/tools/editor.md) | Yes |
 | Database client | [tools/database.md](docs/tools/database.md) | Yes |
 | Redis cache viewer | [tools/redis.md](docs/tools/redis.md) | Yes |
-| NoSQL / document DB client (MongoDB, CouchDB, Elasticsearch, DynamoDB, …) | [tools/nosql.md](docs/tools/nosql.md), [tools/elk.md](docs/tools/elk.md) | Yes (MongoDB, CouchDB, Qdrant, Elasticsearch / OpenSearch) |
+| NoSQL / document DB client (MongoDB, CouchDB, Elasticsearch, DynamoDB, …) | [tools/nosql.md](docs/tools/nosql.md), [tools/elk.md](docs/tools/elk.md) | Yes (MongoDB, CouchDB, Qdrant, Cassandra / ScyllaDB, Elasticsearch / OpenSearch) |
 | Log tail viewer | [tools/logs.md](docs/tools/logs.md) | Yes (local + SSH sources) |
 | API client (REST / WebSocket / GraphQL / gRPC) | [tools/api-client.md](docs/tools/api-client.md) | Yes (REST) |
 | SSH + SFTP | [tools/ssh-sftp.md](docs/tools/ssh-sftp.md) | Yes |

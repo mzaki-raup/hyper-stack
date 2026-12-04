@@ -17,6 +17,9 @@ pub enum ProfileError {
     MissingVariables(Vec<String>),
     Secret(String),
     UnknownKind(String),
+    /// A field that cannot be used as written (a contact point with a
+    /// port that is not a number), said in words.
+    Invalid(String),
 }
 
 impl std::fmt::Display for ProfileError {
@@ -24,7 +27,7 @@ impl std::fmt::Display for ProfileError {
         match self {
             ProfileError::VaultLocked => f.write_str("the vault is locked"),
             ProfileError::MissingVariables(v) => write!(f, "undefined variables: {}", v.join(", ")),
-            ProfileError::Secret(e) => f.write_str(e),
+            ProfileError::Secret(e) | ProfileError::Invalid(e) => f.write_str(e),
             ProfileError::UnknownKind(k) => write!(f, "{k} is not a document store"),
         }
     }
@@ -34,10 +37,13 @@ impl std::fmt::Display for ProfileError {
 /// struct keeps the connection form and the resolution in one place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoSqlFields {
-    /// mongodb | couchdb
+    /// mongodb | couchdb | qdrant | cassandra
     pub kind: String,
     /// A full connection URI; when set it wins over host and port.
     pub uri: String,
+    /// The server. For Cassandra, the **contact points**: one or several
+    /// `host` or `host:port`, separated by commas (`port` is for the
+    /// ones that name none).
     pub host: String,
     pub port: u16,
     pub user: String,
@@ -54,6 +60,13 @@ pub struct NoSqlFields {
     pub direct: bool,
     /// Id of an SSH connection to tunnel through (`[tunnel] ssh`).
     pub tunnel_ssh: String,
+    /// Cassandra: the datacenter the driver prefers, as the server names
+    /// it (`dc1`); empty takes the first contact point's.
+    pub datacenter: String,
+    /// Cassandra with TLS: check the server's certificate.
+    pub tls_verify: bool,
+    /// Cassandra with TLS: a PEM file of extra roots; empty for none.
+    pub ca_file: String,
 }
 
 impl Default for NoSqlFields {
@@ -71,6 +84,9 @@ impl Default for NoSqlFields {
             tls: false,
             direct: false,
             tunnel_ssh: String::new(),
+            datacenter: String::new(),
+            tls_verify: true,
+            ca_file: String::new(),
         }
     }
 }
@@ -81,6 +97,7 @@ impl NoSqlFields {
             "mongodb" => Some(StoreKind::Mongo),
             "couchdb" => Some(StoreKind::Couch),
             "qdrant" => Some(StoreKind::Qdrant),
+            "cassandra" => Some(StoreKind::Cassandra),
             _ => None,
         }
     }
@@ -90,8 +107,22 @@ impl NoSqlFields {
         match kind {
             "couchdb" => 5984,
             "qdrant" => 6333,
+            "cassandra" => 9042,
             _ => 27017,
         }
+    }
+
+    /// Where the server is, for a sidebar row or a session label:
+    /// `host:port`, or for Cassandra each contact point with its port
+    /// (`10.0.0.1:9042, 10.0.0.2:9043`). A list that does not parse is
+    /// shown as it was typed.
+    pub fn place(&self) -> String {
+        if self.kind == "cassandra" {
+            return contact_points(&self.host, self.port)
+                .map(|p| p.join(", "))
+                .unwrap_or_else(|_| self.host.clone());
+        }
+        format!("{}:{}", self.host, self.port)
     }
 
     pub fn from_table(kind: &str, fields: &toml::Table) -> Self {
@@ -127,6 +158,12 @@ impl NoSqlFields {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string(),
+            datacenter: s("datacenter"),
+            tls_verify: t
+                .get("tls_verify")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+            ca_file: s("ca_file"),
         }
     }
 
@@ -151,9 +188,18 @@ impl NoSqlFields {
             );
             t.insert("direct".into(), toml::Value::Boolean(self.direct));
         }
+        if self.kind == "cassandra" {
+            t.insert(
+                "datacenter".into(),
+                toml::Value::String(self.datacenter.clone()),
+            );
+            t.insert("tls_verify".into(), toml::Value::Boolean(self.tls_verify));
+            t.insert("ca_file".into(), toml::Value::String(self.ca_file.clone()));
+        }
         // Only this kind's table: a profile is one kind.
         fields.remove("mongodb");
         fields.remove("couchdb");
+        fields.remove("cassandra");
         fields.insert(self.kind.clone(), toml::Value::Table(t));
         if self.tunnel_ssh.is_empty() {
             fields.remove("tunnel");
@@ -175,9 +221,9 @@ impl NoSqlFields {
             return format!("{name} · {}", self.database);
         }
         if self.database.is_empty() {
-            format!("{name} · {}:{}", self.host, self.port)
+            format!("{name} · {}", self.place())
         } else {
-            format!("{name} · {}:{}/{}", self.host, self.port, self.database)
+            format!("{name} · {}/{}", self.place(), self.database)
         }
     }
 
@@ -311,6 +357,48 @@ impl NoSqlFields {
             connect_timeout: Duration::from_secs(10),
         })
     }
+
+    /// Resolve into the Cassandra driver's config: the contact points
+    /// parsed with the profile's port for the ones that name none. The
+    /// CA file is only named here; it is read where the session is
+    /// built, on the runtime (GOTCHAS, "Building an HTTP client reads
+    /// the CA file").
+    pub fn resolve_cassandra(
+        &self,
+        read_only: bool,
+        secrets: &dyn SecretStore,
+        lookup: &dyn Fn(&str) -> Result<String, Vec<String>>,
+    ) -> Result<crate::cassandra::ConnectConfig, ProfileError> {
+        let r = self.resolve_common(secrets, lookup)?;
+        let mut missing = Vec::new();
+        let mut sub = |v: &str| {
+            lookup(v).unwrap_or_else(|m| {
+                missing.extend(m);
+                v.to_string()
+            })
+        };
+        let datacenter = sub(&self.datacenter);
+        let ca_file = sub(&self.ca_file);
+        if !missing.is_empty() {
+            missing.sort();
+            missing.dedup();
+            return Err(ProfileError::MissingVariables(missing));
+        }
+        let contact_points = contact_points(&r.host, self.port).map_err(ProfileError::Invalid)?;
+        Ok(crate::cassandra::ConnectConfig {
+            contact_points,
+            user: r.user,
+            password: r.password,
+            keyspace: r.database.trim().to_string(),
+            datacenter: datacenter.trim().to_string(),
+            tls: self.tls,
+            tls_verify: self.tls_verify,
+            ca_file,
+            read_only,
+            connect_timeout: Duration::from_secs(10),
+            request_timeout: Duration::from_secs(30),
+        })
+    }
 }
 
 struct Resolved {
@@ -402,6 +490,59 @@ fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Cassandra's contact points as the driver takes them, `host:port`
+/// each: the list is split on commas, a point without a port takes
+/// `default_port`, and an IPv6 address is bracketed (`[::1]:9042`; a
+/// bare `::1` is an address, not host `:` port 1).
+pub fn contact_points(text: &str, default_port: u16) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for point in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let (host, port) = if let Some(rest) = point.strip_prefix('[') {
+            let (host, after) = rest
+                .split_once(']')
+                .ok_or_else(|| format!("the contact point {point} has no closing ]"))?;
+            match after {
+                "" => (host, None),
+                _ => match after.strip_prefix(':') {
+                    Some(p) => (host, Some(p)),
+                    None => return Err(format!("the contact point {point} is not host:port")),
+                },
+            }
+        } else if point.matches(':').count() > 1 {
+            // More than one colon and no brackets: an IPv6 address alone.
+            (point, None)
+        } else {
+            match point.split_once(':') {
+                Some((h, p)) => (h, Some(p)),
+                None => (point, None),
+            }
+        };
+        if host.is_empty() {
+            return Err(format!("the contact point {point} has no host"));
+        }
+        let port = match port {
+            None => default_port,
+            Some(p) => p
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .filter(|p| *p > 0)
+                .ok_or_else(|| {
+                    format!("the contact point {point} has a port that is not a number")
+                })?,
+        };
+        out.push(if host.contains(':') {
+            format!("[{host}]:{port}")
+        } else {
+            format!("{host}:{port}")
+        });
+    }
+    if out.is_empty() {
+        return Err("name at least one contact point (a host, or host:port)".into());
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -551,14 +692,200 @@ mod tests {
     fn each_kind_has_its_own_default_port() {
         assert_eq!(NoSqlFields::default_port("mongodb"), 27017);
         assert_eq!(NoSqlFields::default_port("couchdb"), 5984);
+        assert_eq!(NoSqlFields::default_port("cassandra"), 9042);
         assert_eq!(NoSqlFields::default().store_kind(), Some(StoreKind::Mongo));
+        // Cassandra is a store since FEAT-0172; DynamoDB is still a kind
+        // with no store behind it.
         assert_eq!(
             NoSqlFields {
                 kind: "cassandra".into(),
                 ..Default::default()
             }
             .store_kind(),
+            Some(StoreKind::Cassandra)
+        );
+        assert_eq!(
+            NoSqlFields {
+                kind: "dynamodb".into(),
+                ..Default::default()
+            }
+            .store_kind(),
             None
+        );
+        // A Cassandra table written without a port takes 9042.
+        let mut table = toml::Table::new();
+        let mut c = toml::Table::new();
+        c.insert("host".into(), toml::Value::String("cass".into()));
+        table.insert("cassandra".into(), toml::Value::Table(c));
+        assert_eq!(NoSqlFields::from_table("cassandra", &table).port, 9042);
+    }
+
+    fn cassandra_fields() -> NoSqlFields {
+        NoSqlFields {
+            kind: "cassandra".into(),
+            host: "10.0.0.1, 10.0.0.2:9043".into(),
+            port: 9042,
+            user: "dev".into(),
+            password: "secret:01J".into(),
+            database: "shop".into(),
+            tls: true,
+            datacenter: "dc1".into(),
+            tls_verify: false,
+            ca_file: "company-ca.pem".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_cassandra_profile_round_trips_and_keeps_its_own_fields() {
+        let f = cassandra_fields();
+        let mut table = toml::Table::new();
+        f.write_into(&mut table);
+        let back = NoSqlFields::from_table("cassandra", &table);
+        // MongoDB's own fields are not written for this kind, so they come
+        // back as their defaults.
+        assert_eq!(back, f);
+        let t = table["cassandra"].as_table().unwrap();
+        assert_eq!(t["datacenter"].as_str(), Some("dc1"));
+        assert!(!t.contains_key("auth_source"));
+        // Switching to another kind drops the Cassandra table, and the
+        // other kinds do not write Cassandra's fields.
+        let m = NoSqlFields::default();
+        m.write_into(&mut table);
+        assert!(!table.contains_key("cassandra"));
+        assert!(
+            !table["mongodb"]
+                .as_table()
+                .unwrap()
+                .contains_key("datacenter")
+        );
+        // A profile written before TLS had a Verify box verifies.
+        assert!(NoSqlFields::from_table("cassandra", &toml::Table::new()).tls_verify);
+    }
+
+    #[test]
+    fn contact_points_are_parsed_with_their_ports() {
+        let p = |t: &str| contact_points(t, 9042);
+        assert_eq!(p("cass").unwrap(), vec!["cass:9042"]);
+        assert_eq!(p("cass:9043").unwrap(), vec!["cass:9043"]);
+        assert_eq!(
+            p(" 10.0.0.1 , 10.0.0.2:9043,,").unwrap(),
+            vec!["10.0.0.1:9042", "10.0.0.2:9043"]
+        );
+        // IPv6: bracketed with or without a port, and bare.
+        assert_eq!(p("[::1]:9044").unwrap(), vec!["[::1]:9044"]);
+        assert_eq!(p("[::1]").unwrap(), vec!["[::1]:9042"]);
+        assert_eq!(p("::1").unwrap(), vec!["[::1]:9042"]);
+        assert_eq!(
+            p("fe80::1, cass").unwrap(),
+            vec!["[fe80::1]:9042", "cass:9042"]
+        );
+        // What cannot be used is said, naming the point.
+        assert!(p("").unwrap_err().contains("at least one"));
+        assert!(p(" , ").is_err());
+        assert!(p("cass:nine").unwrap_err().contains("cass:nine"));
+        assert!(p("cass:0").is_err());
+        assert!(p(":9042").unwrap_err().contains("no host"));
+        assert!(p("[::1").unwrap_err().contains("]"));
+    }
+
+    #[test]
+    fn a_cassandra_profile_resolves_into_the_drivers_config() {
+        let f = NoSqlFields {
+            password: "typed".into(),
+            ..cassandra_fields()
+        };
+        let cfg = f
+            .resolve_cassandra(true, &NoSecrets, &|v: &str| Ok(v.to_string()))
+            .unwrap();
+        assert_eq!(cfg.contact_points, vec!["10.0.0.1:9042", "10.0.0.2:9043"]);
+        assert_eq!(cfg.user, "dev");
+        assert_eq!(cfg.password.as_deref(), Some("typed"));
+        assert_eq!(cfg.keyspace, "shop");
+        assert_eq!(cfg.datacenter, "dc1");
+        assert!(cfg.tls && !cfg.tls_verify && cfg.read_only);
+        assert_eq!(cfg.ca_file, "company-ca.pem");
+        // The label and the sidebar name every point with its port.
+        assert_eq!(f.place(), "10.0.0.1:9042, 10.0.0.2:9043");
+        assert_eq!(f.label(), "Cassandra · 10.0.0.1:9042, 10.0.0.2:9043/shop");
+        // A point that cannot be used is a refusal in words.
+        let bad = NoSqlFields {
+            host: "cass:nine".into(),
+            ..f.clone()
+        };
+        assert!(matches!(
+            bad.resolve_cassandra(false, &NoSecrets, &|v: &str| Ok(v.to_string())),
+            Err(ProfileError::Invalid(m)) if m.contains("cass:nine")
+        ));
+    }
+
+    #[test]
+    fn a_cassandra_profile_reports_missing_variables_and_a_locked_vault() {
+        let f = NoSqlFields {
+            host: "{{cass_host}}".into(),
+            datacenter: "{{dc}}".into(),
+            ..cassandra_fields()
+        };
+        let lookup = |v: &str| {
+            if v.contains("{{") {
+                Err(vec![v.trim_matches(['{', '}']).to_string()])
+            } else {
+                Ok(v.to_string())
+            }
+        };
+        assert_eq!(
+            f.resolve_cassandra(false, &NoSecrets, &lookup).err(),
+            Some(ProfileError::MissingVariables(vec!["cass_host".into()]))
+        );
+        let f = NoSqlFields {
+            datacenter: "{{dc}}".into(),
+            password: String::new(),
+            ..cassandra_fields()
+        };
+        assert_eq!(
+            f.resolve_cassandra(false, &NoSecrets, &lookup).err(),
+            Some(ProfileError::MissingVariables(vec!["dc".into()]))
+        );
+        // The password is a vault reference: a locked vault is said,
+        // never a connection attempt without it.
+        struct Locked;
+        impl SecretStore for Locked {
+            fn is_locked(&self) -> bool {
+                true
+            }
+            fn exists(&self) -> bool {
+                true
+            }
+            fn unlock(&self, _: &secrecy::SecretString) -> hs_core::secrets::Result<()> {
+                Ok(())
+            }
+            fn lock(&self) {}
+            fn get(&self, _: &SecretRef) -> hs_core::secrets::Result<secrecy::SecretString> {
+                unreachable!("a locked vault is not read")
+            }
+            fn set(
+                &self,
+                _: &SecretRef,
+                _: &str,
+                _: &secrecy::SecretString,
+            ) -> hs_core::secrets::Result<()> {
+                Ok(())
+            }
+            fn delete(&self, _: &SecretRef) -> hs_core::secrets::Result<()> {
+                Ok(())
+            }
+            fn list(&self) -> hs_core::secrets::Result<Vec<(SecretRef, String)>> {
+                Ok(Vec::new())
+            }
+        }
+        let f = NoSqlFields {
+            password: "secret:01HZX5J9K2M4N6P8Q0R2S4T6V8".into(),
+            ..cassandra_fields()
+        };
+        assert_eq!(
+            f.resolve_cassandra(false, &Locked, &|v: &str| Ok(v.to_string()))
+                .err(),
+            Some(ProfileError::VaultLocked)
         );
     }
 }

@@ -7,7 +7,9 @@
 //! environment until the tab unlocks writes, refuse every write; deleting
 //! what a filter matches counts first and asks for the environment typed.
 
+pub mod cassandra;
 pub mod couch;
+mod cql_ui;
 pub mod flatten;
 pub mod health;
 pub mod mongo;

@@ -37,6 +37,23 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-04: Cassandra - rows paged by state and the CQL console (FEAT-0172 to FEAT-0174)
+
+Taken from the `feat/depth-i-cassandra` debug build (6c04d13) on a
+scratch `--data-dir` at 1736 x 900, against the bench's Cassandra 5.0.9
+(profile `cassandra`, keyspace `shop`, the seeded rows).
+
+- `nosql-cassandra-rows.png` - `shop.orders_by_customer` in Find: the key
+  columns first with the key glyph, the paging bar with Page n, Next and
+  Previous, and the status line in rows.
+- `nosql-cassandra-console.png` - the CQL Console sub-tab with
+  `SELECT * FROM shop.orders_by_customer WHERE customer_id = 42` run: 100
+  rows in the grid, Next Page enabled, History (1).
+
+Made as the ELK ones below: the window driven from behind with posted
+input, captured with `PrintWindow`, then quantised with
+`magick <in> -colors 256 -depth 8 <out>`.
+
 ## 2026-12-04: ELK - the Elasticsearch source, the Search tab, the health card (FEAT-0167 to FEAT-0171)
 
 Taken from the `feat/depth-m-elk` debug build on the scratch data folder

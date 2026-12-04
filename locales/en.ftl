@@ -232,6 +232,7 @@ conn-connect-not-openable = No activity handles this kind of connection yet.
 conn-test-running = Testing…
 conn-test-ok = Connected.
 conn-test-ok-detail = Connected. { $detail }
+conn-test-cassandra = { $product } { $version } · { $cluster } · { $datacenter }
 conn-test-host-key = The server answered, but its host key has not been accepted yet ({ $fingerprint }). Open the connection once to review and accept it.
 conn-test-vault-locked = Unlock the vault first: this connection's password is in it.
 conn-test-missing = The environment does not define { $names }.
@@ -3683,6 +3684,47 @@ nosql-pick-container = Pick a collection in the tree to query it.
 nosql-tab-find = Find
 nosql-db-column = Databases
 nosql-db-column-tip = Show or hide the database and collection column.
+nosql-cql-keyspaces = Keyspaces
+nosql-cql-reload = Reload Keyspaces
+nosql-cql-reload-tip = Reload the keyspaces
+nosql-cql-column-tip = Show or hide the keyspace and table column.
+nosql-cql-pick = Pick a table in the tree to read its rows.
+nosql-cql-table-key = Partition key: { $partition }
+nosql-cql-table-keys = Partition key: { $partition } · Clustering columns: { $clustering }
+nosql-cql-new-row = New Row
+nosql-cql-count-tip = COUNT(*) reads the whole table and may time out on a large one.
+nosql-cql-no-delete-matching = Not offered for Cassandra: counting what a filter matches is itself a full scan.
+nosql-cql-review = Review the Statement
+nosql-cql-review-update = This saves what changed in the row of { $container }, by its whole primary key:
+nosql-cql-review-insert = This adds a row to { $container }. CQL's INSERT overwrites a row that has the same primary key.
+nosql-cql-review-delete = This deletes the row of { $container } with this primary key:
+nosql-cql-run = Run
+nosql-tab-cql = CQL Console
+nosql-cql-run-tip = Run the statement ({ $key }).
+nosql-cql-console-hint = Type one CQL statement and press Run. Ctrl+Space completes keyspaces, tables, columns, functions and keywords.
+nosql-cql-done = The statement ran. It returns no rows.
+nosql-cql-history = History ({ $n })
+nosql-cql-history-empty = No statements have run in this tab yet.
+nosql-cql-history-rows = { $n ->
+    [one] { $n } row
+   *[other] { $n } rows
+}
+nosql-cql-history-open = Open in the Editor
+nosql-cql-history-remove = Remove
+nosql-cql-history-clear = Clear History
+nosql-cql-history-clear-body = Clear every statement this tab's History holds? This cannot be undone.
+nosql-cql-ask-write = This statement writes. It runs as it is shown:
+nosql-cql-ask-schema = This statement changes the schema or the permissions. It runs as it is shown:
+nosql-cql-ask-destroy = This statement removes data or a whole object, and it cannot be undone. It runs as it is shown:
+nosql-cql-type-name = Type { $name } to confirm.
+nosql-cql-destroy-protected = { $env } is protected: TRUNCATE and DROP are not run there, even with writes allowed.
+nosql-page-number = Page { $n }
+nosql-cancel-tip = Stop waiting for this read.
+nosql-cancelled = Cancelled.
+nosql-cql-nothing-changed = Nothing changed, so there is nothing to save.
+nosql-cql-inserted = Row added.
+nosql-cql-saved = Row saved.
+nosql-cql-deleted = Row deleted.
 nosql-tab-aggregate = Aggregate
 nosql-tab-indexes = Indexes
 nosql-projection = Project
@@ -3709,6 +3751,13 @@ nosql-view-json = JSON
 nosql-summary = { $n } documents · { $ms } ms
 nosql-more = There is more
 nosql-no-documents = No documents. Run a query, or change the filter.
+nosql-cql-summary = { $n ->
+    [one] { $n } row
+   *[other] { $n } rows
+} · { $ms } ms
+nosql-cql-no-rows = No rows. Run a query, or change the filter.
+nosql-cql-empty-table = This table has no rows that match.
+nosql-cql-allow-filtering-hint = The pane never adds ALLOW FILTERING, because it reads the whole table. Filter on the partition key (and the clustering columns in order) instead.
 nosql-copy-row = Copy Row
 nosql-bad-json = That is not valid JSON: { $error }
 nosql-pipeline-hint = A JSON array of stages. Preview runs it with the page limit on the end.
@@ -3904,6 +3953,12 @@ conn-nosql-tls = TLS
 conn-nosql-direct = Direct Connection
 conn-nosql-direct-hint = Talk to this server only, rather than discovering the replica set
 conn-nosql-url-hint = mongodb://user:password@host:27017/db or http://user:password@host:5984/db fills the fields in, and sets the kind.
+conn-nosql-contact-points = Contact Points
+conn-nosql-contact-points-hint = One or several hosts, separated by commas. A host without :port uses the port below; the driver finds the cluster's other nodes from them.
+conn-nosql-keyspace = Keyspace
+conn-nosql-keyspace-hint = Optional: the keyspace the session opens first.
+conn-nosql-datacenter = Datacenter
+conn-nosql-datacenter-hint = Optional: the local datacenter, by the name the server reports (dc1 on the bench); only its nodes are used. Empty prefers the datacenter of the contact point that answers first.
 
 # Browser: favourites and saved logins
 browser-favorites = Favorites

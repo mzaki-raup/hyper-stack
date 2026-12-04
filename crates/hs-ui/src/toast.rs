@@ -7,6 +7,9 @@ use hs_core::tool::ToastLevel;
 
 use crate::theme::Theme;
 
+/// How wide a toast may grow; longer text wraps inside it.
+pub const TOAST_WIDTH: f32 = 360.0;
+
 #[derive(Debug, Clone)]
 pub struct Toast {
     pub level: ToastLevel,
@@ -75,10 +78,16 @@ impl Toasts {
                             color: Color32::from_black_alpha(70),
                         })
                         .show(ui, |ui| {
-                            ui.set_max_width(360.0);
-                            ui.horizontal(|ui| {
+                            ui.set_max_width(TOAST_WIDTH);
+                            // The text in a column of its own: a label in a
+                            // horizontal row is never wrapped, and a long
+                            // message ran off both edges of the window.
+                            ui.horizontal_top(|ui| {
                                 ui.colored_label(colour, icon);
-                                ui.label(&t.text);
+                                ui.vertical(|ui| {
+                                    ui.set_max_width(TOAST_WIDTH - 24.0);
+                                    ui.add(egui::Label::new(&t.text).wrap());
+                                });
                             });
                         });
                     ui.add_space(6.0);

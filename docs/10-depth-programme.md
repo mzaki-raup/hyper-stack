@@ -58,7 +58,7 @@ is its summary.
 | F — S3 depth | Completed |
 | G — Devtools depth | Completed |
 | H — SQL depth 2 | Completed |
-| I — Cassandra / ScyllaDB | Pending (specified 2026-12-03; FEAT-0172 to FEAT-0174) |
+| I — Cassandra / ScyllaDB | In-Progress (built 2026-12-04 as FEAT-0172 to FEAT-0174, [tools/nosql.md](tools/nosql.md) *Cassandra / ScyllaDB*: the connection, keyspaces → tables → rows with paging by state and reviewed writes, the CQL console; live and on screen against the bench's Cassandra 5.0.9; open: ScyllaDB untested here, part of the on-screen check, and the gate) |
 | J — Forge integration | In-Progress (repository listing, Files view and clone shipped under FEAT-0100 to FEAT-0102; pull requests, issues and CI status built 2026-12-03, FEAT-0162 to FEAT-0166, and seen on screen against the bench Forgejo; open: the row menus and the Checks view after a run has ended, not yet seen on screen, and the gate) |
 | K — Automation activity | Completed (closed 2026-12-02; AWX was only ever driven against a mock server) |
 | L — Queue activity | Completed (closed 2026-12-02; Kafka over TLS and OAUTHBEARER never run against a broker) |

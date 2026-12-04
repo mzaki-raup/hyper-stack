@@ -117,6 +117,93 @@ fn changes(
     })
 }
 
+/// A row of a field's height whose buttons and labels are never squeezed:
+/// laid out whole (`TextWrapMode::Extend`), and what does not fit goes to
+/// the next row (ui.md: "Columns never draw over each other").
+fn whole_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    form::centred_row_wrapped(ui, |ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        add(ui)
+    })
+    .inner
+}
+
+/// The quick bar's words, read from the locale by the caller.
+struct QuickWords {
+    label: String,
+    hint: String,
+    size: String,
+    run: String,
+    run_tip: String,
+}
+
+/// What the quick bar did: whether its Search was asked for, and where
+/// its button is (for the layout test).
+struct QuickBar {
+    run: bool,
+    button: egui::Rect,
+}
+
+/// The quick bar: its label, the Lucene line, the Size and Search.
+fn quick_bar(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    words: &QuickWords,
+    quick: &mut String,
+    size: &mut u32,
+) -> QuickBar {
+    let mut out = QuickBar {
+        run: false,
+        button: egui::Rect::NOTHING,
+    };
+    whole_row(ui, |ui| {
+        ui.label(&words.label);
+        let button = form::button_width(ui, ph::LIGHTNING, &words.run);
+        let size_label = ui
+            .painter()
+            .layout_no_wrap(
+                words.size.clone(),
+                egui::TextStyle::Body.resolve(ui.style()),
+                theme.text,
+            )
+            .size()
+            .x;
+        // The field leaves the Size, its label and the button their
+        // room, with the row's spacing between the four. Where the row
+        // cannot hold the field at its least beside them, the field takes
+        // the row and they go to the next one, whole - never a field
+        // pushed past the column's edge and a button squeezed after it.
+        let spacing = 3.0 * ui.spacing().item_spacing.x;
+        let available = ui.available_width();
+        let left = available - button - size_label - SIZE_WIDTH - spacing;
+        let width = if left >= form::FIELD_MIN_WIDTH {
+            left.min(form::FIELD_MAX_WIDTH)
+        } else {
+            available.min(form::FIELD_MAX_WIDTH)
+        };
+        let r = ui.add(
+            form::line_edit(quick)
+                .hint_text(&words.hint)
+                .desired_width(width)
+                .font(egui::TextStyle::Monospace),
+        );
+        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            out.run = true;
+        }
+        ui.label(&words.size);
+        ui.add_sized(
+            [SIZE_WIDTH, form::field_height(ui)],
+            egui::DragValue::new(size).range(1..=search::MAX_RESULT_WINDOW as u32),
+        );
+        let b = form::button(ui, theme, ph::LIGHTNING, &words.run).tip(&words.run_tip);
+        out.button = b.rect;
+        if b.clicked() {
+            out.run = true;
+        }
+    });
+    out
+}
+
 /// Why Load More reads no further: the most hits a search holds.
 fn more_cap(s: &Services) -> String {
     s.i18n.t_args(
@@ -1532,45 +1619,14 @@ impl SearchTab {
     ) {
         self.target_row(ui, theme, s, state);
         let running = self.derived.run == RunState::Running;
-        let mut quick_run = false;
-        form::centred_row_wrapped(ui, |ui| {
-            ui.label(s.t("nosql-search-quick"));
-            let button = form::button_width(ui, ph::LIGHTNING, &s.t("nosql-search-quick-run"));
-            let size_label = ui
-                .painter()
-                .layout_no_wrap(
-                    s.t("nosql-search-size"),
-                    egui::TextStyle::Body.resolve(ui.style()),
-                    theme.text,
-                )
-                .size()
-                .x;
-            // The field leaves the Size, its label and the button their
-            // room, with the row's spacing between the four.
-            let spacing = 3.0 * ui.spacing().item_spacing.x;
-            let width = (ui.available_width() - button - size_label - SIZE_WIDTH - spacing)
-                .clamp(form::FIELD_MIN_WIDTH, form::FIELD_MAX_WIDTH);
-            let r = ui.add(
-                form::line_edit(&mut state.quick)
-                    .hint_text(s.t("nosql-search-quick-hint"))
-                    .desired_width(width)
-                    .font(egui::TextStyle::Monospace),
-            );
-            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                quick_run = true;
-            }
-            ui.label(s.t("nosql-search-size"));
-            ui.add_sized(
-                [SIZE_WIDTH, form::field_height(ui)],
-                egui::DragValue::new(&mut state.size).range(1..=search::MAX_RESULT_WINDOW as u32),
-            );
-            if form::button(ui, theme, ph::LIGHTNING, &s.t("nosql-search-quick-run"))
-                .tip(s.t("nosql-search-quick-run-tip"))
-                .clicked()
-            {
-                quick_run = true;
-            }
-        });
+        let words = QuickWords {
+            label: s.t("nosql-search-quick"),
+            hint: s.t("nosql-search-quick-hint"),
+            size: s.t("nosql-search-size"),
+            run: s.t("nosql-search-quick-run"),
+            run_tip: s.t("nosql-search-quick-run-tip"),
+        };
+        let quick_run = quick_bar(ui, theme, &words, &mut state.quick, &mut state.size).run;
         ui.add_space(form::PANE_GAP);
         form::well(ui, theme, Some(BODY_HEIGHT), |ui| {
             if self.body.show(ui, theme) {
@@ -1581,7 +1637,7 @@ impl SearchTab {
         let has_more = self.derived.answer.as_ref().is_some_and(|a| a.has_more());
         let at_cap = self.derived.answer.as_ref().is_some_and(|a| a.at_cap());
         let (mut run, mut cancel, mut more) = (false, false, false);
-        form::centred_row_wrapped(ui, |ui| {
+        whole_row(ui, |ui| {
             ui.spacing_mut().item_spacing.x = form::BUTTON_GAP;
             let key = s
                 .shortcuts
@@ -2218,5 +2274,63 @@ mod tests {
         )
         .unwrap();
         assert!(c.target && c.saved && !c.cluster);
+    }
+
+    /// The quick bar in a narrow column - the preview open beside the
+    /// hits - keeps its Search button whole: as wide as its label, one
+    /// field high; what does not fit goes to the next row (review on
+    /// screen, 2026-12-04: the label was stacked a letter a line).
+    #[test]
+    fn the_quick_bar_keeps_its_button_whole_in_a_narrow_column() {
+        let theme = Theme::dark();
+        let words = QuickWords {
+            label: "Quick".into(),
+            hint: "status:paid".into(),
+            size: "Size".into(),
+            run: "Search".into(),
+            run_tip: String::new(),
+        };
+        for width in [420.0, 300.0, 900.0] {
+            let ctx = egui::Context::default();
+            hs_ui::icons::install_fonts(&ctx);
+            let mut quick = "status:paid".to_string();
+            let mut size = 50u32;
+            let mut seen = (egui::Rect::NOTHING, 0.0, 0.0, egui::Rect::NOTHING);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 600.0),
+                )),
+                ..Default::default()
+            };
+            // Twice: the fonts are ready on the second pass.
+            for _ in 0..2 {
+                let _ = ctx.run_ui(input.clone(), |ui| {
+                    let bar = quick_bar(ui, &theme, &words, &mut quick, &mut size);
+                    seen = (
+                        bar.button,
+                        form::button_width(ui, ph::LIGHTNING, "Search"),
+                        form::field_height(ui),
+                        ui.min_rect(),
+                    );
+                });
+            }
+            let (button, whole, height, used) = seen;
+            assert!(
+                button.width() >= whole - 0.5,
+                "{width}: the button is {} wide, its label needs {whole}",
+                button.width()
+            );
+            assert!(
+                button.height() <= height + 0.5,
+                "{width}: the button is {} high, a field {height}",
+                button.height()
+            );
+            assert!(
+                used.right() <= width + 0.5,
+                "{width}: the row ran to {}",
+                used.right()
+            );
+        }
     }
 }

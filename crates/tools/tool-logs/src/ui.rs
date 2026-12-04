@@ -994,6 +994,17 @@ fn kibana_button(
     }
 }
 
+/// The toolbar's size facet: the bytes read and the lines, or the lines
+/// alone for a source that measures no bytes ("551 lines", not
+/// "0 B · 551 lines").
+fn size_facet(counts_bytes: bool, bytes: u64, lines: u64, lines_word: &str) -> String {
+    if counts_bytes {
+        format!("{} · {lines} {lines_word}", human_bytes(bytes))
+    } else {
+        format!("{lines} {lines_word}")
+    }
+}
+
 /// Which state a source's Kibana link is in, to tell when its button's
 /// tooltip is to be worded again: the slot (a new one each start) and the
 /// variant (a slot moves from Reading to Ready once).
@@ -3018,15 +3029,15 @@ impl Tool for LogsTool {
         }
         if self.state.spec.is_some() {
             ui.separator();
+            let counts_bytes = self
+                .state
+                .spec
+                .as_ref()
+                .is_some_and(SourceSpec::counts_bytes);
             ui.label(
-                egui::RichText::new(format!(
-                    "{} · {} {}",
-                    human_bytes(bytes),
-                    lines,
-                    s.t("logs-lines")
-                ))
-                .small()
-                .color(theme.text_muted),
+                egui::RichText::new(size_facet(counts_bytes, bytes, lines, &s.t("logs-lines")))
+                    .small()
+                    .color(theme.text_muted),
             );
             ui.separator();
             if hs_ui::toolbar::tab(
@@ -6918,6 +6929,48 @@ mod tests {
         // The row's icon is the logo, not a tinted glyph.
         let icon = source_icon(&grafana, egui::Color32::RED);
         assert_eq!(icon.image, Some("bytes://product/grafana.svg"));
+    }
+
+    /// A source that measures no bytes says its lines alone (on screen,
+    /// 2026-12-04: an Elasticsearch source read "0 B · 551 lines").
+    #[test]
+    fn a_source_without_bytes_says_only_its_lines() {
+        let elastic = SourceSpec::Elasticsearch {
+            conn_id: "c".into(),
+            index: "hs-logs".into(),
+            query: String::new(),
+            time_field: "@timestamp".into(),
+            follow_secs: 5,
+        };
+        assert!(!elastic.counts_bytes());
+        assert_eq!(
+            size_facet(elastic.counts_bytes(), 0, 551, "lines"),
+            "551 lines"
+        );
+        let file = SourceSpec::LocalFile {
+            path: "app.log".into(),
+        };
+        assert!(file.counts_bytes());
+        assert!(size_facet(true, 2048, 10, "lines").ends_with(" · 10 lines"));
+        // A merge says its size when one of its parts measures one.
+        let part = |spec: SourceSpec| crate::source::MergePart {
+            label: String::new(),
+            spec,
+            format: Format::Auto,
+            tail_lines: 100,
+        };
+        assert!(
+            SourceSpec::Merge {
+                parts: vec![part(elastic.clone()), part(file)]
+            }
+            .counts_bytes()
+        );
+        assert!(
+            !SourceSpec::Merge {
+                parts: vec![part(elastic)]
+            }
+            .counts_bytes()
+        );
     }
 
     /// Open in Kibana is drawn disabled with its reason while it cannot

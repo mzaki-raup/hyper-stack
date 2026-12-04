@@ -117,6 +117,18 @@ fn default_time_field() -> String {
 }
 
 impl SourceSpec {
+    /// Whether reading the source measures bytes: a file, a command, a
+    /// pod, an HTTP server's file and pasted text do; a Grafana or an
+    /// Elasticsearch source is handed records, never bytes, so its size
+    /// would read "0 B". A merge measures them when one of its parts does.
+    pub fn counts_bytes(&self) -> bool {
+        match self {
+            SourceSpec::Grafana { .. } | SourceSpec::Elasticsearch { .. } => false,
+            SourceSpec::Merge { parts } => parts.iter().any(|p| p.spec.counts_bytes()),
+            _ => true,
+        }
+    }
+
     /// What the tab and the sidebar call it.
     pub fn label(&self) -> String {
         match self {

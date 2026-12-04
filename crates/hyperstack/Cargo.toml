@@ -33,6 +33,7 @@ tool-automation = { workspace = true }
 tool-tracker = { workspace = true }
 tool-idm = { workspace = true }
 tool-analytics = { workspace = true }
+tool-email = { workspace = true }
 tool-etl = { workspace = true }
 tool-nosql = { workspace = true }
 tool-logs = { workspace = true }

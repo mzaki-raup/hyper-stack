@@ -250,6 +250,8 @@ pub fn connection_icon(kind: &str, engine: &str) -> &'static str {
         "superset" => ph::CHART_BAR,
         "powerbi" => ph::CHART_BAR,
         "grafana" => ph::CHART_BAR,
+        // The mail catchers (docs/tools/email.md §3.2).
+        "mailpit" => ph::ENVELOPE,
         // A Hop project (docs/tools/etl.md §3.2): not a connection, but it
         // wears a product mark the same way.
         "hop" => ph::SHUFFLE,
@@ -1113,6 +1115,8 @@ pub fn conn_icon(kind: &str, engine: &str) -> ConnIcon {
         ("webdav", _) => ConnTint::Brand(egui::Color32::from_rgb(0x4a, 0x90, 0xe2)),
         ("puppet", _) => ConnTint::Brand(egui::Color32::from_rgb(0xff, 0xae, 0x1a)),
         ("ldap", _) => ConnTint::Brand(egui::Color32::from_rgb(0x3b, 0x7d, 0xd8)),
+        // No vendored logo yet: the envelope in Mailpit's green.
+        ("mailpit", _) => ConnTint::Brand(egui::Color32::from_rgb(0x00, 0xb7, 0x86)),
         _ => ConnTint::Default,
     };
     ConnIcon {

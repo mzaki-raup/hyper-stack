@@ -34,6 +34,7 @@ pub enum Page {
     Identity,
     Analytics,
     Etl,
+    Email,
     Security,
     Terminal,
     Editor,
@@ -60,6 +61,8 @@ pub fn page_for_kind(kind: &str) -> Page {
         Page::Identity
     } else if c::is_analytics_kind(kind) {
         Page::Analytics
+    } else if c::is_email_kind(kind) {
+        Page::Email
     } else {
         Page::Connections
     }
@@ -83,7 +86,7 @@ fn take_named_focus(ui: &egui::Ui, state: &mut SettingsState, which: FocusSectio
 }
 
 impl Page {
-    pub fn all() -> [(Page, &'static str); 21] {
+    pub fn all() -> [(Page, &'static str); 22] {
         [
             (Page::General, "settings-general"),
             (Page::Appearance, "settings-appearance"),
@@ -95,6 +98,7 @@ impl Page {
             (Page::Connections, "settings-connections"),
             (Page::Containers, "settings-containers"),
             (Page::Queue, "settings-queue"),
+            (Page::Email, "settings-email"),
             (Page::Automation, "settings-automation"),
             (Page::Tracker, "settings-tracker"),
             (Page::Identity, "settings-identity"),
@@ -125,6 +129,7 @@ impl Page {
             Page::Tracker => ph::KANBAN,
             Page::Identity => ph::IDENTIFICATION_BADGE,
             Page::Analytics => ph::CHART_BAR,
+            Page::Email => ph::ENVELOPE,
             Page::Etl => ph::SHUFFLE,
             Page::Security => ph::LOCK_KEY,
             Page::Terminal => ph::TERMINAL_WINDOW,
@@ -349,6 +354,8 @@ pub(crate) fn kind_family(kind: &str) -> (&'static [&'static str], bool) {
         (c::IDM_KINDS, true)
     } else if c::is_analytics_kind(kind) {
         (c::ANALYTICS_KINDS, true)
+    } else if c::is_email_kind(kind) {
+        (c::EMAIL_KINDS, true)
     } else {
         (c::KINDS, false)
     }
@@ -379,6 +386,9 @@ pub fn new_kind_draft(kind: &str) -> ConnectionProfile {
         tool_idm::profile::IdmFields::from_table(kind, &draft.fields).write_into(&mut draft.fields);
     } else if c::is_analytics_kind(kind) {
         tool_analytics::profile::AnalyticsFields::from_table(kind, &draft.fields)
+            .write_into(&mut draft.fields);
+    } else if c::is_email_kind(kind) {
+        tool_email::profile::EmailFields::from_table(kind, &draft.fields)
             .write_into(&mut draft.fields);
     } else if kind == "elasticsearch" {
         hs_core::elastic::ElasticFields::default().write_into(&mut draft.fields);
@@ -618,6 +628,7 @@ fn page_inner(
         Page::Tracker => tracker(ui, theme, services, state, effects),
         Page::Identity => identity(ui, theme, services, state, effects),
         Page::Analytics => analytics(ui, theme, services, state, effects),
+        Page::Email => email(ui, theme, services, state, effects),
         Page::Etl => etl(ui, theme, services, state, effects),
         Page::Security => security(ui, theme, services, state, effects),
         Page::Terminal => terminal(ui, theme, services, state, effects),
@@ -4658,6 +4669,147 @@ fn analytics(
     }
 }
 
+/// Settings -> Email (docs/tools/email.md §3.4, §5): the mail servers
+/// listed left and the chosen one's form right, then the activity's three
+/// settings.
+fn email(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    state: &mut SettingsState,
+    effects: &mut Vec<SettingsEffect>,
+) {
+    use hs_core::connections::EMAIL_KINDS;
+    form::page_title(
+        ui,
+        theme,
+        &s.t("settings-email"),
+        Some(&s.t("settings-email-sub")),
+    );
+    form::section(ui, theme, &s.t("settings-email-servers"), |ui| {
+        let list_width = 260.0;
+        let right_width = (ui.available_width() - list_width - 16.0).max(340.0);
+        if form::primary_button(
+            ui,
+            theme,
+            &format!("{} {}", hs_ui::icons::TAB_NEW, s.t("email-add")),
+        )
+        .clicked()
+        {
+            state.open_kind_draft(EMAIL_KINDS[0]);
+            state.focus_form = true;
+        }
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(list_width);
+                let servers: Vec<(String, String, String, String)> = s
+                    .connections
+                    .read()
+                    .of_email_kinds()
+                    .map(|c| {
+                        let f = tool_email::profile::EmailFields::from_table(&c.kind, &c.fields);
+                        (
+                            c.id.clone(),
+                            c.kind.clone(),
+                            c.name.clone(),
+                            f.label_for(&c.kind),
+                        )
+                    })
+                    .collect();
+                if servers.is_empty() {
+                    form::hint(ui, theme, &s.t("settings-email-none"));
+                }
+                let mut reorder = hs_ui::reorder::Reorder::new("email-settings-reorder");
+                let mut pick: Option<String> = None;
+                for (i, (id, kind, name, subtitle)) in servers.iter().enumerate() {
+                    let selected = state.conn_selected.as_deref() == Some(id.as_str());
+                    reorder.row(ui, i, |ui| {
+                        if form::conn_list_row(
+                            ui,
+                            theme,
+                            selected,
+                            hs_ui::icons::conn_icon(kind, ""),
+                            name,
+                            Some(subtitle),
+                        )
+                        .clicked()
+                        {
+                            pick = Some(id.clone());
+                        }
+                    });
+                }
+                if let Some((from, to)) = reorder.finish(ui, theme.accent)
+                    && let Err(e) = s.connections.write().reorder(EMAIL_KINDS, from, to)
+                {
+                    effects.push(SettingsEffect::Toast(
+                        hs_core::tool::ToastLevel::Error,
+                        e.to_string(),
+                    ));
+                }
+                if let Some(id) = pick
+                    && let Some(p) = s.connections.read().by_id(&id).cloned()
+                {
+                    state.conn_selected = Some(id);
+                    let text = toml::to_string_pretty(&p.fields).unwrap_or_default();
+                    state.conn_draft = Some((p, text));
+                }
+            });
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
+                ui.set_width(right_width);
+                let is_mail = state
+                    .conn_draft
+                    .as_ref()
+                    .is_some_and(|(d, _)| hs_core::connections::is_email_kind(&d.kind));
+                if !is_mail {
+                    form::note(
+                        ui,
+                        theme,
+                        hs_ui::icons::INFO,
+                        &s.t("settings-email-select-hint"),
+                    );
+                    return;
+                }
+                conn_detail(ui, theme, s, state, effects);
+            });
+        });
+    });
+    let mut changed = false;
+    form::section(ui, theme, &s.t("settings-email-limits"), |ui| {
+        let mut st = s.settings.write();
+        let d = &mut st.email;
+        form::field_grid(ui, "email-limits", |ui| {
+            form::label(ui, &s.t("settings-email-live"));
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut d.live_secs)
+                        .range(1..=300)
+                        .suffix(" s"),
+                )
+                .changed();
+            ui.end_row();
+            form::label(ui, &s.t("settings-email-page"));
+            changed |= ui
+                .add(egui::DragValue::new(&mut d.page_size).range(10..=500))
+                .changed();
+            ui.end_row();
+            form::label(ui, &s.t("settings-email-preview"));
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut d.preview_mb)
+                        .range(1..=100)
+                        .suffix(" MB"),
+                )
+                .changed();
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("settings-email-limits-hint"));
+        });
+    });
+    if changed {
+        effects.push(SettingsEffect::SettingsChanged);
+    }
+}
+
 /// Settings -> ETL (docs/tools/etl.md §3.4): the saved Hop projects listed
 /// left and the form right, then the limits a project's tab works within.
 /// A project is a name, a folder and an optional environment: there is no
@@ -5100,6 +5252,7 @@ fn save_draft(
     let is_tracker = hs_core::connections::is_tracker_kind(&draft.kind);
     let is_idm = hs_core::connections::is_idm_kind(&draft.kind);
     let is_analytics = hs_core::connections::is_analytics_kind(&draft.kind);
+    let is_email = hs_core::connections::is_email_kind(&draft.kind);
     let is_elastic = draft.kind == "elasticsearch";
     let parsed = if is_ssh
         || is_s3
@@ -5113,6 +5266,7 @@ fn save_draft(
         || is_tracker
         || is_idm
         || is_analytics
+        || is_email
         || is_elastic
     {
         // These forms write into `draft.fields` directly,
@@ -5212,6 +5366,12 @@ fn save_draft(
                     ],
                     effects,
                 );
+                f.write_into(&mut table);
+                draft.fields = table.clone();
+            } else if is_email {
+                let mut f = tool_email::profile::EmailFields::from_table(&draft.kind, &table);
+                secrets_ok =
+                    store_typed_secrets(s, &draft.name, f.credential.secret_fields(), effects);
                 f.write_into(&mut table);
                 draft.fields = table.clone();
             } else if is_analytics {
@@ -5562,6 +5722,8 @@ fn conn_detail(
         idm_form(ui, theme, s, &realms, draft, fields_text);
     } else if hs_core::connections::is_analytics_kind(&draft.kind) {
         analytics_form(ui, theme, s, draft, fields_text);
+    } else if hs_core::connections::is_email_kind(&draft.kind) {
+        email_form(ui, theme, s, draft, fields_text);
     } else if draft.kind == "elasticsearch" {
         elastic_form(ui, theme, s, draft, fields_text);
     } else {
@@ -6608,6 +6770,13 @@ fn apply_secret_edit(
         }
         kind if hs_core::connections::is_idm_kind(kind) => {
             let mut f = tool_idm::profile::IdmFields::from_table(kind, &table);
+            f.credential.secret = std::mem::take(password);
+            let ok = store_typed_secrets(s, &profile.name, f.credential.secret_fields(), effects);
+            f.write_into(&mut table);
+            ok
+        }
+        kind if hs_core::connections::is_email_kind(kind) => {
+            let mut f = tool_email::profile::EmailFields::from_table(kind, &table);
             f.credential.secret = std::mem::take(password);
             let ok = store_typed_secrets(s, &profile.name, f.credential.secret_fields(), effects);
             f.write_into(&mut table);
@@ -11226,6 +11395,7 @@ pub(crate) fn test_profile(draft: &ConnectionProfile, fields_text: &str) -> Conn
         && !hs_core::connections::is_tracker_kind(&probe.kind)
         && !hs_core::connections::is_idm_kind(&probe.kind)
         && !hs_core::connections::is_analytics_kind(&probe.kind)
+        && !hs_core::connections::is_email_kind(&probe.kind)
         && let Ok(table) = toml::from_str::<toml::Table>(fields_text)
     {
         probe.fields = table;
@@ -11784,6 +11954,127 @@ fn tracker_form(
                 _ => "conn-ssh-secret-hint",
             };
             form::row_hint(ui, theme, &s.t(hint));
+        });
+    });
+    if changed {
+        f.write_into(&mut draft.fields);
+    }
+}
+
+/// A mail server's form (docs/tools/email.md §5): its address, the
+/// credential through `hs_core::service_auth` (None by default; only the
+/// chosen kind's fields), and TLS. The secret goes into the vault on save.
+fn email_form(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    draft: &mut ConnectionProfile,
+    scratch: &mut String,
+) {
+    use tool_email::profile::{AUTH_KINDS, EmailFields, default_url};
+    let kind = draft.kind.clone();
+    let mut f = EmailFields::from_table(&kind, &draft.fields);
+    let mut changed = false;
+    form::section(ui, theme, &s.t("conn-email-section"), |ui| {
+        form::field_grid(ui, "email-server", |ui| {
+            form::label(ui, &s.t("conn-email-url"));
+            changed |= form::text_field(ui, &mut f.url, default_url(&kind)).changed();
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("conn-email-url-hint"));
+        });
+    });
+    form::section(ui, theme, &s.t("conn-ssh-section-auth"), |ui| {
+        form::field_grid(ui, "email-auth", |ui| {
+            let auth_key = |a: &str| match a {
+                "password" => "conn-queue-auth-password",
+                "token" => "conn-queue-auth-token",
+                "api-key" => "conn-queue-auth-api-key",
+                _ => "conn-queue-auth-none",
+            };
+            let c = &mut f.credential;
+            form::label(ui, &s.t("conn-queue-credential"));
+            egui::ComboBox::from_id_salt("email-auth-kind")
+                .width(form::FIELD_MIN_WIDTH)
+                .selected_text(s.t(auth_key(&c.auth)))
+                .show_ui(ui, |ui| {
+                    for a in AUTH_KINDS {
+                        if hs_ui::form::selectable_label(ui, c.auth == *a, s.t(auth_key(a)))
+                            .clicked()
+                        {
+                            c.auth = (*a).to_string();
+                            changed = true;
+                        }
+                    }
+                });
+            ui.end_row();
+            match c.auth.as_str() {
+                "password" => {
+                    form::label(ui, &s.t("conn-queue-user"));
+                    changed |= form::text_field(ui, &mut c.user, "").changed();
+                    ui.end_row();
+                    form::label(ui, &s.t("conn-queue-password"));
+                    changed |=
+                        secret_field(ui, theme, s, "email-secret", &mut c.secret, scratch, 0);
+                    ui.end_row();
+                }
+                "token" => {
+                    form::label(ui, &s.t("conn-queue-token"));
+                    changed |=
+                        secret_field(ui, theme, s, "email-secret", &mut c.secret, scratch, 0);
+                    ui.end_row();
+                }
+                "api-key" => {
+                    form::label(ui, &s.t("conn-queue-header"));
+                    changed |= form::text_field(ui, &mut c.header, "X-Api-Key").changed();
+                    ui.end_row();
+                    form::label(ui, &s.t("conn-queue-key"));
+                    changed |=
+                        secret_field(ui, theme, s, "email-secret", &mut c.secret, scratch, 0);
+                    ui.end_row();
+                }
+                _ => {}
+            }
+            let hint = match f.credential.auth.as_str() {
+                "password" => "conn-email-hint-password",
+                "token" => "conn-email-hint-token",
+                "api-key" => "conn-email-hint-key",
+                _ => "conn-email-hint-none",
+            };
+            form::row_hint(ui, theme, &s.t(hint));
+        });
+    });
+    form::section(ui, theme, &s.t("conn-idm-section-tls"), |ui| {
+        form::field_grid(ui, "email-tls", |ui| {
+            form::label(ui, &s.t("conn-idm-verify-tls"));
+            changed |= ui.checkbox(&mut f.tls_verify, "").changed();
+            ui.end_row();
+            if !f.tls_verify {
+                form::row_hint(ui, theme, &s.t("conn-idm-verify-tls-off"));
+            }
+            form::label(ui, &s.t("conn-idm-ca-file"));
+            form::centred_row_wrapped(ui, |ui| {
+                let browse = s.t("conn-ssh-browse");
+                let room = ui.available_width()
+                    - form::button_width(ui, hs_ui::icons::ph::FOLDER_OPEN, &browse)
+                    - form::BUTTON_GAP;
+                changed |= form::text_field_width(
+                    ui,
+                    &mut f.ca_file,
+                    "company-ca.pem",
+                    room.clamp(form::FIELD_MIN_WIDTH, form::FIELD_MAX_WIDTH),
+                )
+                .changed();
+                if form::button(ui, theme, hs_ui::icons::ph::FOLDER_OPEN, &browse).clicked()
+                    && let Some(p) = rfd::FileDialog::new()
+                        .add_filter("PEM", &["pem", "crt", "cer"])
+                        .pick_file()
+                {
+                    f.ca_file = p.to_string_lossy().to_string();
+                    changed = true;
+                }
+            });
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("conn-idm-ca-file-hint"));
         });
     });
     if changed {

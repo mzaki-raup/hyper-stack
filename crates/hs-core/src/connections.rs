@@ -57,6 +57,7 @@ pub const KINDS: &[&str] = &[
     "superset",
     "powerbi",
     "grafana",
+    "mailpit",
 ];
 
 /// The kinds the Container activity owns (ADR-026,
@@ -145,6 +146,16 @@ pub const ANALYTICS_KINDS: &[&str] = &[
     "metabase", "tableau", "sasviya", "superset", "powerbi", "grafana",
 ];
 
+/// The kinds the **Email** activity opens (`docs/tools/email.md` §5):
+/// the local SMTP catchers. Mailpit first; MailCatcher, MailHog, smtp4dev
+/// and Inbucket join with their providers (FEAT-0151, FEAT-0152).
+pub const EMAIL_KINDS: &[&str] = &["mailpit"];
+
+/// Whether a kind is opened by the Email activity.
+pub fn is_email_kind(kind: &str) -> bool {
+    EMAIL_KINDS.contains(&kind)
+}
+
 /// Whether a kind is opened by the Analytics (BI) activity.
 pub fn is_analytics_kind(kind: &str) -> bool {
     ANALYTICS_KINDS.contains(&kind)
@@ -225,6 +236,7 @@ pub fn kind_label(kind: &str) -> &str {
         "superset" => "Superset",
         "powerbi" => "Power BI",
         "grafana" => "Grafana",
+        "mailpit" => "Mailpit",
         other => other,
     }
 }
@@ -359,6 +371,11 @@ impl Connections {
     /// Every BI server the Analytics activity opens, in order.
     pub fn of_analytics_kinds(&self) -> impl Iterator<Item = &ConnectionProfile> + '_ {
         self.profiles.iter().filter(|c| is_analytics_kind(&c.kind))
+    }
+
+    /// Every mail catcher the Email activity opens, in order.
+    pub fn of_email_kinds(&self) -> impl Iterator<Item = &ConnectionProfile> + '_ {
+        self.profiles.iter().filter(|c| is_email_kind(&c.kind))
     }
 
     /// Every broker the Queue activity opens, in order.
@@ -563,6 +580,7 @@ mod tests {
             .chain(TRACKER_KINDS)
             .chain(IDM_KINDS)
             .chain(ANALYTICS_KINDS)
+            .chain(EMAIL_KINDS)
         {
             assert!(KINDS.contains(k), "{k} is claimed but not offered");
             assert_ne!(kind_label(k), *k, "{k} has no label of its own");

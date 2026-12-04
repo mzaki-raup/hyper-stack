@@ -443,7 +443,51 @@ settled:
 7. **A provider trait** (ADR-038), unlike ETL: five products is what a
    trait is for.
 
-## What is implemented (2026-12-01)
+## What is implemented
 
-Nothing yet: this is the specification. Ledger FEAT-0148 to FEAT-0152
-under task version v0.12.0.
+Specified 2026-12-01; ledger FEAT-0148 to FEAT-0152 under task version
+v0.12.0. Built so far: FEAT-0148, below.
+
+### As built (FEAT-0148, 2026-12-04)
+
+`crates/tools/tool-email/` with `EmailFactory` (id `email`, Infra, on
+the rail after Queue). `provider.rs` holds `MailProvider` with the part
+this item draws - `info` and `list` - and the shared types (`ServerInfo`,
+`Summary`, `Address`, `ListQuery`, `Listing`); reading a message, its
+raw source, an attachment, delete and the read flag are methods the
+items that draw them add (FEAT-0149, FEAT-0150). The whole capability
+table of §4.1 is there now, as `Product::caps` for all five products,
+tested row by row; Inbucket's rendered-HTML address reads as absent until
+FEAT-0152 confirms it. `Message` and `Attachment` come with FEAT-0149,
+the first code that fills them. The Mailpit provider reads
+`/api/v1/info` (sent raw: a 401 or 403 fails, a 404 or an odd answer
+leaves the version empty), lists with `/api/v1/messages?start=&limit=`
+and searches with `/api/v1/search?query=` - the text percent-encoded
+whole, so Mailpit's syntax arrives as typed - reading `messages_count`
+and `messages_unread` and falling back to `total` and `unread`; the
+shapes are those of Mailpit's OpenAPI document, read 2026-12-04.
+Test Connection says "Mailpit 1.34.1"; a server with no version that
+also refuses the list is probed for the other four products' shapes and
+said to look like the one that answers. The profile is the `[email]`
+table (url, tls_verify, ca_file and the `service_auth` credential:
+none, password, token, api-key - an API key with no header named is
+refused in words); the client, which reads the CA file, is
+built on the runtime, in the session task or inside the test. The tab's
+session (`runner.rs`) is one task fed through a bounded channel, Refresh
+coalesced, the answer taken once at frame start; the list's rows are
+built when a page arrives, the selection follows the message's id, a
+page for a query since replaced is dropped, the arrow keys, Home and End
+walk the list once it has been clicked. The list is a `DataTable` (the
+unread mark only where the server keeps the flag, From, To, Subject,
+Received written so that text order is time order, Size in KB, the
+attachment mark) with the status line and the paging row
+(`hs_ui::table::paging`, new: the shared paging row this activity's
+later providers use too). The message column beside the list shows the
+picked row's facts (From, To, Cc, Bcc, Date, Size, Tags) under its
+structured header until FEAT-0149 reads the message itself. Live and
+the write verbs are FEAT-0150's; the toolbar has List and Refresh, and
+the AI assistant hard right with the server's product and counts as its
+context. `email.search` is Ctrl+Alt+Shift+E. **Not as specified:** no
+product logo is vendored, so the Mailpit mark is the envelope glyph in
+Mailpit's green (#00b786, from its own favicon); the dependency on
+`hs-editor` waits for FEAT-0149, its first user.

@@ -698,3 +698,141 @@ fn the_odbc_engines_say_which_client_they_need() {
     assert!(db2.contains("ODBC and CLI"), "{db2}");
     assert_ne!(oracle, "conn-db-odbc-need-oracle");
 }
+
+fn mailpit_state(auth: &str, user: &str, secret: &str) -> SettingsState {
+    let f = tool_email::profile::EmailFields {
+        url: "http://127.0.0.1:8025".into(),
+        credential: hs_core::service_auth::Credential {
+            auth: auth.into(),
+            user: user.into(),
+            secret: secret.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut c = ConnectionProfile {
+        name: "bench mailpit".into(),
+        kind: "mailpit".into(),
+        ..Default::default()
+    };
+    f.write_into(&mut c.fields);
+    SettingsState {
+        page: settings_ui::page_for_kind("mailpit"),
+        conn_selected: Some(c.id.clone()),
+        conn_draft: Some((c, String::new())),
+        ..Default::default()
+    }
+}
+
+/// Settings → Email (FEAT-0148): a Mailpit profile is on its own page,
+/// its form shows only the chosen credential's fields - None by default -
+/// with TLS, and Add opens an empty Mailpit form.
+#[test]
+fn the_mailpit_form_shows_only_the_chosen_credentials_fields() {
+    use hs_core::connections as c;
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    assert!(settings_ui::page_for_kind("mailpit") == Page::Email);
+    assert_eq!(settings_ui::kind_family("mailpit"), (c::EMAIL_KINDS, true));
+    let fresh = settings_ui::new_kind_draft("mailpit");
+    let f = tool_email::profile::EmailFields::from_table("mailpit", &fresh.fields);
+    assert_eq!(f.credential.auth, "none", "no credential by default");
+    assert_eq!(f.url, "http://127.0.0.1:8025");
+    let shown = |state: SettingsState, label: &str| {
+        let mut h = harness(&boot.services, state);
+        h.run();
+        h.query_all_by_label(label).next().is_some()
+    };
+    for label in ["URL", "Credential", "Verify TLS", "CA File"] {
+        assert!(shown(mailpit_state("none", "", ""), label), "{label}");
+    }
+    assert!(!shown(
+        mailpit_state("none", "", ""),
+        "Kind-Specific Fields (TOML)"
+    ));
+    assert!(!shown(mailpit_state("none", "", ""), "Username"));
+    assert!(!shown(mailpit_state("none", "", ""), "Password"));
+    assert!(shown(mailpit_state("password", "dev", ""), "Username"));
+    assert!(shown(mailpit_state("password", "dev", ""), "Password"));
+    assert!(shown(mailpit_state("token", "", ""), "Token"));
+    assert!(!shown(mailpit_state("token", "", ""), "Username"));
+    assert!(shown(mailpit_state("api-key", "", ""), "Header"));
+    assert!(shown(mailpit_state("api-key", "", ""), "Key"));
+    // Test Connection is offered, and so is Use Saved Credential.
+    assert!(crate::conn_test::testable("mailpit"));
+    assert!(crate::credentials::accepts("mailpit"));
+    // Add on the Email page lands on an empty Mailpit form.
+    let mut state = SettingsState {
+        page: Page::Email,
+        focus_form: true,
+        ..Default::default()
+    };
+    state.open_kind_draft(c::EMAIL_KINDS[0]);
+    let mut h = harness(&boot.services, state);
+    h.run();
+    let (draft, _) = h.state().state.conn_draft.clone().expect("a form is open");
+    assert_eq!(draft.kind, "mailpit");
+}
+
+/// Security: a Mailpit password typed into the form is moved into the
+/// vault by Save, the profile keeps a reference, and the typed text is
+/// nowhere in the data folder afterwards.
+#[test]
+fn a_saved_mailpit_password_is_in_the_vault_and_nowhere_else() {
+    use secrecy::ExposeSecret;
+    let typed = "mailpit-pw-7c41e0d2";
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let s = &boot.services;
+    s.secrets
+        .initialize(&secrecy::SecretString::from("master".to_string()))
+        .unwrap();
+    let state = mailpit_state("password", "dev", typed);
+    let id = state.conn_selected.clone().unwrap();
+    let mut h = harness(s, state);
+    h.run();
+    h.get_by_label("Save").click();
+    h.run();
+    let saved = s.connections.read().by_id(&id).cloned().expect("saved");
+    assert!(
+        h.state().effects.iter().any(|e| matches!(
+            e,
+            SettingsEffect::OpenConnection { tool, id: opened }
+                if tool == "email" && *opened == id
+        )),
+        "Save asked to open the new profile in Email"
+    );
+    let f = tool_email::profile::EmailFields::from_table("mailpit", &saved.fields);
+    assert_eq!(f.credential.user, "dev");
+    let reference = hs_core::secrets::SecretRef::parse(&f.credential.secret).expect("a reference");
+    assert_eq!(s.secrets.get(&reference).unwrap().expose_secret(), typed);
+    s.secrets.lock();
+    let files = files_under(dir.path());
+    assert!(files.iter().any(|p| {
+        p.extension().is_some_and(|e| e == "toml")
+            && p.parent().is_some_and(|d| d.ends_with("mailpit"))
+    }));
+    for file in files {
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains(typed),
+            "{} holds the typed password",
+            file.display()
+        );
+    }
+}
+
+/// Test Connection tries the Mailpit form's fields, not the TOML text
+/// beside it (BUG-0104's rule for a kind with a form of its own).
+#[test]
+fn test_connection_uses_the_mailpit_forms_fields() {
+    let state = mailpit_state("none", "", "");
+    let (mut draft, _) = state.conn_draft.clone().unwrap();
+    let saved_text = toml::to_string_pretty(&draft.fields).unwrap();
+    let mut f = tool_email::profile::EmailFields::from_table("mailpit", &draft.fields);
+    f.url = "http://127.0.0.1:18025".into();
+    f.write_into(&mut draft.fields);
+    let probe = settings_ui::test_profile(&draft, &saved_text);
+    let f = tool_email::profile::EmailFields::from_table("mailpit", &probe.fields);
+    assert_eq!(f.url, "http://127.0.0.1:18025");
+}

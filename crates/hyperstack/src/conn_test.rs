@@ -119,6 +119,18 @@ fn analytics_error(e: tool_analytics::profile::ProfileError) -> Outcome {
     }
 }
 
+fn email_error(e: tool_email::profile::ProfileError) -> Outcome {
+    use hs_core::service_auth::AuthError;
+    use tool_email::profile::ProfileError as E;
+    match e {
+        E::Auth(AuthError::VaultLocked) => Outcome::VaultLocked,
+        E::MissingVariables(v) | E::Auth(AuthError::MissingVariables(v)) => {
+            Outcome::MissingVariables(v.join(", "))
+        }
+        other => Outcome::Failed(other.to_string()),
+    }
+}
+
 fn elastic_error(e: hs_core::service_auth::AuthError) -> Outcome {
     use hs_core::service_auth::AuthError as E;
     match e {
@@ -254,6 +266,7 @@ pub fn testable(kind: &str) -> bool {
             | "superset"
             | "powerbi"
             | "grafana"
+            | "mailpit"
     )
 }
 
@@ -422,6 +435,19 @@ fn probe(
                     detail = format!("{detail} · {}", info.signed_in_as);
                 }
                 Outcome::Ok(detail)
+            }))
+        }
+        kind if hs_core::connections::is_email_kind(kind) => {
+            // The profile is resolved here; the client (and its CA file)
+            // is built on the runtime, inside the test.
+            let cfg = tool_email::profile::EmailFields::from_table(kind, fields)
+                .resolve(kind, secrets, &lookup)
+                .map_err(email_error)?;
+            Ok(Box::pin(async move {
+                match tool_email::provider::test(&cfg).await {
+                    Ok(detail) => Outcome::Ok(detail),
+                    Err(e) => Outcome::Failed(e),
+                }
             }))
         }
         kind if hs_core::connections::is_queue_kind(kind) => {
@@ -692,6 +718,7 @@ mod tests {
             "superset",
             "powerbi",
             "grafana",
+            "mailpit",
         ] {
             assert!(testable(k), "{k}");
         }

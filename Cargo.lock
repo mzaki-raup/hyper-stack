@@ -4272,6 +4272,7 @@ dependencies = [
  "tool-db",
  "tool-devtools",
  "tool-editor",
+ "tool-email",
  "tool-etl",
  "tool-git",
  "tool-graphics",
@@ -9892,6 +9893,26 @@ dependencies = [
  "tokio",
  "tracing",
  "zip",
+]
+
+[[package]]
+name = "tool-email"
+version = "0.164.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "egui",
+ "egui_kittest",
+ "hs-core",
+ "hs-ui",
+ "parking_lot",
+ "reqwest",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml 0.8.23",
+ "tracing",
 ]
 
 [[package]]

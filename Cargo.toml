@@ -31,6 +31,7 @@ members = [
   "crates/tools/tool-tracker",
   "crates/tools/tool-idm",
   "crates/tools/tool-analytics",
+  "crates/tools/tool-email",
   "crates/tools/tool-etl",
 ]
 
@@ -76,6 +77,7 @@ tool-automation = { path = "crates/tools/tool-automation" }
 tool-tracker = { path = "crates/tools/tool-tracker" }
 tool-idm = { path = "crates/tools/tool-idm" }
 tool-analytics = { path = "crates/tools/tool-analytics" }
+tool-email = { path = "crates/tools/tool-email" }
 tool-etl = { path = "crates/tools/tool-etl" }
 
 # UI

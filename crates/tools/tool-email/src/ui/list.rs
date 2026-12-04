@@ -1,0 +1,599 @@
+//! The list (`docs/tools/email.md` §4.2): the search field, the messages
+//! as a `DataTable` newest first, the status line and the paging row, with
+//! the empty, loading and error states. The rows are built when a page
+//! arrives, never per frame (§7); the selection follows a message's id,
+//! so a new page, a search or a refresh never moves it onto another
+//! message.
+
+use hs_core::i18n::I18n;
+use hs_ui::form;
+use hs_ui::icons::ph;
+use hs_ui::table::{ColumnSpec, DataTable, PageMove, TableState};
+use hs_ui::theme::Theme;
+
+use crate::provider::{Caps, ListQuery, Listing, Product, Search, Summary};
+use crate::runner::Session;
+
+/// Where the list stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Load {
+    #[default]
+    Idle,
+    Loading,
+    Ready,
+    Failed(String),
+}
+
+/// What the list asks of its tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListAsk {
+    /// The query that is to be read.
+    Read(ListQuery),
+}
+
+pub struct ListView {
+    /// The search field's text, as typed.
+    pub search: String,
+    /// The query the page on screen (or on its way) answers.
+    pub query: ListQuery,
+    pub load: Load,
+    pub caps: Caps,
+    pub summaries: Vec<Summary>,
+    rows: Vec<Vec<String>>,
+    matched: u64,
+    unread: Option<u64>,
+    total: u64,
+    total_unread: Option<u64>,
+    table: TableState,
+    /// The picked message, by the server's id.
+    pub selected_id: Option<String>,
+    /// The list was clicked last, so the arrow keys walk it.
+    has_keys: bool,
+    /// Put the keyboard in the search field next frame (`email.search`).
+    pub focus_search: bool,
+}
+
+impl Default for ListView {
+    fn default() -> Self {
+        ListView {
+            search: String::new(),
+            query: ListQuery::default(),
+            load: Load::Idle,
+            caps: Product::Mailpit.caps(),
+            summaries: Vec::new(),
+            rows: Vec::new(),
+            matched: 0,
+            unread: None,
+            total: 0,
+            total_unread: None,
+            table: TableState::default(),
+            selected_id: None,
+            has_keys: false,
+            focus_search: false,
+        }
+    }
+}
+
+/// A size as the list shows it: kilobytes, one place, so the column sorts
+/// as the numbers it shows.
+pub fn size_text(bytes: u64) -> String {
+    // Display only: an f64 holds any mail size exactly enough.
+    #[allow(clippy::cast_precision_loss)]
+    let kb = bytes as f64 / 1024.0;
+    format!("{kb:.1} KB")
+}
+
+/// A received time, local, written so that text order is time order.
+pub fn received_text(s: &Summary) -> String {
+    s.received
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// A list of addresses, as one cell.
+pub fn addresses_text(a: &[crate::provider::Address]) -> String {
+    a.iter()
+        .map(|x| x.shown())
+        .filter(|x| !x.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl ListView {
+    /// Queue `q` and show the list as loading. A full queue leaves the
+    /// view as it was.
+    pub fn ask(&mut self, session: &Session, q: ListQuery) {
+        if super::send_list(session, q.clone()) {
+            self.query = q;
+            self.load = Load::Loading;
+        }
+    }
+
+    /// A page arrived. One for a query since replaced is dropped.
+    pub fn accept(&mut self, q: ListQuery, r: Result<Listing, String>) {
+        if q != self.query {
+            return;
+        }
+        match r {
+            Ok(l) => {
+                self.matched = l.matched;
+                self.unread = l.unread;
+                self.total = l.total;
+                self.total_unread = l.total_unread;
+                self.summaries = l.messages;
+                self.rows = self.summaries.iter().map(|s| self.row(s)).collect();
+                self.table.selected = self
+                    .selected_id
+                    .as_ref()
+                    .and_then(|id| self.summaries.iter().position(|s| &s.id == id));
+                self.load = Load::Ready;
+            }
+            Err(e) => self.load = Load::Failed(e),
+        }
+    }
+
+    /// The server's count and its unread count, once a page has come:
+    /// the mailbox's, whatever the search.
+    pub fn counts(&self) -> Option<(u64, Option<u64>)> {
+        (self.load == Load::Ready || !self.rows.is_empty())
+            .then_some((self.total, self.total_unread))
+    }
+
+    /// The picked message's row.
+    pub fn selected(&self) -> Option<&Summary> {
+        let id = self.selected_id.as_ref()?;
+        self.summaries.iter().find(|s| &s.id == id)
+    }
+
+    fn row(&self, s: &Summary) -> Vec<String> {
+        let mut r = Vec::with_capacity(7);
+        if self.caps.read_flag.shown() {
+            r.push(if s.read == Some(false) { "●" } else { "" }.to_string());
+        }
+        r.push(s.from.shown().to_string());
+        r.push(addresses_text(&s.to));
+        r.push(s.subject.clone());
+        r.push(received_text(s));
+        r.push(size_text(s.size));
+        r.push(if s.attachments > 0 { ph::PAPERCLIP } else { "" }.to_string());
+        r
+    }
+
+    /// The columns of §3.3: the unread mark only where the server keeps
+    /// the flag (§4.1: the column is left out, not drawn empty).
+    pub fn columns(&self, i18n: &I18n) -> Vec<ColumnSpec> {
+        let mut c = Vec::with_capacity(7);
+        if self.caps.read_flag.shown() {
+            c.push(ColumnSpec::new("●", 34.0));
+        }
+        c.extend([
+            ColumnSpec::new(i18n.t("email-col-from"), 190.0),
+            ColumnSpec::new(i18n.t("email-col-to"), 170.0),
+            ColumnSpec::new(i18n.t("email-col-subject"), 260.0),
+            ColumnSpec::new(i18n.t("email-col-received"), 140.0),
+            ColumnSpec::new(i18n.t("email-col-size"), 80.0).numeric(),
+            ColumnSpec::new(ph::PAPERCLIP, 34.0),
+        ]);
+        c
+    }
+
+    /// "42 messages · 1 unread", or "3 of 42 messages match".
+    pub fn status(&self, i18n: &I18n) -> String {
+        let text = if self.query.search.trim().is_empty() {
+            i18n.t_args("email-status", &[("count", &self.matched.to_string())])
+        } else {
+            i18n.t_args(
+                "email-status-matched",
+                &[
+                    ("matched", &self.matched.to_string()),
+                    ("total", &self.total.to_string()),
+                ],
+            )
+        };
+        match self.unread {
+            Some(n) if self.caps.read_flag.shown() => i18n.t_args(
+                "email-status-unread",
+                &[("text", &text), ("unread", &n.to_string())],
+            ),
+            _ => text,
+        }
+    }
+
+    /// The query a search field's text asks for, from its first page.
+    fn search_query(&self) -> ListQuery {
+        ListQuery {
+            start: 0,
+            limit: self.query.limit,
+            search: self.search.trim().to_string(),
+        }
+    }
+
+    /// Draw the list. Returns what is to be read, if anything.
+    pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme, i18n: &I18n) -> Option<ListAsk> {
+        let mut ask = None;
+        // The search field (§4.2): Enter sends it to the server.
+        form::centred_row(ui, |ui| {
+            ui.label(ph::MAGNIFYING_GLASS);
+            let button_w = form::button_width(ui, ph::MAGNIFYING_GLASS, &i18n.t("email-search"));
+            let width = (ui.available_width() - button_w - form::BUTTON_GAP).max(120.0);
+            let field = ui.add(
+                form::line_edit(&mut self.search)
+                    .desired_width(width)
+                    .hint_text(i18n.t("email-search-hint")),
+            );
+            let tip = match self.caps.search {
+                Search::Syntax => i18n.t("email-search-tip-syntax"),
+                _ => i18n.t("email-search-tip"),
+            };
+            let field = field.on_hover_text(tip);
+            if std::mem::take(&mut self.focus_search) {
+                field.request_focus();
+            }
+            if field.has_focus() {
+                self.has_keys = false;
+            }
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if form::button(ui, theme, ph::MAGNIFYING_GLASS, &i18n.t("email-search")).clicked()
+                || entered
+            {
+                ask = Some(ListAsk::Read(self.search_query()));
+            }
+        });
+        ui.add_space(form::PANE_GAP);
+        match self.load.clone() {
+            Load::Failed(e) => {
+                form::note(ui, theme, ph::WARNING, &hs_core::fmt::sentence(&e));
+                ui.add_space(form::ROW_GAP);
+                if form::button(ui, theme, ph::ARROWS_CLOCKWISE, &i18n.t("email-retry")).clicked() {
+                    ask = Some(ListAsk::Read(self.query.clone()));
+                }
+                return ask;
+            }
+            Load::Idle | Load::Loading if self.rows.is_empty() => {
+                form::centred_row(ui, |ui| {
+                    ui.spinner();
+                    ui.label(i18n.t("email-loading"));
+                });
+                return ask;
+            }
+            _ => {}
+        }
+        let columns = self.columns(i18n);
+        let empty = if self.query.search.trim().is_empty() {
+            i18n.t("email-empty")
+        } else {
+            i18n.t("email-empty-search")
+        };
+        let copy = i18n.t("email-copy-row");
+        let table = DataTable {
+            theme,
+            columns: &columns,
+            rows: &self.rows,
+            row_height: hs_ui::table::ROW_HEIGHT,
+            show_filter: false,
+            copy_row_label: &copy,
+            built_in_menu: true,
+            row_icons: None,
+            empty_hint: Some(&empty),
+        };
+        // The status line and the paging row stay under the table.
+        let footer = form::field_height(ui) * 2.0 + form::ROW_GAP + form::PANE_GAP * 2.0 + 4.0;
+        let height = (ui.available_height() - footer).max(hs_ui::table::ROW_HEIGHT * 5.0);
+        let resp = ui
+            .allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
+                table.show(ui, &mut self.table)
+            })
+            .inner;
+        if let Some(i) = resp.clicked {
+            self.selected_id = self.summaries.get(i).map(|s| s.id.clone());
+            self.has_keys = true;
+        }
+        // The arrow keys walk the list once it has been clicked, while no
+        // field has the keyboard.
+        if self.has_keys && ui.memory(|m| m.focused().is_none()) && !self.rows.is_empty() {
+            let order = table.order(&self.table);
+            let at = self
+                .table
+                .selected
+                .and_then(|i| order.iter().position(|&o| o == i));
+            let last = order.len() - 1;
+            let next = ui.input_mut(|i| {
+                if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+                    Some(at.map_or(0, |a| (a + 1).min(last)))
+                } else if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                    Some(at.map_or(0, |a| a.saturating_sub(1)))
+                } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Home) {
+                    Some(0)
+                } else if i.consume_key(egui::Modifiers::NONE, egui::Key::End) {
+                    Some(last)
+                } else {
+                    None
+                }
+            });
+            if let Some(n) = next {
+                let i = order[n];
+                self.table.selected = Some(i);
+                self.selected_id = self.summaries.get(i).map(|s| s.id.clone());
+            }
+        }
+        // The status line (a row of its own, ROW_GAP above it).
+        ui.add_space(form::ROW_GAP);
+        form::centred_row(ui, |ui| {
+            if self.load == Load::Loading {
+                ui.spinner();
+            }
+            ui.label(egui::RichText::new(self.status(i18n)).color(theme.text_muted));
+        });
+        if self.matched > 0 {
+            ui.add_space(form::PANE_GAP);
+            let shown = self.rows.len() as u64;
+            let from = self.query.start + 1;
+            let to = self.query.start + shown;
+            let text = i18n.t_args(
+                "email-paging",
+                &[
+                    ("from", &from.to_string()),
+                    ("to", &to.to_string()),
+                    ("total", &self.matched.to_string()),
+                ],
+            );
+            let moved = hs_ui::table::paging(
+                ui,
+                theme,
+                &text,
+                [&i18n.t("email-previous"), &i18n.t("email-next")],
+                [self.query.start > 0, to < self.matched],
+            );
+            let limit = self.query.limit.max(1);
+            ask = match moved {
+                Some(PageMove::Previous) => Some(ListAsk::Read(ListQuery {
+                    start: self.query.start.saturating_sub(limit),
+                    ..self.query.clone()
+                })),
+                Some(PageMove::Next) => Some(ListAsk::Read(ListQuery {
+                    start: self.query.start + limit,
+                    ..self.query.clone()
+                })),
+                None => ask,
+            };
+        }
+        ask
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::{Address, ReadFlag};
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    fn summary(id: &str, read: bool) -> Summary {
+        Summary {
+            id: id.into(),
+            from: Address {
+                name: String::new(),
+                address: "app@shop.test".into(),
+            },
+            to: vec![Address {
+                name: "Ana".into(),
+                address: "ana@example.test".into(),
+            }],
+            subject: format!("Message {id}"),
+            size: 2048,
+            attachments: u32::from(id == "b"),
+            read: Some(read),
+            ..Default::default()
+        }
+    }
+
+    fn page(n: usize, matched: u64) -> Listing {
+        Listing {
+            messages: (0..n).map(|i| summary(&format!("m{i}"), i != 0)).collect(),
+            start: 0,
+            matched,
+            unread: Some(1),
+            total: matched,
+            total_unread: Some(1),
+        }
+    }
+
+    fn harness(view: ListView) -> Harness<'static, (ListView, Option<ListAsk>)> {
+        let i18n = I18n::load("en");
+        Harness::builder()
+            .with_size(egui::vec2(1100.0, 700.0))
+            .build_ui_state(
+                move |ui, st: &mut (ListView, Option<ListAsk>)| {
+                    let theme = Theme::dark();
+                    if let Some(a) = st.0.show(ui, &theme, &i18n) {
+                        st.1 = Some(a);
+                    }
+                },
+                (view, None),
+            )
+    }
+
+    fn loaded(listing: Listing) -> ListView {
+        let mut v = ListView {
+            query: ListQuery {
+                start: 0,
+                limit: 50,
+                search: String::new(),
+            },
+            ..Default::default()
+        };
+        v.load = Load::Loading;
+        v.accept(v.query.clone(), Ok(listing));
+        v
+    }
+
+    #[test]
+    fn rows_are_built_once_with_the_unread_mark_and_the_attachment() {
+        let mut l = page(1, 1);
+        l.messages.push(summary("b", true));
+        let v = loaded(l);
+        assert_eq!(v.rows[0][0], "●");
+        assert_eq!(v.rows[1][0], "");
+        assert_eq!(v.rows[0][1], "app@shop.test");
+        assert_eq!(v.rows[0][2], "ana@example.test");
+        assert_eq!(v.rows[0][5], "2.0 KB");
+        assert_eq!(v.rows[1][6], ph::PAPERCLIP);
+    }
+
+    #[test]
+    fn a_late_page_for_an_old_query_is_dropped() {
+        let mut v = loaded(page(2, 2));
+        v.query.search = "to:ana".into();
+        v.accept(
+            ListQuery {
+                start: 0,
+                limit: 50,
+                search: String::new(),
+            },
+            Ok(page(5, 5)),
+        );
+        assert_eq!(v.rows.len(), 2);
+    }
+
+    #[test]
+    fn the_selection_follows_the_message_not_the_row() {
+        let mut v = loaded(page(3, 3));
+        v.selected_id = Some("m2".into());
+        let mut newer = page(0, 4);
+        newer.messages = vec![
+            summary("new", false),
+            summary("m0", false),
+            summary("m1", true),
+            summary("m2", true),
+        ];
+        v.accept(v.query.clone(), Ok(newer));
+        assert_eq!(v.table.selected, Some(3));
+        assert_eq!(v.selected().map(|s| s.id.as_str()), Some("m2"));
+    }
+
+    #[test]
+    fn the_status_line_counts_and_says_unread() {
+        let i = I18n::load("en");
+        let v = loaded(page(2, 42));
+        assert_eq!(v.status(&i), "42 messages · 1 unread");
+        let mut v = loaded(page(1, 1));
+        v.unread = Some(0);
+        assert_eq!(v.status(&i), "1 message · 0 unread");
+        v.query.search = "is:unread".into();
+        v.matched = 3;
+        v.total = 42;
+        v.unread = None;
+        assert_eq!(v.status(&i), "3 of 42 messages match");
+    }
+
+    /// A server with no read flag (MailHog, MailCatcher): the column is
+    /// left out, and the status line says nothing of unread mail.
+    #[test]
+    fn a_server_without_a_read_flag_has_no_unread_column() {
+        let i = I18n::load("en");
+        let mut v = ListView {
+            caps: Product::MailHog.caps(),
+            ..Default::default()
+        };
+        assert_eq!(v.caps.read_flag, ReadFlag::None);
+        v.accept(v.query.clone(), Ok(page(2, 2)));
+        assert_eq!(v.columns(&i).len(), 6);
+        assert_eq!(v.rows[0].len(), 6);
+        assert_eq!(v.rows[0][0], "app@shop.test");
+        assert_eq!(v.status(&i), "2 messages");
+    }
+
+    /// The dashboard's figures are the mailbox's, whatever the search.
+    #[test]
+    fn the_counts_are_the_mailboxs_during_a_search() {
+        let mut v = loaded(page(1, 1));
+        v.query.search = "to:ana".into();
+        let mut found = page(1, 1);
+        found.unread = Some(0);
+        found.total = 40;
+        found.total_unread = Some(7);
+        v.accept(v.query.clone(), Ok(found));
+        assert_eq!(v.counts(), Some((40, Some(7))));
+    }
+
+    #[test]
+    fn sizes_and_times_sort_as_they_read() {
+        assert_eq!(size_text(0), "0.0 KB");
+        assert_eq!(size_text(1536), "1.5 KB");
+        let at = |s: &str| Summary {
+            received: chrono::DateTime::parse_from_rfc3339(s)
+                .ok()
+                .map(|d| d.with_timezone(&chrono::Utc)),
+            ..Default::default()
+        };
+        let a = received_text(&at("2026-12-04T03:00:00Z"));
+        let b = received_text(&at("2026-12-04T10:42:00Z"));
+        assert!(a < b, "{a} < {b}");
+        assert_eq!(received_text(&Summary::default()), "");
+    }
+
+    #[test]
+    fn the_loading_state_says_so() {
+        let mut h = harness(ListView {
+            load: Load::Loading,
+            ..Default::default()
+        });
+        // The spinner repaints for ever: step, don't run to rest.
+        h.run_steps(3);
+        assert!(h.query_by_label("Listing messages…").is_some());
+    }
+
+    #[test]
+    fn the_error_state_says_why_and_retries() {
+        let mut h = harness(ListView {
+            load: Load::Failed("nothing answered at 127.0.0.1:8025".into()),
+            ..Default::default()
+        });
+        h.run();
+        assert!(
+            h.query_by_label_contains("Nothing answered at 127.0.0.1:8025")
+                .is_some()
+        );
+        h.get_by_label_contains("Retry").click();
+        h.run();
+        assert!(matches!(h.state().1, Some(ListAsk::Read(_))));
+    }
+
+    #[test]
+    fn an_empty_list_shows_its_header_and_says_so() {
+        let mut h = harness(loaded(page(0, 0)));
+        h.run();
+        assert!(h.query_by_label("No mail caught yet.").is_some());
+        assert!(h.query_by_label("Subject").is_some(), "the header is drawn");
+    }
+
+    #[test]
+    fn a_search_with_no_match_says_so() {
+        let mut v = loaded(page(0, 0));
+        v.query.search = "subject:nothing".into();
+        let mut h = harness(v);
+        h.run();
+        assert!(h.query_by_label("Nothing matches this search.").is_some());
+    }
+
+    #[test]
+    fn next_asks_for_the_following_page() {
+        let mut h = harness(loaded(page(50, 120)));
+        h.run();
+        assert!(h.query_by_label_contains("1–50 of 120").is_some());
+        h.get_by_label_contains("Next").click();
+        h.run();
+        assert_eq!(
+            h.state().1,
+            Some(ListAsk::Read(ListQuery {
+                start: 50,
+                limit: 50,
+                search: String::new()
+            }))
+        );
+    }
+}

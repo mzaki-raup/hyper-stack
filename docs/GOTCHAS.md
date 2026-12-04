@@ -704,6 +704,11 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **A fact that depends on a Job's answer must be read after the answer is taken.** The file's facts (Hops Not Drawn) are drawn above the canvas, and the canvas takes the Job's answer when it is drawn, so the row appears one frame after the drawing. That is fine only because the canvas asks for another frame when its zoom changes; a fact that must appear in the same frame needs the answer taken before the page is laid out.
 
 
+## Tool-Specific: Email (tool-email)
+
+- **Mailpit's `total` is the mailbox, not the search.** `/api/v1/search` answers with the same `MessagesSummary` as `/api/v1/messages`, and its `total` and `unread` count every message the server holds; what the query matched is `messages_count` and `messages_unread`. Paging a search on `total` offers pages that come back empty. The provider reads the query's counts and falls back to the totals only where a server sends no `messages_count` (FEAT-0148).
+- **`/api/v1/info` must be sent raw.** `Http::send` turns every refusal into one sentence, and here a 404 (an older or odd server) is a version fact while a 401 is a failure; the provider reads the status itself (FEAT-0148).
+
 ## Tool-Specific: Git activity (tool-git + hs-git)
 
 - **A credential helper set through the environment is asked last.** `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` are read after the system, global and repository configuration, and git asks its helpers in the order it read them. Git for Windows sets `credential.helper = manager` system-wide, so the app's own helper - the saved token - came after Git Credential Manager, which answered with a login it had stored for the host, or opened a browser sign-in page for a host it did not know while the push sat waiting. Give `credential.helper` an empty value first: that clears the list, and the next entry is then the only helper for that command (`hs_git::write::credential_env`). When testing anything that touches git's helpers, keep the machine's out of the test (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` on an empty file), or a failing run opens that window on whoever is at the machine (BUG-0103, 2026-12-03).

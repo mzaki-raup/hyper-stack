@@ -148,6 +148,12 @@ pub fn row(profile: &ConnectionProfile) -> Option<Row> {
             r.user = v.credential.user;
             r.password = Password::read(&v.credential.secret);
         }
+        kind if hs_core::connections::is_email_kind(kind) => {
+            let v = tool_email::profile::EmailFields::from_table(kind, f);
+            r.host = v.url;
+            r.user = v.credential.user;
+            r.password = Password::read(&v.credential.secret);
+        }
         kind if hs_core::connections::is_analytics_kind(kind) => {
             let v = tool_analytics::profile::AnalyticsFields::from_table(kind, f);
             r.host = v.url;
@@ -361,6 +367,11 @@ pub fn apply(profile: &mut ConnectionProfile, auth: &str, user: &str, secret: &s
         }
         kind if hs_core::connections::is_idm_kind(kind) => {
             let mut v = tool_idm::profile::IdmFields::from_table(kind, f);
+            set(&mut v.credential);
+            v.write_into(f);
+        }
+        kind if hs_core::connections::is_email_kind(kind) => {
+            let mut v = tool_email::profile::EmailFields::from_table(kind, f);
             set(&mut v.credential);
             v.write_into(f);
         }

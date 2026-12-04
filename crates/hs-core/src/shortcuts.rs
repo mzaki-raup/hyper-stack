@@ -272,6 +272,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("analytics.browse", "Ctrl+Alt+Shift+B"),
     ("etl.search", "Ctrl+Alt+H"),
     ("etl.browse", "Ctrl+Alt+Shift+H"),
+    ("email.search", "Ctrl+Alt+Shift+E"),
     ("queue.publish", "Ctrl+Alt+Shift+M"),
     ("vault.lock", "Ctrl+Shift+L"),
     ("zoom.in", "Ctrl+="),

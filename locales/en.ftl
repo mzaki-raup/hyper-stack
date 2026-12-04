@@ -6002,6 +6002,85 @@ analytics-explore-query = Query
 analytics-explore-hint = A LogQL query, such as a stream selector with an app label and a filter.
 analytics-explore-not-run = Not run yet. Write a query and press Run Query.
 
+## Email activity (docs/tools/email.md)
+tool-email = Email
+email-dashboard-sub = The test mail a local SMTP catcher holds (Mailpit), listed and searched without leaving HyperStack. It never sends mail.
+email-stat-servers = Servers
+email-stat-messages = Messages
+email-stat-unread = Unread
+email-add = Add Mail Server
+email-saved = Saved Servers
+email-servers = Mail Servers
+email-none = No mail servers yet. Add one with Add Mail Server.
+email-open = Open this server in a tab
+email-pick-hint = Choose a mail server on the left, or add one.
+email-no-profile = This server's connection profile no longer exists.
+email-vault-locked = The vault is locked. Unlock it to sign in to this server.
+email-missing-vars = Undefined variables: { $names }
+email-connecting = Connecting to { $server }…
+email-retry = Retry
+email-edit-connection = Edit Connection
+email-header-server = Server
+email-header-messages = Messages
+email-header-tls = TLS
+email-header-tls-off = Not verified
+email-list = List
+email-list-tip = Show or hide the message list
+email-refresh = Refresh
+email-refresh-tip = Read the server's counts and the page on screen again
+email-search = Search
+email-search-hint = Search…
+email-search-tip = Matches sender, recipients and subject. Press Enter to search.
+email-search-tip-syntax = Mailpit's own search, passed through as typed: plain words, or from:, to:, subject:, is:unread, has:attachment, before: and after:. Press Enter to search.
+email-loading = Listing messages…
+email-empty = No mail caught yet.
+email-empty-search = Nothing matches this search.
+email-copy-row = Copy Row
+email-col-from = From
+email-col-to = To
+email-col-subject = Subject
+email-col-received = Received
+email-col-size = Size
+email-status = { $count ->
+    [one] 1 message
+   *[other] { $count } messages
+}
+email-status-matched = { $matched } of { $total } messages match
+email-status-unread = { $text } · { $unread } unread
+email-paging = { $from }–{ $to } of { $total }
+email-previous = Previous
+email-next = Next
+email-message = Message
+email-pick-message = Pick a message to read it here.
+email-fact-from = From
+email-fact-to = To
+email-fact-cc = Cc
+email-fact-bcc = Bcc
+email-fact-date = Date
+email-fact-size = Size
+email-fact-tags = Tags
+
+## Settings → Email
+settings-email = Email
+settings-email-sub = Local SMTP catchers (Mailpit) and the bounds their tabs work within.
+settings-email-servers = Mail Servers
+settings-email-none = No mail servers yet. Add one with Add Mail Server.
+settings-email-select-hint = Choose a mail server on the left, or add one.
+settings-email-limits = Limits
+settings-email-live = Live Refresh Every
+settings-email-page = Messages per Page
+settings-email-preview = Largest Attachment Previewed
+settings-email-limits-hint = Live re-lists the first page this often while its tab is in front; a page lists this many messages; an attachment larger than the limit is not previewed.
+
+## Mail server connection form
+conn-email-section = Server
+conn-email-url = URL
+conn-email-url-hint = The server's web address, with its web root where it has one, for example http://127.0.0.1:8025 or https://mail.example.test/mailpit. Put a sign-in in the credential, not in the address.
+conn-email-hint-none = A catcher on this machine usually has no sign-in: nothing is sent.
+conn-email-hint-password = The user and password of the server's basic authentication. The password is stored in the vault.
+conn-email-hint-token = Sent as a bearer token, for a server behind a gateway. Stored in the vault.
+conn-email-hint-key = Sent in the header named here, for a server behind a gateway. Stored in the vault.
+
 ## Settings → Analytics
 settings-analytics = Analytics
 settings-analytics-sub = BI servers (Metabase, Tableau, SAS Viya, Superset, Power BI Report Server, Grafana) and how their tabs read them.

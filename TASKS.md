@@ -873,18 +873,19 @@ Change Request : CR-0104
 > Browser, the rail after Queue.
 
 ### FEAT-0148 · Email: the shell, the provider trait and Mailpit's list
-- **State:** Pending · **Spec:** docs/tools/email.md §3, §4.1, §4.2, §5, §7, §8 · **Phase:** S
+- **State:** In-Progress · **Spec:** docs/tools/email.md §3, §4.1, §4.2, §5, §7, §8 · **Phase:** S
 - **Source:** owner, 2026-12-01
 - **Scope:** `crates/tools/tool-email/` with `EmailFactory` (id `email`, category Infra, rail after Queue); `MailProvider` with its shared types and `Caps`; the Mailpit provider (`/api/v1`: info, messages with paging, search passed through); connection kind `mailpit` in `hs_core::connections` with `EMAIL_KINDS` and `is_email_kind`, its form in Settings → Email (Name, URL, Environment, Credential through `hs_core::service_auth` - None by default, Username and Password, Token, API Key - Use Saved Credential, Verify TLS, CA File), Test Connection with the product and version, and the page's three settings; the dashboard, the sidebar with the product's mark, a tab per server with the header band, the toolbar (List toggle first, Refresh, AI hard right; the write verbs arrive with FEAT-0150), the list as a `DataTable` with search, paging and the status line, and its empty, loading and error states; the `mail` bench profile with Mailpit and the seed script, `HS_MAILPIT`; the palette commands of §9 that this item has, and a free shortcut chosen for `email.search`
-- [ ] The crate, the trait, the shared types, the capability table
-- [ ] The Mailpit provider: version, list, paging, search
-- [ ] Connection kind, Settings → Email, Test Connection
-- [ ] Dashboard, sidebar, tab, list, states
-- [ ] Bench: `mail` profile, Mailpit, the seed script; `HS_MAILPIT`; bench/README
-- [ ] Test: Mailpit's recorded answers into the shared types; the capability table; a saved password greps clean from the data folder; `egui_kittest` over the list's states; a live test gated on `HS_MAILPIT`
+- [x] The crate, the trait, the shared types, the capability table
+- [x] The Mailpit provider: version, list, paging, search
+- [x] Connection kind, Settings → Email, Test Connection
+- [x] Dashboard, sidebar, tab, list, states
+- [x] Bench: `mail` profile, Mailpit, the seed script; `HS_MAILPIT`; bench/README — 2026-12-04: the mail profile, seed-mail.sh, HS_MAILPIT and bench/README - ab6bb27
+- [x] Test: Mailpit's recorded answers into the shared types; the capability table; a saved password greps clean from the data folder; `egui_kittest` over the list's states; a live test gated on `HS_MAILPIT`
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the bench Mailpit: add the server, list, search, page; the *Checking a screen* list
 - [ ] Docs: spec · README (with a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS · bench/README
+- **Notes:** 2026-12-04, built on `feat/depth-s-email`. Ran: `cargo fmt --all --check`; `cargo clippy -p tool-email -p hs-core -p hs-ui -p hyperstack --all-targets --locked -- -D warnings`; `cargo test --locked -j 4` for `tool-email` (27 unit, 7 over recorded answers, the live test), `hs-core`, `hs-ui` and `hyperstack` (115, three of them Settings → Email's: the form's fields per credential kind, a saved password in the vault and nowhere in the data folder, Test Connection from the form); `cargo deny check`; `cargo build -p hyperstack`. The live test ran against the bench's Mailpit 1.34.1 (`HS_MAILPIT=http://127.0.0.1:8025`, the six seeded messages): Test Connection, newest first, a second page, `subject:reset`, `has:attachment`, Cc and Bcc parsed. The recorded answers are shaped from Mailpit's OpenAPI document (read 2026-12-04), not captured. **Not yet run:** the workspace-wide test and the exe's `--self-test` (Gate box); the running app (App box); README with a screenshot and CHECKLIST (Docs box; spec, CHANGELOG and GOTCHAS done, bench/README came with ab6bb27). **Scope as built:** the trait has `info` and `list`; FEAT-0149 and FEAT-0150 add the message, raw, attachment, delete and mark methods; the full capability table of all five products is in now. The message column shows the picked row's facts until FEAT-0149 reads the message. `hs_ui::table::paging` is the shared paging row (Identity's own was left alone). No product logo is vendored: the envelope glyph in Mailpit's green. `hs-editor` arrives with FEAT-0149, its first user. `email.search` is Ctrl+Alt+Shift+E. Messages per Page reaches an open tab on its next first-page read (Search, Enter on an empty field); Next and Previous keep the page size they started with. The dashboard's Unread is the mailbox's, never a search's.
 
 ### FEAT-0149 · Email: the message beside the list
 - **State:** Pending · **Spec:** docs/tools/email.md §3.3, §4.3, §4.6, §6 · **Phase:** S

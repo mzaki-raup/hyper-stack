@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Added
+
+- Email: a new activity on the rail after Queue for the test mail a local SMTP catcher holds, behind one provider trait with the five products' capability table - **Mailpit** first: Settings → Email (URL, a credential that is None by default or a username and password, token or API key in the vault, Verify TLS and CA File, Use Saved Credential; Live Refresh Every, Messages per Page, Largest Attachment Previewed), Test Connection with the product and its version (and which product a server looks like when it is another), the dashboard, the sidebar, and a tab per server with its header band, the List toggle, Refresh, the message list as a table with Mailpit's search passed through as typed, paging, the status line and its empty, loading and error states; the picked message's facts beside the list; `email.search` on Ctrl+Alt+Shift+E (FEAT-0148, depth phase S)
 
 ## 0.164.0 — 2026-12-04
 

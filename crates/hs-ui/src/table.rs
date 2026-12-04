@@ -575,6 +575,48 @@ pub fn edit_table(
     }
 }
 
+/// Which way a [`paging`] row was asked to move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageMove {
+    Previous,
+    Next,
+}
+
+/// The paging row under a list (`docs/tools/email.md` §4.2): what is
+/// shown ("1–50 of 1,284", worded by the caller), then Previous and Next,
+/// each drawn disabled where there is nowhere to go. The labels come from
+/// the caller's locale.
+pub fn paging(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    text: &str,
+    [previous, next]: [&str; 2],
+    [can_go_back, can_go_on]: [bool; 2],
+) -> Option<PageMove> {
+    let mut go = None;
+    crate::form::centred_row(ui, |ui| {
+        ui.label(egui::RichText::new(text).color(theme.text_muted));
+        ui.add_space(crate::form::BUTTON_GAP);
+        let back = ui
+            .add_enabled_ui(can_go_back, |ui| {
+                crate::form::button(ui, theme, crate::icons::ph::CARET_LEFT, previous)
+            })
+            .inner;
+        if back.clicked() {
+            go = Some(PageMove::Previous);
+        }
+        let on = ui
+            .add_enabled_ui(can_go_on, |ui| {
+                crate::form::button(ui, theme, crate::icons::ph::CARET_RIGHT, next)
+            })
+            .inner;
+        if on.clicked() {
+            go = Some(PageMove::Next);
+        }
+    });
+    go
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

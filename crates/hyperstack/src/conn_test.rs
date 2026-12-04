@@ -267,6 +267,8 @@ pub fn testable(kind: &str) -> bool {
             | "powerbi"
             | "grafana"
             | "mailpit"
+            | "mailcatcher"
+            | "mailhog"
     )
 }
 
@@ -726,6 +728,8 @@ mod tests {
             "powerbi",
             "grafana",
             "mailpit",
+            "mailcatcher",
+            "mailhog",
         ] {
             assert!(testable(k), "{k}");
         }

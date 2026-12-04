@@ -47,7 +47,7 @@ pub fn tool_for_kind(kind: &str) -> Option<&'static str> {
         "metabase" | "tableau" | "sasviya" | "superset" | "powerbi" | "grafana" => {
             Some("analytics")
         }
-        "mailpit" => Some("email"),
+        "mailpit" | "mailcatcher" | "mailhog" => Some("email"),
         _ => None,
     }
 }

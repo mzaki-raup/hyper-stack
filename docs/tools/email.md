@@ -568,3 +568,39 @@ its messages by id. **Not as specified:** Live re-lists the page on
 screen, not always the first (on a later page it keeps that page); the
 list's scroll offset is kept in pixels, so new mail at the top moves the
 rows under a list scrolled down.
+
+### As built (FEAT-0151, 2026-12-04)
+
+`mime.rs` is the one decoder (`mail-parser`, ADR-038's addendum): a raw
+source becomes the same `Message` - addresses, subject (encoded words
+decoded), date, the text and HTML **parts** (not the parser's
+conversions), and the attachments with their part ids, Content-IDs and
+whether they are inline (by disposition, or because the HTML names them
+by `cid:`). A source with no header the decoder can read comes back with
+`Message::undecoded` and its header rows read plainly; the column then
+says why and shows the headers and the raw source. **MailCatcher**
+(sj26/mailcatcher 0.11.0): `GET /messages` is the whole list, oldest
+first; the tab reverses it, caps it at 5,000 (the status line says so)
+and pages and searches it here (`provider/common.rs`: every word of the
+search in the sender, a recipient or the subject; the status line says
+"searched here"). Its sender carries the SMTP parameters (`<a@b>
+size=384`) and its time is UTC without a zone. A message, its headers,
+its parts and its raw text are one read of `/messages/{id}.source`, kept
+for the message on screen. `/messages/{id}.html` is Open in Browser.
+Delete is `DELETE /messages/{id}`, Delete All `DELETE /messages`. Its list
+has no attachment count, so its rows wear no paperclip. **MailHog**
+(1.0.1): `/api/v2/messages?start=&limit=` pages; a search is
+`/api/v2/search?kind=from|to|containing&query=` - `from:` and `to:` in the
+field pick the kind, anything else is content (the field's tooltip says
+so); the mailbox's count during a search is one more `limit=1` read. A
+server without v2 (404) is listed by `/api/v1/messages` and paged and
+searched here. Every row is decoded from the item's `Raw.Data`, so it has
+the decoded subject, the Cc and the attachment mark. A message is
+`/api/v1/messages/{id}` (its `Raw.Data`, decoded); delete
+`DELETE /api/v1/messages/{id}` and Delete All `DELETE /api/v1/messages`.
+No rendered-HTML address. Neither keeps a read flag: no unread column,
+and the mark verbs disabled with one reason. Both kinds are in Settings →
+Email's Kind list with their products' default addresses
+(MailCatcher `:1080`, MailHog `:8025`), Test Connection ("MailCatcher",
+"MailHog"), Use Saved Credential, the launcher and the marks (an
+envelope in Ruby red and in MailHog's pink).

@@ -252,6 +252,8 @@ pub fn connection_icon(kind: &str, engine: &str) -> &'static str {
         "grafana" => ph::CHART_BAR,
         // The mail catchers (docs/tools/email.md §3.2).
         "mailpit" => ph::ENVELOPE,
+        "mailcatcher" => ph::ENVELOPE,
+        "mailhog" => ph::ENVELOPE,
         // A Hop project (docs/tools/etl.md §3.2): not a connection, but it
         // wears a product mark the same way.
         "hop" => ph::SHUFFLE,
@@ -1117,6 +1119,10 @@ pub fn conn_icon(kind: &str, engine: &str) -> ConnIcon {
         ("ldap", _) => ConnTint::Brand(egui::Color32::from_rgb(0x3b, 0x7d, 0xd8)),
         // No vendored logo yet: the envelope in Mailpit's green.
         ("mailpit", _) => ConnTint::Brand(egui::Color32::from_rgb(0x00, 0xb7, 0x86)),
+        // MailCatcher's Ruby red; MailHog's pig pink, a step deeper so it
+        // reads on the light theme.
+        ("mailcatcher", _) => ConnTint::Brand(egui::Color32::from_rgb(0xcc, 0x34, 0x2d)),
+        ("mailhog", _) => ConnTint::Brand(egui::Color32::from_rgb(0xd9, 0x4f, 0x8a)),
         _ => ConnTint::Default,
     };
     ConnIcon {

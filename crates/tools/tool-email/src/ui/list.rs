@@ -46,6 +46,8 @@ pub struct ListView {
     pub summaries: Vec<Summary>,
     rows: Vec<Vec<String>>,
     matched: u64,
+    /// The server listed more than the 5,000 kept (§4.2).
+    capped: bool,
     unread: Option<u64>,
     total: u64,
     total_unread: Option<u64>,
@@ -76,6 +78,7 @@ impl Default for ListView {
             summaries: Vec::new(),
             rows: Vec::new(),
             matched: 0,
+            capped: false,
             unread: None,
             total: 0,
             total_unread: None,
@@ -136,6 +139,7 @@ impl ListView {
         match r {
             Ok(l) => {
                 self.matched = l.matched;
+                self.capped = l.capped;
                 self.unread = l.unread;
                 self.total = l.total;
                 self.total_unread = l.total_unread;
@@ -295,13 +299,21 @@ impl ListView {
                 ],
             )
         };
-        match self.unread {
+        let mut text = match self.unread {
             Some(n) if self.caps.read_flag.shown() => i18n.t_args(
                 "email-status-unread",
                 &[("text", &text), ("unread", &n.to_string())],
             ),
             _ => text,
+        };
+        // A server that cannot search is searched here, and says so (§4.1).
+        if self.caps.search == Search::Local && !self.query.search.trim().is_empty() {
+            text = i18n.t_args("email-status-local", &[("text", &text)]);
         }
+        if self.capped {
+            text = i18n.t_args("email-status-capped", &[("text", &text)]);
+        }
+        text
     }
 
     /// The query a search field's text asks for, from its first page.
@@ -328,7 +340,9 @@ impl ListView {
             );
             let tip = match self.caps.search {
                 Search::Syntax => i18n.t("email-search-tip-syntax"),
-                _ => i18n.t("email-search-tip"),
+                Search::FromToContaining => i18n.t("email-search-tip-fields"),
+                Search::Local => i18n.t("email-search-tip-local"),
+                Search::Terms => i18n.t("email-search-tip"),
             };
             let field = field.on_hover_text(tip);
             if std::mem::take(&mut self.focus_search) {
@@ -530,6 +544,7 @@ mod tests {
             unread: Some(1),
             total: matched,
             total_unread: Some(1),
+            capped: false,
         }
     }
 

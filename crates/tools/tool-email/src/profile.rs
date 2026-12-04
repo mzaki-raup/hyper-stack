@@ -22,7 +22,8 @@ pub const TIMEOUT: Duration = Duration::from_secs(15);
 /// Where a product listens out of the box.
 pub fn default_url(kind: &str) -> &'static str {
     match kind {
-        "mailpit" => "http://127.0.0.1:8025",
+        "mailpit" | "mailhog" => "http://127.0.0.1:8025",
+        "mailcatcher" => "http://127.0.0.1:1080",
         _ => "",
     }
 }

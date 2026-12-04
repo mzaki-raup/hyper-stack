@@ -5,6 +5,7 @@
 pub mod context;
 pub mod error;
 pub mod guard;
+pub mod mime;
 pub mod profile;
 pub mod provider;
 pub mod runner;

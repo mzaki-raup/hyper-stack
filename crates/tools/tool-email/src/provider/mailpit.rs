@@ -132,6 +132,7 @@ pub fn parse_message(v: &Value) -> Message {
         text: s("Text"),
         html,
         attachments,
+        undecoded: None,
     }
 }
 
@@ -252,6 +253,7 @@ pub fn parse_listing(v: &Value) -> Listing {
         unread: n("messages_unread").or_else(|| n("unread")),
         total,
         total_unread: n("unread"),
+        capped: false,
     }
 }
 

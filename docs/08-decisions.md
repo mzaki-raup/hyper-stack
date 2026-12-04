@@ -1540,6 +1540,22 @@ and push new mail; nothing else is common.
   offer, stay out until the owner asks: one wrong click on Release
   delivers test mail to real people.
 
+**Addendum 2026-12-04 (FEAT-0151): the MIME decoder is `mail-parser`.**
+`mail-parser` 1.0.4 (Stalwart Labs, Apache-2.0 OR MIT), with its
+`full_encoding` feature so the legacy charsets (Shift_JIS, ISO-2022-JP,
+GB18030 …) decode through `encoding_rs`, which the tree already had. It
+is pure Rust (no OpenSSL, no C), parses multipart bodies, encoded words,
+attachment names and Content-IDs, and is lenient with broken mail, which
+is what a catcher holds. `cargo tree -p mail-parser` showed three crates
+new to the lock - `mail-parser`, `encodify` 1.0.3 and the `hashify` 0.3.2
+proc-macro - the rest (`encoding_rs`, `memchr`, `simdutf8`, `syn`)
+already present; `cargo deny check` passed (advisories, bans, licences,
+sources). `mailparse` was the alternative: it needs `charset` and
+`quoted_printable` and gives no part tree, so attachments and inline
+images would have been walked by hand. The parser's own conversions
+(text from HTML, HTML from text) are not used: `mime.rs` takes the parts
+the message has, and the screens derive and say so themselves.
+
 ## ADR-039 · QR codes in Devtools: the `qrcode` encoder with its renderers off, and `rqrr` as a test-only decoder
 
 **Date** 2026-12-01 (written up 2026-12-02) · **Status** accepted ·

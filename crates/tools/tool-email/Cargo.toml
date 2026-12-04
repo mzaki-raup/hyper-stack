@@ -23,6 +23,7 @@ tracing = { workspace = true }
 async-trait = { workspace = true }
 reqwest = { workspace = true }
 chrono = { workspace = true }
+mail-parser = { workspace = true }
 
 [dev-dependencies]
 egui_kittest = { workspace = true }

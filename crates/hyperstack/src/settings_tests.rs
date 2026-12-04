@@ -836,3 +836,25 @@ fn test_connection_uses_the_mailpit_forms_fields() {
     let f = tool_email::profile::EmailFields::from_table("mailpit", &probe.fields);
     assert_eq!(f.url, "http://127.0.0.1:18025");
 }
+
+/// FEAT-0151: MailCatcher and MailHog are kinds of Settings → Email, with
+/// their products' own default addresses, Test Connection and Use Saved
+/// Credential, and open in the Email activity.
+#[test]
+fn mailcatcher_and_mailhog_are_email_kinds() {
+    use hs_core::connections as c;
+    for (kind, url) in [
+        ("mailcatcher", "http://127.0.0.1:1080"),
+        ("mailhog", "http://127.0.0.1:8025"),
+    ] {
+        assert!(settings_ui::page_for_kind(kind) == Page::Email, "{kind}");
+        assert_eq!(settings_ui::kind_family(kind), (c::EMAIL_KINDS, true));
+        let draft = settings_ui::new_kind_draft(kind);
+        let f = tool_email::profile::EmailFields::from_table(kind, &draft.fields);
+        assert_eq!(f.url, url, "{kind}");
+        assert_eq!(f.credential.auth, "none");
+        assert!(crate::conn_test::testable(kind), "{kind}");
+        assert!(crate::credentials::accepts(kind), "{kind}");
+        assert_eq!(crate::launcher::tool_for_kind(kind), Some("email"));
+    }
+}

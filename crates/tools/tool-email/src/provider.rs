@@ -17,6 +17,9 @@ use chrono::{DateTime, Utc};
 use hs_core::service_http::Http;
 use serde_json::Value;
 
+mod common;
+pub mod mailcatcher;
+pub mod mailhog;
 pub mod mailpit;
 
 use crate::profile::ConnectConfig;
@@ -280,6 +283,8 @@ pub struct Listing {
     /// How many of all it holds are unread, where it keeps the flag: the
     /// dashboard's figure, which a search does not change.
     pub total_unread: Option<u64>,
+    /// A server that cannot page listed more than the 5,000 kept here.
+    pub capped: bool,
 }
 
 /// A part of a message that is not its text or HTML body.
@@ -322,6 +327,9 @@ pub struct Message {
     pub html: String,
     /// Inline parts first, then the attached ones.
     pub attachments: Vec<Attachment>,
+    /// Why the source would not decode, where it would not (§4.4): the
+    /// message is then shown by its headers and its raw source.
+    pub undecoded: Option<String>,
 }
 
 /// Every product answers to this.
@@ -375,6 +383,12 @@ pub trait MailProvider: Send + Sync {
 pub fn open(cfg: &ConnectConfig) -> Result<Arc<dyn MailProvider>> {
     match Product::of_kind(&cfg.kind) {
         Some(Product::Mailpit) => Ok(Arc::new(mailpit::Mailpit::new(
+            cfg.http().map_err(MailError::Other)?,
+        ))),
+        Some(Product::MailCatcher) => Ok(Arc::new(mailcatcher::MailCatcher::new(
+            cfg.http().map_err(MailError::Other)?,
+        ))),
+        Some(Product::MailHog) => Ok(Arc::new(mailhog::MailHog::new(
             cfg.http().map_err(MailError::Other)?,
         ))),
         _ => Err(MailError::Other(format!(

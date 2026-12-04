@@ -175,6 +175,10 @@ harfrust = "0.7"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 # Hop's design files are XML (ADR-035); the same reader hs-diagram uses.
 roxmltree = "0.20"
+# The Email activity's MIME decoder (ADR-038, FEAT-0151): pure Rust, no C;
+# `full_encoding` decodes the legacy charsets through encoding_rs, which the
+# tree already has.
+mail-parser = { version = "1.0", features = ["full_encoding"] }
 reqwest = { version = "0.13", features = ["stream", "json", "gzip"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 async-trait = "0.1"

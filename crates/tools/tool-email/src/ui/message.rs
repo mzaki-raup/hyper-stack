@@ -334,6 +334,17 @@ impl MessageView {
             facts.iter().map(|(k, v)| (k.as_str(), v.as_str())),
         );
         ui.add_space(form::PANE_GAP);
+        // A source that would not decode is shown by its headers and its
+        // raw source, with the reason (§4.4).
+        if let Some(why) = &m.undecoded {
+            form::note(
+                ui,
+                theme,
+                ph::WARNING,
+                &i18n.t_args("email-undecoded", &[("reason", why)]),
+            );
+            ui.add_space(form::PANE_GAP);
+        }
         // The sub-tabs; Attachments with its count.
         let names: Vec<String> = Sub::ALL
             .iter()

@@ -98,9 +98,141 @@ h1 {{ font-size:20px; margin:0 0 2px; }}
     )
 }
 
+/// HTML as sanitised plain text: tags dropped, `<script>` and `<style>`
+/// with their content dropped, whitespace collapsed. Nothing is fetched
+/// and nothing runs. The API Client's response preview and the Email
+/// activity's HTML preview share it (moved here from `tool-api`, FEAT-0149).
+pub fn strip_tags(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    let mut skip_block: Option<&str> = None;
+    let lower = html.to_lowercase();
+    let mut i = 0;
+    let bytes: Vec<char> = html.chars().collect();
+    let lower_chars: Vec<char> = lower.chars().collect();
+    while i < bytes.len() {
+        let c = bytes[i];
+        if let Some(end) = skip_block {
+            let tail: String = lower_chars[i..].iter().take(end.len()).collect();
+            if tail == end {
+                i += end.len();
+                skip_block = None;
+                in_tag = false;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '<' {
+            let tail: String = lower_chars[i..].iter().take(8).collect();
+            if tail.starts_with("<script") {
+                skip_block = Some("</script>");
+                i += 1;
+                continue;
+            }
+            if tail.starts_with("<style") {
+                skip_block = Some("</style>");
+                i += 1;
+                continue;
+            }
+            in_tag = true;
+        } else if c == '>' && in_tag {
+            in_tag = false;
+            out.push(' ');
+        } else if !in_tag {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The common character references, decoded: what an `href` written in
+/// HTML holds (`&amp;` between query parameters above all).
+pub fn unescape(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x2F;", "/")
+        .replace("&amp;", "&")
+}
+
+/// The links an HTML text holds: every `href` of an `<a>` that is an
+/// `http`, `https` or `mailto` address, decoded, in order, each once.
+/// Nothing is fetched.
+pub fn links(html: &str) -> Vec<String> {
+    let lower = html.to_ascii_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find("<a") {
+        let start = from + at;
+        let Some(end) = lower[start..].find('>').map(|e| start + e) else {
+            break;
+        };
+        let tag = &html[start..end];
+        let tag_lower = &lower[start..end];
+        from = end;
+        // `<a` must be the tag's name, not `<abbr` or `<area`.
+        if !tag_lower[2..].starts_with(|c: char| c.is_ascii_whitespace()) {
+            continue;
+        }
+        let Some(h) = tag_lower.find("href") else {
+            continue;
+        };
+        let rest = tag[h + 4..].trim_start();
+        let Some(rest) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let value = match rest.chars().next() {
+            Some(q @ ('"' | '\'')) => rest[1..].split(q).next().unwrap_or(""),
+            _ => rest
+                .split(|c: char| c.is_ascii_whitespace())
+                .next()
+                .unwrap_or(""),
+        };
+        let url = unescape(value.trim());
+        let scheme = url.to_ascii_lowercase();
+        if (scheme.starts_with("http://")
+            || scheme.starts_with("https://")
+            || scheme.starts_with("mailto:"))
+            && !out.contains(&url)
+        {
+            out.push(url);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_strips_tags_and_scripts() {
+        let t = strip_tags(
+            "<html><head><style>b{}</style><script>alert(1)</script></head><body><h1>Hi</h1> <p>there</p></body></html>",
+        );
+        assert_eq!(t, "Hi there");
+    }
+
+    #[test]
+    fn links_are_the_anchors_web_and_mail_addresses_decoded_once_each() {
+        let html = r#"<p><a href="https://shop.test/reset?t=1&amp;u=ana">Reset</a>
+            <A HREF='mailto:help@shop.test'>Help</A> <a name="x">no href</a>
+            <abbr href="https://no.test">x</abbr> <a href=javascript:alert(1)>bad</a>
+            <a href = "https://shop.test/reset?t=1&amp;u=ana">again</a>
+            <img src="https://tracker.test/pixel.png"></p>"#;
+        assert_eq!(
+            links(html),
+            vec![
+                "https://shop.test/reset?t=1&u=ana".to_string(),
+                "mailto:help@shop.test".to_string(),
+            ]
+        );
+        assert!(links("no links").is_empty());
+    }
 
     #[test]
     fn escapes_and_builds_tables() {

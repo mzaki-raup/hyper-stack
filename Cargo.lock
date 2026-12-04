@@ -9904,6 +9904,7 @@ dependencies = [
  "egui",
  "egui_kittest",
  "hs-core",
+ "hs-editor",
  "hs-ui",
  "parking_lot",
  "reqwest",
@@ -9913,6 +9914,7 @@ dependencies = [
  "tokio",
  "toml 0.8.23",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

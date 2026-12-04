@@ -1,14 +1,15 @@
 //! One server's tab (§3.3): the header band is the shell's; this is the
 //! toolbar, the list column and the message column beside it.
 
-use hs_core::tool::{Action, CommandDescriptor, ToolContext};
+use hs_core::tool::{Action, CommandDescriptor, OpenRequest, ToolContext};
 use hs_ui::form;
 use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
 use hs_ui::tip::TipExt;
 
-use super::EmailTool;
-use super::list::{ListAsk, addresses_text, received_text, size_text};
+use super::list::ListAsk;
+use super::message::{Ask, Lazy, MessageView};
+use super::{EmailTool, Saves};
 use crate::runner::{Cmd, Status};
 
 /// The tab's body.
@@ -82,7 +83,8 @@ pub fn body(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
         egui::Panel::left(ui.id().with("email-list"))
             .resizable(true)
             .default_size((width * 0.6).max(420.0))
-            .size_range(360.0..=(width - 280.0).max(360.0))
+            // The message column keeps room for its five sub-tabs whole.
+            .size_range(360.0..=(width - 460.0).max(360.0))
             .show(ui, |ui| {
                 form::pane(ui, |ui| {
                     ask = tool.list.show(ui, &theme, &s.i18n);
@@ -100,52 +102,159 @@ pub fn body(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     }
 }
 
-/// The message column (§3.3). This item draws the picked message's facts
-/// from its row; the message itself is read by FEAT-0149.
-fn message(tool: &EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {
+/// The message column (§3.3, §4.3): the picked message, read when it is
+/// picked; its asks go to the session, to a Job or to the Browser.
+fn message(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {
     let s = cx.services;
     form::subsection(ui, theme, &s.t("email-message"));
     ui.add_space(form::PANE_GAP);
     ui.separator();
     ui.add_space(form::PANE_GAP);
-    let Some(m) = tool.list.selected() else {
+    // The view follows the list's pick, by id.
+    let picked = tool.list.selected_id.clone();
+    if picked.as_deref() != tool.message.as_ref().map(|m| m.id.as_str()) {
+        if let Some(old) = &tool.message {
+            old.forget(ui.ctx());
+        }
+        tool.message = picked.as_deref().map(|id| {
+            let st = s.settings.read();
+            MessageView::new(
+                id,
+                Theme::from_settings(&st.appearance).dark,
+                st.editor.font_size,
+            )
+        });
+    }
+    let Some(view) = &mut tool.message else {
         form::note(ui, theme, ph::ENVELOPE_OPEN, &s.t("email-pick-message"));
         return;
     };
+    let Some(session) = &tool.session else {
+        return;
+    };
+    if !view.asked {
+        view.asked = session.send(Cmd::Message(view.id.clone()));
+    }
+    let caps = session.caps();
     let colour = hs_ui::icons::conn_icon(&tool.kind, "")
         .brand()
         .unwrap_or(theme.accent);
-    form::centred_row(ui, |ui| {
-        ui.label(egui::RichText::new(ph::ENVELOPE).color(colour).size(18.0));
-        ui.add(egui::Label::new(egui::RichText::new(&m.subject).strong().size(16.0)).wrap());
-    });
-    ui.add_space(form::PANE_GAP);
-    ui.separator();
-    ui.add_space(form::PANE_GAP);
-    let mut facts = vec![
-        (s.t("email-fact-from"), m.from.shown().to_string()),
-        (s.t("email-fact-to"), addresses_text(&m.to)),
-    ];
-    for (key, list) in [("email-fact-cc", &m.cc), ("email-fact-bcc", &m.bcc)] {
-        if !list.is_empty() {
-            facts.push((s.t(key), addresses_text(list)));
-        }
-    }
-    facts.push((s.t("email-fact-date"), received_text(m)));
-    facts.push((s.t("email-fact-size"), size_text(m.size)));
-    if !m.tags.is_empty() {
-        facts.push((s.t("email-fact-tags"), m.tags.join(", ")));
-    }
-    form::detail_table(
+    let limit = u64::from(s.settings.read().email.preview_mb.max(1)) * 1024 * 1024;
+    let ask = view.show(
         ui,
         theme,
-        "email-message-facts",
-        facts.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+        &s.i18n,
+        caps,
+        [&tool.list.product, &tool.list.server],
+        colour,
+        limit,
     );
+    let id = view.id.clone();
+    match ask {
+        Some(Ask::Retry) => {
+            view.load = Lazy::Loading;
+            view.asked = session.send(Cmd::Message(id));
+        }
+        Some(Ask::Raw) => {
+            if session.send(Cmd::Raw(id)) {
+                view.raw = Lazy::Loading;
+            }
+        }
+        Some(Ask::Part(part)) => {
+            if !session.send(Cmd::Part(id, part)) {
+                // Asked again next frame.
+                view.image = None;
+            }
+        }
+        Some(Ask::Browser) => {
+            // The server's own address; a credential is never in it, so a
+            // server with basic auth is answered by the Browser's sign-in.
+            if let Some(url) = session.provider().and_then(|p| p.rendered_url(&id)) {
+                cx.open("browser", Some(OpenRequest::Url { url }));
+            }
+        }
+        Some(Ask::OpenLink(url)) => cx.open("browser", Some(OpenRequest::Url { url })),
+        Some(Ask::SaveRaw) => {
+            let name = format!("{}.eml", short_name(view));
+            save(tool.saves.clone(), s, &tool.list, session, name, move |p| {
+                Box::pin(async move { p.raw(&id).await })
+            });
+        }
+        Some(Ask::SavePart(i)) => {
+            let Some(a) = view
+                .message
+                .as_ref()
+                .and_then(|m| m.attachments.get(i).cloned())
+            else {
+                return;
+            };
+            let name = if a.file_name.is_empty() {
+                "attachment".to_string()
+            } else {
+                a.file_name.clone()
+            };
+            save(tool.saves.clone(), s, &tool.list, session, name, move |p| {
+                Box::pin(async move { p.part(&id, &a.part_id).await })
+            });
+        }
+        None => {}
+    }
+}
+
+/// The `.eml`'s suggested name: the subject, made safe by the save
+/// dialog's own rule; "message" when there is none.
+fn short_name(view: &MessageView) -> String {
+    let subject = view
+        .message
+        .as_ref()
+        .map(|m| m.subject.trim().to_string())
+        .unwrap_or_default();
+    if subject.is_empty() {
+        "message".into()
+    } else {
+        subject.chars().take(80).collect()
+    }
+}
+
+type Fetch = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Vec<u8>, crate::provider::MailError>> + Send>,
+>;
+
+/// A download as a Job with cancel (§7): the bytes are read on the runtime,
+/// then the tab's next frame asks where to save them. The Job's title names
+/// no message, no file and no recipient.
+fn save(
+    slot: Saves,
+    s: &hs_core::Services,
+    list: &super::list::ListView,
+    session: &crate::runner::Session,
+    name: String,
+    fetch: impl FnOnce(std::sync::Arc<dyn crate::provider::MailProvider>) -> Fetch + Send + 'static,
+) {
+    let Some(provider) = session.provider() else {
+        return;
+    };
+    let i18n = s.i18n.clone();
+    let (product, server) = (list.product.clone(), list.server.clone());
+    let waker = s.runtime.waker();
+    s.jobs
+        .spawn(s.t("email-job-save"), "email", move |h| async move {
+            let token = h.cancel_token();
+            let r = tokio::select! {
+                r = fetch(provider) => r,
+                () = token.cancelled() => return Err(i18n.t("email-job-cancelled")),
+            };
+            let r = r.map_err(|e| e.sentence(&i18n, &product, &server));
+            let out = r.as_ref().map(|_| ()).map_err(Clone::clone);
+            slot.lock().push((name, r));
+            waker.request_repaint();
+            out
+        });
 }
 
 /// The review-only assistant (ADR-019). Its context is the server's
-/// product and counts; no subject, recipient or body (§4.6, §6).
+/// product and counts and the picked message's header facts; its body
+/// only while Share Body with AI is on (§4.6, §6).
 pub fn assistant_column(
     tool: &mut EmailTool,
     outer: &mut egui::Ui,
@@ -182,8 +291,8 @@ pub fn assistant_column(
 /// message.
 fn context(tool: &EmailTool) -> String {
     let info = tool.session.as_ref().map(|x| x.info()).unwrap_or_default();
-    let mut text = format!(
-        "Mail catcher: {} ({})",
+    let server = format!(
+        "{} ({})",
         tool.conn_name,
         if info.product.is_empty() {
             hs_core::connections::kind_label(&tool.kind).to_string()
@@ -191,13 +300,12 @@ fn context(tool: &EmailTool) -> String {
             info.label()
         }
     );
-    if let Some((total, unread)) = tool.list.counts() {
-        text.push_str(&format!(", {total} messages"));
-        if let Some(u) = unread {
-            text.push_str(&format!(", {u} unread"));
-        }
-    }
-    text
+    let (message, share) = tool
+        .message
+        .as_ref()
+        .map(|m| (m.message.as_ref(), m.share_body))
+        .unwrap_or((None, false));
+    crate::context::ai_context(&server, tool.list.counts(), message, share)
 }
 
 /// The main toolbar (§3.3): the List toggle first, then Refresh. Live and

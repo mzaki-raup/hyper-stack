@@ -148,10 +148,24 @@ impl ListView {
             .then_some((self.total, self.total_unread))
     }
 
-    /// The picked message's row.
-    pub fn selected(&self) -> Option<&Summary> {
-        let id = self.selected_id.as_ref()?;
-        self.summaries.iter().find(|s| &s.id == id)
+    /// A message the server marked read when it was read (Mailpit, §4.3):
+    /// its mark goes, and the unread counts lose one, until the next list
+    /// says what the server holds.
+    pub fn mark_read(&mut self, id: &str) {
+        let Some(i) = self.summaries.iter().position(|s| s.id == id) else {
+            return;
+        };
+        if self.summaries[i].read != Some(false) {
+            return;
+        }
+        self.summaries[i].read = Some(true);
+        self.rows[i] = self.row(&self.summaries[i]);
+        for n in [&mut self.unread, &mut self.total_unread]
+            .into_iter()
+            .flatten()
+        {
+            *n = n.saturating_sub(1);
+        }
     }
 
     fn row(&self, s: &Summary) -> Vec<String> {
@@ -512,7 +526,7 @@ mod tests {
         ];
         v.accept(v.query.clone(), Ok(newer));
         assert_eq!(v.table.selected, Some(3));
-        assert_eq!(v.selected().map(|s| s.id.as_str()), Some("m2"));
+        assert_eq!(v.selected_id.as_deref(), Some("m2"));
     }
 
     #[test]
@@ -558,6 +572,19 @@ mod tests {
         found.total_unread = Some(7);
         v.accept(v.query.clone(), Ok(found));
         assert_eq!(v.counts(), Some((40, Some(7))));
+    }
+
+    /// Reading a message on Mailpit marks it read: its mark goes and the
+    /// counts lose one; a message already read changes nothing.
+    #[test]
+    fn a_message_read_loses_its_unread_mark() {
+        let mut v = loaded(page(2, 2));
+        assert_eq!(v.rows[0][0], "●");
+        v.mark_read("m0");
+        assert_eq!(v.rows[0][0], "");
+        assert_eq!((v.unread, v.total_unread), (Some(0), Some(0)));
+        v.mark_read("m1");
+        assert_eq!((v.unread, v.total_unread), (Some(0), Some(0)));
     }
 
     #[test]

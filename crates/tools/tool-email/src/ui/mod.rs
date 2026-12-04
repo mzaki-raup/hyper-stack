@@ -4,6 +4,7 @@
 
 mod dashboard;
 mod list;
+mod message;
 mod sidebar;
 mod tab;
 
@@ -13,7 +14,9 @@ use hs_core::tool::{
     ToolFactory,
 };
 use hs_ui::icons::ph;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::profile::{EmailFields, ProfileError};
 use crate::provider::ListQuery;
@@ -67,6 +70,10 @@ impl Default for State {
     }
 }
 
+/// Downloads a Job has read, waiting for the save dialog: the suggested
+/// file name and the bytes, or the failure in words.
+pub type Saves = Arc<Mutex<Vec<(String, Result<Vec<u8>, String>)>>>;
+
 /// The header band's labels, read from the locale when the tab connects:
 /// `Tool::header` is not handed the services.
 #[derive(Default)]
@@ -93,6 +100,9 @@ pub struct EmailTool {
     tls_off: bool,
     session: Option<Session>,
     list: list::ListView,
+    /// The picked message, read (§4.3).
+    message: Option<message::MessageView>,
+    saves: Saves,
     labels: Labels,
     assistant: hs_ui::ai_assistant::AssistantPanel,
 }
@@ -105,6 +115,7 @@ impl EmailTool {
         self.conn_error = None;
         self.waiting_for_vault = false;
         self.list = list::ListView::default();
+        self.message = None;
         self.labels = Labels {
             server: s.t("email-header-server"),
             messages: s.t("email-header-messages"),
@@ -173,12 +184,45 @@ impl EmailTool {
     }
 
     /// Take what the session has answered since the last frame.
-    fn drain(&mut self) {
+    fn drain(&mut self, cx: &mut ToolContext, ctx: &egui::Context) {
+        let s = cx.services;
+        // A download read by its Job: now the save dialog.
+        let saved: Vec<_> = std::mem::take(&mut *self.saves.lock());
+        for (name, r) in saved {
+            match r.and_then(|bytes| hs_core::download::save_bytes(&name, &bytes)) {
+                Ok(Some(path)) => cx.toast(
+                    hs_core::tool::ToastLevel::Success,
+                    s.i18n
+                        .t_args("email-saved-to", &[("path", &path.display().to_string())]),
+                ),
+                Ok(None) => {}
+                Err(e) => cx.toast(hs_core::tool::ToastLevel::Error, e),
+            }
+        }
         let Some(session) = &self.session else {
             return;
         };
         if let Some((q, r)) = session.take_listing() {
             self.list.accept(q, r);
+        }
+        if let Some((id, r)) = session.take_message() {
+            // Mailpit marks a message read when it is read (§4.3).
+            if r.is_ok() && session.caps().read_flag.shown() {
+                self.list.mark_read(&id);
+            }
+            if let Some(m) = &mut self.message {
+                m.accept(&id, r, &s.i18n);
+            }
+        }
+        if let Some((id, r)) = session.take_raw()
+            && let Some(m) = &mut self.message
+        {
+            m.accept_raw(&id, r);
+        }
+        if let Some(((id, part), r)) = session.take_part()
+            && let Some(m) = &mut self.message
+        {
+            m.accept_part(ctx, &id, &part, r);
         }
         if let Some(id) = &self.state.conn_id {
             let info = session.info();
@@ -372,7 +416,7 @@ impl Tool for EmailTool {
             dashboard::show(ui, cx);
             return;
         }
-        self.drain();
+        self.drain(cx, ui.ctx());
         let (mut content, assistant_rect) =
             hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open);
         tab::body(self, &mut content, cx);

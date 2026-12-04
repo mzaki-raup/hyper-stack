@@ -2,91 +2,25 @@
 //!
 //! The answers are shaped from Mailpit's own OpenAPI document
 //! (`server/ui/api/v1/openapi.json`, read 2026-12-04: `AppInformation`,
-//! `MessagesSummary`, `MessageSummary`, `Address`), trimmed to what the
+//! `MessagesSummary`, `MessageSummary`, `Address`, `Message`, `Attachment`
+//! and the headers object), trimmed to what the
 //! provider reads; they were not captured from a running server. What
 //! these tests prove is that the provider calls the documented endpoints
 //! with the documented parameters and maps the documented answers into
 //! the shared types. `mailpit_live.rs` checks a real server.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use hs_core::service_auth::Auth;
 use hs_core::service_http::Tls;
-use parking_lot::Mutex;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
 use tool_email::profile::ConnectConfig;
 use tool_email::provider::{self, ListQuery, MailError, Product, ReadFlag};
 
-/// One canned answer: path prefix (query included where it matters),
-/// status, body. Every route is a GET.
-type Route = (&'static str, u16, String);
+mod common;
 
-/// A request the server saw: its path and its Authorization header.
-#[derive(Debug, Clone)]
-struct Seen {
-    path: String,
-    auth: String,
-}
-
-async fn serve(routes: Vec<Route>) -> (String, Arc<Mutex<Vec<Seen>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let log = seen.clone();
-    tokio::spawn(async move {
-        loop {
-            let Ok((mut sock, _)) = listener.accept().await else {
-                return;
-            };
-            let routes = routes.clone();
-            let log = log.clone();
-            tokio::spawn(async move {
-                let mut buf = Vec::new();
-                let mut chunk = [0u8; 4096];
-                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
-                    let n = sock.read(&mut chunk).await.unwrap_or(0);
-                    if n == 0 {
-                        return;
-                    }
-                    buf.extend_from_slice(&chunk[..n]);
-                }
-                let head = String::from_utf8_lossy(&buf).to_string();
-                let path = head
-                    .lines()
-                    .next()
-                    .and_then(|l| l.split(' ').nth(1))
-                    .unwrap_or("")
-                    .to_string();
-                let auth = head
-                    .lines()
-                    .find_map(|l| {
-                        let (k, v) = l.split_once(':')?;
-                        k.eq_ignore_ascii_case("authorization")
-                            .then(|| v.trim().to_string())
-                    })
-                    .unwrap_or_default();
-                log.lock().push(Seen {
-                    path: path.clone(),
-                    auth,
-                });
-                let (status, reply) = routes
-                    .iter()
-                    .filter(|(p, _, _)| path.starts_with(p))
-                    .max_by_key(|(p, _, _)| p.len())
-                    .map(|(_, s, b)| (*s, b.clone()))
-                    .unwrap_or((404, "404 page not found".into()));
-                let resp = format!(
-                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
-                    reply.len()
-                );
-                let _ = sock.write_all(resp.as_bytes()).await;
-            });
-        }
-    });
-    (format!("http://{addr}"), seen)
-}
+use common::serve;
 
 fn config(url: &str, auth: Auth) -> ConnectConfig {
     ConnectConfig {
@@ -367,4 +301,137 @@ fn a_dropped_or_silent_connection_is_said_as_such() {
         let p = provider::open(&cfg).expect("opens");
         assert_eq!(p.info().await.expect_err("silent"), MailError::TimedOut);
     });
+}
+
+/// `Message`: the weekly report of the seed - HTML with an inline image
+/// and a link, an attached CSV - as `/api/v1/message/{id}` answers it.
+const MESSAGE: &str = r#"{
+  "ID": "5G1MY4IR4DPYt0QagJx6gI",
+  "MessageID": "report-1@bench.test",
+  "From": {"Name": "Reports", "Address": "reports@bench.test"},
+  "To": [{"Name": "Ada", "Address": "ada@bench.test"}],
+  "Cc": [], "Bcc": null,
+  "ReplyTo": [{"Name": "", "Address": "noreply@bench.test"}],
+  "ReturnPath": "reports@bench.test",
+  "Subject": "Your weekly report (HTML)",
+  "ListUnsubscribe": {"Header": "", "Links": [], "Errors": "", "HeaderPost": ""},
+  "Date": "2026-12-04T09:00:00+08:00",
+  "Tags": [],
+  "Username": "",
+  "Text": "",
+  "HTML": "<p>Hello Ada, <a href=\"https://bench.test/report?id=7&amp;w=49\">the report</a></p><img src=\"cid:chart\">",
+  "Size": 1652,
+  "Inline": [{"PartID": "2", "FileName": "chart.png", "ContentType": "image/png",
+    "ContentID": "chart", "Size": 68, "Checksums": {"MD5": "", "SHA1": "", "SHA256": ""}}],
+  "Attachments": [{"PartID": "3", "FileName": "figures.csv", "ContentType": "text/csv",
+    "ContentID": "", "Size": 24, "Checksums": {"MD5": "", "SHA1": "", "SHA256": ""}}]
+}"#;
+
+#[test]
+fn a_message_its_headers_its_source_and_a_part_map_into_the_shared_types() {
+    rt().block_on(async {
+        let id = "5G1MY4IR4DPYt0QagJx6gI";
+        let (url, seen) = serve(vec![
+            ("/api/v1/message/5G1MY4IR4DPYt0QagJx6gI", 200, MESSAGE.into()),
+            (
+                "/api/v1/message/5G1MY4IR4DPYt0QagJx6gI/headers",
+                200,
+                r#"{"Content-Type":["multipart/related; boundary=x"],"Received":["from a","from b"],"Subject":["Your weekly report (HTML)"]}"#.into(),
+            ),
+            (
+                "/api/v1/message/5G1MY4IR4DPYt0QagJx6gI/raw",
+                200,
+                "Subject: Your weekly report (HTML)
+
+body".into(),
+            ),
+            (
+                "/api/v1/message/5G1MY4IR4DPYt0QagJx6gI/part/",
+                404,
+                "attachment not found".into(),
+            ),
+            (
+                "/api/v1/message/5G1MY4IR4DPYt0QagJx6gI/part/3",
+                200,
+                "week,orders
+49,1200
+".into(),
+            ),
+        ])
+        .await;
+        let p = provider::open(&config(&url, Auth::None)).expect("opens");
+        let m = p.message(id).await.expect("message");
+        assert_eq!(m.id, id);
+        assert_eq!(m.from.address, "reports@bench.test");
+        assert_eq!(m.to[0].address, "ada@bench.test");
+        assert!(m.cc.is_empty() && m.bcc.is_empty());
+        assert_eq!(m.reply_to[0].address, "noreply@bench.test");
+        assert_eq!(
+            m.date.map(|d| d.to_rfc3339()),
+            Some("2026-12-04T01:00:00+00:00".into())
+        );
+        assert!(m.text.is_empty() && m.html.contains("<a href"));
+        assert_eq!(m.attachments.len(), 2);
+        assert!(m.attachments[0].inline && m.attachments[0].is_image());
+        assert_eq!(m.attachments[0].content_id, "chart");
+        assert!(!m.attachments[1].inline);
+        assert_eq!(
+            (m.attachments[1].part_id.as_str(), m.attachments[1].size),
+            ("3", 24)
+        );
+        let h = p.headers(id).await.expect("headers");
+        assert_eq!(
+            h,
+            vec![
+                ("Content-Type".to_string(), "multipart/related; boundary=x".to_string()),
+                ("Received".to_string(), "from a".to_string()),
+                ("Received".to_string(), "from b".to_string()),
+                ("Subject".to_string(), "Your weekly report (HTML)".to_string()),
+            ]
+        );
+        let raw = p.raw(id).await.expect("raw");
+        assert!(String::from_utf8_lossy(&raw).starts_with("Subject: Your weekly"));
+        let part = p.part(id, "3").await.expect("part");
+        assert_eq!(part, b"week,orders
+49,1200
+");
+        let paths: Vec<String> = seen.lock().iter().map(|s| s.path.clone()).collect();
+        assert_eq!(
+            paths,
+            [
+                "/api/v1/message/5G1MY4IR4DPYt0QagJx6gI",
+                "/api/v1/message/5G1MY4IR4DPYt0QagJx6gI/headers",
+                "/api/v1/message/5G1MY4IR4DPYt0QagJx6gI/raw",
+                "/api/v1/message/5G1MY4IR4DPYt0QagJx6gI/part/3",
+            ]
+        );
+        // A part the server does not have is said, not an empty file.
+        assert!(matches!(
+            p.part(id, "9").await,
+            Err(MailError::Status { code: 404, .. })
+        ));
+    });
+}
+
+/// Open in Browser's address is the server's own `/view/{ID}.html` under
+/// its web root, with no credential in it, whatever the profile signs in
+/// with (§6).
+#[test]
+fn the_rendered_address_never_carries_a_credential() {
+    let cfg = config(
+        "http://127.0.0.1:8025/mailpit",
+        Auth::Password {
+            user: "dev".into(),
+            password: "pw-not-in-urls".into(),
+        },
+    );
+    let p = provider::open(&cfg).expect("opens");
+    let url = p
+        .rendered_url("5G1MY4IR4DPYt0QagJx6gI")
+        .expect("Mailpit has one");
+    assert_eq!(
+        url,
+        "http://127.0.0.1:8025/mailpit/view/5G1MY4IR4DPYt0QagJx6gI.html"
+    );
+    assert!(!url.contains("pw-not-in-urls") && !url.contains("dev@"));
 }

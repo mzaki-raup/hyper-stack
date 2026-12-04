@@ -498,3 +498,36 @@ context. `email.search` is Ctrl+Alt+Shift+E. **Not as specified:** no
 product logo is vendored, so the Mailpit mark is the envelope glyph in
 Mailpit's green (#00b786, from its own favicon); the dependency on
 `hs-editor` waits for FEAT-0149, its first user.
+
+### As built (FEAT-0149, 2026-12-04)
+
+The trait gained `message`, `headers`, `raw`, `part` and
+`rendered_url`; `Message` and `Attachment` are the shared types (an
+attachment's part id, file name, type, Content-ID, size and whether it
+is inline). Mailpit: `/api/v1/message/{id}` (which marks the message
+read - the list drops its unread mark and the counts lose one at once),
+`/headers` (rows of name and value, a header with two values two rows),
+`/raw` and `/part/{partID}`, and `/view/{id}.html` under the server's
+web root for Open in Browser, never with a credential. An image the HTML
+names by `cid:` counts as inline though Mailpit lists it under
+`Attachments` (seen on the bench). The message column follows the list's
+pick by id; the message and its headers are read when it is picked, the
+source when Raw is opened, a part when its preview is shown; everything
+is laid out when it arrives. Text shows the text part in a well, or the
+HTML's text with a note that it is derived; HTML shows the sanitised
+preview, the links (`hs_core::html::links`: an `<a>`'s http, https and
+mailto addresses, decoded, each once - each with Copy, Open in Browser
+and a pick for Copy Link) and the source in the read-only editor;
+Headers is a filterable `DataTable`; Raw the source in the read-only
+editor; Attachments a `DataTable` (Name, Type, Size, Disposition) with
+Save Attachment and an image preview up to Largest Attachment Previewed.
+`strip_tags` moved from `tool-api` to `hs_core::html` and both use it.
+The action row - Open in Browser (disabled with the reason where the
+server has no page of its own or the message no HTML), Save .eml, Copy
+Link, Copy Message ID, Share Body with AI - sits under the sub-tab's
+content. Save .eml and Save Attachment read the bytes in a Job with
+cancel (its title names no message), then the save dialog of
+`hs_core::download`. The AI context (`context::ai_context`) is the
+server, its counts and the picked message's header facts; its body only
+while Share Body with AI is on, which is off for every message when it
+is opened. Log lines name a message by its id.

@@ -12,7 +12,8 @@ use hs_core::service_http::{Http, seg};
 use serde_json::Value;
 
 use super::{
-    Address, ListQuery, Listing, MailError, MailProvider, Product, Result, ServerInfo, Summary,
+    Address, Attachment, ListQuery, Listing, MailError, MailProvider, Message, Product, Result,
+    ServerInfo, Summary,
 };
 
 pub struct Mailpit {
@@ -27,6 +28,11 @@ impl Mailpit {
     /// A GET, sent raw so that a failure becomes a [`MailError`] and never
     /// carries the URL: the status and the body, as text.
     async fn get(&self, path: &str) -> Result<(u16, String)> {
+        let (status, bytes) = self.get_bytes(path).await?;
+        Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+    }
+
+    async fn get_bytes(&self, path: &str) -> Result<(u16, Vec<u8>)> {
         let resp = self
             .http
             .request(reqwest::Method::GET, path)
@@ -35,11 +41,119 @@ impl Mailpit {
             .map_err(|e| MailError::from_transport(&e))?;
         let status = resp.status().as_u16();
         let body = resp
-            .text()
+            .bytes()
             .await
             .map_err(|e| MailError::from_transport(&e))?;
-        Ok((status, body))
+        Ok((status, body.to_vec()))
     }
+
+    /// A 2xx answer's body as JSON, or the failure.
+    async fn json(&self, path: &str) -> Result<Value> {
+        let (status, body) = self.get(path).await?;
+        if !(200..300).contains(&status) {
+            return Err(MailError::from_status(status, &body));
+        }
+        serde_json::from_str(&body).map_err(|_| MailError::NotAList)
+    }
+
+    /// A 2xx answer's bytes, or the failure.
+    async fn bytes(&self, path: &str) -> Result<Vec<u8>> {
+        let (status, body) = self.get_bytes(path).await?;
+        if !(200..300).contains(&status) {
+            return Err(MailError::from_status(
+                status,
+                &String::from_utf8_lossy(&body),
+            ));
+        }
+        Ok(body)
+    }
+}
+
+/// `/api/v1/message/{id}` and the rest: the id percent-encoded.
+fn message_path(id: &str, rest: &str) -> String {
+    format!("/api/v1/message/{}{rest}", seg(id))
+}
+
+fn attachment(v: &Value, inline: bool) -> Attachment {
+    let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    Attachment {
+        part_id: s("PartID"),
+        file_name: s("FileName"),
+        content_type: s("ContentType"),
+        content_id: s("ContentID"),
+        size: v.get("Size").and_then(Value::as_u64).unwrap_or(0),
+        inline,
+    }
+}
+
+/// One `Message`: its addresses, its text and HTML, and its parts - the
+/// inline ones first, then the attached. Mailpit lists an image of a
+/// `multipart/related` body under `Attachments` when its part says no
+/// `Content-Disposition: inline`; one the HTML names by `cid:` is shown in
+/// the body all the same, so it counts as inline.
+pub fn parse_message(v: &Value) -> Message {
+    let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let parts = |k: &str, inline: bool| -> Vec<Attachment> {
+        v.get(k)
+            .and_then(Value::as_array)
+            .map(|a| a.iter().map(|x| attachment(x, inline)).collect())
+            .unwrap_or_default()
+    };
+    let html = s("HTML");
+    let mut attachments = parts("Inline", true);
+    attachments.extend(parts("Attachments", false).into_iter().map(|mut a| {
+        if !a.content_id.is_empty() && html.contains(&format!("cid:{}", a.content_id)) {
+            a.inline = true;
+        }
+        a
+    }));
+    Message {
+        id: s("ID"),
+        message_id: s("MessageID"),
+        from: v.get("From").map(address).unwrap_or_default(),
+        to: addresses(v.get("To")),
+        cc: addresses(v.get("Cc")),
+        bcc: addresses(v.get("Bcc")),
+        reply_to: addresses(v.get("ReplyTo")),
+        subject: s("Subject"),
+        date: DateTime::parse_from_rfc3339(&s("Date"))
+            .ok()
+            .map(|d| d.with_timezone(&Utc)),
+        size: v.get("Size").and_then(Value::as_u64).unwrap_or(0),
+        tags: v
+            .get("Tags")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|t| t.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        text: s("Text"),
+        html,
+        attachments,
+    }
+}
+
+/// The headers object (a name to its values, names in alphabetical order)
+/// as rows of name and value.
+pub fn parse_headers(v: &Value) -> Vec<(String, String)> {
+    let Some(map) = v.as_object() else {
+        return Vec::new();
+    };
+    let mut rows = Vec::with_capacity(map.len());
+    for (name, values) in map {
+        match values {
+            Value::Array(a) => {
+                for x in a {
+                    rows.push((name.clone(), x.as_str().unwrap_or("").to_string()));
+                }
+            }
+            Value::String(x) => rows.push((name.clone(), x.clone())),
+            _ => {}
+        }
+    }
+    rows
 }
 
 /// The path of a page of the list: `messages` without a search, `search`
@@ -176,6 +290,33 @@ impl MailProvider for Mailpit {
             _ => Err(MailError::NotAList),
         }
     }
+
+    async fn message(&self, id: &str) -> Result<Message> {
+        let v = self.json(&message_path(id, "")).await?;
+        if v.get("ID").is_none() {
+            return Err(MailError::NotAList);
+        }
+        Ok(parse_message(&v))
+    }
+
+    async fn headers(&self, id: &str) -> Result<Vec<(String, String)>> {
+        Ok(parse_headers(
+            &self.json(&message_path(id, "/headers")).await?,
+        ))
+    }
+
+    async fn raw(&self, id: &str) -> Result<Vec<u8>> {
+        self.bytes(&message_path(id, "/raw")).await
+    }
+
+    async fn part(&self, id: &str, part_id: &str) -> Result<Vec<u8>> {
+        self.bytes(&message_path(id, &format!("/part/{}", seg(part_id))))
+            .await
+    }
+
+    fn rendered_url(&self, id: &str) -> Option<String> {
+        Some(format!("{}/view/{}.html", self.http.base, seg(id)))
+    }
 }
 
 #[cfg(test)]
@@ -221,6 +362,25 @@ mod tests {
         }));
         assert_eq!(l.matched, 7);
         assert_eq!(l.unread, Some(2));
+    }
+
+    /// Seen on the bench's Mailpit 1.34.1: the weekly report's chart, named
+    /// in the HTML by `cid:`, came under `Attachments`.
+    #[test]
+    fn an_image_the_html_names_by_cid_is_inline() {
+        let m = parse_message(&serde_json::json!({
+            "ID": "r",
+            "HTML": "<img src=\"cid:chart@bench.test\">",
+            "Inline": [],
+            "Attachments": [
+                {"PartID": "2.2", "FileName": "chart.png", "ContentType": "image/png",
+                 "ContentID": "chart@bench.test", "Size": 70},
+                {"PartID": "3", "FileName": "figures.csv", "ContentType": "text/csv",
+                 "ContentID": "", "Size": 24}
+            ]
+        }));
+        assert!(m.attachments[0].inline);
+        assert!(!m.attachments[1].inline);
     }
 
     #[test]

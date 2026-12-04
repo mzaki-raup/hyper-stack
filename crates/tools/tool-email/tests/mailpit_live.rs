@@ -82,3 +82,106 @@ fn mailpit_live_lists_pages_and_searches_the_seed() {
         );
     });
 }
+
+/// Each sample of the seed, read (FEAT-0149): its text or HTML, its links,
+/// its headers, its source and its parts. Reading marks a message read on
+/// Mailpit, so the test puts the read flags back as it found them.
+#[test]
+fn mailpit_live_reads_each_sample_of_the_seed() {
+    let Some(cfg) = server() else {
+        eprintln!("skipped: set HS_MAILPIT to a Mailpit's HTTP address");
+        return;
+    };
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let p = provider::open(&cfg).expect("opens");
+        let all = p
+            .list(&ListQuery {
+                start: 0,
+                limit: 50,
+                search: String::new(),
+            })
+            .await
+            .expect("list");
+        let unread: Vec<String> = all
+            .messages
+            .iter()
+            .filter(|m| m.read == Some(false))
+            .map(|m| m.id.clone())
+            .collect();
+        let find = |part: &str| {
+            all.messages
+                .iter()
+                .find(|m| m.subject.contains(part))
+                .map(|m| m.id.clone())
+                .unwrap_or_else(|| panic!("the seed has \"{part}\""))
+        };
+        let result = async {
+            let plain = p.message(&find("Welcome")).await.expect("plain");
+            assert!(!plain.text.trim().is_empty() && plain.attachments.is_empty());
+            let report = p.message(&find("weekly report")).await.expect("html");
+            assert!(!report.html.is_empty());
+            assert!(report.attachments.iter().any(|a| a.inline && a.is_image()));
+            assert!(
+                !hs_core::html::links(&report.html).is_empty(),
+                "the report's link"
+            );
+            let png = report
+                .attachments
+                .iter()
+                .find(|a| a.is_image())
+                .expect("png");
+            let bytes = p.part(&report.id, &png.part_id).await.expect("the image");
+            assert!(bytes.starts_with(b"\x89PNG"), "a PNG");
+            assert!(
+                p.rendered_url(&report.id)
+                    .is_some_and(|u| u.ends_with(".html"))
+            );
+            let invoice = p.message(&find("Invoice")).await.expect("invoice");
+            let csv = invoice
+                .attachments
+                .iter()
+                .find(|a| !a.inline)
+                .expect("the CSV");
+            assert!(csv.file_name.ends_with(".csv"), "{}", csv.file_name);
+            assert!(
+                !p.part(&invoice.id, &csv.part_id)
+                    .await
+                    .expect("csv")
+                    .is_empty()
+            );
+            let unicode = p.message(&find("café")).await.expect("unicode");
+            assert!(unicode.subject.contains("日本語"));
+            let meeting = p.message(&find("meeting")).await.expect("meeting");
+            assert_eq!(meeting.cc.len(), 2);
+            assert_eq!(meeting.bcc.len(), 1);
+            let reset = p.message(&find("Reset")).await.expect("reset");
+            let raw = p.raw(&reset.id).await.expect("raw");
+            assert!(String::from_utf8_lossy(&raw).contains("Subject:"));
+            let headers = p.headers(&reset.id).await.expect("headers");
+            assert!(headers.iter().any(|(k, _)| k == "Subject"));
+            let links = hs_core::html::links(&reset.html);
+            assert!(
+                !links.is_empty() || reset.text.contains("http"),
+                "the reset link"
+            );
+        }
+        .await;
+        // The read flags as they were: Mailpit's documented
+        // `PUT /api/v1/messages`, sent by the test only.
+        if !unread.is_empty() {
+            reqwest::Client::new()
+                .put(format!("{}/api/v1/messages", cfg.url))
+                .header("content-type", "application/json")
+                .body(serde_json::json!({"IDs": unread, "Read": false}).to_string())
+                .send()
+                .await
+                .expect("the flags put back");
+        }
+        result
+    });
+}

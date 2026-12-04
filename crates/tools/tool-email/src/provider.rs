@@ -4,11 +4,11 @@
 //! drawn from it - a verb a server cannot do is drawn disabled with the
 //! reason, never left out.
 //!
-//! The trait holds what the screens built so far ask: the server's facts
-//! and a page of the list. Reading one message, its raw source, an
-//! attachment, delete and the read flag are added by the items that draw
-//! them (FEAT-0149, FEAT-0150); a trait object grows by a method without
-//! a change to any caller.
+//! The trait holds what the screens built so far ask: the server's facts,
+//! a page of the list, one message with its headers, its raw source and
+//! its parts, and the server's own rendering of it. Delete and the read
+//! flag are added by the item that draws them (FEAT-0150); a trait object
+//! grows by a method without a change to any caller.
 
 use std::sync::Arc;
 
@@ -282,6 +282,48 @@ pub struct Listing {
     pub total_unread: Option<u64>,
 }
 
+/// A part of a message that is not its text or HTML body.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Attachment {
+    /// The server's id for the part, which [`MailProvider::part`] takes.
+    pub part_id: String,
+    pub file_name: String,
+    pub content_type: String,
+    /// `Content-ID`, by which an inline part is named in the HTML.
+    pub content_id: String,
+    pub size: u64,
+    /// Shown in the body (an inline image) rather than attached.
+    pub inline: bool,
+}
+
+impl Attachment {
+    pub fn is_image(&self) -> bool {
+        self.content_type.to_ascii_lowercase().starts_with("image/")
+    }
+}
+
+/// One message, read (§4.4): what every product's reading gives.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Message {
+    pub id: String,
+    pub message_id: String,
+    pub from: Address,
+    pub to: Vec<Address>,
+    pub cc: Vec<Address>,
+    pub bcc: Vec<Address>,
+    pub reply_to: Vec<Address>,
+    pub subject: String,
+    pub date: Option<DateTime<Utc>>,
+    pub size: u64,
+    pub tags: Vec<String>,
+    /// The text part; empty where there is none.
+    pub text: String,
+    /// The HTML part; empty where there is none.
+    pub html: String,
+    /// Inline parts first, then the attached ones.
+    pub attachments: Vec<Attachment>,
+}
+
 /// Every product answers to this.
 #[async_trait]
 pub trait MailProvider: Send + Sync {
@@ -297,6 +339,24 @@ pub trait MailProvider: Send + Sync {
 
     /// A page of the list, newest first, searched where `q.search` says.
     async fn list(&self, q: &ListQuery) -> Result<Listing>;
+
+    /// One message, by the list's id. Mailpit marks it read when it is
+    /// read this way (§4.3).
+    async fn message(&self, id: &str) -> Result<Message>;
+
+    /// The message's headers, name and value, in the server's order.
+    async fn headers(&self, id: &str) -> Result<Vec<(String, String)>>;
+
+    /// The message's source, the `.eml`.
+    async fn raw(&self, id: &str) -> Result<Vec<u8>>;
+
+    /// One part's bytes (an attachment or an inline image).
+    async fn part(&self, id: &str, part_id: &str) -> Result<Vec<u8>>;
+
+    /// The server's own rendering of the message's HTML, for Open in
+    /// Browser; `None` where the product has none (§4.1). Never carries a
+    /// credential: a server with basic auth asks the Browser to sign in.
+    fn rendered_url(&self, id: &str) -> Option<String>;
 }
 
 /// The provider for a resolved profile. Builds the HTTP client, which

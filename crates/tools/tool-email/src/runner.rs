@@ -14,7 +14,9 @@ use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
 use crate::profile::ConnectConfig;
-use crate::provider::{self, Caps, ListQuery, Listing, MailError, Product, ServerInfo};
+use crate::provider::{
+    self, Caps, ListQuery, Listing, MailError, MailProvider, Message, Product, ServerInfo,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
@@ -29,10 +31,22 @@ pub enum Cmd {
     List(ListQuery),
     /// The facts and the page on screen, again. Several waiting are one.
     Refresh,
+    /// One message and its headers, by the list's id.
+    Message(String),
+    /// A message's source, when the Raw tab asks.
+    Raw(String),
+    /// One part's bytes for its preview: the message's id and the part's.
+    Part(String, String),
 }
 
+/// A message and its headers, as one answer.
+pub type Read = (Message, Vec<(String, String)>);
+
+/// An answer for one message (or one part), keyed, so a late answer for a
+/// message the user has since left is not shown under the one on screen.
+pub type For<K, T> = Option<(K, Result<T, MailError>)>;
+
 /// What the session task writes and the tab reads.
-#[derive(Debug)]
 pub struct Shared {
     pub status: Status,
     pub info: ServerInfo,
@@ -42,6 +56,12 @@ pub struct Shared {
     pub listing: Option<(ListQuery, Result<Listing, MailError>)>,
     /// A list is being read.
     pub busy: bool,
+    pub message: For<String, Read>,
+    pub raw: For<String, Vec<u8>>,
+    pub part: For<(String, String), Vec<u8>>,
+    /// The provider, once connected: a download runs as a Job of its own
+    /// beside the session's queue.
+    pub provider: Option<Arc<dyn MailProvider>>,
 }
 
 /// One tab's connection. Dropping it ends the task.
@@ -64,6 +84,10 @@ impl Session {
             caps,
             listing: None,
             busy: false,
+            message: None,
+            raw: None,
+            part: None,
+            provider: None,
         }));
         let (tx, mut rx) = mpsc::channel::<Cmd>(8);
         let sh = shared.clone();
@@ -81,6 +105,7 @@ impl Session {
                     g.info = info;
                     g.caps = p.caps();
                     g.status = Status::Ready;
+                    g.provider = Some(p.clone());
                     p
                 }
                 Err(e) => {
@@ -105,6 +130,29 @@ impl Session {
                             Some(q) => q,
                             None => continue,
                         }
+                    }
+                    // A message's id, never its subject, in a log line (§6).
+                    Cmd::Message(id) => {
+                        let r = match p.message(&id).await {
+                            Ok(m) => p.headers(&id).await.map(|h| (m, h)),
+                            Err(e) => Err(e),
+                        };
+                        tracing::debug!("email: read message {id}: {}", r.is_ok());
+                        sh.lock().message = Some((id, r));
+                        waker.request_repaint();
+                        continue;
+                    }
+                    Cmd::Raw(id) => {
+                        let r = p.raw(&id).await;
+                        sh.lock().raw = Some((id, r));
+                        waker.request_repaint();
+                        continue;
+                    }
+                    Cmd::Part(id, part) => {
+                        let r = p.part(&id, &part).await;
+                        sh.lock().part = Some(((id, part), r));
+                        waker.request_repaint();
+                        continue;
                     }
                 };
                 sh.lock().busy = true;
@@ -149,6 +197,24 @@ impl Session {
     /// The newest list answer, once.
     pub fn take_listing(&self) -> Option<(ListQuery, Result<Listing, MailError>)> {
         self.shared.lock().listing.take()
+    }
+
+    /// The newest message answer, once.
+    pub fn take_message(&self) -> For<String, Read> {
+        self.shared.lock().message.take()
+    }
+
+    pub fn take_raw(&self) -> For<String, Vec<u8>> {
+        self.shared.lock().raw.take()
+    }
+
+    pub fn take_part(&self) -> For<(String, String), Vec<u8>> {
+        self.shared.lock().part.take()
+    }
+
+    /// The provider, once connected.
+    pub fn provider(&self) -> Option<Arc<dyn MailProvider>> {
+        self.shared.lock().provider.clone()
     }
 
     /// Queue a request. A full queue refuses it: the caller asks again.

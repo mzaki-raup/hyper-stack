@@ -2,6 +2,7 @@
 //! catcher holds, read through one provider trait - Mailpit first. A tab
 //! per server; nothing of a message is written to disk or to a log.
 
+pub mod context;
 pub mod error;
 pub mod profile;
 pub mod provider;

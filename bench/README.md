@@ -91,6 +91,7 @@ The limits are ceilings (`mem_limit`); idle use is much lower.
 | `elk` | elasticsearch 8.15 (512 MB heap), kibana | 2.6 GB | about 1.6 GB |
 | `cassandra` | cassandra (Apache Cassandra 5.0, one node, 512 MB heap) | 1.5 GB | about 0.8 GB |
 | `etl` | hop (Apache Hop 2.20, kept alive for `docker exec` / `docker cp`) | 0.9 GB | about 0.4 GB |
+| `mail` | mailpit, mailcatcher, mailhog, smtp4dev, inbucket (the Email activity's SMTP catchers) | 1 GB | about 0.2 GB |
 | `tools` | nats-box (only run by the NATS seed) | - | - |
 
 `core` + `queue` fit easily in 16 GB with the OS (about 3-4 GB in practice);
@@ -701,6 +702,40 @@ the activity's phase 1 is exercised against; they carry the Apache licence
 headers, which must stay if they are committed as fixtures, with their
 provenance beside them) and runs one sample pipeline with `hop-run.sh` to show
 the runtime works. Phase 2's Hop Server is not part of the kit yet.
+
+## Mail catchers (profile `mail`)
+
+The Email activity's five SMTP catchers (`docs/tools/email.md` §8.4), all
+running together, each on its own web (API) port and SMTP port:
+
+| Service | Image | Web / API | SMTP | Live test variable |
+|---|---|---|---|---|
+| Mailpit | `axllent/mailpit:v1.34` | `$MAILPIT_PORT` (8025) | `$MAILPIT_SMTP_PORT` (1025) | `HS_MAILPIT=http://<host>:8025` |
+| MailCatcher | `sj26/mailcatcher:v0.11.0` | `$MAILCATCHER_PORT` (1080) | `$MAILCATCHER_SMTP_PORT` (1026) | `HS_MAILCATCHER=http://<host>:1080` |
+| MailHog | `mailhog/mailhog:v1.0.1` | `$MAILHOG_PORT` (8026) | `$MAILHOG_SMTP_PORT` (1027) | `HS_MAILHOG=http://<host>:8026` |
+| smtp4dev | `rnwood/smtp4dev:v3` | `$SMTP4DEV_PORT` (5080) | `$SMTP4DEV_SMTP_PORT` (2525) | `HS_SMTP4DEV=http://<host>:5080` |
+| Inbucket | `inbucket/inbucket:latest` | `$INBUCKET_PORT` (9002) | `$INBUCKET_SMTP_PORT` (2500) | `HS_INBUCKET=http://<host>:9002` |
+
+```bash
+docker compose --profile mail up -d
+./seed/seed-all.sh mail
+```
+
+- **No authentication** on any of them as the bench runs them; the
+  activity's credential kinds are tested against recorded answers.
+- **Mail lives in memory**: no volume, so a restart empties a catcher and
+  the next `seed-mail.sh` fills it again. The seed leaves a catcher that
+  already holds mail alone, so a re-run never doubles the set.
+- **The sample set** (`seed/seed-mail.sh`, sent over SMTP from Python's
+  `smtplib` on the machine that runs the kit, to `ada@bench.test`): a plain
+  message; an HTML one with an inline PNG and a link; one with a CSV
+  attachment; a subject outside ASCII (RFC 2047); one with Cc to
+  `barbara@` and `dennis@` and a Bcc to `linus@`; a password reset with a
+  link (`token=demo-reset-token-0001`, a placeholder). Six messages per
+  catcher; Inbucket files them by recipient, so `ada`'s mailbox holds all
+  six and `barbara`, `dennis` and `linus` hold the meeting.
+- Measured on 2026-12-04 after seeding: about 190 MB for all five
+  (smtp4dev 113 MB of it).
 
 ## Fixtures (`fixtures/`)
 

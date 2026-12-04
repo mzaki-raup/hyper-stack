@@ -122,6 +122,7 @@ the fixtures behind them.
 | [NoSQL](#nosql-mongodb-and-couchdb) | Containers, find, aggregate, indexes, documents; **Qdrant** too; **Cassandra / ScyllaDB** keyspaces, tables and rows with reviewed writes and a CQL console; an **Elasticsearch / OpenSearch** cluster's Search tab with Kibana's saved objects, and its health on the dashboard |
 | [Logs](#logs) | Local, SSH, command, journald, Windows Event Log, Grafana, **Elasticsearch / OpenSearch**, web-server (HTTP) and pasted sources; merge, statistics, alerts; parsers, filters, find, bookmarks; Open in Kibana |
 | [Queue](#queue) | RabbitMQ, Kafka, Redis Streams, NATS and MQTT: destinations with depth, peek without consuming, publish, consumer lag, guarded purge |
+| [Email](#email) | The test mail a local SMTP catcher holds - **Mailpit**, **MailCatcher**, **MailHog**, **smtp4dev** and **Inbucket**: the list with search and Live, the message beside it, delete and mark read, guarded; it never sends mail |
 | [Automation](#automation) | Jenkins, TeamCity, GitHub Actions, GitLab CI, Forgejo Actions, AWX and Puppet: jobs and runs, run with parameters, follow the log, guarded cancel |
 | [Tracker](#tracker) | Jira, Redmine, GitHub, GitLab and Forgejo issues and Confluence pages: queries, read, change status, edit with a review, comment, file new items |
 | [Identity](#identity) | Keycloak: users, groups, realm and client roles, clients, sessions, login and admin events, realm settings, realm export; LDAP directories: users and groups; every write guarded and audited |
@@ -617,6 +618,24 @@ One tab per message broker: **RabbitMQ** (through its management API), **Kafka**
 - **Guards** - Purge asks first, Delete asks for the name to be typed, and a protected environment's tab is read-only with the driver refusing writes too.
 - **Credentials** - username and password, token or API key, whichever the broker takes, in the vault; Kafka SASL PLAIN, SCRAM-SHA-256/512 and OAUTHBEARER.
 
+### Email
+
+One tab per **SMTP catcher** - the server a developer's application "sends" its test mail to: **Mailpit**, **MailCatcher**, **MailHog**, **smtp4dev** and **Inbucket**, each through its own HTTP API behind one provider. The home tab is a dashboard of the saved servers with the messages and unread mail of the open ones; Settings → Email holds the servers (the URL, a credential that is None by default or a username and password, token or API key kept in the vault, Verify TLS and a CA file, Test Connection with the product and its version) and three settings: **Live Refresh Every** (5 s), **Messages per Page** (50) and **Largest Attachment Previewed** (5 MB). It is not a mail client: it reads catchers, never a real mailbox, and **it never sends mail** - no compose, reply, release or relay.
+
+| | |
+|---|---|
+| ![Email dashboard](docs/screenshots/email-dashboard.png) | ![A Mailpit tab](docs/screenshots/email-mailpit.png) |
+| **Dashboard** - five saved servers, each with its product's coloured mark, and the messages and unread mail of the servers open in tabs | **A server's tab** - the list (subject first) beside the picked message, here a weekly report on its HTML tab: the sanitised preview in blocks, its links and its source |
+| ![An Inbucket mailbox](docs/screenshots/email-inbucket-mailbox.png) | |
+| **Mailboxes** - Inbucket's `barbara` mailbox picked above the search field | |
+
+- **The list** - the unread mark (where the server keeps the flag) and the attachment mark, then Subject, From, Received, Size and To, newest first, with the status line and paging. The search goes to the server where it searches (Mailpit's `from:`, `to:`, `subject:`, `is:unread`, `has:attachment` …; MailHog's sender, recipient or content; smtp4dev's terms) and is done in HyperStack elsewhere, which the status line says. Click, Ctrl+click and Shift+click select several; the arrow keys walk the list.
+- **Mailboxes** - smtp4dev's are listed by the server; Inbucket cannot list its own, so the connection names the ones to watch (Settings → Email → **Mailboxes**). The Mailbox field above the search picks or types one.
+- **The message** beside the list - its facts (From, To, Cc, Bcc, Reply-To, Date, Size), then **Text**, **HTML** (a sanitised text preview that fetches nothing and runs nothing, the message's links with Copy and Open in Browser, and the source), **Headers**, **Raw** and **Attachments** (save one, preview an image). **Open in Browser** shows the server's own rendering in the Browser activity, never with a password in the address; **Save .eml**, **Copy Link** and **Copy Message ID**. Every product's raw source is read by one MIME decoder, and a message that will not decode is shown by its headers and source.
+- **Delete** asks first, naming the message or the count; **Delete All** wants the server's name typed back; **Mark Read** and **Mark Unread** where the server keeps the flag. A verb the server cannot do is drawn disabled with the reason, and a protected environment's tab refuses every write until **Allow Writes**.
+- **Live** lists the page again every few seconds while the tab is shown, new mail at the top and the selection kept.
+- **Private by design** - nothing of a message is logged or written to disk unless you save it, and the AI assistant sees a message's header facts only, its body only while **Share Body with AI** is on for that message.
+
 ### NoSQL (MongoDB and CouchDB)
 
 | | |
@@ -922,7 +941,7 @@ Full reasoning in [docs/08-decisions.md](docs/08-decisions.md).
 | Identity (Keycloak, LDAP) | [tools/idm.md](docs/tools/idm.md) | Built (Active Directory mode open) |
 | Analytics (Metabase, Tableau Server, SAS Viya, Superset, Power BI Report Server, Grafana) | [tools/analytics.md](docs/tools/analytics.md) | Built, read-only |
 | ETL (Apache Hop) | [tools/etl.md](docs/tools/etl.md) | Built in part: tree, search and canvas; node detail and Hop Server planned |
-| Email (Mailpit, MailCatcher, MailHog, smtp4dev, Inbucket) | [tools/email.md](docs/tools/email.md) | Planned |
+| Email (Mailpit, MailCatcher, MailHog, smtp4dev, Inbucket) | [tools/email.md](docs/tools/email.md) | Built (the gate and part of the on-screen check open) |
 
 ## Build and run
 

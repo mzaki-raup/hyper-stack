@@ -375,6 +375,9 @@ pub struct HyperStackApp {
     pending_actions: Vec<Action>,
     fallback_notice_open: bool,
     first_frame_done: bool,
+    /// The CJK fallback font has been installed, or there is none
+    /// (BUG-0105).
+    fallback_fonts_installed: bool,
     confirm_revert: bool,
     workspace_dialog: WorkspaceDialog,
     update_badge: Option<String>,
@@ -424,6 +427,12 @@ impl HyperStackApp {
         open: Vec<std::path::PathBuf>,
     ) -> Self {
         hs_ui::fonts::prefetch_system_fonts();
+        {
+            // The CJK fallback is read on the scan thread; a frame installs
+            // it once it has been looked for (BUG-0105).
+            let ctx = cc.egui_ctx.clone();
+            hs_ui::fonts::wake_when_fallback_read(move || ctx.request_repaint());
+        }
         hs_term::shells::prefetch();
         hs_ui::icons::install_fonts(&cc.egui_ctx);
         hs_ui::icons::install_image_loaders(&cc.egui_ctx);
@@ -533,6 +542,7 @@ impl HyperStackApp {
             meta_dirty: false,
             pending_actions: Vec::new(),
             first_frame_done: false,
+            fallback_fonts_installed: false,
             confirm_revert: false,
             workspace_dialog: WorkspaceDialog::None,
             update_badge: None,
@@ -1582,6 +1592,7 @@ impl HyperStackApp {
             "settings:tracker" => self.open_settings(Some(settings_ui::Page::Tracker)),
             "settings:identity" => self.open_settings(Some(settings_ui::Page::Identity)),
             "settings:analytics" => self.open_settings(Some(settings_ui::Page::Analytics)),
+            "settings:email" => self.open_settings(Some(settings_ui::Page::Email)),
             "settings:editor" => self.open_settings(Some(settings_ui::Page::Editor)),
             // The ETL activity's routes (docs/tools/etl.md §3.4): the page,
             // an empty Add Hop Project form, and one project's form.
@@ -1615,7 +1626,8 @@ impl HyperStackApp {
             | "settings:automation:new"
             | "settings:tracker:new"
             | "settings:identity:new"
-            | "settings:analytics:new" => {
+            | "settings:analytics:new"
+            | "settings:email:new" => {
                 use hs_core::connections as c;
                 let (page, kind) = match action {
                     "settings:containers:new" => {
@@ -1629,6 +1641,7 @@ impl HyperStackApp {
                     "settings:analytics:new" => {
                         (settings_ui::Page::Analytics, c::ANALYTICS_KINDS[0])
                     }
+                    "settings:email:new" => (settings_ui::Page::Email, c::EMAIL_KINDS[0]),
                     _ => (settings_ui::Page::Tracker, c::TRACKER_KINDS[0]),
                 };
                 self.open_settings(Some(page));
@@ -4731,6 +4744,14 @@ impl eframe::App for HyperStackApp {
             self.switching = None;
             self.switch_to_workspace(&name);
         }
+        // The CJK fallback, once the scan thread has looked for it: the
+        // fonts installed at start-up did not have it yet (BUG-0105).
+        if !self.fallback_fonts_installed && hs_ui::fonts::fallback_read() {
+            self.fallback_fonts_installed = true;
+            if hs_ui::fonts::cjk_font().is_some() {
+                hs_ui::fonts::install(ctx, &font_choice(&self.services));
+            }
+        }
         if !self.first_frame_done {
             self.first_frame_done = true;
             if let Some(st) = self.services.updater.mark_started_ok() {
@@ -5535,6 +5556,8 @@ fn shows_new_tab(group: Option<&str>) -> bool {
                 | "analytics"
                 // An ETL tab is a saved Hop project.
                 | "etl"
+                // An Email tab is a saved mail server.
+                | "email"
                 // A container tab is a host, picked on the dashboard or
                 // in the sidebar; a tab with no host in it is not a new
                 // document, it is the dashboard in a closable tab
@@ -5851,6 +5874,8 @@ pub(crate) fn activity_colour(id: &str) -> egui::Color32 {
         "analytics" => egui::Color32::from_rgb(0x50, 0x9e, 0xe3),
         // Apache Hop's blue, deeper than Analytics'.
         "etl" => egui::Color32::from_rgb(0x2f, 0x6f, 0xb7),
+        // Mailpit's green.
+        "email" => egui::Color32::from_rgb(0x00, 0xb7, 0x86),
         "settings" => egui::Color32::from_rgb(0x9c, 0xa3, 0xaf),
         _ => egui::Color32::from_rgb(0x9c, 0xa3, 0xaf),
     }
@@ -5979,6 +6004,7 @@ mod tests {
             "tracker",
             "analytics",
             "etl",
+            "email",
             // Settings is one tab, always open, so a + beside it could
             // only open a second of the same thing (owner's report,
             // CR-0029). It used to keep the button.

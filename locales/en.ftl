@@ -6002,6 +6002,193 @@ analytics-explore-query = Query
 analytics-explore-hint = A LogQL query, such as a stream selector with an app label and a filter.
 analytics-explore-not-run = Not run yet. Write a query and press Run Query.
 
+## Email activity (docs/tools/email.md)
+tool-email = Email
+email-dashboard-sub = The test mail a local SMTP catcher holds (Mailpit, MailCatcher, MailHog, smtp4dev, Inbucket), listed, searched and read without leaving HyperStack. It never sends mail.
+email-stat-servers = Servers
+email-stat-messages = Messages
+email-stat-unread = Unread
+email-add = Add Mail Server
+email-saved = Saved Servers
+email-servers = Mail Servers
+email-none = No mail servers yet. Add one with Add Mail Server.
+email-open = Open this server in a tab
+email-pick-hint = Choose a mail server on the left, or add one.
+email-no-profile = This server's connection profile no longer exists.
+email-vault-locked = The vault is locked. Unlock it to sign in to this server.
+email-missing-vars = Undefined variables: { $names }
+email-connecting = Connecting to { $server }…
+email-retry = Retry
+email-edit-connection = Edit Connection
+email-header-server = Server
+email-header-messages = Messages
+email-header-tls = TLS
+email-header-tls-off = Not verified
+email-list = List
+email-list-tip = Show or hide the message list
+email-refresh = Refresh
+email-refresh-tip = Read the server's counts and the page on screen again
+email-search = Search
+email-search-hint = Search…
+email-search-tip = Matches sender, recipients and subject. Press Enter to search.
+email-mailbox = Mailbox
+email-mailbox-hint = Mailbox
+email-mailbox-tip = The mailbox to list: picked from the server's (smtp4dev) or the connection's (Inbucket), or typed. Press Enter to read it.
+email-delete-all-mailbox-body = Every message in the mailbox { $mailbox } on { $server } is deleted, and the mail cannot be brought back. Type the server's name, { $server }, to go ahead.
+email-search-tip-fields =MailHog's search: from:… or to:… for the sender or a recipient, anything else is looked for in the whole message. Press Enter to search.
+email-search-tip-local = This server cannot search, so the messages listed are searched here, by sender, recipients and subject. Press Enter to search.
+email-status-local = { $text } · searched here
+email-status-capped = { $text } · the newest 5,000 kept
+email-undecoded = This message would not decode ({ $reason }), so it is shown by its headers and its raw source.
+email-search-tip-syntax =Mailpit's own search, passed through as typed: plain words, or from:, to:, subject:, is:unread, has:attachment, before: and after:. Press Enter to search.
+email-loading = Listing messages…
+email-empty = No mail caught yet.
+email-empty-search = Nothing matches this search.
+email-copy-row = Copy Row
+email-col-from = From
+email-col-to = To
+email-col-subject = Subject
+email-col-received = Received
+email-col-size = Size
+email-status = { $count ->
+    [one] 1 message
+   *[other] { $count } messages
+}
+email-status-matched = { $matched } of { $total } messages match
+email-status-unread = { $text } · { $unread } unread
+email-paging = { $from }–{ $to } of { $total }
+email-previous = Previous
+email-next = Next
+email-message = Message
+email-pick-message = Pick a message to read it here.
+email-fact-from = From
+email-fact-to = To
+email-fact-cc = Cc
+email-fact-bcc = Bcc
+email-fact-date = Date
+email-fact-size = Size
+email-fact-tags = Tags
+email-error-refused = { $product } at { $server } did not answer: the connection was refused.
+email-error-closed = { $product } at { $server } did not answer: it closed the connection.
+email-error-timeout = { $product } at { $server } did not answer: the request timed out.
+email-error-tls = { $product } at { $server } could not be reached securely: the TLS handshake failed. Check Verify TLS, the CA File and whether the URL should be http.
+email-error-unreachable = { $product } at { $server } did not answer. Is the server running, and is the URL right?
+email-error-credentials = { $product } at { $server } refused the credentials (401).
+email-error-forbidden = { $product } at { $server } refused this request (403).
+email-error-status = { $product } at { $server } answered { $code }.
+email-error-status-said = { $product } at { $server } answered { $code }: { $said }.
+email-error-not-a-list = { $product } at { $server } answered, but not with a message list.
+email-error-looks-like = This server looks like { $other }, not { $product }.
+email-error-other = { $product } at { $server }: { $detail }.
+email-reading = Reading the message…
+email-fact-reply-to = Reply-To
+email-sub-text = Text
+email-sub-html = HTML
+email-sub-headers = Headers
+email-sub-raw = Raw
+email-sub-attachments = Attachments ({ $count })
+email-no-text = This message has no text.
+email-text-derived = This message has no text part: this is its HTML part's text, derived with the tags stripped.
+email-no-html = This message has no HTML part.
+email-html-preview = Preview
+email-html-links = Links
+email-html-source = Source
+email-no-links = This message holds no links.
+email-link-copy = Copy this link
+email-link-open = Open this link in the Browser activity
+email-link-pick = Pick this link for Copy Link
+email-col-header = Header
+email-col-value = Value
+email-no-headers = This message has no headers.
+email-col-name = Name
+email-col-type = Type
+email-col-disposition = Disposition
+email-attach-inline = Inline
+email-attach-attached = Attached
+email-no-attachments = This message has no attachments.
+email-attach-pick = Pick an attachment to save or preview it.
+email-attach-save = Save Attachment…
+email-attach-no-preview = Only images are previewed here.
+email-attach-too-large = This image is larger than Largest Attachment Previewed (Settings → Email), so it is not previewed.
+email-open-browser = Open in Browser
+email-open-browser-tip = The server's own rendering, in the Browser activity. That page loads the message's remote images, which the preview here never does.
+email-open-browser-none = This server has no page of its own for a message's HTML.
+email-open-browser-no-html = This message has no HTML part to render.
+email-save-eml = Save .eml…
+email-save-eml-tip = Save the message's source where you choose
+email-copy-link = Copy Link
+email-copy-link-tip = Copy the link picked on the HTML tab
+email-copy-id = Copy Message ID
+email-share-body = Share Body with AI
+email-share-body-tip = Let the AI assistant read this message's body. Off for every message when it is opened; the assistant otherwise sees the header facts only.
+email-job-save = Save a message part
+email-job-cancelled = Cancelled.
+email-saved-to = Saved to { $path }.
+email-live = Live
+email-live-tip = List the page on screen again every { $secs } s while this tab is shown (Settings → Email)
+email-delete = Delete
+email-delete-tip = Delete the selected messages (Delete in the list)
+email-delete-all = Delete All
+email-delete-all-tip = Delete every message this server holds
+email-mark-read = Mark Read
+email-mark-read-tip = Mark the selected messages read
+email-mark-unread = Mark Unread
+email-mark-unread-tip = Mark the selected messages unread
+email-delete-title = Delete Message?
+email-delete-one-body = Delete “{ $subject }” from this server? It cannot be brought back.
+email-delete-many-body = Delete { $count } messages from this server? They cannot be brought back.
+email-delete-all-title = Delete All Messages?
+email-delete-all-body = Every message { $server } holds is deleted, and the mail cannot be brought back. Type the server's name, { $server }, to go ahead.
+email-allow-writes = Allow Writes
+email-allow-writes-tip = { $env } is a protected environment, so this tab is read-only. Allow writes for this tab only.
+email-allow-writes-title = Allow Writes?
+email-allow-writes-body = This server belongs to the protected environment { $env }. Delete, Delete All and the mark verbs stay allowed for this tab until it reconnects or closes; each delete still asks first.
+email-why-read-only = This connection is read-only: its profile says so. Change it in Settings → Email.
+email-why-protected = { $env } is a protected environment, so this tab is read-only. Use Allow Writes in the toolbar first.
+email-why-no-read-flag = This server keeps no read flag, so messages cannot be marked read or unread.
+email-why-read-only-flag = This server can mark a message read but never unread.
+email-why-nothing-picked = Select one or more messages first.
+email-read-note = { $product } marks a message read when it is opened, so reading here changes its read flag on the server.
+email-job-delete = Delete messages
+email-job-delete-all = Delete all messages
+email-job-mark = Mark messages
+email-deleted = { $count ->
+    [one] Deleted 1 message.
+   *[other] Deleted { $count } messages.
+}
+email-deleted-all = Deleted every message.
+email-marked-read = { $count ->
+    [one] Marked 1 message read.
+   *[other] Marked { $count } messages read.
+}
+email-marked-unread = { $count ->
+    [one] Marked 1 message unread.
+   *[other] Marked { $count } messages unread.
+}
+
+## Settings → Email
+settings-email = Email
+settings-email-sub = Local SMTP catchers (Mailpit) and the bounds their tabs work within.
+settings-email-servers = Mail Servers
+settings-email-none = No mail servers yet. Add one with Add Mail Server.
+settings-email-select-hint = Choose a mail server on the left, or add one.
+settings-email-limits = Limits
+settings-email-live = Live Refresh Every
+settings-email-page = Messages per Page
+settings-email-preview = Largest Attachment Previewed
+settings-email-limits-hint = Live re-lists the first page this often while its tab is in front; a page lists this many messages; an attachment larger than the limit is not previewed.
+
+## Mail server connection form
+conn-email-section = Server
+conn-email-url = URL
+conn-email-url-hint = The server's web address, with its web root where it has one, for example http://127.0.0.1:8025 or https://mail.example.test/mailpit. Put a sign-in in the credential, not in the address.
+conn-email-mailboxes = Mailboxes
+conn-email-mailboxes-hint = Inbucket cannot list its mailboxes: name the ones to watch, separated by commas (a mailbox is the part of an address before the @).
+conn-email-hint-none =A catcher on this machine usually has no sign-in: nothing is sent.
+conn-email-hint-password = The user and password of the server's basic authentication. The password is stored in the vault.
+conn-email-hint-token = Sent as a bearer token, for a server behind a gateway. Stored in the vault.
+conn-email-hint-key = Sent in the header named here, for a server behind a gateway. Stored in the vault.
+
 ## Settings → Analytics
 settings-analytics = Analytics
 settings-analytics-sub = BI servers (Metabase, Tableau, SAS Viya, Superset, Power BI Report Server, Grafana) and how their tabs read them.

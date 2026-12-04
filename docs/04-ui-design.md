@@ -766,6 +766,12 @@ includes clickable color-scheme swatches, interface font and size, window-tab
 width, editor file-tab width, and tab gap. The terminal and editor pages carry
 their own font and size; three bundled Nerd Font Mono families are listed in
 `assets/fonts/README.md`, along with fonts installed on the machine.
+Every family ends with an installed CJK font where the machine has one
+(Windows Microsoft YaHei, Yu Gothic, Meiryo or MS Gothic; macOS PingFang or
+Hiragino; Linux Noto Sans CJK - the first found), after the bundled and
+emoji fonts, so Chinese, Japanese and Korean text draws as glyphs rather
+than boxes; it is read once on the font-scan thread, and nothing is
+bundled or copied (BUG-0105, 2026-12-04).
 
 The **Security** page's credentials grid ends with an **Action** column,
 right-most: **Reveal Secret** (eye) and **Edit Secret** (pencil), icons only,

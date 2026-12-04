@@ -29,6 +29,7 @@ pub struct Settings {
     pub idm: Idm,
     pub analytics: Analytics,
     pub etl: Etl,
+    pub email: Email,
     pub scratchpad: Scratchpad,
 }
 
@@ -178,6 +179,30 @@ impl Default for Etl {
         Self {
             max_file_mb: 16,
             max_nodes: 2000,
+        }
+    }
+}
+
+/// Settings → Email: the bounds a mail catcher's tab works within
+/// (`docs/tools/email.md` §3.4, §7). The servers are connection profiles,
+/// not settings.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Email {
+    /// How often Live re-lists the first page, in seconds.
+    pub live_secs: u32,
+    /// How many messages one page lists.
+    pub page_size: u32,
+    /// The largest attachment previewed, in megabytes.
+    pub preview_mb: u32,
+}
+
+impl Default for Email {
+    fn default() -> Self {
+        Self {
+            live_secs: 5,
+            page_size: 50,
+            preview_mb: 5,
         }
     }
 }
@@ -680,6 +705,7 @@ impl Default for Settings {
             idm: Idm::default(),
             analytics: Analytics::default(),
             etl: Etl::default(),
+            email: Email::default(),
             scratchpad: Scratchpad::default(),
         }
     }

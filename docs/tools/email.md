@@ -1,6 +1,6 @@
 # Tool spec — Email
 
-**Status:** draft, decisions recorded (§10) · **Last updated:** 2026-12-01 · **Phase:** S
+**Status:** built (FEAT-0148 to FEAT-0152), the gate open · **Last updated:** 2026-12-05 · **Phase:** S
 (`docs/10-depth-programme.md`) · **Decisions:** ADR-038
 
 ## 1. Purpose
@@ -82,8 +82,11 @@ and its address; the grip to reorder; right-click Open, Edit, Delete
   right through `toolbar::hard_right`. A verb the server cannot do is
   drawn disabled with the reason as its tooltip, never left out.
 - **The list** (left, resizable, hideable): a search field, then a
-  `DataTable` - the unread mark, From, To, Subject, Received, Size and an
-  attachment mark - newest first, with the status line under it (count
+  `DataTable` - the unread mark and the attachment mark first, where a
+  narrow column still shows them, then Subject (the widest, what a reader
+  scans by), From, Received, Size and To (the screen check of FEAT-0149:
+  beside the message column, Subject behind From and To showed six
+  letters) - newest first, with the status line under it (count
   and unread). A server with **mailboxes** (smtp4dev, Inbucket) has a
   `form::pick_field` for the mailbox above the search field (§4.2).
 - **The message** (right, beside the list, where long content has room -
@@ -136,8 +139,8 @@ from it:
 | Parsed Cc and Bcc | yes | no | no (from headers) | yes | no (from headers) |
 | Tags | yes | no | no | no | no |
 | Mailboxes | no | no | no | listed by the server | named by the user |
-| Version from the API | `/api/v1/info` | no | no | `/api/Version` | no |
-| A rendered-HTML address | `/view/{id}.html` | `/messages/{id}.html` | no | `/api/Messages/{id}/html` | to be confirmed |
+| Version from the API | `/api/v1/info` | no | no | `/api/Version` | `/serve/status` (seen 2026-12-04) |
+| A rendered-HTML address | `/view/{id}.html` | `/messages/{id}.html` | no | no: `/api/Messages/{id}/html` is served as `text/plain` (seen 2026-12-04) | `/serve/mailbox/{name}/{id}/html` (confirmed 2026-12-04) |
 
 Where a server has no search or no paging, the tab searches and pages
 what it listed, in memory, and says the search is local. Where it has no
@@ -443,7 +446,203 @@ settled:
 7. **A provider trait** (ADR-038), unlike ETL: five products is what a
    trait is for.
 
-## What is implemented (2026-12-01)
+## What is implemented
 
-Nothing yet: this is the specification. Ledger FEAT-0148 to FEAT-0152
-under task version v0.12.0.
+Specified 2026-12-01; ledger FEAT-0148 to FEAT-0152 under task version
+v0.12.0. All five are built (2026-12-04/05) as the paragraphs below say,
+with all five providers live against the bench and seen on screen on
+2026-12-05; the gate and part of the on-screen check (multi-select, a
+protected environment, the message's Headers, Raw, saves and image
+preview, the AI toggle, a narrow window) are still open. Push updates,
+Mailpit's extras and smtp4dev's sessions stay as §4.7 says.
+
+### As built (FEAT-0148, 2026-12-04)
+
+`crates/tools/tool-email/` with `EmailFactory` (id `email`, Infra, on
+the rail after Queue). `provider.rs` holds `MailProvider` with the part
+this item draws - `info` and `list` - and the shared types (`ServerInfo`,
+`Summary`, `Address`, `ListQuery`, `Listing`); reading a message, its
+raw source, an attachment, delete and the read flag are methods the
+items that draw them add (FEAT-0149, FEAT-0150). The whole capability
+table of §4.1 is there now, as `Product::caps` for all five products,
+tested row by row; Inbucket's rendered-HTML address reads as absent until
+FEAT-0152 confirms it. `Message` and `Attachment` come with FEAT-0149,
+the first code that fills them. The Mailpit provider reads
+`/api/v1/info` (sent raw: a 401 or 403 fails, a 404 or an odd answer
+leaves the version empty), lists with `/api/v1/messages?start=&limit=`
+and searches with `/api/v1/search?query=` - the text percent-encoded
+whole, so Mailpit's syntax arrives as typed - reading `messages_count`
+and `messages_unread` and falling back to `total` and `unread`; the
+shapes are those of Mailpit's OpenAPI document, read 2026-12-04.
+Test Connection says "Mailpit 1.34.1"; a server with no version that
+also refuses the list is probed for the other four products' shapes and
+said to look like the one that answers. A failure is a `MailError` (refused,
+closed, timed out, TLS, unreachable, 401, 403, another status with the
+server's own words, not a message list, looks like another product)
+worded from Fluent as "Mailpit at 127.0.0.1:8025 did not answer: …" in
+the tab and in Test Connection - never with the request's URL, which
+holds the search (screen check, 2026-12-04). The profile is the `[email]`
+table (url, tls_verify, ca_file and the `service_auth` credential:
+none, password, token, api-key - an API key with no header named is
+refused in words); the client, which reads the CA file, is
+built on the runtime, in the session task or inside the test. The tab's
+session (`runner.rs`) is one task fed through a bounded channel, Refresh
+coalesced, the answer taken once at frame start; the list's rows are
+built when a page arrives, the selection follows the message's id, a
+page for a query since replaced is dropped, the arrow keys, Home and End
+walk the list once it has been clicked. The list is a `DataTable` (the
+unread mark only where the server keeps the flag, the attachment mark -
+both first since the screen check, where the attachment mark had been
+past the column's edge - then From, To, Subject, Received written so
+that text order is time order, Size in KB) with the status line and the paging row
+(`hs_ui::table::paging`, new: the shared paging row this activity's
+later providers use too). The message column beside the list shows the
+picked row's facts (From, To, Cc, Bcc, Date, Size, Tags) under its
+structured header until FEAT-0149 reads the message itself. Live and
+the write verbs are FEAT-0150's; the toolbar has List and Refresh, and
+the AI assistant hard right with the server's product and counts as its
+context. `email.search` is Ctrl+Alt+Shift+E. **Not as specified:** no
+product logo is vendored, so the Mailpit mark is the envelope glyph in
+Mailpit's green (#00b786, from its own favicon); the dependency on
+`hs-editor` waits for FEAT-0149, its first user.
+
+### As built (FEAT-0149, 2026-12-04)
+
+The trait gained `message`, `headers`, `raw`, `part` and
+`rendered_url`; `Message` and `Attachment` are the shared types (an
+attachment's part id, file name, type, Content-ID, size and whether it
+is inline). Mailpit: `/api/v1/message/{id}` (which marks the message
+read - the list drops its unread mark and the counts lose one at once),
+`/headers` (rows of name and value, a header with two values two rows),
+`/raw` and `/part/{partID}`, and `/view/{id}.html` under the server's
+web root for Open in Browser, never with a credential. An image the HTML
+names by `cid:` counts as inline though Mailpit lists it under
+`Attachments` (seen on the bench). The message column follows the list's
+pick by id; the message and its headers are read when it is picked, the
+source when Raw is opened, a part when its preview is shown; everything
+is laid out when it arrives. Text shows the text part in a well, or the
+HTML's text with a note that it is derived; HTML shows the sanitised
+preview (`hs_core::html::to_text`: each block on its own line, a
+paragraph set apart by one blank line - the API Client keeps
+`strip_tags`' one line), the links (`hs_core::html::links`: an `<a>`'s http, https and
+mailto addresses, decoded, each once - each with Copy, Open in Browser
+and a pick for Copy Link) and the source in the read-only editor;
+Headers is a filterable `DataTable`; Raw the source in the read-only
+editor; Attachments a `DataTable` (Name, Type, Size, Disposition) with
+Save Attachment and an image preview up to Largest Attachment Previewed.
+`strip_tags` moved from `tool-api` to `hs_core::html` and both use it.
+The action row - Open in Browser (disabled with the reason where the
+server has no page of its own or the message no HTML), Save .eml, Copy
+Link, Copy Message ID, Share Body with AI - sits under the sub-tab's
+content. Save .eml and Save Attachment read the bytes in a Job with
+cancel (its title names no message), then the save dialog of
+`hs_core::download`. The AI context (`context::ai_context`) is the
+server, its counts and the picked message's header facts; its body only
+while Share Body with AI is on, which is off for every message when it
+is opened. Log lines name a message by its id.
+
+### As built (FEAT-0150, 2026-12-04)
+
+The trait gained `delete(ids)`, `delete_all()` and `mark(ids, read)`.
+Mailpit's are `DELETE /api/v1/messages` with `{"IDs": [...]}` and
+`PUT /api/v1/messages` with `{"IDs": [...], "Read": ...}` - and Mailpit
+reads **no IDs as every message**, so `delete` and `mark` with an empty
+list send nothing; only `delete_all` sends the empty body. The list
+selects several messages: a click one, Ctrl+click adds or takes one out,
+Shift+click a range from the row last clicked; the arrow keys likewise
+(Shift to extend), Ctrl+A every row of the page, and Delete is the
+list's own key while it has the keyboard (`hs_ui::table::DataTable`
+gained `show_marked` for the rows drawn selected). The toolbar has Live,
+Delete, Delete All…, Mark Read and Mark Unread after Refresh, each drawn
+disabled with its reason as its tooltip (`guard::Guard::why_not`: the
+capability table - no read flag, or a flag set only - a read-only
+profile, a protected environment until Allow Writes, nothing selected),
+and Allow Writes on a protected server, behind a confirmation naming the
+environment, for this tab until it reconnects. Delete asks first, naming
+the message's subject or the count; Delete All takes the server's name
+typed back (`hs_ui::dialog::typed_confirm`) and says the mail cannot be
+brought back; the mark verbs are not confirmed. Every write runs as a
+Job with cancel (its title names no message), asks the guard again
+before it is sent, then toasts what it did and reads the list again.
+On a protected Mailpit the first message opened brings one note that
+Mailpit marks it read on the read. **Live** sends the session's Refresh
+(the facts and the page on screen) every *Live Refresh Every* seconds
+from the tab's own frame - a tab not shown gets no frame, so it stops -
+and the page's new mail lands at the top with the selection following
+its messages by id. **Not as specified:** Live re-lists the page on
+screen, not always the first (on a later page it keeps that page); the
+list's scroll offset is kept in pixels, so new mail at the top moves the
+rows under a list scrolled down.
+
+### As built (FEAT-0151, 2026-12-04)
+
+`mime.rs` is the one decoder (`mail-parser`, ADR-038's addendum): a raw
+source becomes the same `Message` - addresses, subject (encoded words
+decoded), date, the text and HTML **parts** (not the parser's
+conversions), and the attachments with their part ids, Content-IDs and
+whether they are inline (by disposition, or because the HTML names them
+by `cid:`). A source with no header the decoder can read comes back with
+`Message::undecoded` and its header rows read plainly; the column then
+says why and shows the headers and the raw source. **MailCatcher**
+(sj26/mailcatcher 0.11.0): `GET /messages` is the whole list, oldest
+first; the tab reverses it, caps it at 5,000 (the status line says so)
+and pages and searches it here (`provider/common.rs`: every word of the
+search in the sender, a recipient or the subject; the status line says
+"searched here"). Its sender carries the SMTP parameters (`<a@b>
+size=384`) and its time is UTC without a zone. A message, its headers,
+its parts and its raw text are one read of `/messages/{id}.source`, kept
+for the message on screen. `/messages/{id}.html` is Open in Browser.
+Delete is `DELETE /messages/{id}`, Delete All `DELETE /messages`. Its list
+has no attachment count, so its rows wear no paperclip. **MailHog**
+(1.0.1): `/api/v2/messages?start=&limit=` pages; a search is
+`/api/v2/search?kind=from|to|containing&query=` - `from:` and `to:` in the
+field pick the kind, anything else is content (the field's tooltip says
+so); the mailbox's count during a search is one more `limit=1` read. A
+server without v2 (404) is listed by `/api/v1/messages` and paged and
+searched here. Every row is decoded from the item's `Raw.Data`, so it has
+the decoded subject, the Cc and the attachment mark. A message is
+`/api/v1/messages/{id}` (its `Raw.Data`, decoded); delete
+`DELETE /api/v1/messages/{id}` and Delete All `DELETE /api/v1/messages`.
+No rendered-HTML address. Neither keeps a read flag: no unread column,
+and the mark verbs disabled with one reason. Both kinds are in Settings →
+Email's Kind list with their products' default addresses
+(MailCatcher `:1080`, MailHog `:8025`), Test Connection ("MailCatcher",
+"MailHog"), Use Saved Credential, the launcher and the marks (an
+envelope in Ruby red and in MailHog's pink).
+
+### As built (FEAT-0152, 2026-12-04)
+
+A list query carries its **mailbox**; on a server with mailboxes the
+list has a Mailbox field above the search (`form::pick_field`): smtp4dev's
+listed by the server (`/api/Mailboxes`, read once when the tab
+connects), Inbucket's named on the connection - Settings → Email has a
+**Mailboxes** field for Inbucket only, names separated by commas. An
+empty mailbox is the server's first (smtp4dev's `Default`, Inbucket's
+first named), and the page says which it is. Picking or typing another
+reads it from its first page. Delete All on such a server empties the
+mailbox on screen, and its typed confirmation says so. **smtp4dev**
+(3.16.1): `/api/Messages?mailboxName=&page=&pageSize=&searchTerms=` (pages
+numbered from 1, so the list asks at multiples of its page size), the
+rows' `isUnread` and `attachmentCount`; the version from `/api/Version`
+(`3.16.1.0` shown as `3.16.1`). A message is its whole source from
+`/api/Messages/{id}/raw` - **`/source` is only the body** - through the
+MIME decoder. Mark Read is `POST /api/Messages/{id}/markRead`; it has no
+unread (Mark Unread disabled with the reason). Delete is
+`DELETE /api/Messages/{id}`, Delete All `DELETE /api/Messages/*?
+mailboxName=` (from smtp4dev's API; not tried on the bench, which keeps
+its six). Its HTML endpoint answers `text/plain`, so the capability table
+now says no rendered address for smtp4dev. **Inbucket** (3.2.0): a named
+mailbox's whole list (`/api/v1/mailbox/{name}`), paged and searched here;
+a message's id is `{mailbox}/{id}` inside the tab, since Inbucket's ids
+are per mailbox. The version is `/serve/status`'s, the rendered HTML
+`/serve/mailbox/{name}/{id}/html` (both confirmed on the bench, so the
+capability table changed for Inbucket). Its `seen` flag is set with
+`PATCH /api/v1/mailbox/{name}/{id} {"seen":true}`; before 2.0 there is no
+`seen` (the row has no read flag) and before 3.0 no `posix-millis` (the
+row's time is its `date`). Delete is `DELETE …/{name}/{id}`, Delete All
+purges the mailbox (`DELETE /api/v1/mailbox/{name}`). On both, opening a
+message marks it read by a write the tab sends, so only where the guard
+lets writes through (a protected server keeps the flag as it was). Both
+kinds are in Settings → Email with their default addresses (`:5000`,
+`:9000`), Test Connection with their versions, the launcher and the marks
+(an envelope in smtp4dev's blue and Inbucket's orange).

@@ -246,7 +246,8 @@ impl ResponseView {
                             }
                             _ => {
                                 // Sanitised text: tags stripped, no scripts, as a plain preview.
-                                let text = strip_tags(&String::from_utf8_lossy(&self.raw));
+                                let text =
+                                    hs_core::html::strip_tags(&String::from_utf8_lossy(&self.raw));
                                 ui.add(egui::Label::new(text).wrap());
                             }
                         }
@@ -254,51 +255,6 @@ impl ResponseView {
             }
         }
     }
-}
-
-fn strip_tags(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut in_tag = false;
-    let mut skip_block: Option<&str> = None;
-    let lower = html.to_lowercase();
-    let mut i = 0;
-    let bytes: Vec<char> = html.chars().collect();
-    let lower_chars: Vec<char> = lower.chars().collect();
-    while i < bytes.len() {
-        let c = bytes[i];
-        if let Some(end) = skip_block {
-            let tail: String = lower_chars[i..].iter().take(end.len()).collect();
-            if tail == end {
-                i += end.len();
-                skip_block = None;
-                in_tag = false;
-            } else {
-                i += 1;
-            }
-            continue;
-        }
-        if c == '<' {
-            let tail: String = lower_chars[i..].iter().take(8).collect();
-            if tail.starts_with("<script") {
-                skip_block = Some("</script>");
-                i += 1;
-                continue;
-            }
-            if tail.starts_with("<style") {
-                skip_block = Some("</style>");
-                i += 1;
-                continue;
-            }
-            in_tag = true;
-        } else if c == '>' && in_tag {
-            in_tag = false;
-            out.push(' ');
-        } else if !in_tag {
-            out.push(c);
-        }
-        i += 1;
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn human_size(n: usize) -> String {
@@ -3280,14 +3236,6 @@ mod tests {
                 assert!(!src.contains(bad), "found {bad}");
             }
         }
-    }
-
-    #[test]
-    fn preview_strips_tags_and_scripts() {
-        let t = strip_tags(
-            "<html><head><style>b{}</style><script>alert(1)</script></head><body><h1>Hi</h1> <p>there</p></body></html>",
-        );
-        assert_eq!(t, "Hi there");
     }
 
     #[test]

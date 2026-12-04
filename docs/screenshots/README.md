@@ -37,6 +37,20 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-05: the Email activity (FEAT-0148 to FEAT-0152)
+
+Taken by the coordinator from the debug build of `feat/depth-s-email` on a
+scratch `--data-dir`, against the bench's `mail` profile (Mailpit,
+MailCatcher, MailHog, smtp4dev and Inbucket) seeded by `seed/seed-mail.sh`,
+with a PrintWindow capture, quantised with `magick -colors 256 -depth 8`.
+
+- `email-dashboard.png` - the home dashboard with the five saved servers,
+  each with its product's coloured mark, and their figures.
+- `email-mailpit.png` - Mailpit's tab: the list beside "Your weekly report
+  (HTML)" on its HTML tab - the preview in blocks, Links and the source.
+- `email-inbucket-mailbox.png` - Inbucket's tab with the `barbara` mailbox
+  picked above the search field.
+
 ## 2026-12-04: Cassandra - Address Translation (FEAT-0175)
 
 Taken from the `feat/cassandra-address-translation` debug build on a

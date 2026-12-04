@@ -47,6 +47,7 @@ pub fn tool_for_kind(kind: &str) -> Option<&'static str> {
         "metabase" | "tableau" | "sasviya" | "superset" | "powerbi" | "grafana" => {
             Some("analytics")
         }
+        "mailpit" | "mailcatcher" | "mailhog" | "smtp4dev" | "inbucket" => Some("email"),
         _ => None,
     }
 }
@@ -510,6 +511,9 @@ mod tests {
         }
         for k in hs_core::connections::AUTOMATION_KINDS {
             assert_eq!(tool_for_kind(k), Some("automation"), "{k}");
+        }
+        for k in hs_core::connections::EMAIL_KINDS {
+            assert_eq!(tool_for_kind(k), Some("email"), "{k}");
         }
         for k in hs_core::connections::TRACKER_KINDS {
             assert_eq!(tool_for_kind(k), Some("tracker"), "{k}");

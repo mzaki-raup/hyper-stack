@@ -11,7 +11,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Added
+
+- Email: a new activity on the rail after Queue for the test mail a local SMTP catcher holds, behind one provider trait with the five products' capability table - **Mailpit** first: Settings → Email (URL, a credential that is None by default or a username and password, token or API key in the vault, Verify TLS and CA File, Use Saved Credential; Live Refresh Every, Messages per Page, Largest Attachment Previewed), Test Connection with the product and its version (and which product a server looks like when it is another), the dashboard, the sidebar, and a tab per server with its header band, the List toggle, Refresh, the message list as a table with Mailpit's search passed through as typed, paging, the status line and its empty, loading and error states; the picked message's facts beside the list; `email.search` on Ctrl+Alt+Shift+E (FEAT-0148, depth phase S)
+- Email: the picked message beside the list - its header facts and the sub-tabs Text, HTML (a sanitised preview, its links each with Copy and Open in Browser, the source in the read-only editor), Headers, Raw and Attachments (Save Attachment, an image preview up to Largest Attachment Previewed); Open in Browser shows the server's own rendering in the Browser activity, never with a credential in the address; Save .eml, Copy Link and Copy Message ID; the AI assistant sees the header facts only unless Share Body with AI is on for that message; the API Client's HTML preview and this one share one tag stripper (FEAT-0149, depth phase S)
+- Email: Delete (asks first, naming the message or the count), Delete All (the server's name typed back), Mark Read and Mark Unread, each a Job with cancel; several messages selected with Ctrl and Shift, the arrow keys and Ctrl+A, and Delete in the list; a verb the server cannot do drawn disabled with the reason; a protected environment refuses every write until Allow Writes for the tab, and says once that Mailpit marks a message read when it is opened; **Live** re-lists on Settings → Email's timer while the tab is shown, keeping the selection (FEAT-0150, depth phase S)
+- Email: MailCatcher and MailHog servers - MailCatcher's whole list paged and searched in HyperStack (capped at the newest 5,000, with a note), MailHog's own paging and its from:, to: and content search (an older MailHog without v2 paged here); one MIME decoder (`mail-parser`) reads every product's raw source into the same message view, and a message that will not decode is shown by its headers and source; no read flag on either, so the unread column is left out and the mark verbs say why; MailHog has no page of its own for a message, so Open in Browser says so (FEAT-0151, depth phase S)
+- Email: smtp4dev and Inbucket servers, which hold mail in mailboxes - a Mailbox field above the search, smtp4dev's listed by the server and Inbucket's named on the connection (a Mailboxes field in Settings → Email); smtp4dev's own paging and search, its version and its read flag (set when a message is opened or with Mark Read, never cleared); Inbucket's mailbox paged and searched in HyperStack, its version, its seen flag and its own rendering for Open in Browser; Delete All empties the mailbox on screen (FEAT-0152, depth phase S)
+
+### Fixed
+
+- Email: the attachment mark sits beside the unread mark at the head of the list, where a narrow list column still shows it; it was past the column's right edge (FEAT-0148)
+- Email: a failed request or Test Connection says which server did not answer and why (refused, closed, timed out, TLS, the status with the server's own words) in a sentence from the locale, never the request's URL, which holds the search text (FEAT-0148)
+- Email: the list leads with the subject, its widest column, so beside the message column a subject shows whole; From, Received, Size and To follow (FEAT-0149)
+- Email: the HTML preview and a text derived from HTML keep their blocks apart - headings, paragraphs, list items and line breaks start new lines - where they ran into one line (FEAT-0149)
+- Email: the dashboard names the five products it reads; smtp4dev's and Inbucket's status lines give the unread count, as Mailpit's does (FEAT-0151, FEAT-0152)
+- Text in a script the bundled fonts lack (Chinese, Japanese, Korean) draws with an installed CJK font as the last fallback of every family, where the machine has one, instead of empty boxes (BUG-0105)
 
 ## 0.164.0 — 2026-12-04
 

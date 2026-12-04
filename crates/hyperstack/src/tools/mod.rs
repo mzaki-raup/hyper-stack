@@ -51,6 +51,8 @@ pub fn factories(
         // After Logs: the programme puts it after Automation, which does
         // not exist yet (docs/tools/queue.md §8).
         Box::new(tool_queue::QueueFactory),
+        // After Queue (owner, 2026-12-01; docs/tools/email.md §8.1).
+        Box::new(tool_email::EmailFactory),
         Box::new(tool_api::ApiFactory),
         Box::new(tool_browser::BrowserFactory { hub: browser }),
         Box::new(tool_graphics::GraphicsFactory { hub: graphics }),

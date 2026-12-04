@@ -176,7 +176,21 @@ impl DataTable<'_> {
         state: &mut TableState,
         cell_colour: &dyn Fn(usize, usize) -> Option<egui::Color32>,
     ) -> TableResponse {
-        self.show_rows(ui, state, cell_colour, None)
+        self.show_rows(ui, state, cell_colour, None, None)
+    }
+
+    /// [`DataTable::show`] for a list that selects several rows: a row
+    /// `marked(row)` says is selected is drawn so, beside `state.selected`
+    /// (the row last clicked). `row` indexes `rows`; what a click does to
+    /// the set is the caller's (Ctrl and Shift read from the response's
+    /// frame).
+    pub fn show_marked(
+        &self,
+        ui: &mut egui::Ui,
+        state: &mut TableState,
+        marked: &dyn Fn(usize) -> bool,
+    ) -> TableResponse {
+        self.show_rows(ui, state, &|_, _| None, None, Some(marked))
     }
 
     /// [`DataTable::show_coloured`] with the caller's items in each row's
@@ -191,7 +205,7 @@ impl DataTable<'_> {
         cell_colour: &dyn Fn(usize, usize) -> Option<egui::Color32>,
         row_menu: RowMenu<'_>,
     ) -> TableResponse {
-        self.show_rows(ui, state, cell_colour, Some(row_menu))
+        self.show_rows(ui, state, cell_colour, Some(row_menu), None)
     }
 
     fn show_rows(
@@ -200,6 +214,7 @@ impl DataTable<'_> {
         state: &mut TableState,
         cell_colour: &dyn Fn(usize, usize) -> Option<egui::Color32>,
         mut row_menu: Option<RowMenu<'_>>,
+        marked: Option<&dyn Fn(usize) -> bool>,
     ) -> TableResponse {
         let mut resp = TableResponse::default();
         // No columns is no table: a header band with no titles reads as a
@@ -308,7 +323,8 @@ impl DataTable<'_> {
                     .body(|body| {
                         body.rows(self.row_height.max(ROW_HEIGHT), order.len(), |mut row| {
                             let data_idx = order[row.index()];
-                            let selected = state.selected == Some(data_idx);
+                            let selected = state.selected == Some(data_idx)
+                                || marked.is_some_and(|m| m(data_idx));
                             row.set_selected(selected);
                             for (ci, c) in self.columns.iter().enumerate() {
                                 row.col(|ui| {

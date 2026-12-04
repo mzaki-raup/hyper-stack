@@ -105,6 +105,9 @@ pub struct MessageView {
     /// Share Body with AI: off for every message when it is opened, and
     /// never remembered (§4.6).
     pub share_body: bool,
+    /// A verb asked from the palette (Open in Browser, Save .eml), done on
+    /// the column's next frame.
+    pub queued: Option<Ask>,
     sub: Sub,
     /// The Text tab's text, and whether it was derived from the HTML.
     text: String,
@@ -134,6 +137,7 @@ impl MessageView {
             load: Lazy::Loading,
             message: None,
             share_body: false,
+            queued: None,
             sub: Sub::Text,
             text: String::new(),
             derived: false,

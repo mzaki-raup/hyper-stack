@@ -317,6 +317,52 @@ impl MailProvider for Mailpit {
     fn rendered_url(&self, id: &str) -> Option<String> {
         Some(format!("{}/view/{}.html", self.http.base, seg(id)))
     }
+
+    async fn delete(&self, ids: &[String]) -> Result<()> {
+        // Mailpit reads no IDs as "every message": never send an empty list.
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.write(reqwest::Method::DELETE, serde_json::json!({ "IDs": ids }))
+            .await
+    }
+
+    async fn delete_all(&self) -> Result<()> {
+        self.write(reqwest::Method::DELETE, serde_json::json!({}))
+            .await
+    }
+
+    async fn mark(&self, ids: &[String], read: bool) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.write(
+            reqwest::Method::PUT,
+            serde_json::json!({ "IDs": ids, "Read": read }),
+        )
+        .await
+    }
+}
+
+impl Mailpit {
+    /// A write to `/api/v1/messages` (`DeleteMessagesRequest`,
+    /// `SetReadStatusRequest`): the body as JSON, a 2xx answer is done.
+    async fn write(&self, method: reqwest::Method, body: Value) -> Result<()> {
+        let resp = self
+            .http
+            .request(method, "/api/v1/messages")
+            .header("content-type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|e| MailError::from_transport(&e))?;
+        let status = resp.status().as_u16();
+        if (200..300).contains(&status) {
+            return Ok(());
+        }
+        let text = resp.text().await.unwrap_or_default();
+        Err(MailError::from_status(status, &text))
+    }
 }
 
 #[cfg(test)]

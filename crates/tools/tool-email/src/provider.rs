@@ -357,6 +357,17 @@ pub trait MailProvider: Send + Sync {
     /// Browser; `None` where the product has none (§4.1). Never carries a
     /// credential: a server with basic auth asks the Browser to sign in.
     fn rendered_url(&self, id: &str) -> Option<String>;
+
+    /// Delete these messages. An empty list deletes nothing and sends
+    /// nothing: on Mailpit an empty list means every message.
+    async fn delete(&self, ids: &[String]) -> Result<()>;
+
+    /// Delete every message the server holds.
+    async fn delete_all(&self) -> Result<()>;
+
+    /// Set these messages read or unread, where [`Caps::read_flag`] allows
+    /// it. An empty list changes nothing and sends nothing.
+    async fn mark(&self, ids: &[String], read: bool) -> Result<()>;
 }
 
 /// The provider for a resolved profile. Builds the HTTP client, which

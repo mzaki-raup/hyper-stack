@@ -29,6 +29,8 @@ pub enum Load {
 pub enum ListAsk {
     /// The query that is to be read.
     Read(ListQuery),
+    /// The list's own Delete key: delete what is selected.
+    Delete,
 }
 
 pub struct ListView {
@@ -50,6 +52,12 @@ pub struct ListView {
     table: TableState,
     /// The picked message, by the server's id.
     pub selected_id: Option<String>,
+    /// The messages selected for Delete and the mark verbs, by id: a click
+    /// selects one, Ctrl+click adds or removes one, Shift+click a range
+    /// from the anchor; the arrow keys likewise, Ctrl+A every row.
+    pub marked: std::collections::BTreeSet<String>,
+    /// Where a Shift range starts, as a row of `summaries`.
+    anchor: Option<usize>,
     /// The list was clicked last, so the arrow keys walk it.
     has_keys: bool,
     /// Put the keyboard in the search field next frame (`email.search`).
@@ -73,6 +81,8 @@ impl Default for ListView {
             total_unread: None,
             table: TableState::default(),
             selected_id: None,
+            marked: std::collections::BTreeSet::new(),
+            anchor: None,
             has_keys: false,
             focus_search: false,
         }
@@ -131,14 +141,83 @@ impl ListView {
                 self.total_unread = l.total_unread;
                 self.summaries = l.messages;
                 self.rows = self.summaries.iter().map(|s| self.row(s)).collect();
+                // The selection follows the messages, by id: new mail at the
+                // top (Live) moves no one's pick; a message gone is dropped.
                 self.table.selected = self
                     .selected_id
                     .as_ref()
                     .and_then(|id| self.summaries.iter().position(|s| &s.id == id));
+                let here: std::collections::BTreeSet<&str> =
+                    self.summaries.iter().map(|s| s.id.as_str()).collect();
+                self.marked.retain(|id| here.contains(id.as_str()));
+                self.anchor = self.table.selected;
                 self.load = Load::Ready;
             }
             Err(e) => self.load = Load::Failed(e),
         }
+    }
+
+    /// What Delete and the mark verbs act on: the marked messages in the
+    /// list's order, or the one picked.
+    pub fn picked(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .summaries
+            .iter()
+            .filter(|s| self.marked.contains(&s.id))
+            .map(|s| s.id.clone())
+            .collect();
+        if ids.is_empty()
+            && let Some(id) = self
+                .selected_id
+                .as_ref()
+                .filter(|id| self.summaries.iter().any(|s| &s.id == *id))
+        {
+            ids.push(id.clone());
+        }
+        ids
+    }
+
+    /// The picked message's subject, for a confirmation that names it.
+    pub fn subject_of(&self, id: &str) -> Option<&str> {
+        self.summaries
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.subject.as_str())
+    }
+
+    /// Select row `i` (of `summaries`) as a click with `mods` does.
+    /// `order` is the rows in display order, for a Shift range.
+    pub fn select(&mut self, i: usize, mods: egui::Modifiers, order: &[usize]) {
+        let Some(id) = self.summaries.get(i).map(|s| s.id.clone()) else {
+            return;
+        };
+        if mods.shift
+            && let Some(a) = self.anchor
+        {
+            let pos = |r: usize| order.iter().position(|&o| o == r);
+            if let (Some(from), Some(to)) = (pos(a), pos(i)) {
+                let (lo, hi) = (from.min(to), from.max(to));
+                if !mods.command {
+                    self.marked.clear();
+                }
+                for &r in &order[lo..=hi] {
+                    if let Some(s) = self.summaries.get(r) {
+                        self.marked.insert(s.id.clone());
+                    }
+                }
+            }
+        } else if mods.command {
+            if !self.marked.insert(id.clone()) {
+                self.marked.remove(&id);
+            }
+            self.anchor = Some(i);
+        } else {
+            self.marked.clear();
+            self.marked.insert(id.clone());
+            self.anchor = Some(i);
+        }
+        self.table.selected = Some(i);
+        self.selected_id = Some(id);
     }
 
     /// The server's count and its unread count, once a page has come:
@@ -310,41 +389,66 @@ impl ListView {
         // The status line and the paging row stay under the table.
         let footer = form::field_height(ui) * 2.0 + form::ROW_GAP + form::PANE_GAP * 2.0 + 4.0;
         let height = (ui.available_height() - footer).max(hs_ui::table::ROW_HEIGHT * 5.0);
+        let marked: Vec<bool> = self
+            .summaries
+            .iter()
+            .map(|s| self.marked.contains(&s.id))
+            .collect();
         let resp = ui
             .allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
-                table.show(ui, &mut self.table)
+                table.show_marked(ui, &mut self.table, &|i| {
+                    marked.get(i).copied().unwrap_or(false)
+                })
             })
             .inner;
+        let order = table.order(&self.table);
         if let Some(i) = resp.clicked {
-            self.selected_id = self.summaries.get(i).map(|s| s.id.clone());
+            let mods = ui.input(|i| i.modifiers);
+            self.select(i, mods, &order);
             self.has_keys = true;
         }
         // The arrow keys walk the list once it has been clicked, while no
         // field has the keyboard.
         if self.has_keys && ui.memory(|m| m.focused().is_none()) && !self.rows.is_empty() {
-            let order = table.order(&self.table);
             let at = self
                 .table
                 .selected
                 .and_then(|i| order.iter().position(|&o| o == i));
             let last = order.len() - 1;
-            let next = ui.input_mut(|i| {
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
-                    Some(at.map_or(0, |a| (a + 1).min(last)))
-                } else if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
-                    Some(at.map_or(0, |a| a.saturating_sub(1)))
-                } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Home) {
-                    Some(0)
-                } else if i.consume_key(egui::Modifiers::NONE, egui::Key::End) {
-                    Some(last)
-                } else {
+            let (next, shift, all, delete) = ui.input_mut(|i| {
+                let mut shift = false;
+                let mut step = |key, to: usize| {
+                    if i.consume_key(egui::Modifiers::NONE, key) {
+                        return Some(to);
+                    }
+                    if i.consume_key(egui::Modifiers::SHIFT, key) {
+                        shift = true;
+                        return Some(to);
+                    }
                     None
-                }
+                };
+                let next = step(egui::Key::ArrowDown, at.map_or(0, |a| (a + 1).min(last)))
+                    .or_else(|| step(egui::Key::ArrowUp, at.map_or(0, |a| a.saturating_sub(1))))
+                    .or_else(|| step(egui::Key::Home, 0))
+                    .or_else(|| step(egui::Key::End, last));
+                let all = i.consume_key(egui::Modifiers::COMMAND, egui::Key::A);
+                // Delete is the list's own key (§9), only while it has the
+                // keyboard.
+                let delete = i.consume_key(egui::Modifiers::NONE, egui::Key::Delete);
+                (next, shift, all, delete)
             });
             if let Some(n) = next {
-                let i = order[n];
-                self.table.selected = Some(i);
-                self.selected_id = self.summaries.get(i).map(|s| s.id.clone());
+                let mods = egui::Modifiers {
+                    shift,
+                    ..Default::default()
+                };
+                self.select(order[n], mods, &order);
+            }
+            if all {
+                self.marked = self.summaries.iter().map(|s| s.id.clone()).collect();
+            }
+            if delete && !self.picked().is_empty() {
+                ask = Some(ListAsk::Delete);
             }
         }
         // The status line (a row of its own, ROW_GAP above it).
@@ -528,6 +632,66 @@ mod tests {
         assert_eq!(from, 3, "{names:?}");
         assert_eq!(v.rows[0][subject], "Message m0");
         assert_eq!(v.rows[0][from], "app@shop.test");
+    }
+
+    /// Click, Ctrl+click and Shift+click, as a file list does; what the
+    /// verbs act on follows.
+    #[test]
+    fn several_messages_are_selected_by_click_ctrl_and_shift() {
+        let mut v = loaded(page(5, 5));
+        let order: Vec<usize> = (0..5).collect();
+        let none = egui::Modifiers::default();
+        let ctrl = egui::Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        let shift = egui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        v.select(1, none, &order);
+        assert_eq!(v.picked(), vec!["m1"]);
+        v.select(3, ctrl, &order);
+        assert_eq!(v.picked(), vec!["m1", "m3"]);
+        v.select(1, ctrl, &order);
+        assert_eq!(v.picked(), vec!["m3"], "Ctrl+click takes one out");
+        // The anchor is the row last clicked (m1, by Ctrl), as in a file
+        // list: Shift+click selects the range from it and nothing else.
+        v.select(0, shift, &order);
+        assert_eq!(v.picked(), vec!["m0", "m1"], "a range from the anchor");
+        assert_eq!(v.selected_id.as_deref(), Some("m0"));
+        v.select(3, shift, &order);
+        assert_eq!(v.picked(), vec!["m1", "m2", "m3"]);
+        v.select(4, none, &order);
+        assert_eq!(v.picked(), vec!["m4"]);
+    }
+
+    /// §4.5: Live merges new mail at the top without moving the selection;
+    /// a selected message that is gone leaves the selection.
+    #[test]
+    fn new_mail_is_merged_without_moving_the_selection() {
+        let mut v = loaded(page(3, 3));
+        let order: Vec<usize> = (0..3).collect();
+        v.select(1, egui::Modifiers::default(), &order);
+        v.select(
+            2,
+            egui::Modifiers {
+                command: true,
+                ..Default::default()
+            },
+            &order,
+        );
+        let mut newer = page(0, 5);
+        newer.messages = vec![
+            summary("new1", false),
+            summary("new2", false),
+            summary("m0", true),
+            summary("m2", true),
+        ];
+        v.accept(v.query.clone(), Ok(newer));
+        assert_eq!(v.selected_id.as_deref(), Some("m2"));
+        assert_eq!(v.table.selected, Some(3), "the pick follows its message");
+        assert_eq!(v.picked(), vec!["m2"], "m1 is gone, m2 stays marked");
     }
 
     #[test]

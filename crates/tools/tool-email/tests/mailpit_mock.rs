@@ -435,3 +435,37 @@ fn the_rendered_address_never_carries_a_credential() {
     );
     assert!(!url.contains("pw-not-in-urls") && !url.contains("dev@"));
 }
+
+/// FEAT-0150: Delete, Delete All and the read flag as Mailpit's documented
+/// `DeleteMessagesRequest` and `SetReadStatusRequest`; an empty selection
+/// sends nothing, since Mailpit reads no IDs as every message.
+#[test]
+fn the_writes_send_the_documented_bodies_and_never_an_empty_list() {
+    rt().block_on(async {
+        let (url, seen) = serve(vec![("/api/v1/messages", 200, "ok".into())]).await;
+        let p = provider::open(&config(&url, Auth::None)).expect("opens");
+        let ids = vec!["a1".to_string(), "b2".to_string()];
+        p.delete(&ids).await.expect("delete");
+        p.mark(&ids, true).await.expect("read");
+        p.mark(&ids[..1], false).await.expect("unread");
+        p.delete(&[]).await.expect("nothing to delete");
+        p.mark(&[], true).await.expect("nothing to mark");
+        assert_eq!(seen.lock().len(), 3, "the empty ones sent nothing");
+        p.delete_all().await.expect("delete all");
+        let seen = seen.lock().clone();
+        let json = |i: usize| -> serde_json::Value {
+            serde_json::from_str(&seen[i].body).expect("a JSON body")
+        };
+        assert_eq!(seen[0].method, "DELETE");
+        assert_eq!(json(0), serde_json::json!({"IDs": ["a1", "b2"]}));
+        assert_eq!(seen[1].method, "PUT");
+        assert_eq!(
+            json(1),
+            serde_json::json!({"IDs": ["a1", "b2"], "Read": true})
+        );
+        assert_eq!(json(2), serde_json::json!({"IDs": ["a1"], "Read": false}));
+        assert_eq!(seen[3].method, "DELETE");
+        assert_eq!(json(3), serde_json::json!({}), "Delete All: no IDs");
+        assert!(seen.iter().all(|s| s.path == "/api/v1/messages"));
+    });
+}

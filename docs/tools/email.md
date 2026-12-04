@@ -535,3 +535,36 @@ cancel (its title names no message), then the save dialog of
 server, its counts and the picked message's header facts; its body only
 while Share Body with AI is on, which is off for every message when it
 is opened. Log lines name a message by its id.
+
+### As built (FEAT-0150, 2026-12-04)
+
+The trait gained `delete(ids)`, `delete_all()` and `mark(ids, read)`.
+Mailpit's are `DELETE /api/v1/messages` with `{"IDs": [...]}` and
+`PUT /api/v1/messages` with `{"IDs": [...], "Read": ...}` - and Mailpit
+reads **no IDs as every message**, so `delete` and `mark` with an empty
+list send nothing; only `delete_all` sends the empty body. The list
+selects several messages: a click one, Ctrl+click adds or takes one out,
+Shift+click a range from the row last clicked; the arrow keys likewise
+(Shift to extend), Ctrl+A every row of the page, and Delete is the
+list's own key while it has the keyboard (`hs_ui::table::DataTable`
+gained `show_marked` for the rows drawn selected). The toolbar has Live,
+Delete, Delete All…, Mark Read and Mark Unread after Refresh, each drawn
+disabled with its reason as its tooltip (`guard::Guard::why_not`: the
+capability table - no read flag, or a flag set only - a read-only
+profile, a protected environment until Allow Writes, nothing selected),
+and Allow Writes on a protected server, behind a confirmation naming the
+environment, for this tab until it reconnects. Delete asks first, naming
+the message's subject or the count; Delete All takes the server's name
+typed back (`hs_ui::dialog::typed_confirm`) and says the mail cannot be
+brought back; the mark verbs are not confirmed. Every write runs as a
+Job with cancel (its title names no message), asks the guard again
+before it is sent, then toasts what it did and reads the list again.
+On a protected Mailpit the first message opened brings one note that
+Mailpit marks it read on the read. **Live** sends the session's Refresh
+(the facts and the page on screen) every *Live Refresh Every* seconds
+from the tab's own frame - a tab not shown gets no frame, so it stops -
+and the page's new mail lands at the top with the selection following
+its messages by id. **Not as specified:** Live re-lists the page on
+screen, not always the first (on a later page it keeps that page); the
+list's scroll offset is kept in pixels, so new mail at the top moves the
+rows under a list scrolled down.

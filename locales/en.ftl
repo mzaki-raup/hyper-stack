@@ -6115,6 +6115,47 @@ email-share-body-tip = Let the AI assistant read this message's body. Off for ev
 email-job-save = Save a message part
 email-job-cancelled = Cancelled.
 email-saved-to = Saved to { $path }.
+email-live = Live
+email-live-tip = List the page on screen again every { $secs } s while this tab is shown (Settings → Email)
+email-delete = Delete
+email-delete-tip = Delete the selected messages (Delete in the list)
+email-delete-all = Delete All
+email-delete-all-tip = Delete every message this server holds
+email-mark-read = Mark Read
+email-mark-read-tip = Mark the selected messages read
+email-mark-unread = Mark Unread
+email-mark-unread-tip = Mark the selected messages unread
+email-delete-title = Delete Message?
+email-delete-one-body = Delete “{ $subject }” from this server? It cannot be brought back.
+email-delete-many-body = Delete { $count } messages from this server? They cannot be brought back.
+email-delete-all-title = Delete All Messages?
+email-delete-all-body = Every message { $server } holds is deleted, and the mail cannot be brought back. Type the server's name, { $server }, to go ahead.
+email-allow-writes = Allow Writes
+email-allow-writes-tip = { $env } is a protected environment, so this tab is read-only. Allow writes for this tab only.
+email-allow-writes-title = Allow Writes?
+email-allow-writes-body = This server belongs to the protected environment { $env }. Delete, Delete All and the mark verbs stay allowed for this tab until it reconnects or closes; each delete still asks first.
+email-why-read-only = This connection is read-only: its profile says so. Change it in Settings → Email.
+email-why-protected = { $env } is a protected environment, so this tab is read-only. Use Allow Writes in the toolbar first.
+email-why-no-read-flag = This server keeps no read flag, so messages cannot be marked read or unread.
+email-why-read-only-flag = This server can mark a message read but never unread.
+email-why-nothing-picked = Select one or more messages first.
+email-read-note = { $product } marks a message read when it is opened, so reading here changes its read flag on the server.
+email-job-delete = Delete messages
+email-job-delete-all = Delete all messages
+email-job-mark = Mark messages
+email-deleted = { $count ->
+    [one] Deleted 1 message.
+   *[other] Deleted { $count } messages.
+}
+email-deleted-all = Deleted every message.
+email-marked-read = { $count ->
+    [one] Marked 1 message read.
+   *[other] Marked { $count } messages read.
+}
+email-marked-unread = { $count ->
+    [one] Marked 1 message unread.
+   *[other] Marked { $count } messages unread.
+}
 
 ## Settings → Email
 settings-email = Email

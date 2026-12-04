@@ -10,6 +10,7 @@ use hs_ui::tip::TipExt;
 use super::list::ListAsk;
 use super::message::{Ask, Lazy, MessageView};
 use super::{EmailTool, Saves};
+use crate::guard::Verb;
 use crate::runner::{Cmd, Status};
 
 /// The tab's body.
@@ -92,6 +93,10 @@ pub fn body(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
             });
     }
     form::pane(ui, |ui| message(tool, ui, cx, &theme));
+    if ask == Some(ListAsk::Delete) {
+        super::writes::request(tool, Verb::Delete, cx);
+        return;
+    }
     if let (Some(ListAsk::Read(mut q)), Some(session)) = (ask, &tool.session) {
         // A list read from its first page takes Messages per Page as
         // Settings has it now; paging keeps the page size it started with.
@@ -134,21 +139,38 @@ fn message(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme:
     };
     if !view.asked {
         view.asked = session.send(Cmd::Message(view.id.clone()));
+        // Mailpit marks a message read when it is read; on a protected
+        // server the tab says so once rather than pretend the read is free
+        // of effect (§6).
+        if view.asked
+            && tool.guard.protected.is_some()
+            && session.caps().read_flag == crate::provider::ReadFlag::ReadAndUnread
+            && !tool.read_note_given
+        {
+            tool.read_note_given = true;
+            cx.toast(
+                hs_core::tool::ToastLevel::Info,
+                s.i18n
+                    .t_args("email-read-note", &[("product", &tool.list.product)]),
+            );
+        }
     }
     let caps = session.caps();
     let colour = hs_ui::icons::conn_icon(&tool.kind, "")
         .brand()
         .unwrap_or(theme.accent);
     let limit = u64::from(s.settings.read().email.preview_mb.max(1)) * 1024 * 1024;
-    let ask = view.show(
-        ui,
-        theme,
-        &s.i18n,
-        caps,
-        [&tool.list.product, &tool.list.server],
-        colour,
-        limit,
-    );
+    let ask = view
+        .show(
+            ui,
+            theme,
+            &s.i18n,
+            caps,
+            [&tool.list.product, &tool.list.server],
+            colour,
+            limit,
+        )
+        .or_else(|| view.queued.take());
     let id = view.id.clone();
     match ask {
         Some(Ask::Retry) => {
@@ -338,6 +360,81 @@ pub fn toolbar(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     {
         run_command(tool, "email.refresh", cx);
     }
+    hs_ui::toolbar::toggle(
+        ui,
+        &theme,
+        &mut tool.live,
+        ph::BROADCAST,
+        &s.t("email-live"),
+    )
+    .tip(s.i18n.t_args(
+        "email-live-tip",
+        &[("secs", &s.settings.read().email.live_secs.to_string())],
+    ));
+    // The write verbs (§6): each drawn, disabled with its reason where it
+    // cannot be done now - never left out.
+    let caps = tool
+        .session
+        .as_ref()
+        .map(|x| x.caps())
+        .unwrap_or(crate::provider::Product::Mailpit.caps());
+    let picked = tool.list.picked().len();
+    for (verb, icon, label, tip, command) in [
+        (
+            Verb::Delete,
+            ph::TRASH,
+            "email-delete",
+            "email-delete-tip",
+            "email.delete",
+        ),
+        (
+            Verb::DeleteAll,
+            ph::BROOM,
+            "email-delete-all",
+            "email-delete-all-tip",
+            "email.delete-all",
+        ),
+        (
+            Verb::MarkRead,
+            ph::ENVELOPE_OPEN,
+            "email-mark-read",
+            "email-mark-read-tip",
+            "email.mark-read",
+        ),
+        (
+            Verb::MarkUnread,
+            ph::ENVELOPE,
+            "email-mark-unread",
+            "email-mark-unread-tip",
+            "email.mark-unread",
+        ),
+    ] {
+        let why = tool.guard.why_not(verb, caps, picked);
+        let tip = match &why {
+            Some(w) => w.sentence(&s.i18n),
+            None => s.t(tip),
+        };
+        let mut text = s.t(label);
+        if verb == Verb::DeleteAll {
+            text.push('…');
+        }
+        if hs_ui::toolbar::btn_enabled(ui, &theme, why.is_none(), icon, &text)
+            .tip(tip)
+            .clicked()
+        {
+            run_command(tool, command, cx);
+        }
+    }
+    if tool.guard.can_unlock()
+        && hs_ui::toolbar::btn(ui, &theme, ph::LOCK_OPEN, &s.t("email-allow-writes"))
+            .tip(s.i18n.t_args(
+                "email-allow-writes-tip",
+                &[("env", tool.guard.protected.as_deref().unwrap_or(""))],
+            ))
+            .clicked()
+    {
+        tool.dialog = Some(super::writes::Dialog::AllowWrites);
+    }
 }
 
 /// The palette commands of §9 this item has.
@@ -351,6 +448,13 @@ pub fn commands() -> Vec<CommandDescriptor> {
         c("email.refresh", "Email: Refresh", Some("run.alt")),
         c("email.search", "Email: Search…", Some("email.search")),
         c("email.list", "Email: Show or Hide the List", None),
+        c("email.live", "Email: Live Refresh", None),
+        c("email.delete", "Email: Delete Message", None),
+        c("email.delete-all", "Email: Delete All Messages…", None),
+        c("email.mark-read", "Email: Mark Read", None),
+        c("email.mark-unread", "Email: Mark Unread", None),
+        c("email.browser", "Email: Open in Browser", None),
+        c("email.save", "Email: Save Message as .eml…", None),
         c("email.add", "Email: Add Mail Server…", None),
         c("email.ai", "Email: AI Assistant", None),
     ]
@@ -381,6 +485,38 @@ pub fn run_command(tool: &mut EmailTool, id: &str, cx: &mut ToolContext) -> bool
         }
         "email.list" => {
             tool.state.list = !tool.state.list;
+            true
+        }
+        "email.live" => {
+            tool.live = !tool.live;
+            true
+        }
+        "email.delete" => {
+            super::writes::request(tool, Verb::Delete, cx);
+            true
+        }
+        "email.delete-all" => {
+            super::writes::request(tool, Verb::DeleteAll, cx);
+            true
+        }
+        "email.mark-read" => {
+            super::writes::request(tool, Verb::MarkRead, cx);
+            true
+        }
+        "email.mark-unread" => {
+            super::writes::request(tool, Verb::MarkUnread, cx);
+            true
+        }
+        // The message column's own verbs, from the palette: done on its
+        // next frame, as its buttons do.
+        "email.browser" | "email.save" => {
+            if let Some(m) = &mut tool.message {
+                m.queued = Some(if id == "email.browser" {
+                    Ask::Browser
+                } else {
+                    Ask::SaveRaw
+                });
+            }
             true
         }
         "email.add" => {

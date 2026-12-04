@@ -7,6 +7,7 @@ mod list;
 mod message;
 mod sidebar;
 mod tab;
+mod writes;
 
 use hs_core::Services;
 use hs_core::tool::{
@@ -103,6 +104,20 @@ pub struct EmailTool {
     /// The picked message, read (§4.3).
     message: Option<message::MessageView>,
     saves: Saves,
+    /// The write guard (§6): the protected environment, the profile's
+    /// read-only flag, and Allow Writes for this tab.
+    guard: crate::guard::Guard,
+    read_only: bool,
+    /// A confirmation waiting for its answer.
+    dialog: Option<writes::Dialog>,
+    /// Writes their Jobs have finished, for the toast and the re-list.
+    done: writes::Done,
+    /// Live (§4.5): re-list on Settings → Email's timer while the tab is
+    /// shown; when it last did.
+    live: bool,
+    last_live: Option<std::time::Instant>,
+    /// Mailpit's read-on-open note was given on this protected server.
+    read_note_given: bool,
     labels: Labels,
     assistant: hs_ui::ai_assistant::AssistantPanel,
 }
@@ -125,7 +140,7 @@ impl EmailTool {
         let Some(id) = self.state.conn_id.clone() else {
             return;
         };
-        let (kind, fields, env_id, name) = {
+        let (kind, fields, env_id, name, read_only) = {
             let conns = s.connections.read();
             let Some(c) = conns.by_id(&id) else {
                 self.conn_error = Some(s.t("email-no-profile"));
@@ -136,8 +151,18 @@ impl EmailTool {
                 EmailFields::from_table(&c.kind, &c.fields),
                 c.environment.clone(),
                 c.name.clone(),
+                c.read_only,
             )
         };
+        // A reconnect is read-only again (§6).
+        self.read_only = read_only;
+        self.guard = crate::guard::Guard {
+            protected: protected_env(s, env_id.as_deref()),
+            profile_read_only: read_only,
+            unlocked: false,
+        };
+        self.dialog = None;
+        self.read_note_given = false;
         self.conn_name = name;
         self.kind = kind.clone();
         self.address = fields.label_for(&kind);
@@ -361,6 +386,7 @@ impl Tool for EmailTool {
                     };
                     self.conn_name = c.name.clone();
                     c.environment != self.env_id
+                        || c.read_only != self.read_only
                         || self.fields.as_ref()
                             != Some(&EmailFields::from_table(&c.kind, &c.fields))
                 };
@@ -417,11 +443,24 @@ impl Tool for EmailTool {
             return;
         }
         self.drain(cx, ui.ctx());
+        writes::drain(self, cx);
+        writes::live(self, ui.ctx(), cx.services);
+        writes::dialogs(self, ui.ctx(), cx);
         let (mut content, assistant_rect) =
             hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open);
         tab::body(self, &mut content, cx);
         tab::assistant_column(self, ui, assistant_rect, cx);
     }
+}
+
+/// The protected environment the server belongs to, if it does: its own,
+/// else the active one, as the other activities' guards read it.
+fn protected_env(s: &Services, env_id: Option<&str>) -> Option<String> {
+    let envs = s.environments.read();
+    let env = env_id
+        .or(envs.active.as_deref())
+        .and_then(|e| envs.by_id(e));
+    env.filter(|e| e.protected).map(|e| e.name.clone())
 }
 
 /// Ask the session for a page; `true` once it is queued.

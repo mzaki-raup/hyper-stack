@@ -167,15 +167,16 @@ Change Request : CR-0104
 > work around it (bb31978).
 
 ### FEAT-0175 · NoSQL: address translation for a Cassandra connection
-- **State:** Pending · **Spec:** docs/tools/nosql.md (*Cassandra / ScyllaDB*: Address Translation) · **Phase:** I
+- **State:** In-Progress · **Spec:** docs/tools/nosql.md (*Cassandra / ScyllaDB*: Address Translation) · **Phase:** I
 - **Branch:** feat/cassandra-address-translation
 - **Depends on:** FEAT-0172
+- **Notes:** 2026-12-04: no new dependency (tokio's `net` feature named for `tool-nosql`, already on through `scylla`). A reachable name is resolved IPv4 first. From the tab, Add a Translation opens the profile's form with the row added (`settings:connection-translate:<id>:<address>`); nothing is saved until the user saves.
 - **Source:** owner, 2026-12-04 ("add an address-translation option to the connection")
 - **Scope:** the profile's translation list (advertised IP[:port] → reachable host[:port], variables allowed, port defaulting to the profile's) with its round trip; the driver's address translator built from it when the session opens (the reachable side resolved then); the Settings form's **Address Translation** editable table under Server, rows that do not parse said under it and blocking Save; the connect / Test Connection error that names an unreachable advertised address and offers **Add a Translation** (a row from it to the first contact point); Fluent strings
-- [ ] The profile field, its parse and round trip; the translator from it
-- [ ] The Settings form's Address Translation table, its validation and Save guard
-- [ ] The unreachable-address error naming the address, and Add a Translation
-- [ ] Test: parse (IP with and without port, IPv6, a host name refused on the advertised side, variables), the translator's mapping (in the list, not in the list, the default port), the profile round trip; live against `HS_CASSANDRA`: a list that sends the bench node to a wrong port fails naming the translated address, one that maps it to `localhost:9042` (a host name, resolved when the session opens) connects - `127.0.0.2` does not reach the bench here (WSL forwards 127.0.0.1 only)
+- [x] The profile field, its parse and round trip; the translator from it — 2026-12-04: `profile` tests (both sides' parse, variables, round trip, resolve with the profile's port), `the_translator_maps_only_the_nodes_in_its_list`, `a_reachable_name_is_resolved_ipv4_first`; live against the bench
+- [x] The Settings form's Address Translation table, its validation and Save guard — 2026-12-04: headless `a_cassandra_translation_row_that_does_not_parse_blocks_save` (the table and Add Translation drawn, the row's problem said under it, Save refused with a toast); not yet seen on screen
+- [x] The unreachable-address error naming the address, and Add a Translation — 2026-12-04: live, the error names "127.0.0.1:9042 (reached at 127.0.0.1:1)" and `advertised_addresses` reads 127.0.0.1:9042 back; the draft helper and the tab's command tested headlessly; the buttons not yet seen on screen
+- [x] Test: parse (IP with and without port, IPv6, a host name refused on the advertised side, variables), the translator's mapping (in the list, not in the list, the default port), the profile round trip; live against `HS_CASSANDRA`: a list that sends the bench node to a wrong port fails naming the translated address, one that maps it to `localhost:9042` (a host name, resolved when the session opens) connects - `127.0.0.2` does not reach the bench here (WSL forwards 127.0.0.1 only) — 2026-12-04: the unit tests above; live `cassandra_address_translation_moves_a_node` (127.0.0.1:9042 → 127.0.0.1:1 refused naming 127.0.0.1:1; → localhost:9042 connects, Cassandra 5.0.9); 7 of 7 Cassandra live tests pass
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the bench Cassandra: the table in the form, a bad row refused, a translation that breaks the connect and its error with Add a Translation, a working one; the form through *Checking a screen*
 - [ ] Docs: spec (*As built*) · README · CHANGELOG · CHECKLIST · GOTCHAS

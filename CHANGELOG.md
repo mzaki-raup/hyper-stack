@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Added
+
+- NoSQL: **Address Translation** for a Cassandra connection - rows of the address a node advertises and the one this machine reaches it at (a host or IP, resolved when the session opens, `{{variables}}` allowed) in an editable table under Server in Settings → Connections, rows that do not parse said under it and blocking Save; a node not in the list is reached as it advertises; when a node's advertised address does not answer, the error names it and Test Connection and the tab offer **Add a Translation** to the first contact point (FEAT-0175)
 
 ## 0.163.0 — 2026-12-04
 

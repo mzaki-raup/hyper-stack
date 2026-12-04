@@ -3959,6 +3959,18 @@ conn-nosql-keyspace = Keyspace
 conn-nosql-keyspace-hint = Optional: the keyspace the session opens first.
 conn-nosql-datacenter = Datacenter
 conn-nosql-datacenter-hint = Optional: the local datacenter, by the name the server reports (dc1 on the bench); only its nodes are used. Empty prefers the datacenter of the contact point that answers first.
+conn-cql-translation = Address Translation
+conn-cql-translation-advertised = Advertised Address
+conn-cql-translation-reachable = Reachable Address
+conn-cql-translation-empty = No translations: every node is reached at the address it advertises.
+conn-cql-translation-remove = Remove this translation
+conn-cql-translation-add = Add Translation
+conn-cql-translation-add-for = Add a Translation for { $address }
+conn-cql-translation-hint = A node advertised at the address on the left is reached at the one on the right. The advertised address is an IP, as the node reports it; the reachable one is a host or an IP, resolved when the session opens. A port left out is the Port above.
+conn-cql-translation-row-empty = Row { $row }: both addresses are needed.
+conn-cql-translation-row-ip = Row { $row }: the advertised address is an IP address, as the node reports it (172.19.0.9 or 172.19.0.9:9042).
+conn-cql-translation-row-reachable = Row { $row }: the reachable address is one host or IP with an optional port (localhost or localhost:9042).
+conn-cql-translation-fix = An Address Translation row cannot be used yet: see under the table.
 
 # Browser: favourites and saved logins
 browser-favorites = Favorites

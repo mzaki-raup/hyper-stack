@@ -67,6 +67,29 @@ pub struct NoSqlFields {
     pub tls_verify: bool,
     /// Cassandra with TLS: a PEM file of extra roots; empty for none.
     pub ca_file: String,
+    /// Cassandra: Address Translation (FEAT-0175), rows of the address a
+    /// node advertises (an IP, `[:port]`) and the one this machine
+    /// reaches it at (a host or IP, `[:port]`), as typed; `{{variables}}`
+    /// allowed. Empty changes nothing.
+    pub translations: Vec<Translation>,
+}
+
+/// One row of Address Translation, as typed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Translation {
+    pub advertised: String,
+    pub reachable: String,
+}
+
+/// Why a row of Address Translation cannot be used; the form words it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranslationProblem {
+    /// One side is empty.
+    Empty,
+    /// The advertised side is not an IP address (with an optional port).
+    AdvertisedNotIp,
+    /// The reachable side is not one `host[:port]`.
+    BadReachable,
 }
 
 impl Default for NoSqlFields {
@@ -87,6 +110,7 @@ impl Default for NoSqlFields {
             datacenter: String::new(),
             tls_verify: true,
             ca_file: String::new(),
+            translations: Vec::new(),
         }
     }
 }
@@ -164,6 +188,24 @@ impl NoSqlFields {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
             ca_file: s("ca_file"),
+            translations: t
+                .get("translations")
+                .and_then(|v| v.as_array())
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(|r| r.as_table())
+                        .map(|r| {
+                            let side = |k: &str| {
+                                r.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string()
+                            };
+                            Translation {
+                                advertised: side("advertised"),
+                                reachable: side("reachable"),
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -195,6 +237,20 @@ impl NoSqlFields {
             );
             t.insert("tls_verify".into(), toml::Value::Boolean(self.tls_verify));
             t.insert("ca_file".into(), toml::Value::String(self.ca_file.clone()));
+            let rows: Vec<toml::Value> = self
+                .translations
+                .iter()
+                .map(|r| {
+                    let mut row = toml::Table::new();
+                    row.insert(
+                        "advertised".into(),
+                        toml::Value::String(r.advertised.clone()),
+                    );
+                    row.insert("reachable".into(), toml::Value::String(r.reachable.clone()));
+                    toml::Value::Table(row)
+                })
+                .collect();
+            t.insert("translations".into(), toml::Value::Array(rows));
         }
         // Only this kind's table: a profile is one kind.
         fields.remove("mongodb");
@@ -379,12 +435,29 @@ impl NoSqlFields {
         };
         let datacenter = sub(&self.datacenter);
         let ca_file = sub(&self.ca_file);
+        let rows: Vec<(String, String)> = self
+            .translations
+            .iter()
+            .map(|r| (sub(&r.advertised), sub(&r.reachable)))
+            .collect();
         if !missing.is_empty() {
             missing.sort();
             missing.dedup();
             return Err(ProfileError::MissingVariables(missing));
         }
         let contact_points = contact_points(&r.host, self.port).map_err(ProfileError::Invalid)?;
+        let mut translations = Vec::with_capacity(rows.len());
+        for (i, (adv, reach)) in rows.iter().enumerate() {
+            let pair = parse_advertised(adv, self.port)
+                .and_then(|a| parse_reachable(reach, self.port).map(|r| (a, r)))
+                .map_err(|_| {
+                    ProfileError::Invalid(format!(
+                        "Address Translation row {} ({adv} → {reach}) cannot be used",
+                        i + 1
+                    ))
+                })?;
+            translations.push(pair);
+        }
         Ok(crate::cassandra::ConnectConfig {
             contact_points,
             user: r.user,
@@ -394,6 +467,7 @@ impl NoSqlFields {
             tls: self.tls,
             tls_verify: self.tls_verify,
             ca_file,
+            translations,
             read_only,
             connect_timeout: Duration::from_secs(10),
             request_timeout: Duration::from_secs(30),
@@ -490,6 +564,79 @@ fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Address Translation's advertised side: an IP address as the node
+/// reports it, with the profile's port when none is written (`172.19.0.9`,
+/// `172.19.0.9:9042`, `[::1]:9042`, `::1`). A host name is refused: a node
+/// advertises an address, never a name.
+pub fn parse_advertised(
+    text: &str,
+    default_port: u16,
+) -> Result<std::net::SocketAddr, TranslationProblem> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Err(TranslationProblem::Empty);
+    }
+    if let Ok(a) = t.parse::<std::net::SocketAddr>() {
+        return Ok(a);
+    }
+    let bare = t.trim_start_matches('[').trim_end_matches(']');
+    bare.parse::<std::net::IpAddr>()
+        .map(|ip| std::net::SocketAddr::new(ip, default_port))
+        .map_err(|_| TranslationProblem::AdvertisedNotIp)
+}
+
+/// Address Translation's reachable side: one host or IP with an optional
+/// port, as a contact point is written, as `host:port`. The name is
+/// resolved when the session opens, not here.
+pub fn parse_reachable(text: &str, default_port: u16) -> Result<String, TranslationProblem> {
+    if text.trim().is_empty() {
+        return Err(TranslationProblem::Empty);
+    }
+    match contact_points(text, default_port) {
+        Ok(mut points) if points.len() == 1 && !text.contains(',') => Ok(points.remove(0)),
+        _ => Err(TranslationProblem::BadReachable),
+    }
+}
+
+/// The form's check of each row, as typed: a side holding a `{{variable}}`
+/// is checked when the session opens, once it has its value.
+pub fn translation_problems(
+    rows: &[Translation],
+    default_port: u16,
+) -> Vec<(usize, TranslationProblem)> {
+    let var = |s: &str| s.contains("{{");
+    rows.iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            let adv = if var(&r.advertised) {
+                Ok(())
+            } else {
+                parse_advertised(&r.advertised, default_port).map(|_| ())
+            };
+            let reach = if var(&r.reachable) {
+                Ok(())
+            } else {
+                parse_reachable(&r.reachable, default_port).map(|_| ())
+            };
+            adv.and(reach).err().map(|p| (i, p))
+        })
+        .collect()
+}
+
+/// Add a Translation: a row from `advertised` to the profile's first
+/// contact point, replacing a row for the same advertised address.
+pub fn add_translation(f: &mut NoSqlFields, advertised: &str) {
+    let reachable = contact_points(&f.host, f.port)
+        .ok()
+        .and_then(|p| p.into_iter().next())
+        .unwrap_or_else(|| format!("127.0.0.1:{}", f.port));
+    f.translations.retain(|r| r.advertised.trim() != advertised);
+    f.translations.push(Translation {
+        advertised: advertised.to_string(),
+        reachable,
+    });
 }
 
 /// Cassandra's contact points as the driver takes them, `host:port`
@@ -761,6 +908,133 @@ mod tests {
         );
         // A profile written before TLS had a Verify box verifies.
         assert!(NoSqlFields::from_table("cassandra", &toml::Table::new()).tls_verify);
+    }
+
+    #[test]
+    fn address_translation_rows_parse_by_their_sides() {
+        use std::net::SocketAddr;
+        let a = |t: &str| parse_advertised(t, 9042);
+        assert_eq!(
+            a("172.19.0.9"),
+            Ok("172.19.0.9:9042".parse::<SocketAddr>().unwrap())
+        );
+        assert_eq!(
+            a(" 172.19.0.9:9043 "),
+            Ok("172.19.0.9:9043".parse().unwrap())
+        );
+        assert_eq!(a("::1"), Ok("[::1]:9042".parse().unwrap()));
+        assert_eq!(a("[::1]"), Ok("[::1]:9042".parse().unwrap()));
+        assert_eq!(a("[fe80::1]:9050"), Ok("[fe80::1]:9050".parse().unwrap()));
+        // A node advertises an address, never a name.
+        assert_eq!(a("cass-1"), Err(TranslationProblem::AdvertisedNotIp));
+        assert_eq!(a("cass-1:9042"), Err(TranslationProblem::AdvertisedNotIp));
+        assert_eq!(a(""), Err(TranslationProblem::Empty));
+        let r = |t: &str| parse_reachable(t, 9042);
+        assert_eq!(r("localhost"), Ok("localhost:9042".into()));
+        assert_eq!(r("127.0.0.1:19042"), Ok("127.0.0.1:19042".into()));
+        assert_eq!(r("::1"), Ok("[::1]:9042".into()));
+        assert_eq!(r("a, b"), Err(TranslationProblem::BadReachable));
+        assert_eq!(r("host:port"), Err(TranslationProblem::BadReachable));
+        // The form checks rows as typed; a variable waits for its value.
+        let rows = vec![
+            Translation {
+                advertised: "172.19.0.9".into(),
+                reachable: "localhost".into(),
+            },
+            Translation {
+                advertised: "cass-1".into(),
+                reachable: "localhost".into(),
+            },
+            Translation {
+                advertised: "{{node_ip}}".into(),
+                reachable: "{{gateway}}:9042".into(),
+            },
+            Translation {
+                advertised: "10.0.0.1".into(),
+                reachable: "".into(),
+            },
+        ];
+        assert_eq!(
+            translation_problems(&rows, 9042),
+            vec![
+                (1, TranslationProblem::AdvertisedNotIp),
+                (3, TranslationProblem::Empty)
+            ]
+        );
+    }
+
+    #[test]
+    fn address_translation_round_trips_and_resolves() {
+        let f = NoSqlFields {
+            translations: vec![Translation {
+                advertised: "{{node}}".into(),
+                reachable: "localhost".into(),
+            }],
+            ..cassandra_fields()
+        };
+        let mut table = toml::Table::new();
+        f.write_into(&mut table);
+        assert_eq!(NoSqlFields::from_table("cassandra", &table), f);
+        // Not written for another kind; read back empty when absent.
+        let mut m = toml::Table::new();
+        NoSqlFields::default().write_into(&mut m);
+        assert!(
+            !m["mongodb"]
+                .as_table()
+                .unwrap()
+                .contains_key("translations")
+        );
+        assert!(
+            NoSqlFields::from_table("cassandra", &toml::Table::new())
+                .translations
+                .is_empty()
+        );
+        // Variables resolved, then parsed with the profile's port.
+        let lookup = |v: &str| Ok(v.replace("{{node}}", "172.19.0.9"));
+        let cfg = NoSqlFields {
+            password: "typed".into(),
+            ..f.clone()
+        }
+        .resolve_cassandra(false, &NoSecrets, &lookup)
+        .unwrap();
+        assert_eq!(
+            cfg.translations,
+            vec![(
+                "172.19.0.9:9042".parse().unwrap(),
+                "localhost:9042".to_string()
+            )]
+        );
+        // A row that does not parse is a refusal naming it.
+        let bad = NoSqlFields {
+            password: "typed".into(),
+            translations: vec![Translation {
+                advertised: "cass-1".into(),
+                reachable: "localhost".into(),
+            }],
+            ..f
+        };
+        assert!(matches!(
+            bad.resolve_cassandra(false, &NoSecrets, &|v: &str| Ok(v.to_string())),
+            Err(ProfileError::Invalid(m)) if m.contains("row 1")
+        ));
+    }
+
+    #[test]
+    fn add_a_translation_points_at_the_first_contact_point() {
+        let mut f = NoSqlFields {
+            host: "localhost, other:9050".into(),
+            ..cassandra_fields()
+        };
+        add_translation(&mut f, "172.19.0.9:9042");
+        assert_eq!(f.translations[0].reachable, "localhost:9042");
+        // Again for the same address replaces the row.
+        f.host = "gw:19042".into();
+        add_translation(&mut f, "172.19.0.9:9042");
+        assert_eq!(f.translations.len(), 1);
+        assert_eq!(f.translations[0].reachable, "gw:19042");
+        f.host = "::1".into();
+        add_translation(&mut f, "10.0.0.1:9042");
+        assert_eq!(f.translations[1].reachable, "[::1]:9042");
     }
 
     #[test]

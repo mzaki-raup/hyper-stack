@@ -626,6 +626,37 @@ tables and views.
   have Open in the Editor and Remove, its heading Clear History behind a
   confirmation. It lives with the tab and is not saved.
 
+**As built (FEAT-0175, 2026-12-04).** Address Translation.
+
+- The profile keeps the rows under `[cassandra]` as `translations`, an
+  array of `{ advertised, reachable }` tables, written for this kind only
+  and read back empty when absent; either side may hold `{{variables}}`.
+- The advertised side is an IP address with an optional port
+  (`172.19.0.9`, `172.19.0.9:9043`, `[::1]:9042`, a bare `::1`); a host
+  name is refused there. The reachable side is one host or IP with an
+  optional port, as a contact point is written. A port left out is the
+  profile's Port.
+- When the session opens, on the runtime, each reachable name is
+  resolved - an IPv4 address first where a name has both, so `localhost`
+  stays 127.0.0.1 on a machine that forwards only that - and the
+  driver's address translator maps a node advertised at a listed address
+  to it. A node not in the list is reached as it advertises (the
+  driver's own map translator would refuse it, so the tool has its
+  own). A name that does not resolve is refused naming it.
+- The form shows the rows in an editable table under Server
+  (**Advertised Address**, **Reachable Address**, a remove button per
+  row, **Add Translation**, the hint under it). Each row that does not
+  parse is said under the table, and Save is refused with a toast until
+  it does; a row with a variable is checked when the session opens.
+- When the connect fails because a node does not answer, the error
+  names each node as it advertised and, when a translation moved it,
+  where it was reached (`127.0.0.1:9042 (reached at 127.0.0.1:1)`).
+  Test Connection's result and the tab's connect error then offer **Add
+  a Translation for** that address: in Settings it adds the row (from it
+  to the first contact point, replacing a row for the same address) to
+  the form; in the tab it opens the connection's form with the row
+  added. Either way the user saves.
+
 ## Elasticsearch / OpenSearch (depth phase M, 2026-12-03)
 
 `kind = "elasticsearch"` opens in this activity in a **Search** tab of

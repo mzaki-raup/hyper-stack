@@ -781,3 +781,44 @@ fn cassandra_console_runs_one_statement_at_a_time() {
             .expect("drop");
     });
 }
+
+/// FEAT-0175: Address Translation against the bench, whose node advertises
+/// 127.0.0.1:9042. Sent to a port nothing listens on, the connect fails
+/// and names both the advertised and the translated address (so Add a
+/// Translation can read the advertised one back); mapped to
+/// `localhost:9042` - a name, resolved when the session opens - it
+/// connects and names the version. (127.0.0.2 does not reach the bench
+/// here: WSL forwards 127.0.0.1 only.)
+#[test]
+fn cassandra_address_translation_moves_a_node() {
+    let Some(cfg) = cassandra_config() else {
+        eprintln!("HS_CASSANDRA not set; skipping");
+        return;
+    };
+    let advertised: std::net::SocketAddr = "127.0.0.1:9042".parse().unwrap();
+    runtime().block_on(async {
+        let broken = cassandra::ConnectConfig {
+            translations: vec![(advertised, "127.0.0.1:1".into())],
+            connect_timeout: Duration::from_secs(5),
+            ..cfg.clone()
+        };
+        let e = CassandraStore::connect(&broken)
+            .await
+            .err()
+            .expect("a node sent to a closed port does not answer");
+        eprintln!("a translation to a closed port says: {e}");
+        assert!(e.message.contains("127.0.0.1:1"), "{e}");
+        assert_eq!(
+            cassandra::advertised_addresses(&e.message),
+            ["127.0.0.1:9042"]
+        );
+
+        let working = cassandra::ConnectConfig {
+            translations: vec![(advertised, "localhost:9042".into())],
+            ..cfg.clone()
+        };
+        let s = CassandraStore::connect(&working).await.expect("connect");
+        assert!(!s.version().is_empty());
+        eprintln!("translated to localhost:9042: Cassandra {}", s.version());
+    });
+}

@@ -48,8 +48,9 @@ pub fn body(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
             return;
         }
         Status::Failed(e) => {
+            let said = e.sentence(&s.i18n, &tool.list.product, &tool.list.server);
             form::pane(ui, |ui| {
-                form::note(ui, &theme, ph::WARNING, &hs_core::fmt::sentence(&e));
+                form::note(ui, &theme, ph::WARNING, &said);
                 ui.add_space(form::ROW_GAP);
                 form::centred_row(ui, |ui| {
                     if form::button(ui, &theme, ph::ARROWS_CLOCKWISE, &s.t("email-retry")).clicked()

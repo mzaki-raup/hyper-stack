@@ -707,6 +707,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 ## Tool-Specific: Email (tool-email)
 
 - **Mailpit's `total` is the mailbox, not the search.** `/api/v1/search` answers with the same `MessagesSummary` as `/api/v1/messages`, and its `total` and `unread` count every message the server holds; what the query matched is `messages_count` and `messages_unread`. Paging a search on `total` offers pages that come back empty. The provider reads the query's counts and falls back to the totals only where a server sends no `messages_count` (FEAT-0148).
+- **reqwest's error text holds the URL.** "error sending request for url (http://…/api/v1/search?query=subject%3Areset…)" put the user's search on screen, and `service_http::transport_error` falls back to that text for anything that is neither a timeout nor a refused connect - a port that accepts and drops (Docker's forward to a stopped container) is one. The Email activity reads the error chain into `MailError` (refused, closed, timed out, TLS) and words it from Fluent with the server's address alone (FEAT-0148 screen check).
 - **`/api/v1/info` must be sent raw.** `Http::send` turns every refusal into one sentence, and here a 404 (an older or odd server) is a version fact while a 401 is a failure; the provider reads the status itself (FEAT-0148).
 
 ## Tool-Specific: Git activity (tool-git + hs-git)

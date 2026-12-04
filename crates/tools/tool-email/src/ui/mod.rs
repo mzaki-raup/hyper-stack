@@ -158,6 +158,8 @@ impl EmailTool {
         tracing::info!("email: connecting tab {id}");
         let session = Session::spawn(&s.runtime, cfg);
         self.list.caps = session.caps();
+        self.list.product = hs_core::connections::kind_label(&kind).to_string();
+        self.list.server = crate::profile::short(&self.url).to_string();
         let page = u64::from(s.settings.read().email.page_size.clamp(10, 500));
         self.list.ask(
             &session,

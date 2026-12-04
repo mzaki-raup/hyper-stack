@@ -82,8 +82,9 @@ and its address; the grip to reorder; right-click Open, Edit, Delete
   right through `toolbar::hard_right`. A verb the server cannot do is
   drawn disabled with the reason as its tooltip, never left out.
 - **The list** (left, resizable, hideable): a search field, then a
-  `DataTable` - the unread mark, From, To, Subject, Received, Size and an
-  attachment mark - newest first, with the status line under it (count
+  `DataTable` - the unread mark and the attachment mark first, where a
+  narrow column still shows them, then From, To, Subject, Received and
+  Size - newest first, with the status line under it (count
   and unread). A server with **mailboxes** (smtp4dev, Inbucket) has a
   `form::pick_field` for the mailbox above the search field (§4.2).
 - **The message** (right, beside the list, where long content has room -
@@ -468,7 +469,12 @@ and `messages_unread` and falling back to `total` and `unread`; the
 shapes are those of Mailpit's OpenAPI document, read 2026-12-04.
 Test Connection says "Mailpit 1.34.1"; a server with no version that
 also refuses the list is probed for the other four products' shapes and
-said to look like the one that answers. The profile is the `[email]`
+said to look like the one that answers. A failure is a `MailError` (refused,
+closed, timed out, TLS, unreachable, 401, 403, another status with the
+server's own words, not a message list, looks like another product)
+worded from Fluent as "Mailpit at 127.0.0.1:8025 did not answer: …" in
+the tab and in Test Connection - never with the request's URL, which
+holds the search (screen check, 2026-12-04). The profile is the `[email]`
 table (url, tls_verify, ca_file and the `service_auth` credential:
 none, password, token, api-key - an API key with no header named is
 refused in words); the client, which reads the CA file, is
@@ -478,9 +484,10 @@ coalesced, the answer taken once at frame start; the list's rows are
 built when a page arrives, the selection follows the message's id, a
 page for a query since replaced is dropped, the arrow keys, Home and End
 walk the list once it has been clicked. The list is a `DataTable` (the
-unread mark only where the server keeps the flag, From, To, Subject,
-Received written so that text order is time order, Size in KB, the
-attachment mark) with the status line and the paging row
+unread mark only where the server keeps the flag, the attachment mark -
+both first since the screen check, where the attachment mark had been
+past the column's edge - then From, To, Subject, Received written so
+that text order is time order, Size in KB) with the status line and the paging row
 (`hs_ui::table::paging`, new: the shared paging row this activity's
 later providers use too). The message column beside the list shows the
 picked row's facts (From, To, Cc, Bcc, Date, Size, Tags) under its

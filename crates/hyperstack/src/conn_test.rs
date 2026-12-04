@@ -443,10 +443,17 @@ fn probe(
             let cfg = tool_email::profile::EmailFields::from_table(kind, fields)
                 .resolve(kind, secrets, &lookup)
                 .map_err(email_error)?;
+            let i18n = s.i18n.clone();
             Ok(Box::pin(async move {
                 match tool_email::provider::test(&cfg).await {
                     Ok(detail) => Outcome::Ok(detail),
-                    Err(e) => Outcome::Failed(e),
+                    // A sentence from the locale that names the server,
+                    // never the request's URL.
+                    Err(e) => Outcome::Failed(e.sentence(
+                        &i18n,
+                        hs_core::connections::kind_label(&cfg.kind),
+                        tool_email::profile::short(&cfg.url),
+                    )),
                 }
             }))
         }

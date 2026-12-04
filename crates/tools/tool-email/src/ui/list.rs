@@ -11,7 +11,7 @@ use hs_ui::icons::ph;
 use hs_ui::table::{ColumnSpec, DataTable, PageMove, TableState};
 use hs_ui::theme::Theme;
 
-use crate::provider::{Caps, ListQuery, Listing, Product, Search, Summary};
+use crate::provider::{Caps, ListQuery, Listing, MailError, Product, Search, Summary};
 use crate::runner::Session;
 
 /// Where the list stands.
@@ -21,7 +21,7 @@ pub enum Load {
     Idle,
     Loading,
     Ready,
-    Failed(String),
+    Failed(MailError),
 }
 
 /// What the list asks of its tab.
@@ -38,6 +38,9 @@ pub struct ListView {
     pub query: ListQuery,
     pub load: Load,
     pub caps: Caps,
+    /// The product and the server's address, for a failure's sentence.
+    pub product: String,
+    pub server: String,
     pub summaries: Vec<Summary>,
     rows: Vec<Vec<String>>,
     matched: u64,
@@ -60,6 +63,8 @@ impl Default for ListView {
             query: ListQuery::default(),
             load: Load::Idle,
             caps: Product::Mailpit.caps(),
+            product: Product::Mailpit.name().to_string(),
+            server: String::new(),
             summaries: Vec::new(),
             rows: Vec::new(),
             matched: 0,
@@ -114,7 +119,7 @@ impl ListView {
     }
 
     /// A page arrived. One for a query since replaced is dropped.
-    pub fn accept(&mut self, q: ListQuery, r: Result<Listing, String>) {
+    pub fn accept(&mut self, q: ListQuery, r: Result<Listing, MailError>) {
         if q != self.query {
             return;
         }
@@ -154,29 +159,31 @@ impl ListView {
         if self.caps.read_flag.shown() {
             r.push(if s.read == Some(false) { "●" } else { "" }.to_string());
         }
+        r.push(if s.attachments > 0 { ph::PAPERCLIP } else { "" }.to_string());
         r.push(s.from.shown().to_string());
         r.push(addresses_text(&s.to));
         r.push(s.subject.clone());
         r.push(received_text(s));
         r.push(size_text(s.size));
-        r.push(if s.attachments > 0 { ph::PAPERCLIP } else { "" }.to_string());
         r
     }
 
-    /// The columns of §3.3: the unread mark only where the server keeps
-    /// the flag (§4.1: the column is left out, not drawn empty).
+    /// The columns of §3.3: the two marks first, where a narrow column
+    /// still shows them - the unread mark only where the server keeps the
+    /// flag (§4.1: the column is left out, not drawn empty) - then the
+    /// message's facts.
     pub fn columns(&self, i18n: &I18n) -> Vec<ColumnSpec> {
         let mut c = Vec::with_capacity(7);
         if self.caps.read_flag.shown() {
             c.push(ColumnSpec::new("●", 34.0));
         }
         c.extend([
+            ColumnSpec::new(ph::PAPERCLIP, 34.0),
             ColumnSpec::new(i18n.t("email-col-from"), 190.0),
             ColumnSpec::new(i18n.t("email-col-to"), 170.0),
             ColumnSpec::new(i18n.t("email-col-subject"), 260.0),
             ColumnSpec::new(i18n.t("email-col-received"), 140.0),
             ColumnSpec::new(i18n.t("email-col-size"), 80.0).numeric(),
-            ColumnSpec::new(ph::PAPERCLIP, 34.0),
         ]);
         c
     }
@@ -246,7 +253,12 @@ impl ListView {
         ui.add_space(form::PANE_GAP);
         match self.load.clone() {
             Load::Failed(e) => {
-                form::note(ui, theme, ph::WARNING, &hs_core::fmt::sentence(&e));
+                form::note(
+                    ui,
+                    theme,
+                    ph::WARNING,
+                    &e.sentence(i18n, &self.product, &self.server),
+                );
                 ui.add_space(form::ROW_GAP);
                 if form::button(ui, theme, ph::ARROWS_CLOCKWISE, &i18n.t("email-retry")).clicked() {
                     ask = Some(ListAsk::Read(self.query.clone()));
@@ -438,10 +450,38 @@ mod tests {
         let v = loaded(l);
         assert_eq!(v.rows[0][0], "●");
         assert_eq!(v.rows[1][0], "");
-        assert_eq!(v.rows[0][1], "app@shop.test");
-        assert_eq!(v.rows[0][2], "ana@example.test");
-        assert_eq!(v.rows[0][5], "2.0 KB");
-        assert_eq!(v.rows[1][6], ph::PAPERCLIP);
+        assert_eq!(v.rows[1][1], ph::PAPERCLIP);
+        assert_eq!(v.rows[0][1], "");
+        assert_eq!(v.rows[0][2], "app@shop.test");
+        assert_eq!(v.rows[0][3], "ana@example.test");
+        assert_eq!(v.rows[0][6], "2.0 KB");
+    }
+
+    /// E1 of the FEAT-0148 screen check: the invoice's mark was off to the
+    /// right of the column, past Received and Size. The mark is in view at
+    /// the list's least width, and a recorded item with an attachment
+    /// wears it.
+    #[test]
+    fn the_attachment_mark_is_in_view_at_the_lists_least_width() {
+        let i = I18n::load("en");
+        let item = crate::provider::mailpit::parse_summary(&serde_json::json!({
+            "ID": "inv", "Subject": "Invoice 2026-0042 attached",
+            "From": {"Name": "", "Address": "billing@bench.test"},
+            "To": [{"Name": "", "Address": "ada@bench.test"}],
+            "Read": false, "Size": 992, "Attachments": 1,
+            "Created": "2026-12-04T10:00:00Z"
+        }));
+        let mut l = page(0, 1);
+        l.messages.push(item);
+        let v = loaded(l);
+        let columns = v.columns(&i);
+        let at = columns
+            .iter()
+            .position(|c| c.name == ph::PAPERCLIP)
+            .expect("an attachment column");
+        assert_eq!(v.rows[0][at], ph::PAPERCLIP);
+        let right: f32 = columns[..=at].iter().map(|c| c.width.max(40.0) + 8.0).sum();
+        assert!(right <= 360.0 - 24.0, "the mark ends at {right} px");
     }
 
     #[test]
@@ -503,7 +543,7 @@ mod tests {
         v.accept(v.query.clone(), Ok(page(2, 2)));
         assert_eq!(v.columns(&i).len(), 6);
         assert_eq!(v.rows[0].len(), 6);
-        assert_eq!(v.rows[0][0], "app@shop.test");
+        assert_eq!(v.rows[0][1], "app@shop.test");
         assert_eq!(v.status(&i), "2 messages");
     }
 
@@ -550,13 +590,16 @@ mod tests {
     #[test]
     fn the_error_state_says_why_and_retries() {
         let mut h = harness(ListView {
-            load: Load::Failed("nothing answered at 127.0.0.1:8025".into()),
+            load: Load::Failed(MailError::Refused),
+            server: "127.0.0.1:8025".into(),
             ..Default::default()
         });
         h.run();
         assert!(
-            h.query_by_label_contains("Nothing answered at 127.0.0.1:8025")
-                .is_some()
+            h.query_by_label(
+                "Mailpit at 127.0.0.1:8025 did not answer: the connection was refused."
+            )
+            .is_some()
         );
         h.get_by_label_contains("Retry").click();
         h.run();

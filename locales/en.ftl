@@ -6059,6 +6059,18 @@ email-fact-bcc = Bcc
 email-fact-date = Date
 email-fact-size = Size
 email-fact-tags = Tags
+email-error-refused = { $product } at { $server } did not answer: the connection was refused.
+email-error-closed = { $product } at { $server } did not answer: it closed the connection.
+email-error-timeout = { $product } at { $server } did not answer: the request timed out.
+email-error-tls = { $product } at { $server } could not be reached securely: the TLS handshake failed. Check Verify TLS, the CA File and whether the URL should be http.
+email-error-unreachable = { $product } at { $server } did not answer. Is the server running, and is the URL right?
+email-error-credentials = { $product } at { $server } refused the credentials (401).
+email-error-forbidden = { $product } at { $server } refused this request (403).
+email-error-status = { $product } at { $server } answered { $code }.
+email-error-status-said = { $product } at { $server } answered { $code }: { $said }.
+email-error-not-a-list = { $product } at { $server } answered, but not with a message list.
+email-error-looks-like = This server looks like { $other }, not { $product }.
+email-error-other = { $product } at { $server }: { $detail }.
 
 ## Settings → Email
 settings-email = Email

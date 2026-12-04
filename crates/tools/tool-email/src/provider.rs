@@ -21,9 +21,11 @@ pub mod mailpit;
 
 use crate::profile::ConnectConfig;
 
-/// Errors are sentences (`hs_core::service_http`); they reach the tab as
-/// they are. None of them holds a message's subject, recipient or body.
-pub type Result<T> = std::result::Result<T, String>;
+/// A failure is a kind the tab words from Fluent ([`MailError`]); none of
+/// them holds a URL, a message's subject, a recipient or a body.
+pub type Result<T> = std::result::Result<T, MailError>;
+
+pub use crate::error::MailError;
 
 /// The five products of §10, each behind its own provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,11 +303,13 @@ pub trait MailProvider: Send + Sync {
 /// reads the CA file: call it on the runtime.
 pub fn open(cfg: &ConnectConfig) -> Result<Arc<dyn MailProvider>> {
     match Product::of_kind(&cfg.kind) {
-        Some(Product::Mailpit) => Ok(Arc::new(mailpit::Mailpit::new(cfg.http()?))),
-        _ => Err(format!(
+        Some(Product::Mailpit) => Ok(Arc::new(mailpit::Mailpit::new(
+            cfg.http().map_err(MailError::Other)?,
+        ))),
+        _ => Err(MailError::Other(format!(
             "{} is not a mail catcher this version can read",
             hs_core::connections::kind_label(&cfg.kind)
-        )),
+        ))),
     }
 }
 
@@ -314,7 +318,7 @@ pub fn open(cfg: &ConnectConfig) -> Result<Arc<dyn MailProvider>> {
 /// looks like.
 pub async fn test(cfg: &ConnectConfig) -> Result<String> {
     let provider = open(cfg)?;
-    let http = cfg.http()?;
+    let http = cfg.http().map_err(MailError::Other)?;
     let info = provider.info().await?;
     let wanted = provider.product();
     if !info.version.is_empty() {
@@ -331,11 +335,7 @@ pub async fn test(cfg: &ConnectConfig) -> Result<String> {
     {
         Ok(_) => Ok(info.label()),
         Err(e) => match looks_like(&http).await {
-            Some(other) if other != wanted => Err(format!(
-                "this server looks like {}, not {}",
-                other.name(),
-                wanted.name()
-            )),
+            Some(other) if other != wanted => Err(MailError::LooksLike(other)),
             _ => Err(e),
         },
     }

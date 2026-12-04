@@ -8,10 +8,12 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use hs_core::service_http::{Http, seg, status_error, transport_error};
+use hs_core::service_http::{Http, seg};
 use serde_json::Value;
 
-use super::{Address, ListQuery, Listing, MailProvider, Product, Result, ServerInfo, Summary};
+use super::{
+    Address, ListQuery, Listing, MailError, MailProvider, Product, Result, ServerInfo, Summary,
+};
 
 pub struct Mailpit {
     http: Http,
@@ -20,6 +22,23 @@ pub struct Mailpit {
 impl Mailpit {
     pub fn new(http: Http) -> Mailpit {
         Mailpit { http }
+    }
+
+    /// A GET, sent raw so that a failure becomes a [`MailError`] and never
+    /// carries the URL: the status and the body, as text.
+    async fn get(&self, path: &str) -> Result<(u16, String)> {
+        let resp = self
+            .http
+            .request(reqwest::Method::GET, path)
+            .send()
+            .await
+            .map_err(|e| MailError::from_transport(&e))?;
+        let status = resp.status().as_u16();
+        let body = resp
+            .text()
+            .await
+            .map_err(|e| MailError::from_transport(&e))?;
+        Ok((status, body))
     }
 }
 
@@ -129,21 +148,13 @@ impl MailProvider for Mailpit {
     }
 
     async fn info(&self) -> Result<ServerInfo> {
-        // Sent raw: `Http::send` turns every refusal into one sentence, and
-        // a 404 here is a version fact where a 401 is a failure.
-        let resp = self
-            .http
-            .request(reqwest::Method::GET, "/api/v1/info")
-            .send()
-            .await
-            .map_err(|e| transport_error(&e))?;
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        if matches!(status.as_u16(), 401 | 403) {
-            return Err(status_error(status, &body));
+        // A 404 here is a version fact where a 401 is a failure.
+        let (status, body) = self.get("/api/v1/info").await?;
+        if matches!(status, 401 | 403) {
+            return Err(MailError::from_status(status, &body));
         }
-        let parsed = status
-            .is_success()
+        let parsed = (200..300)
+            .contains(&status)
             .then(|| serde_json::from_str::<Value>(&body).ok())
             .flatten();
         Ok(match parsed {
@@ -156,11 +167,14 @@ impl MailProvider for Mailpit {
     }
 
     async fn list(&self, q: &ListQuery) -> Result<Listing> {
-        let v = self.http.get_json(&list_path(q)).await?;
-        if !v.is_object() || v.get("messages").is_none() {
-            return Err("the server's answer is not a Mailpit message list".into());
+        let (status, body) = self.get(&list_path(q)).await?;
+        if !(200..300).contains(&status) {
+            return Err(MailError::from_status(status, &body));
         }
-        Ok(parse_listing(&v))
+        match serde_json::from_str::<Value>(&body) {
+            Ok(v) if v.is_object() && v.get("messages").is_some() => Ok(parse_listing(&v)),
+            _ => Err(MailError::NotAList),
+        }
     }
 }
 

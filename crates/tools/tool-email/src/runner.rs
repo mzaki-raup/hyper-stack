@@ -14,13 +14,13 @@ use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
 use crate::profile::ConnectConfig;
-use crate::provider::{self, Caps, ListQuery, Listing, Product, ServerInfo};
+use crate::provider::{self, Caps, ListQuery, Listing, MailError, Product, ServerInfo};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
     Connecting,
     Ready,
-    Failed(String),
+    Failed(MailError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,7 +39,7 @@ pub struct Shared {
     pub caps: Caps,
     /// The newest answer to a list, with the query it answers; the tab
     /// takes it once.
-    pub listing: Option<(ListQuery, Result<Listing, String>)>,
+    pub listing: Option<(ListQuery, Result<Listing, MailError>)>,
     /// A list is being read.
     pub busy: bool,
 }
@@ -72,7 +72,7 @@ impl Session {
             let started = async {
                 let p = provider::open(&cfg)?;
                 let info = p.info().await?;
-                Ok::<_, String>((p, info))
+                Ok::<_, MailError>((p, info))
             }
             .await;
             let p = match started {
@@ -147,7 +147,7 @@ impl Session {
     }
 
     /// The newest list answer, once.
-    pub fn take_listing(&self) -> Option<(ListQuery, Result<Listing, String>)> {
+    pub fn take_listing(&self) -> Option<(ListQuery, Result<Listing, MailError>)> {
         self.shared.lock().listing.take()
     }
 

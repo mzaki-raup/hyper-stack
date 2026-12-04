@@ -17,7 +17,7 @@ use parking_lot::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tool_email::profile::ConnectConfig;
-use tool_email::provider::{self, ListQuery, Product, ReadFlag};
+use tool_email::provider::{self, ListQuery, MailError, Product, ReadFlag};
 
 /// One canned answer: path prefix (query included where it matters),
 /// status, body. Every route is a GET.
@@ -260,10 +260,9 @@ fn basic_auth_rides_every_request_and_a_refusal_is_said() {
         ))
         .expect("opens");
         let e = p.info().await.expect_err("refused");
-        assert!(e.contains("refused the credentials"), "{e}");
+        assert_eq!(e, MailError::Credentials);
         // dev:pw, base64.
         assert_eq!(seen.lock()[0].auth, "Basic ZGV2OnB3");
-        assert!(!e.contains("pw"), "the password is not in the sentence");
     });
 }
 
@@ -301,7 +300,7 @@ fn test_connection_says_the_version_or_which_product_answered() {
         let e = provider::test(&config(&url, Auth::None))
             .await
             .expect_err("not Mailpit");
-        assert_eq!(e, "this server looks like MailHog, not Mailpit");
+        assert_eq!(e, MailError::LooksLike(Product::MailHog));
     });
 }
 
@@ -314,6 +313,58 @@ fn nothing_listening_is_said_plainly() {
         let p = provider::open(&config(&format!("http://127.0.0.1:{port}"), Auth::None))
             .expect("opens");
         let e = p.info().await.expect_err("nothing there");
-        assert!(e.starts_with("nothing answered at 127.0.0.1:"), "{e}");
+        assert_eq!(e, MailError::Refused);
+        // A search that fails says so without the request's URL, which
+        // holds what was searched for (E2 of the FEAT-0148 screen check).
+        let e = p
+            .list(&ListQuery {
+                start: 0,
+                limit: 50,
+                search: "subject:reset".into(),
+            })
+            .await
+            .expect_err("nothing there");
+        let said = e.sentence(
+            &hs_core::i18n::I18n::load("en"),
+            "Mailpit",
+            &format!("127.0.0.1:{port}"),
+        );
+        assert_eq!(
+            said,
+            format!("Mailpit at 127.0.0.1:{port} did not answer: the connection was refused.")
+        );
+        assert!(!said.contains("reset") && !said.contains("/api/"));
+    });
+}
+
+/// A server that takes the connection and closes it unanswered, and one
+/// that never answers.
+#[test]
+fn a_dropped_or_silent_connection_is_said_as_such() {
+    rt().block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                drop(sock);
+            }
+        });
+        let p = provider::open(&config(&format!("http://{addr}"), Auth::None)).expect("opens");
+        assert_eq!(p.info().await.expect_err("closed"), MailError::Closed);
+
+        let silent = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = silent.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((sock, _)) = silent.accept().await {
+                held.push(sock);
+            }
+        });
+        let mut cfg = config(&format!("http://{addr}"), Auth::None);
+        cfg.timeout = Duration::from_millis(400);
+        let p = provider::open(&cfg).expect("opens");
+        assert_eq!(p.info().await.expect_err("silent"), MailError::TimedOut);
     });
 }

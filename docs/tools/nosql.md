@@ -451,7 +451,10 @@ contact points (`10.0.0.1, 10.0.0.2:9043`, IPv6 as `[::1]:9042` or bare
 the keyspace, and `datacenter`, `tls_verify` and `ca_file` are written
 for this kind only. The Settings form shows Contact Points, Port,
 Keyspace, Datacenter, User, Password and TLS, with Verify TLS and CA
-File while TLS is on, and no URL import or SSH tunnel. The session is
+File while TLS is on, and no URL import or SSH tunnel; Keyspace and
+Datacenter are pick fields filled from the keyspaces and datacenters the
+last successful Test Connection of the form listed (plain text before
+one). The session is
 token-aware; a named datacenter is the only one it sends to, and one the
 cluster lacks is refused naming the ones it has; with none named, the
 datacenter of the node that answered `system.local` becomes the
@@ -459,13 +462,17 @@ preferred one, with the others as a fallback (the design above says the
 first contact point's: the node that answers is a contact point, but the
 one the driver picked, not necessarily the first). **Test Connection** runs
 `SELECT release_version, cluster_name, data_center FROM system.local`
-and shows `release · cluster · datacenter`. ScyllaDB is the same kind,
+and shows `product release · cluster · datacenter` (`Cassandra 5.0.9 ·
+hs-bench · dc1`), worded by Fluent. ScyllaDB is the same kind,
 told apart by `system.versions` (a table only it has) and shown as
 `ScyllaDB <version>`; no ScyllaDB server was at hand to see it. The tab
 names the version in its header and lists the keyspaces, the user's
-first and the `system*` ones last (not yet muted); tables, rows, Find,
-Count, editing and Indexes answer that they cannot be browsed in this
-version yet, until FEAT-0173. The driver queries a node at the address
+first and the `system*` ones last (not yet muted), in a column headed
+**Keyspaces** (toolbar toggle **Keyspaces**, **Reload Keyspaces**); an
+expanded keyspace says in a muted note that its tables come in a later
+version, and asks the driver for nothing. Find, Count, editing and
+Indexes answer that they cannot be browsed in this version yet, until
+FEAT-0173. The driver queries a node at the address
 the node advertises (`broadcast_rpc_address`), not at the contact point:
 a node in a container that advertises its container address opens a
 session whose queries then fail, and the error names the advertised

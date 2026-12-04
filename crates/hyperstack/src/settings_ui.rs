@@ -5524,7 +5524,15 @@ fn conn_detail(
         draft.kind.as_str(),
         "mongodb" | "couchdb" | "qdrant" | "cassandra"
     ) {
-        nosql_form(ui, theme, s, draft, fields_text);
+        // What the last Test Connection of this profile listed (a
+        // Cassandra cluster's keyspaces and datacenters), for its pickers.
+        let lists = state
+            .conn_test
+            .as_ref()
+            .filter(|t| t.profile_id == draft.id)
+            .map(|t| t.server_lists())
+            .unwrap_or_default();
+        nosql_form(ui, theme, s, &lists, draft, fields_text);
     } else if hs_core::connections::is_container_kind(&draft.kind) {
         container_form(ui, theme, s, draft, fields_text);
     } else if hs_core::connections::is_queue_kind(&draft.kind) {
@@ -10976,10 +10984,14 @@ fn redis_form(
 /// The `kind = "mongodb"` and `kind = "couchdb"` form: server or URI,
 /// credentials (password into the vault on save), TLS, the database the tree
 /// opens on, and an SSH tunnel.
+/// `lists` is what the last Test Connection of this profile listed: the
+/// Keyspace and Datacenter fields are pick fields filled from it, plain
+/// text before a test or when it failed.
 fn nosql_form(
     ui: &mut egui::Ui,
     theme: &Theme,
     s: &Services,
+    lists: &crate::conn_test::ServerLists,
     draft: &mut ConnectionProfile,
     scratch: &mut String,
 ) {
@@ -11054,11 +11066,14 @@ fn nosql_form(
             ui.end_row();
             if is_cassandra {
                 form::label(ui, &s.t("conn-nosql-keyspace"));
-                changed |= form::text_field(ui, &mut f.database, "shop").changed();
+                changed |= form::pick_field(ui, theme, &mut f.database, &lists.keyspaces, "shop")
+                    .changed();
                 ui.end_row();
                 form::row_hint(ui, theme, &s.t("conn-nosql-keyspace-hint"));
                 form::label(ui, &s.t("conn-nosql-datacenter"));
-                changed |= form::text_field(ui, &mut f.datacenter, "dc1").changed();
+                changed |=
+                    form::pick_field(ui, theme, &mut f.datacenter, &lists.datacenters, "dc1")
+                        .changed();
                 ui.end_row();
                 form::row_hint(ui, theme, &s.t("conn-nosql-datacenter-hint"));
             } else {

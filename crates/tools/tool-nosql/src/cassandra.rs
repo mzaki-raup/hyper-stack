@@ -180,25 +180,38 @@ impl CassandraStore {
         &self.datacenter
     }
 
-    /// What Test Connection shows after "Connected.": the product's
-    /// release, the cluster and the datacenter, as data joined the way
-    /// the other kinds' details are (`5.0.9 · hs-bench · dc1`). ScyllaDB
-    /// is named, since its release number alone reads like Cassandra's.
-    pub fn describe(&self) -> String {
-        let version = match self.product {
-            Product::Cassandra => self.version.clone(),
-            Product::Scylla => format!("ScyllaDB {}", self.version),
-        };
-        [
-            version.as_str(),
-            self.cluster.as_str(),
-            self.datacenter.as_str(),
-        ]
-        .iter()
-        .filter(|p| !p.is_empty())
-        .copied()
-        .collect::<Vec<_>>()
-        .join(" · ")
+    /// The product's name, as Test Connection says it.
+    pub fn product_name(&self) -> &'static str {
+        match self.product {
+            Product::Cassandra => "Cassandra",
+            Product::Scylla => "ScyllaDB",
+        }
+    }
+
+    /// What Test Connection shows after "Connected.": the product and its
+    /// release, the cluster and the datacenter (`Cassandra 5.0.9 ·
+    /// hs-bench · dc1`), worded by Fluent as the other kinds' details read.
+    pub fn describe(&self, i18n: &hs_core::i18n::I18n) -> String {
+        detail_line(
+            i18n,
+            self.product_name(),
+            &self.version,
+            &self.cluster,
+            &self.datacenter,
+        )
+    }
+
+    /// The datacenters the cluster reported (the driver reads them from
+    /// `system.local` and `system.peers` when the session opens), for the
+    /// form's Datacenter picker. No round trip.
+    pub fn datacenters(&self) -> Vec<String> {
+        datacenter_list(
+            self.session
+                .get_cluster_state()
+                .get_nodes_info()
+                .iter()
+                .map(|n| n.datacenter.clone()),
+        )
     }
 }
 
@@ -223,15 +236,46 @@ fn execution_profile(
 /// node to send to, and every query would then fail with the driver's
 /// "empty plan". Refused here, naming both, before anything is asked.
 fn check_datacenter(session: &Session, wanted: &str) -> Result<()> {
-    let state = session.get_cluster_state();
-    let mut known: Vec<String> = state
-        .get_nodes_info()
-        .iter()
-        .filter_map(|n| n.datacenter.clone())
+    let known = datacenter_list(
+        session
+            .get_cluster_state()
+            .get_nodes_info()
+            .iter()
+            .map(|n| n.datacenter.clone()),
+    );
+    datacenter_known(wanted, &known)
+}
+
+/// The nodes' datacenters, each once, by name; a node with none is left
+/// out.
+fn datacenter_list(nodes: impl IntoIterator<Item = Option<String>>) -> Vec<String> {
+    let mut known: Vec<String> = nodes
+        .into_iter()
+        .flatten()
+        .filter(|d| !d.is_empty())
         .collect();
     known.sort();
     known.dedup();
-    datacenter_known(wanted, &known)
+    known
+}
+
+/// Test Connection's line from its parts, through Fluent.
+fn detail_line(
+    i18n: &hs_core::i18n::I18n,
+    product: &str,
+    version: &str,
+    cluster: &str,
+    datacenter: &str,
+) -> String {
+    i18n.t_args(
+        "conn-test-cassandra",
+        &[
+            ("product", product),
+            ("version", version),
+            ("cluster", cluster),
+            ("datacenter", datacenter),
+        ],
+    )
 }
 
 /// `wanted` among the datacenters the cluster reported; a cluster that
@@ -441,6 +485,45 @@ mod tests {
         assert!(e.message.contains("eu-west"), "{}", e.message);
         assert!(e.message.contains("dc1, dc2"), "{}", e.message);
         assert!(datacenter_known("dc9", &[]).is_ok());
+    }
+
+    /// Test Connection names the product before its release, as the
+    /// Elasticsearch line does (`Elasticsearch 8.15.3 · docker-cluster`).
+    #[test]
+    fn test_connection_names_the_product() {
+        let en = hs_core::i18n::I18n::load("en");
+        assert_eq!(
+            detail_line(&en, "Cassandra", "5.0.9", "hs-bench", "dc1"),
+            "Cassandra 5.0.9 · hs-bench · dc1"
+        );
+        assert_eq!(
+            detail_line(&en, "ScyllaDB", "2025.1.0", "prod", "eu-west"),
+            "ScyllaDB 2025.1.0 · prod · eu-west"
+        );
+        let connected = en.t_args(
+            "conn-test-ok-detail",
+            &[(
+                "detail",
+                &detail_line(&en, "Cassandra", "5.0.9", "hs-bench", "dc1"),
+            )],
+        );
+        assert_eq!(connected, "Connected. Cassandra 5.0.9 · hs-bench · dc1");
+    }
+
+    /// The form's Datacenter picker: each datacenter once, by name.
+    #[test]
+    fn the_datacenter_list_names_each_once() {
+        assert_eq!(
+            datacenter_list([
+                Some("dc2".to_string()),
+                Some("dc1".to_string()),
+                None,
+                Some("dc2".to_string()),
+                Some(String::new()),
+            ]),
+            ["dc1", "dc2"]
+        );
+        assert!(datacenter_list([None]).is_empty());
     }
 
     #[test]

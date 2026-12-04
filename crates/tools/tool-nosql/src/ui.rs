@@ -113,6 +113,53 @@ const TREE_WIDTH: f32 = 230.0;
 /// Documents per page unless the user changes it.
 const DEFAULT_LIMIT: i64 = 50;
 
+/// The Fluent keys of the browse column and of the empty state before a
+/// container is picked, by store. A Cassandra connection has keyspaces and
+/// tables (nosql.md, *Cassandra / ScyllaDB*), and until FEAT-0173 it lists
+/// only the keyspaces; the other stores keep the words they always had.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TreeWords {
+    heading: &'static str,
+    reload: &'static str,
+    reload_tip: &'static str,
+    column: &'static str,
+    column_tip: &'static str,
+    pick: &'static str,
+}
+
+fn tree_words(kind: Option<StoreKind>) -> TreeWords {
+    match kind {
+        Some(StoreKind::Cassandra) => TreeWords {
+            heading: "nosql-cql-keyspaces",
+            reload: "nosql-cql-reload",
+            reload_tip: "nosql-cql-reload-tip",
+            column: "nosql-cql-keyspaces",
+            column_tip: "nosql-cql-column-tip",
+            pick: "nosql-cql-pick",
+        },
+        _ => TreeWords {
+            heading: "nosql-containers",
+            reload: "nosql-reload-databases",
+            reload_tip: "nosql-refresh",
+            column: "nosql-db-column",
+            column_tip: "nosql-db-column-tip",
+            pick: "nosql-pick-container",
+        },
+    }
+}
+
+/// A muted note under a tree row, indented past the caret and wrapped at
+/// the column's width: a row of `ui.horizontal` does not wrap, so a long
+/// sentence there was cut at the column's edge.
+fn tree_note(ui: &mut egui::Ui, theme: &Theme, text: &str) {
+    egui::Frame::NONE
+        .inner_margin(egui::Margin {
+            left: 14,
+            ..Default::default()
+        })
+        .show(ui, |ui| form::hint(ui, theme, text));
+}
+
 pub struct NoSqlFactory;
 
 impl ToolFactory for NoSqlFactory {
@@ -1060,9 +1107,9 @@ impl Tool for NoSqlTool {
             &theme,
             &mut self.show_tree,
             ph::SIDEBAR_SIMPLE,
-            &s.t("nosql-db-column"),
+            &s.t(tree_words(self.kind).column),
         )
-        .tip(s.t("nosql-db-column-tip"));
+        .tip(s.t(tree_words(self.kind).column_tip));
         ui.separator();
         for (tab, icon, key) in [
             (Tab::Find, ph::MAGNIFYING_GLASS, "nosql-tab-find"),
@@ -1469,8 +1516,9 @@ impl NoSqlTool {
             let sh = self.shared.lock();
             (sh.databases.clone(), sh.containers.clone())
         };
+        let words = tree_words(self.kind);
         ui.label(
-            egui::RichText::new(s.t("nosql-containers"))
+            egui::RichText::new(s.t(words.heading))
                 .small()
                 .color(theme.text_muted),
         );
@@ -1478,12 +1526,8 @@ impl NoSqlTool {
         // is 230 px wide and the caption beside the button left no room
         // for the words (owner's requirement, 2026-10-27).
         if ui
-            .button(format!(
-                "{} {}",
-                ph::ARROWS_CLOCKWISE,
-                s.t("nosql-reload-databases")
-            ))
-            .on_hover_text(s.t("nosql-refresh"))
+            .button(format!("{} {}", ph::ARROWS_CLOCKWISE, s.t(words.reload)))
+            .on_hover_text(s.t(words.reload_tip))
             .clicked()
         {
             self.send(Cmd::Databases);
@@ -1545,6 +1589,12 @@ impl NoSqlTool {
                     if !expanded {
                         continue;
                     }
+                    // A keyspace's tables come with FEAT-0173: a known
+                    // limit, said in a muted note, not a failed read.
+                    if !self.kind.is_none_or(StoreKind::lists_containers) {
+                        tree_note(ui, theme, &s.t("nosql-cql-tables-later"));
+                        continue;
+                    }
                     match containers.get(db) {
                         Some(Load::Ready(list)) => {
                             for c in list {
@@ -1596,18 +1646,10 @@ impl NoSqlTool {
                                 ui.spacing_mut().interact_size.y = saved_h;
                             }
                             if list.is_empty() {
-                                ui.horizontal(|ui| {
-                                    ui.add_space(14.0);
-                                    form::hint(ui, theme, &s.t("nosql-no-containers"));
-                                });
+                                tree_note(ui, theme, &s.t("nosql-no-containers"));
                             }
                         }
-                        Some(Load::Failed(e)) => {
-                            ui.horizontal(|ui| {
-                                ui.add_space(14.0);
-                                form::hint(ui, theme, e);
-                            });
-                        }
+                        Some(Load::Failed(e)) => tree_note(ui, theme, e),
                         _ => {
                             ui.horizontal(|ui| {
                                 ui.add_space(14.0);
@@ -1622,7 +1664,9 @@ impl NoSqlTool {
                 self.open_dbs.remove(&db);
             } else {
                 self.open_dbs.insert(db.clone());
-                if !containers.contains_key(&db) {
+                if !containers.contains_key(&db)
+                    && self.kind.is_none_or(StoreKind::lists_containers)
+                {
                     self.send(Cmd::Containers { database: db });
                 }
             }
@@ -1639,7 +1683,7 @@ impl NoSqlTool {
     fn find_tab(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
         let s = cx.services;
         if self.container().is_none() {
-            form::note(ui, theme, ph::TABLE, &s.t("nosql-pick-container"));
+            form::note(ui, theme, ph::TABLE, &s.t(tree_words(self.kind).pick));
             return;
         }
         let label = self
@@ -2016,7 +2060,7 @@ impl NoSqlTool {
     fn aggregate_tab(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
         let s = cx.services;
         if self.container().is_none() {
-            form::note(ui, theme, ph::TABLE, &s.t("nosql-pick-container"));
+            form::note(ui, theme, ph::TABLE, &s.t(tree_words(self.kind).pick));
             return;
         }
         if self.kind != Some(StoreKind::Mongo) {
@@ -2055,7 +2099,7 @@ impl NoSqlTool {
 
     fn indexes_tab(&mut self, ui: &mut egui::Ui, theme: &Theme, s: &Services) {
         if self.container().is_none() {
-            form::note(ui, theme, ph::TABLE, &s.t("nosql-pick-container"));
+            form::note(ui, theme, ph::TABLE, &s.t(tree_words(self.kind).pick));
             return;
         }
         let indexes = self.shared.lock().indexes.clone();
@@ -2270,6 +2314,41 @@ mod tests {
                 "the kind and the store must agree about the name"
             );
         }
+    }
+
+    /// A Cassandra tab speaks of keyspaces and tables; the other stores
+    /// keep their words, and every key is in the bundled locale.
+    #[test]
+    fn a_cassandra_tab_names_keyspaces_and_the_others_keep_their_words() {
+        let en = hs_core::i18n::I18n::load("en");
+        let cql = tree_words(Some(StoreKind::Cassandra));
+        assert_eq!(en.t(cql.heading), "Keyspaces");
+        assert_eq!(en.t(cql.reload), "Reload Keyspaces");
+        assert_eq!(en.t(cql.column), "Keyspaces");
+        assert!(en.t(cql.pick).contains("keyspaces"), "{}", en.t(cql.pick));
+        for k in [StoreKind::Mongo, StoreKind::Couch, StoreKind::Qdrant] {
+            let w = tree_words(Some(k));
+            assert_eq!(en.t(w.reload), "Reload Databases", "{k:?}");
+            assert_eq!(en.t(w.column), "Databases", "{k:?}");
+            assert_eq!(en.t(w.pick), "Pick a collection in the tree to query it.");
+        }
+        assert_eq!(tree_words(None), tree_words(Some(StoreKind::Mongo)));
+        for w in [cql, tree_words(None)] {
+            for key in [
+                w.heading,
+                w.reload,
+                w.reload_tip,
+                w.column,
+                w.column_tip,
+                w.pick,
+                "nosql-cql-tables-later",
+            ] {
+                assert_ne!(en.t(key), key, "{key} is in en.ftl");
+            }
+        }
+        // Expanding a keyspace asks for no tables until FEAT-0173.
+        assert!(!StoreKind::Cassandra.lists_containers());
+        assert!(StoreKind::Mongo.lists_containers());
     }
 
     /// Each store's filter box takes its own language; showing Mongo's

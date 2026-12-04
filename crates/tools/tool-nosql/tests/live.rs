@@ -278,11 +278,19 @@ fn cassandra_connects_names_the_server_and_lists_its_keyspaces() {
         assert!(!s.version().is_empty(), "system.local names a release");
         assert_eq!(s.product(), &cassandra::Product::Cassandra);
         assert!(!s.cluster().is_empty() && !s.datacenter().is_empty());
-        let described = s.describe();
-        assert!(described.starts_with(s.version()), "{described}");
+        let described = s.describe(&hs_core::i18n::I18n::load("en"));
+        assert!(
+            described.starts_with(&format!("Cassandra {}", s.version())),
+            "{described}"
+        );
         assert!(described.contains(s.datacenter()), "{described}");
         eprintln!("Test Connection would say: Connected. {described}");
+        // The form's Datacenter picker, from the same session.
+        let datacenters = s.datacenters();
+        assert!(datacenters.iter().any(|d| d == "dc1"), "{datacenters:?}");
+        eprintln!("datacenters: {datacenters:?}");
         let keyspaces = s.databases().await.expect("keyspaces");
+        eprintln!("keyspaces: {keyspaces:?}");
         for k in ["shop", "audit", "hstest"] {
             assert!(keyspaces.iter().any(|x| x == k), "{k}: {keyspaces:?}");
         }

@@ -155,6 +155,16 @@ fn ssh_error(e: hs_ssh::config::ConfigError) -> Outcome {
     }
 }
 
+/// What a server listed during its test, for the form's pick fields
+/// (ui.md: a field the server can fill is a `pick_field`): a Cassandra
+/// cluster's keyspaces and datacenters. Empty for every other kind, and
+/// until a test has succeeded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerLists {
+    pub keyspaces: Vec<String>,
+    pub datacenters: Vec<String>,
+}
+
 /// One test, owned by the settings page so a slow answer lands on the
 /// connection it was started for and not on whichever is selected by then.
 pub struct Test {
@@ -163,6 +173,8 @@ pub struct Test {
     /// The realms an identity server listed (Settings -> Identity fills
     /// its realm pickers from them); empty for every other kind.
     realms: Arc<Mutex<Vec<String>>>,
+    /// The keyspaces and datacenters a Cassandra cluster listed.
+    lists: Arc<Mutex<ServerLists>>,
     /// Aborts the spawned connect (the runtime's task handle, kept behind a
     /// closure so this crate need not name the runtime's types).
     abort: Option<Box<dyn FnOnce() + Send>>,
@@ -189,6 +201,10 @@ impl Test {
 
     pub fn realms(&self) -> Vec<String> {
         self.realms.lock().clone()
+    }
+
+    pub fn server_lists(&self) -> ServerLists {
+        self.lists.lock().clone()
     }
 }
 
@@ -249,13 +265,15 @@ type Probe = Pin<Box<dyn Future<Output = Outcome> + Send>>;
 pub fn start(s: &Services, profile: &ConnectionProfile) -> Test {
     let slot = Arc::new(Mutex::new(Outcome::Running));
     let realms = Arc::new(Mutex::new(Vec::new()));
+    let lists = Arc::new(Mutex::new(ServerLists::default()));
     let mut test = Test {
         profile_id: profile.id.clone(),
         slot: slot.clone(),
         realms: realms.clone(),
+        lists: lists.clone(),
         abort: None,
     };
-    match probe(s, profile, realms) {
+    match probe(s, profile, realms, lists) {
         Ok(fut) => {
             let waker = s.runtime.waker();
             let handle = s.runtime.spawn(async move {
@@ -276,6 +294,7 @@ fn probe(
     s: &Services,
     profile: &ConnectionProfile,
     realms: Arc<Mutex<Vec<String>>>,
+    lists: Arc<Mutex<ServerLists>>,
 ) -> Result<Probe, Outcome> {
     let read_only = profile.read_only;
     let lookup = {
@@ -512,16 +531,26 @@ fn probe(
             }))
         }
         // Cassandra or ScyllaDB: a real CQL query of `system.local` names
-        // the release, the cluster and the datacenter the session reached.
-        // The session (and the TLS configuration, which reads the CA
-        // file) is built inside the future, on the runtime.
+        // the product and release, the cluster and the datacenter the
+        // session reached. The session (and the TLS configuration, which
+        // reads the CA file) is built inside the future, on the runtime.
+        // The same session lists the keyspaces and the datacenters for the
+        // form's pick fields.
         "cassandra" => {
             let cfg = tool_nosql::profile::NoSqlFields::from_table("cassandra", fields)
                 .resolve_cassandra(read_only, secrets, &lookup)
                 .map_err(nosql_error)?;
+            let i18n = s.i18n.clone();
             Ok(Box::pin(async move {
+                use tool_nosql::store::DocStore;
                 match tool_nosql::cassandra::CassandraStore::connect(&cfg).await {
-                    Ok(store) => Outcome::Ok(store.describe()),
+                    Ok(mut store) => {
+                        *lists.lock() = ServerLists {
+                            keyspaces: store.databases().await.unwrap_or_default(),
+                            datacenters: store.datacenters(),
+                        };
+                        Outcome::Ok(store.describe(&i18n))
+                    }
                     Err(e) => Outcome::Failed(e.to_string()),
                 }
             }))
@@ -739,7 +768,9 @@ mod tests {
             profile
         };
         let realms = Arc::new(Mutex::new(Vec::new()));
-        let probe_of = |url: &str| probe(&boot.services, &elastic(url), realms.clone());
+        let lists = Arc::new(Mutex::new(ServerLists::default()));
+        let probe_of =
+            |url: &str| probe(&boot.services, &elastic(url), realms.clone(), lists.clone());
         let Ok(future) = probe_of("https://127.0.0.1:9200") else {
             panic!("the profile resolves without its CA file being read");
         };
@@ -767,10 +798,12 @@ mod tests {
             profile_id: "x".into(),
             slot: Arc::new(Mutex::new(Outcome::Running)),
             realms: Arc::new(Mutex::new(Vec::new())),
+            lists: Arc::new(Mutex::new(ServerLists::default())),
             abort: None,
         };
         assert!(t.running());
         assert!(t.realms().is_empty());
+        assert_eq!(t.server_lists(), ServerLists::default());
         *t.slot.lock() = Outcome::Ok(String::new());
         assert!(!t.running());
         assert_eq!(t.outcome(), Outcome::Ok(String::new()));

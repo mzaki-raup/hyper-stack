@@ -75,6 +75,13 @@ impl StoreKind {
     pub fn has_projection_and_sort(self) -> bool {
         !matches!(self, StoreKind::Qdrant)
     }
+
+    /// The tree can list the containers inside a database. Cassandra's
+    /// tables come with FEAT-0173; until then a keyspace says so rather
+    /// than asking the driver for what it cannot answer yet.
+    pub fn lists_containers(self) -> bool {
+        !matches!(self, StoreKind::Cassandra)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

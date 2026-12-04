@@ -138,7 +138,7 @@ suggestion.
 | Schema inference: sample documents → field names, types, frequency; export as JSON Schema | P1 | M | |
 | Import/export: JSON, JSON lines, CSV (mongoimport-compatible), copy collection between connections/environments (streamed) | P1 | M | |
 | CouchDB / PouchDB-compatible: databases, documents with `_rev` conflict handling, Mango queries, views (design docs, map/reduce), attachments, replication status | P0 (browse/edit) / P1 (views, replication) | L | databases, `_rev` conflicts, Mango and bulk delete done 2026-10-16; views, attachments and replication pending |
-| Elasticsearch / OpenSearch: indices, mappings, aliases, Query DSL editor with completion, hits as table/tree, `_cat` dashboards, index lifecycle | P1 | L | |
+| Elasticsearch / OpenSearch: indices, mappings, aliases, Query DSL editor with completion, hits as table/tree, `_cat` dashboards, index lifecycle | P1 | L | built 2026-12-04 as the Search tab (FEAT-0169, [tools/elk.md](tools/elk.md) §6): indices with their health, mappings, aliases, lifecycle, a Query DSL body and a Lucene quick bar, hits as table / tree / JSON with Load More, aggregations; completion in the body editor pending; OpenSearch untested here; with it Open in Kibana and Saved Objects (FEAT-0170) and the cluster health card on the dashboard (FEAT-0171) |
 | DynamoDB (AWS and DynamoDB Local): tables, scan/query builder with key conditions, item editor, GSI/LSI listing, PartiQL console | P1 | L | |
 | Cassandra / ScyllaDB: keyspaces, tables, CQL console with completion, paged results | P2 | L | |
 | Firestore (service account), Cosmos DB (Mongo/SQL APIs), Neo4j (Cypher) | Idea | L | |

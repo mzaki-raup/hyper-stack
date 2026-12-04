@@ -173,6 +173,11 @@ struct AddSource {
     url: String,
     http_typed: HttpTyped,
     http_test: Arc<Mutex<HttpTest>>,
+    /// Elasticsearch: the index pattern and the time field (the query and
+    /// Follow are the fields above), and what was read for the form.
+    index: String,
+    time_field: String,
+    elastic: Arc<Mutex<ElasticForm>>,
 }
 
 impl Default for AddSource {
@@ -200,6 +205,9 @@ impl Default for AddSource {
             url: String::new(),
             http_typed: HttpTyped::default(),
             http_test: Arc::new(Mutex::new(HttpTest::default())),
+            index: String::new(),
+            time_field: crate::elastic::DEFAULT_TIME_FIELD.to_string(),
+            elastic: Arc::new(Mutex::new(ElasticForm::default())),
         }
     }
 }
@@ -352,6 +360,181 @@ fn ensure_grafana_sources(form: &Arc<Mutex<GrafanaForm>>, s: &Services, conn_id:
     });
 }
 
+/// What the Add Source form knows about one Elasticsearch connection: its
+/// indices, read once per connection; the date fields of the pattern in
+/// the form, read once per pattern; and what Test Connection found.
+#[derive(Default)]
+struct ElasticForm {
+    /// The connection the indices were read for.
+    loaded_for: String,
+    busy: bool,
+    /// The open indices' names, or why they could not be read.
+    indices: Option<Result<Arc<Vec<String>>, String>>,
+    /// The connection and the pattern the date fields were read for.
+    fields_for: (String, String),
+    fields: Arc<Vec<String>>,
+    testing: bool,
+    /// What Test Connection counted, or why it could not.
+    test: Option<Result<crate::elastic::Count, String>>,
+    /// Which source the form holds, counted: a test's answer is kept only
+    /// when it was asked of the source still there.
+    asked: u64,
+}
+
+impl ElasticForm {
+    /// The form's source changed: what was tested is another one.
+    fn forget_test(&mut self) {
+        self.asked += 1;
+        self.testing = false;
+        self.test = None;
+    }
+}
+
+/// Read the chosen connection's indices once, if they have not been.
+/// `true` when this call started the read: the form has a new connection.
+fn ensure_elastic_indices(form: &Arc<Mutex<ElasticForm>>, s: &Services, conn_id: &str) -> bool {
+    if conn_id.is_empty() {
+        return false;
+    }
+    {
+        let mut e = form.lock();
+        if e.loaded_for == conn_id {
+            return false;
+        }
+        *e = ElasticForm {
+            loaded_for: conn_id.to_string(),
+            busy: true,
+            asked: e.asked + 1,
+            ..Default::default()
+        };
+    }
+    // The profile and the vault are read here, on the UI thread; the
+    // client, whose making reads the CA file, is built on the runtime.
+    let config = crate::elastic::config(s, conn_id);
+    let (slot, conn, waker) = (form.clone(), conn_id.to_string(), s.runtime.waker());
+    s.runtime.spawn(async move {
+        let result = match config.and_then(hs_core::elastic::Elastic::new) {
+            Ok(c) => c
+                .indices()
+                .await
+                .map(|list| Arc::new(crate::elastic::index_choices(list))),
+            Err(e) => Err(e),
+        };
+        let mut e = slot.lock();
+        // Another connection was picked meanwhile: not its answer.
+        if e.loaded_for == conn {
+            e.busy = false;
+            e.indices = Some(result);
+        }
+        drop(e);
+        waker.request_repaint();
+    });
+    true
+}
+
+/// Read the date fields of the form's index pattern once per pattern, for
+/// the Time Field's list. A pattern whose mapping cannot be read leaves
+/// the field a plain one.
+fn ensure_elastic_fields(form: &Arc<Mutex<ElasticForm>>, s: &Services, conn_id: &str, index: &str) {
+    if conn_id.is_empty() || index.is_empty() {
+        return;
+    }
+    {
+        let mut e = form.lock();
+        if e.fields_for.0 == conn_id && e.fields_for.1 == index {
+            return;
+        }
+        e.fields_for = (conn_id.to_string(), index.to_string());
+        e.fields = Arc::default();
+    }
+    let config = crate::elastic::config(s, conn_id);
+    let key = (conn_id.to_string(), index.to_string());
+    let (slot, waker) = (form.clone(), s.runtime.waker());
+    s.runtime.spawn(async move {
+        let fields = match config.and_then(hs_core::elastic::Elastic::new) {
+            Ok(c) => c
+                .mapping(&key.1)
+                .await
+                .map(|m| crate::elastic::date_fields(&m))
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        let mut e = slot.lock();
+        if e.fields_for == key {
+            e.fields = Arc::new(fields);
+        }
+        drop(e);
+        waker.request_repaint();
+    });
+}
+
+/// Run the form's query once on the runtime, counting and reading
+/// nothing; the form shows the answer.
+fn start_elastic_test(
+    form: &Arc<Mutex<ElasticForm>>,
+    s: &Services,
+    conn_id: &str,
+    index: &str,
+    query: &str,
+    time_field: &str,
+) {
+    let asked = {
+        let mut e = form.lock();
+        e.testing = true;
+        e.test = None;
+        e.asked
+    };
+    // The profile and the vault are read here, on the UI thread; the
+    // client is built on the runtime.
+    let ready = crate::elastic::config(s, conn_id).and_then(|config| {
+        crate::elastic::Search::new(index, query, time_field, 1)
+            .map(|search| (config, search))
+            .map_err(|e| e.sentence(s, index))
+    });
+    let (slot, words, waker) = (form.clone(), s.clone(), s.runtime.waker());
+    s.runtime.spawn(async move {
+        let built = ready.and_then(|(config, search)| {
+            hs_core::elastic::Elastic::new(config).map(|client| (client, search))
+        });
+        let out = match built {
+            Ok((client, search)) => {
+                let now = chrono::Utc::now().timestamp_millis();
+                crate::elastic::count(&client, &search, now)
+                    .await
+                    .map_err(|e| e.sentence(&words, &search.index))
+            }
+            Err(e) => Err(e),
+        };
+        let mut e = slot.lock();
+        // The form was edited while this was on its way: not its answer.
+        if e.asked == asked {
+            e.testing = false;
+            e.test = Some(out);
+        }
+        drop(e);
+        waker.request_repaint();
+    });
+}
+
+/// What Test Connection found, in a sentence: how many documents the
+/// query matches, and how many of them the first read's 24 hours hold.
+fn elastic_test_sentence(s: &Services, answer: &Result<crate::elastic::Count, String>) -> String {
+    match answer {
+        Ok(count) => s.i18n.t_args(
+            if count.at_least {
+                "logs-elastic-test-at-least"
+            } else {
+                "logs-elastic-test-hits"
+            },
+            &[
+                ("total", &count.total.to_string()),
+                ("recent", &count.recent.to_string()),
+            ],
+        ),
+        Err(why) => hs_core::fmt::sentence(why),
+    }
+}
+
 impl AddSource {
     /// What the typed URL is saved as, read again only when it changes;
     /// an answer from Test Connection belongs to the URL it was asked of.
@@ -485,6 +668,31 @@ impl AddSource {
                 ..Default::default()
             });
         }
+        if let SourceSpec::Elasticsearch {
+            conn_id,
+            index,
+            query,
+            time_field,
+            follow_secs,
+        } = &src.spec
+        {
+            return Some(Self {
+                kind: 9,
+                name: src.name.clone(),
+                conn_id: conn_id.clone(),
+                index: index.clone(),
+                query: query.clone(),
+                time_field: time_field.clone(),
+                follow: *follow_secs > 0,
+                follow_secs: if *follow_secs == 0 { 5 } else { *follow_secs },
+                format: src.format,
+                tail_lines: src.tail_lines,
+                save: true,
+                editing: Some(src.name.clone()),
+                order: src.order,
+                ..Default::default()
+            });
+        }
         let (kind, path, conn_id, command) = match &src.spec {
             SourceSpec::LocalFile { path } => (0, path.clone(), String::new(), String::new()),
             SourceSpec::SshFile { conn_id, path } => {
@@ -500,7 +708,9 @@ impl AddSource {
             ),
             SourceSpec::K8sPod { .. } | SourceSpec::Merge { .. } => return None,
             SourceSpec::Text { .. } => (4, String::new(), String::new(), String::new()),
-            SourceSpec::Grafana { .. } | SourceSpec::Http { .. } => return None,
+            SourceSpec::Grafana { .. }
+            | SourceSpec::Http { .. }
+            | SourceSpec::Elasticsearch { .. } => return None,
         };
         Some(Self {
             kind,
@@ -733,6 +943,80 @@ pub struct LogsTool {
     older_read: Option<OlderRead>,
     /// The folder column of an HTTP server source (§22).
     browse: crate::browse::Browse,
+    /// Open in Kibana for an Elasticsearch source (docs/tools/elk.md §7):
+    /// a new slot each start, so an answer for what the tab read before
+    /// lands nowhere.
+    kibana: Arc<Mutex<crate::elastic::KibanaLink>>,
+    /// Open in Kibana's state, whether it acts and its tooltip, as last
+    /// worded.
+    kibana_tip: Option<((usize, u8), bool, String)>,
+}
+
+/// What Open in Kibana's button says, and whether it acts: the Fluent key
+/// of its tooltip and that key's arguments.
+fn kibana_button(
+    link: &crate::elastic::KibanaLink,
+    pattern: &str,
+) -> (bool, &'static str, Vec<(&'static str, String)>) {
+    use crate::elastic::KibanaLink;
+    use hs_core::elastic::kibana::Dashboards;
+    match link {
+        KibanaLink::NoUrl => (false, "logs-kibana-no-url", Vec::new()),
+        KibanaLink::Unusable(why) => (false, "logs-kibana-unusable", vec![("error", why.clone())]),
+        KibanaLink::Reading => (false, "logs-kibana-reading", Vec::new()),
+        KibanaLink::Ready {
+            saved: Ok(saved), ..
+        } if saved.product == Dashboards::OpenSearch => (false, "logs-kibana-osd", Vec::new()),
+        // Kibana was not reached: Discover still opens, and it signs in
+        // in the Browser; the reason is inside the tooltip's sentence.
+        KibanaLink::Ready { saved: Err(e), .. } => (
+            true,
+            "logs-kibana-tip-unread",
+            vec![("error", hs_core::fmt::in_sentence(e))],
+        ),
+        KibanaLink::Ready {
+            view: Some(view), ..
+        } => (true, "logs-kibana-tip", vec![("view", view.clone())]),
+        KibanaLink::Ready {
+            saved: Ok(saved),
+            view: None,
+            ..
+        } if saved.views_full => (
+            true,
+            "logs-kibana-tip-many",
+            vec![("pattern", pattern.to_string())],
+        ),
+        KibanaLink::Ready { view: None, .. } => (
+            true,
+            "logs-kibana-tip-default",
+            vec![("pattern", pattern.to_string())],
+        ),
+    }
+}
+
+/// The toolbar's size facet: the bytes read and the lines, or the lines
+/// alone for a source that measures no bytes ("551 lines", not
+/// "0 B · 551 lines").
+fn size_facet(counts_bytes: bool, bytes: u64, lines: u64, lines_word: &str) -> String {
+    if counts_bytes {
+        format!("{} · {lines} {lines_word}", human_bytes(bytes))
+    } else {
+        format!("{lines} {lines_word}")
+    }
+}
+
+/// Which state a source's Kibana link is in, to tell when its button's
+/// tooltip is to be worded again: the slot (a new one each start) and the
+/// variant (a slot moves from Reading to Ready once).
+fn kibana_key(slot: &Arc<Mutex<crate::elastic::KibanaLink>>) -> (usize, u8) {
+    use crate::elastic::KibanaLink;
+    let tag = match &*slot.lock() {
+        KibanaLink::NoUrl => 0,
+        KibanaLink::Unusable(_) => 1,
+        KibanaLink::Reading => 2,
+        KibanaLink::Ready { .. } => 3,
+    };
+    (Arc::as_ptr(slot) as usize, tag)
 }
 
 /// What the Statistics panel shows for the filtered window
@@ -921,6 +1205,8 @@ impl LogsTool {
             older: Arc::new(Mutex::new(None)),
             older_read: None,
             browse: crate::browse::Browse::default(),
+            kibana: Arc::new(Mutex::new(crate::elastic::KibanaLink::NoUrl)),
+            kibana_tip: None,
         };
         t.bind_connection(services);
         t
@@ -967,6 +1253,7 @@ impl LogsTool {
         self.older_read = None;
         self.older_running = false;
         self.older = Arc::new(Mutex::new(None));
+        self.start_kibana(services, &spec);
         self.filtered.clear();
         self.filtered_upto = 0;
         self.filtered_dropped = 0;
@@ -1030,13 +1317,13 @@ impl LogsTool {
         self.chips_version += 1;
     }
 
-    /// Whether "Load Older" applies: a Grafana source pages backwards and
-    /// an HTTP server's file is read back by byte ranges, while a local
-    /// file, a command and a pod are live streams with nothing older to
-    /// ask for.
+    /// Whether "Load Older" applies: a Grafana source and an Elasticsearch
+    /// one page backwards and an HTTP server's file is read back by byte
+    /// ranges, while a local file, a command and a pod are live streams
+    /// with nothing older to ask for.
     fn older_available(&self) -> bool {
         match &self.state.spec {
-            Some(SourceSpec::Grafana { .. }) => true,
+            Some(SourceSpec::Grafana { .. } | SourceSpec::Elasticsearch { .. }) => true,
             Some(SourceSpec::Http { file, .. }) => !file.is_empty(),
             _ => false,
         }
@@ -1044,8 +1331,16 @@ impl LogsTool {
 
     /// Whether Load Older can read now, and what its tooltip says - the
     /// reason, when it cannot (§22): the file's start is already held, or
-    /// the server has no byte ranges for a file this large.
+    /// the server has no byte ranges for a file this large. An
+    /// Elasticsearch source pages back once its first read has answered.
     fn older_state(&self, s: &Services) -> (bool, String) {
+        if matches!(self.state.spec, Some(SourceSpec::Elasticsearch { .. })) {
+            return if self.shared.lock().elastic.is_some() {
+                (true, s.t("logs-elastic-older-tip"))
+            } else {
+                (false, s.t("logs-elastic-older-wait"))
+            };
+        }
         if !matches!(self.state.spec, Some(SourceSpec::Http { .. })) {
             return (true, s.t("logs-load-older-tip"));
         }
@@ -1158,6 +1453,47 @@ impl LogsTool {
         false
     }
 
+    /// An Elasticsearch source's own states (docs/tools/elk.md §5), drawn
+    /// in place of the list while the window holds nothing: a read that
+    /// failed, and a first read that found nothing in its 24 hours - which
+    /// is not the end of the log, since Load Older reads further back.
+    /// `true` when one was drawn.
+    fn elastic_state(&self, ui: &mut egui::Ui, s: &Services, theme: &Theme) -> bool {
+        if !matches!(self.state.spec, Some(SourceSpec::Elasticsearch { .. })) {
+            return false;
+        }
+        let (status, read) = {
+            let sh = self.shared.lock();
+            if !sh.records.is_empty() {
+                return false;
+            }
+            (sh.status.clone(), sh.elastic.is_some())
+        };
+        match status {
+            Status::Failed(e) => {
+                column_state(
+                    ui,
+                    theme,
+                    ph::WARNING,
+                    theme.error,
+                    &hs_core::fmt::sentence(&e),
+                );
+                true
+            }
+            Status::Following | Status::Done if read => {
+                column_state(
+                    ui,
+                    theme,
+                    ph::MAGNIFYING_GLASS,
+                    theme.text_muted,
+                    &s.t("logs-elastic-nothing-recent"),
+                );
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Read one page before the oldest line the window holds (§21). The
     /// read runs on the runtime; `drain_older` takes its answer.
     fn load_older(&mut self, s: &Services) {
@@ -1182,6 +1518,87 @@ impl LogsTool {
             *slot.lock() = Some(r);
             waker.request_repaint();
         });
+    }
+
+    /// Read an Elasticsearch source's Kibana URL, and ask Kibana for its
+    /// data views on the runtime, so Open in Kibana only builds an address
+    /// when it is clicked. Read once a start: a Kibana URL added in
+    /// Settings shows here after Reopen.
+    fn start_kibana(&mut self, s: &Services, spec: &SourceSpec) {
+        use crate::elastic::KibanaLink;
+        let link = match spec {
+            SourceSpec::Elasticsearch { conn_id, index, .. } => {
+                match crate::elastic::kibana_config(s, conn_id) {
+                    Ok(None) => KibanaLink::NoUrl,
+                    Err(e) => KibanaLink::Unusable(hs_core::fmt::sentence(&e)),
+                    Ok(Some(cfg)) => {
+                        let slot = Arc::new(Mutex::new(KibanaLink::Reading));
+                        self.kibana = slot.clone();
+                        let pattern = index.trim().to_string();
+                        s.runtime.spawn(async move {
+                            let link = crate::elastic::read_kibana(cfg, pattern).await;
+                            *slot.lock() = link;
+                        });
+                        return;
+                    }
+                }
+            }
+            _ => KibanaLink::NoUrl,
+        };
+        self.kibana = Arc::new(Mutex::new(link));
+    }
+
+    /// Open Discover in the Browser on this source's pattern, query and
+    /// the time range it has read (docs/tools/elk.md §7).
+    fn open_kibana(&mut self, cx: &mut ToolContext) {
+        let Some(SourceSpec::Elasticsearch { index, query, .. }) = self.state.spec.clone() else {
+            return;
+        };
+        let link = self.kibana.lock().clone();
+        let (can, key, args) = kibana_button(&link, &index);
+        if !can {
+            // The palette's command says what the disabled button's
+            // tooltip says, rather than nothing.
+            let args: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let why = cx.services.i18n.t_args(key, &args);
+            cx.toast(ToastLevel::Info, why);
+            return;
+        }
+        let crate::elastic::KibanaLink::Ready { base, saved, .. } = link else {
+            return;
+        };
+        let time = {
+            let sh = self.shared.lock();
+            // Late lines are appended where they arrive, so the ends are
+            // looked for rather than read off the window's ends.
+            let (oldest, newest) = sh.records.iter().filter_map(|r| r.ts).fold(
+                (None, None),
+                |(lo, hi): (Option<i64>, Option<i64>), t| {
+                    let t = t.timestamp_millis();
+                    (
+                        Some(lo.map_or(t, |l| l.min(t))),
+                        Some(hi.map_or(t, |h| h.max(t))),
+                    )
+                },
+            );
+            crate::elastic::discover_time(
+                sh.elastic.as_ref().map(|e| e.first_from),
+                oldest,
+                newest,
+                self.state.follow,
+            )
+        };
+        let objects = saved.map(|s| s.views).unwrap_or_default();
+        match hs_core::elastic::kibana::discover_for(&base, &objects, &index, &query, time) {
+            Ok((url, _)) => cx.open("browser", Some(OpenRequest::Url { url })),
+            Err(e) => {
+                let text = cx.services.i18n.t_args(
+                    "logs-kibana-failed",
+                    &[("error", &hs_core::fmt::sentence(&e))],
+                );
+                cx.toast(ToastLevel::Error, text);
+            }
+        }
     }
 
     /// Take what a "Load Older" read came back with. The page is already in
@@ -1697,22 +2114,29 @@ fn resolve_record_path(raw: &str, spec: Option<&SourceSpec>, roots: &[PathBuf]) 
     None
 }
 
-/// The product logo a source wears, where its connection is a product's:
-/// a Grafana source is a Grafana connection (FEAT-0146, CR-0065).
-fn source_mark(spec: &SourceSpec) -> Option<&'static str> {
+/// The connection kind whose product a source is, where its connection is
+/// a product's: a Grafana source is a Grafana connection, an
+/// Elasticsearch source an Elasticsearch one - whichever of the two
+/// products answers (docs/tools/elk.md §3).
+fn source_product(spec: &SourceSpec) -> Option<&'static str> {
     match spec {
-        SourceSpec::Grafana { .. } => {
-            hs_ui::icons::product_icon("grafana", saved_icon_for(spec)).image
-        }
+        SourceSpec::Grafana { .. } => Some("grafana"),
+        SourceSpec::Elasticsearch { .. } => Some("elasticsearch"),
         _ => None,
     }
+}
+
+/// The product logo a source wears, where its connection is a product's
+/// (FEAT-0146, CR-0065).
+fn source_mark(spec: &SourceSpec) -> Option<&'static str> {
+    hs_ui::icons::product_icon(source_product(spec)?, saved_icon_for(spec)).image
 }
 
 /// The icon a saved source's row wears: the product's logo where there is
 /// one, else its glyph in the source's rotating colour.
 fn source_icon(spec: &SourceSpec, colour: egui::Color32) -> hs_ui::icons::ConnIcon {
-    match source_mark(spec) {
-        Some(_) => hs_ui::icons::product_icon("grafana", saved_icon_for(spec)),
+    match source_product(spec).filter(|_| source_mark(spec).is_some()) {
+        Some(kind) => hs_ui::icons::product_icon(kind, saved_icon_for(spec)),
         None => tinted(saved_icon_for(spec), colour),
     }
 }
@@ -1720,8 +2144,12 @@ fn source_icon(spec: &SourceSpec, colour: egui::Color32) -> hs_ui::icons::ConnIc
 fn saved_icon_for(spec: &SourceSpec) -> &'static str {
     // A Grafana source is a source of its own, not a file whose name
     // happens to name a server: its glyph is its own (its labels are
-    // searched, not its query).
-    if matches!(spec, SourceSpec::Grafana { .. } | SourceSpec::Http { .. }) {
+    // searched, not its query). So are an HTTP server's and an
+    // Elasticsearch pattern's.
+    if matches!(
+        spec,
+        SourceSpec::Grafana { .. } | SourceSpec::Http { .. } | SourceSpec::Elasticsearch { .. }
+    ) {
         return spec.icon();
     }
     let text = match spec {
@@ -1730,6 +2158,7 @@ fn saved_icon_for(spec: &SourceSpec) -> &'static str {
         SourceSpec::K8sPod { pod, .. } => pod.as_str(),
         SourceSpec::Grafana { query, .. } => query.as_str(),
         SourceSpec::Http { url, .. } => url.as_str(),
+        SourceSpec::Elasticsearch { index, .. } => index.as_str(),
         SourceSpec::Text { title } => title.as_str(),
         SourceSpec::Merge { .. } => "",
     };
@@ -2035,6 +2464,7 @@ impl Tool for LogsTool {
             c("logs.find_everywhere", "Logs: Find Everywhere"),
             c("logs.clear_chips", "Logs: Clear Filters"),
             c("logs.load_older", "Logs: Load Older"),
+            c("logs.open_kibana", "Logs: Open in Kibana"),
             c("logs.toggle_folders", "Logs: Toggle Folder Column"),
             c("logs.refresh_folders", "Logs: Refresh Folders"),
         ]
@@ -2112,6 +2542,10 @@ impl Tool for LogsTool {
             }
             "logs.load_older" => {
                 self.load_older(cx.services);
+                true
+            }
+            "logs.open_kibana" => {
+                self.open_kibana(cx);
                 true
             }
             "logs.toggle_folders" => {
@@ -2206,6 +2640,10 @@ impl Tool for LogsTool {
                 command = url.clone();
                 path = crate::http::percent_decode(file);
             }
+            SourceSpec::Elasticsearch { index, query, .. } => {
+                command = index.clone();
+                path = query.clone();
+            }
             SourceSpec::Text { .. } => {}
             SourceSpec::Merge { parts } => {
                 command = parts
@@ -2228,6 +2666,7 @@ impl Tool for LogsTool {
         let (first, second) = match spec {
             SourceSpec::Grafana { .. } => ("Data Source", "Query"),
             SourceSpec::Http { .. } => ("Server", "File"),
+            SourceSpec::Elasticsearch { .. } => ("Index Pattern", "Query"),
             _ => ("Command", "Path"),
         };
         // An HTTP server's file says how large it is (§22).
@@ -2570,10 +3009,14 @@ impl Tool for LogsTool {
             .tip(s.t("logs-http-folders-tip"));
         }
         // An HTTP server's tab says what went wrong in its right column,
-        // so the chip names the state and keeps the sentence for a hover;
-        // and before a file is picked it has a source, only no file yet.
+        // and an Elasticsearch one in its pane, so the chip names the
+        // state and keeps the sentence for a hover; and before a file is
+        // picked an HTTP server has a source, only no file yet.
         match (&self.state.spec, &status) {
-            (Some(SourceSpec::Http { .. }), Status::Failed(e)) => {
+            (
+                Some(SourceSpec::Http { .. } | SourceSpec::Elasticsearch { .. }),
+                Status::Failed(e),
+            ) => {
                 hs_ui::toolbar::status(ui, &theme, dot, "●", &s.t("logs-status-failed"))
                     .tip(hs_core::fmt::sentence(e));
             }
@@ -2586,15 +3029,15 @@ impl Tool for LogsTool {
         }
         if self.state.spec.is_some() {
             ui.separator();
+            let counts_bytes = self
+                .state
+                .spec
+                .as_ref()
+                .is_some_and(SourceSpec::counts_bytes);
             ui.label(
-                egui::RichText::new(format!(
-                    "{} · {} {}",
-                    human_bytes(bytes),
-                    lines,
-                    s.t("logs-lines")
-                ))
-                .small()
-                .color(theme.text_muted),
+                egui::RichText::new(size_facet(counts_bytes, bytes, lines, &s.t("logs-lines")))
+                    .small()
+                    .color(theme.text_muted),
             );
             ui.separator();
             if hs_ui::toolbar::tab(
@@ -2780,6 +3223,34 @@ impl Tool for LogsTool {
             {
                 self.start(s);
             }
+            // Open in Kibana leaves the tab too: an Elasticsearch source's,
+            // drawn disabled with its reason when it cannot act (§7).
+            // Worded when the link's state changes, not every frame.
+            if let Some(SourceSpec::Elasticsearch { index, .. }) = &self.state.spec {
+                let key = kibana_key(&self.kibana);
+                if self.kibana_tip.as_ref().is_none_or(|(k, _, _)| *k != key) {
+                    let (can, tip, args) = kibana_button(&self.kibana.lock(), index);
+                    let args: Vec<(&str, &str)> =
+                        args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                    self.kibana_tip = Some((key, can, s.i18n.t_args(tip, &args)));
+                }
+            } else {
+                self.kibana_tip = None;
+            }
+            if let Some((_, can, why)) = self.kibana_tip.clone()
+                && hs_ui::toolbar::btn_enabled(
+                    ui,
+                    &theme,
+                    can,
+                    ph::ARROW_SQUARE_OUT,
+                    &s.t("logs-open-kibana"),
+                )
+                .tip(why.clone())
+                .tip_disabled(why)
+                .clicked()
+            {
+                self.run_command("logs.open_kibana", cx);
+            }
         }
         // The assistant is the same control in every tool, so it sits in
         // the same place: hard right of the toolbar. Not on the dashboard,
@@ -2835,7 +3306,7 @@ impl Tool for LogsTool {
             hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open);
         let outer = ui;
         let ui = &mut content;
-        if self.http_column(ui, cx, &theme) {
+        if self.http_column(ui, cx, &theme) || self.elastic_state(ui, &s, &theme) {
             self.assistant_column(outer, assistant_rect, cx);
             return;
         }
@@ -4672,11 +5143,29 @@ impl LogsTool {
                     .map(|h| (h.capped, h.ranges, h.too_big)),
             )
         };
-        // An HTTP server's chip only says Failed; with lines already in
-        // the list the pane has no error state, so the sentence is here.
+        // An HTTP server's chip only says Failed, and an Elasticsearch
+        // source's too; with lines already in the list the pane has no
+        // error state, so the sentence is here.
         let failed = match (&self.state.spec, self.shared.lock().status.clone()) {
-            (Some(SourceSpec::Http { .. }), Status::Failed(e)) => Some(hs_core::fmt::sentence(&e)),
+            (
+                Some(SourceSpec::Http { .. } | SourceSpec::Elasticsearch { .. }),
+                Status::Failed(e),
+            ) => Some(hs_core::fmt::sentence(&e)),
             _ => None,
+        };
+        // What an Elasticsearch source has to say of its reads (elk.md
+        // §5): an answer that was only part of what matches, an interval
+        // that could not keep up, and what had to be left out.
+        let elastic_notes: Vec<String> = match self.shared.lock().elastic.as_ref() {
+            Some(info) => info
+                .partial
+                .iter()
+                .map(|p| p.sentence(s))
+                .chain(info.behind.then(|| s.t("logs-elastic-behind")))
+                .chain(info.shortened.then(|| s.t("logs-elastic-shortened")))
+                .chain(info.passed_over.then(|| s.t("logs-elastic-passed-over")))
+                .collect(),
+            None => Vec::new(),
         };
         // Air above the status line, so it is not flush against the time
         // strip (owner's CR-0040).
@@ -4760,6 +5249,10 @@ impl LogsTool {
             if let Some(e) = stderr {
                 ui.separator();
                 ui.label(egui::RichText::new(e).small().color(theme.warning));
+            }
+            for note in &elastic_notes {
+                ui.separator();
+                ui.label(egui::RichText::new(note).small().color(theme.warning));
             }
             if let Some(e) = failed {
                 ui.separator();
@@ -5237,6 +5730,7 @@ impl LogsTool {
                 "logs-kind-eventlog",
                 "logs-kind-grafana",
                 "logs-kind-http",
+                "logs-kind-elastic",
             ];
             // A modal and a grid both remember their last size, so each
             // kind has its own: a short form after a tall one would open
@@ -5563,6 +6057,152 @@ impl LogsTool {
                                 form::row_hint(ui, theme, &http_test_sentence(&s, answer));
                             }
                         }
+                        9 => {
+                            // A new source starts with the usual history.
+                            if a.tail_lines == 0 {
+                                a.tail_lines = 2000;
+                            }
+                            // Whether this frame changed what the source
+                            // reads: a test's answer is for another then.
+                            let mut edited = false;
+                            form::label(ui, &s.t("logs-connection"));
+                            let conns: Vec<(String, String, hs_ui::icons::ConnIcon)> = s
+                                .connections
+                                .read()
+                                .of_kind("elasticsearch")
+                                .map(|c| {
+                                    let icon = hs_ui::icons::profile_conn_icon(c);
+                                    (c.id.clone(), c.name.clone(), icon)
+                                })
+                                .collect();
+                            let current = conns.iter().find(|(id, ..)| *id == a.conn_id);
+                            let current_mark = match current {
+                                Some((.., icon)) => hs_ui::form::Mark::conn(*icon, theme),
+                                None => hs_ui::form::Mark::glyph(
+                                    hs_ui::icons::connection_icon("elasticsearch", ""),
+                                    Some(theme.text_muted),
+                                ),
+                            };
+                            let current = current
+                                .map(|(_, n, _)| n.clone())
+                                .unwrap_or_else(|| s.t("logs-pick-connection"));
+                            hs_ui::form::mark_combo(
+                                ui,
+                                egui::ComboBox::from_id_salt("logs-add-conn"),
+                                current_mark,
+                                current,
+                                |ui| {
+                                    for (id, name, icon) in &conns {
+                                        edited |= hs_ui::form::mark_selectable_value(
+                                            ui,
+                                            &mut a.conn_id,
+                                            id.clone(),
+                                            hs_ui::form::Mark::conn(*icon, theme),
+                                            name,
+                                        )
+                                        .changed();
+                                    }
+                                },
+                            );
+                            ui.end_row();
+                            // A connection just picked: its indices are
+                            // read, and its default pattern starts the
+                            // field when nothing is typed there yet.
+                            if ensure_elastic_indices(&a.elastic, &s, &a.conn_id)
+                                && a.index.trim().is_empty()
+                            {
+                                a.index = crate::elastic::default_index(&s, &a.conn_id);
+                            }
+                            let (indices, unread, fields, testing, tested) = {
+                                let e = a.elastic.lock();
+                                let (indices, unread) = match &e.indices {
+                                    Some(Ok(list)) => (list.clone(), None),
+                                    Some(Err(why)) => (Arc::default(), Some(why.clone())),
+                                    None => (Arc::default(), None),
+                                };
+                                (indices, unread, e.fields.clone(), e.testing, e.test.clone())
+                            };
+                            form::label(ui, &s.t("logs-elastic-index"));
+                            let index =
+                                form::pick_field(ui, theme, &mut a.index, &indices, "logs-*");
+                            ui.end_row();
+                            edited |= index.changed();
+                            // The list could not be read: the field is a
+                            // plain one, and the reason is under it.
+                            if let Some(why) = &unread {
+                                form::row_hint(ui, theme, &hs_core::fmt::sentence(why));
+                            }
+                            // The pattern's date fields, read when the
+                            // field is left rather than at every key.
+                            if !index.has_focus() {
+                                ensure_elastic_fields(&a.elastic, &s, &a.conn_id, a.index.trim());
+                            }
+                            form::label(ui, &s.t("logs-query"));
+                            edited |= form::code_field(ui, &mut a.query, 3).changed();
+                            ui.end_row();
+                            form::row_hint(ui, theme, &s.t("logs-elastic-query-hint"));
+                            form::label(ui, &s.t("logs-elastic-time-field"));
+                            edited |= form::pick_field(
+                                ui,
+                                theme,
+                                &mut a.time_field,
+                                &fields,
+                                crate::elastic::DEFAULT_TIME_FIELD,
+                            )
+                            .changed();
+                            ui.end_row();
+                            form::label(ui, &s.t("logs-follow"));
+                            hs_ui::form::centred_row(ui, |ui| {
+                                ui.checkbox(&mut a.follow, "");
+                                ui.add(
+                                    egui::DragValue::new(&mut a.follow_secs)
+                                        .range(1..=30)
+                                        .suffix(" s"),
+                                );
+                            });
+                            ui.end_row();
+                            form::label(ui, &s.t("logs-tail-lines"));
+                            ui.add(
+                                egui::DragValue::new(&mut a.tail_lines)
+                                    .range(1..=crate::elastic::MAX_LINES),
+                            );
+                            ui.end_row();
+                            form::row_hint(ui, theme, &s.t("logs-elastic-lines-hint"));
+                            if edited {
+                                a.elastic.lock().forget_test();
+                            }
+                            form::label(ui, "");
+                            hs_ui::form::centred_row(ui, |ui| {
+                                let ready = !a.conn_id.is_empty() && !a.index.trim().is_empty();
+                                let test = ui
+                                    .add_enabled_ui(ready && !testing, |ui| {
+                                        form::button(
+                                            ui,
+                                            theme,
+                                            ph::PLUGS_CONNECTED,
+                                            &s.t("logs-http-test"),
+                                        )
+                                    })
+                                    .inner;
+                                if test.clicked() {
+                                    start_elastic_test(
+                                        &a.elastic,
+                                        &s,
+                                        &a.conn_id,
+                                        &a.index,
+                                        &a.query,
+                                        &a.time_field,
+                                    );
+                                }
+                                if testing {
+                                    ui.spinner();
+                                }
+                            });
+                            ui.end_row();
+                            if let Some(answer) = &tested {
+                                form::row_hint(ui, theme, &elastic_test_sentence(&s, answer));
+                            }
+                        }
                         6 => {
                             form::label(ui, &s.t("logs-eventlog-name"));
                             form::centred_row_wrapped(ui, |ui| {
@@ -5607,6 +6247,12 @@ impl LogsTool {
                                 "" => s.t("logs-name-hint-http"),
                                 host => host.to_string(),
                             }
+                        } else if a.kind == 9 {
+                            // The pattern the tab would be called.
+                            match a.index.trim() {
+                                "" => s.t("logs-name-hint-elastic"),
+                                index => index.to_string(),
+                            }
                         } else {
                             s.t("logs-name-hint")
                         };
@@ -5649,6 +6295,7 @@ impl LogsTool {
                                 && !a.query.trim().is_empty()
                         }
                         8 => a.http_typed().target.is_ok(),
+                        9 => !a.conn_id.is_empty() && !a.index.trim().is_empty(),
                         _ => !a.pasted.trim().is_empty(),
                     };
                     if ui
@@ -5748,6 +6395,19 @@ impl LogsTool {
                             None,
                         )
                     }
+                    9 => (
+                        SourceSpec::Elasticsearch {
+                            conn_id: a.conn_id.clone(),
+                            index: a.index.trim().to_string(),
+                            query: a.query.trim().to_string(),
+                            time_field: match a.time_field.trim() {
+                                "" => crate::elastic::DEFAULT_TIME_FIELD.to_string(),
+                                field => field.to_string(),
+                            },
+                            follow_secs: if a.follow { a.follow_secs.max(1) } else { 0 },
+                        },
+                        None,
+                    ),
                     _ => (
                         SourceSpec::Text {
                             title: a
@@ -6269,6 +6929,168 @@ mod tests {
         // The row's icon is the logo, not a tinted glyph.
         let icon = source_icon(&grafana, egui::Color32::RED);
         assert_eq!(icon.image, Some("bytes://product/grafana.svg"));
+    }
+
+    /// A source that measures no bytes says its lines alone (on screen,
+    /// 2026-12-04: an Elasticsearch source read "0 B · 551 lines").
+    #[test]
+    fn a_source_without_bytes_says_only_its_lines() {
+        let elastic = SourceSpec::Elasticsearch {
+            conn_id: "c".into(),
+            index: "hs-logs".into(),
+            query: String::new(),
+            time_field: "@timestamp".into(),
+            follow_secs: 5,
+        };
+        assert!(!elastic.counts_bytes());
+        assert_eq!(
+            size_facet(elastic.counts_bytes(), 0, 551, "lines"),
+            "551 lines"
+        );
+        let file = SourceSpec::LocalFile {
+            path: "app.log".into(),
+        };
+        assert!(file.counts_bytes());
+        assert!(size_facet(true, 2048, 10, "lines").ends_with(" · 10 lines"));
+        // A merge says its size when one of its parts measures one.
+        let part = |spec: SourceSpec| crate::source::MergePart {
+            label: String::new(),
+            spec,
+            format: Format::Auto,
+            tail_lines: 100,
+        };
+        assert!(
+            SourceSpec::Merge {
+                parts: vec![part(elastic.clone()), part(file)]
+            }
+            .counts_bytes()
+        );
+        assert!(
+            !SourceSpec::Merge {
+                parts: vec![part(elastic)]
+            }
+            .counts_bytes()
+        );
+    }
+
+    /// Open in Kibana is drawn disabled with its reason while it cannot
+    /// act, and says which data view it opens on when it can (elk.md §7).
+    #[test]
+    fn open_in_kibana_says_why_it_cannot_act() {
+        use crate::elastic::KibanaLink;
+        use hs_core::elastic::kibana::{Dashboards, Saved};
+        let key = |link: &KibanaLink| {
+            let (can, key, args) = kibana_button(link, "hs-logs");
+            (
+                can,
+                key,
+                args.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            key(&KibanaLink::NoUrl),
+            (false, "logs-kibana-no-url", vec![])
+        );
+        assert_eq!(
+            key(&KibanaLink::Unusable("KIBANA is not defined".into())),
+            (
+                false,
+                "logs-kibana-unusable",
+                vec!["KIBANA is not defined".into()]
+            )
+        );
+        assert_eq!(
+            key(&KibanaLink::Reading),
+            (false, "logs-kibana-reading", vec![])
+        );
+        let ready = |saved: Result<Saved, String>, view: Option<&str>| KibanaLink::Ready {
+            base: "http://127.0.0.1:5601".into(),
+            saved,
+            view: view.map(str::to_string),
+        };
+        let osd = Saved {
+            product: Dashboards::OpenSearch,
+            ..Default::default()
+        };
+        assert_eq!(
+            key(&ready(Ok(osd), None)),
+            (false, "logs-kibana-osd", vec![])
+        );
+        assert_eq!(
+            key(&ready(Ok(Saved::default()), Some("HyperStack logs"))),
+            (true, "logs-kibana-tip", vec!["HyperStack logs".into()])
+        );
+        assert_eq!(
+            key(&ready(Ok(Saved::default()), None)),
+            (true, "logs-kibana-tip-default", vec!["hs-logs".into()])
+        );
+        // A Kibana that refused still opens Discover, on its default view.
+        assert_eq!(
+            key(&ready(
+                Err("Kibana refused this connection's credential (401)".into()),
+                None
+            )),
+            (
+                true,
+                "logs-kibana-tip-unread",
+                vec!["Kibana refused this connection's credential (401)".into()]
+            )
+        );
+    }
+
+    /// An Elasticsearch source wears Elasticsearch's mark on its row, its
+    /// tab and its header band, whichever product answers (FEAT-0168).
+    #[test]
+    fn an_elasticsearch_source_wears_the_product_mark() {
+        let elastic = SourceSpec::Elasticsearch {
+            conn_id: "c".into(),
+            index: "hs-logs".into(),
+            query: "level:ERROR".into(),
+            time_field: "@timestamp".into(),
+            follow_secs: 5,
+        };
+        let mark = Some("bytes://product/elasticsearch.svg");
+        assert_eq!(source_mark(&elastic), mark);
+        assert_eq!(source_icon(&elastic, egui::Color32::RED).image, mark);
+        // A pattern that names another server is still this source's glyph.
+        let nginx = SourceSpec::Elasticsearch {
+            conn_id: "c".into(),
+            index: "nginx-*".into(),
+            query: String::new(),
+            time_field: "@timestamp".into(),
+            follow_secs: 5,
+        };
+        assert_eq!(saved_icon_for(&nginx), nginx.icon());
+    }
+
+    /// Edit Source opens the form on what was saved, and saving it again
+    /// writes the same source back.
+    #[test]
+    fn an_elasticsearch_source_opens_in_the_form_as_it_was_saved() {
+        let src = SavedSource {
+            name: "Payment errors".into(),
+            spec: SourceSpec::Elasticsearch {
+                conn_id: "es1".into(),
+                index: "hs-logs".into(),
+                query: "level:ERROR".into(),
+                time_field: "event.created".into(),
+                follow_secs: 0,
+            },
+            tail_lines: 10_000,
+            ..Default::default()
+        };
+        let a = AddSource::editing(&src).expect("the form takes it");
+        assert_eq!(a.kind, 9);
+        assert_eq!(
+            (a.conn_id.as_str(), a.index.as_str(), a.query.as_str()),
+            ("es1", "hs-logs", "level:ERROR")
+        );
+        assert_eq!(a.time_field, "event.created");
+        assert!(!a.follow, "saved with Follow off");
+        assert_eq!(a.tail_lines, 10_000, "above the Grafana source's 5,000");
+        assert_eq!(a.editing.as_deref(), Some("Payment errors"));
+        // A new form starts on the usual time field.
+        assert_eq!(AddSource::default().time_field, "@timestamp");
     }
 
     #[test]

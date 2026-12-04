@@ -665,7 +665,12 @@ re-run overwrites, never duplicates:
 With Kibana up it also creates the data view `HyperStack logs`. In
 HyperStack, an `elasticsearch` connection: `http://<host>:9200`, user `elastic`
 and `$ELASTIC_PASSWORD`, or the API key. For the live test:
-`HS_ELASTIC=http://<host>:9200|elastic|$ELASTIC_PASSWORD`. To start over,
+`HS_ELASTIC=http://<host>:9200|elastic|$ELASTIC_PASSWORD`, and
+`HS_ELASTIC_API_KEY` with the key from `.state/elastic-api-key` for the reads
+made with it (`cargo test -p hs-core --test elastic_live`), and `HS_KIBANA` with
+Kibana's address (`http://<host>:5601`) for its saved objects, read with the
+`HS_ELASTIC` password; the seed's API key holds no Kibana privilege, so Kibana
+answers it with no saved object. To start over,
 remove just these two services and the volume: `docker compose rm -sf
 elasticsearch kibana && docker volume rm <project>_elastic-data`.
 
@@ -752,7 +757,9 @@ export HS_LDAP=ldap://$H:$LDAP_PORT HS_LDAP_PASSWORD=$LDAP_ADMIN_PASSWORD   # bi
 export HS_METABASE=http://$H:${METABASE_PORT:-3030}\|$(cat .state/metabase-api-key)
 export HS_METABASE_USER=$METABASE_ADMIN_EMAIL\|$METABASE_ADMIN_PASSWORD
 export HS_TABLEAU=http://$H:$TABLEAU_MOCK_PORT\|$TABLEAU_MOCK_SITE\|$TABLEAU_MOCK_USER\|$TABLEAU_MOCK_PASSWORD
-export HS_ELASTIC=http://$H:$ELASTIC_PORT\|elastic\|$ELASTIC_PASSWORD   # the ELK phase's live test, once written
+export HS_ELASTIC=http://$H:$ELASTIC_PORT\|elastic\|$ELASTIC_PASSWORD   # the ELK phase's live tests
+export HS_ELASTIC_API_KEY=$(cat .state/elastic-api-key)                # the same reads with the seed's read-only key
+export HS_KIBANA=http://$H:$KIBANA_PORT                                 # Kibana's saved objects (FEAT-0170)
 export HS_SASVIYA=http://$H:$SASVIYA_MOCK_PORT\|$SASVIYA_MOCK_CLIENT\|$SASVIYA_MOCK_CLIENT_SECRET\|$SASVIYA_MOCK_USER\|$SASVIYA_MOCK_PASSWORD
 export HS_SASVIYA_TOKEN=http://$H:$SASVIYA_MOCK_PORT\|$SASVIYA_MOCK_TOKEN
 export HS_SUPERSET=http://$H:$SUPERSET_PORT\|db\|$SUPERSET_ADMIN_USER\|$SUPERSET_ADMIN_PASSWORD

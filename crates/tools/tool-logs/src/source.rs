@@ -67,6 +67,24 @@ pub enum SourceSpec {
         #[serde(default = "default_follow")]
         follow_secs: u32,
     },
+    /// One Elasticsearch or OpenSearch index pattern's documents, read
+    /// through `_search` (docs/tools/elk.md §5). The connection is a saved
+    /// `elasticsearch` profile, read through `hs_core::elastic`.
+    Elasticsearch {
+        conn_id: String,
+        /// A name, a pattern or a data stream.
+        index: String,
+        /// A Lucene query string, or a Query DSL object when it starts
+        /// with `{`; empty matches everything.
+        #[serde(default)]
+        query: String,
+        /// The date field the documents are read and sorted by.
+        #[serde(default = "default_time_field")]
+        time_field: String,
+        /// Seconds between Follow reads; 0 reads once.
+        #[serde(default = "default_follow")]
+        follow_secs: u32,
+    },
     /// Text pasted from the clipboard, kept with the tab.
     Text { title: String },
     /// Several sources in one view, merged by timestamp with a source
@@ -94,7 +112,23 @@ fn default_follow() -> u32 {
     5
 }
 
+fn default_time_field() -> String {
+    crate::elastic::DEFAULT_TIME_FIELD.to_string()
+}
+
 impl SourceSpec {
+    /// Whether reading the source measures bytes: a file, a command, a
+    /// pod, an HTTP server's file and pasted text do; a Grafana or an
+    /// Elasticsearch source is handed records, never bytes, so its size
+    /// would read "0 B". A merge measures them when one of its parts does.
+    pub fn counts_bytes(&self) -> bool {
+        match self {
+            SourceSpec::Grafana { .. } | SourceSpec::Elasticsearch { .. } => false,
+            SourceSpec::Merge { parts } => parts.iter().any(|p| p.spec.counts_bytes()),
+            _ => true,
+        }
+    }
+
     /// What the tab and the sidebar call it.
     pub fn label(&self) -> String {
         match self {
@@ -115,6 +149,7 @@ impl SourceSpec {
             SourceSpec::Grafana { query, .. } => query.chars().take(48).collect(),
             // The server, not the file: a tab moves from file to file.
             SourceSpec::Http { url, .. } => crate::http::host_port(url),
+            SourceSpec::Elasticsearch { index, .. } => index.chars().take(48).collect(),
             SourceSpec::Text { title } => title.clone(),
             SourceSpec::Merge { parts } => parts
                 .iter()
@@ -155,6 +190,13 @@ impl SourceSpec {
                 }
             }
             SourceSpec::Http { url, file, .. } => format!("{url}{file}"),
+            SourceSpec::Elasticsearch { index, query, .. } => {
+                if query.is_empty() {
+                    format!("Elasticsearch · {index}")
+                } else {
+                    format!("Elasticsearch · {index} · {query}")
+                }
+            }
             SourceSpec::Text { title } => title.clone(),
             SourceSpec::Merge { parts } => parts
                 .iter()
@@ -175,6 +217,8 @@ impl SourceSpec {
             SourceSpec::K8sPod { .. } => ph::SHIPPING_CONTAINER,
             SourceSpec::Grafana { .. } => ph::CHART_LINE,
             SourceSpec::Http { .. } => ph::GLOBE,
+            // The glyph the `elasticsearch` connection kind wears.
+            SourceSpec::Elasticsearch { .. } => ph::MAGNIFYING_GLASS,
             SourceSpec::Text { .. } => ph::CLIPBOARD_TEXT,
             SourceSpec::Merge { .. } => ph::ROWS,
         }
@@ -186,6 +230,7 @@ impl SourceSpec {
             SourceSpec::Command { conn_id, .. } => conn_id.as_deref(),
             SourceSpec::K8sPod { conn_id, .. } => Some(conn_id),
             SourceSpec::Grafana { conn_id, .. } => Some(conn_id),
+            SourceSpec::Elasticsearch { conn_id, .. } => Some(conn_id),
             _ => None,
         }
     }
@@ -215,6 +260,13 @@ impl SourceSpec {
                 ..
             } => format!("logs://grafana/{conn_id}/{datasource}/{query}"),
             SourceSpec::Http { url, file, .. } => format!("logs://http/{url}{file}"),
+            SourceSpec::Elasticsearch {
+                conn_id,
+                index,
+                query,
+                time_field,
+                ..
+            } => format!("logs://elasticsearch/{conn_id}/{index}/{time_field}/{query}"),
             SourceSpec::Text { title } => format!("logs://text/{title}"),
             SourceSpec::Merge { parts } => format!(
                 "logs://merge/{}",
@@ -480,6 +532,69 @@ mod tests {
             SourceSpec::Http {
                 url: "http://10.0.0.5:9000/".into(),
                 file: String::new(),
+                follow_secs: 5,
+            }
+        );
+    }
+
+    /// An Elasticsearch source keeps its connection, pattern, query, time
+    /// field and Follow interval through the workspace file; it is named
+    /// by its pattern, and two queries on one pattern are two sources.
+    #[test]
+    fn an_elasticsearch_source_round_trips_and_is_named_by_its_pattern() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = SavedSource {
+            name: "Payment errors".into(),
+            spec: SourceSpec::Elasticsearch {
+                conn_id: "es1".into(),
+                index: "hs-logs".into(),
+                query: "level:ERROR AND app:payments".into(),
+                time_field: "@timestamp".into(),
+                follow_secs: 10,
+            },
+            tail_lines: 10_000,
+            ..Default::default()
+        };
+        s.save(dir.path()).unwrap();
+        assert_eq!(SavedSource::load_all(dir.path()), vec![s.clone()]);
+        // The file says `kind = "elasticsearch"`, as the spec names it.
+        let text = std::fs::read_to_string(s.file_for(dir.path())).unwrap();
+        assert!(text.contains("kind = \"elasticsearch\""), "{text}");
+        assert_eq!(s.spec.label(), "hs-logs");
+        assert_eq!(
+            s.spec.describe(),
+            "Elasticsearch · hs-logs · level:ERROR AND app:payments"
+        );
+        assert_eq!(s.spec.conn_id(), Some("es1"));
+        assert_eq!(s.spec.icon(), hs_ui::icons::ph::MAGNIFYING_GLASS);
+        let with = |query: &str, time_field: &str| SourceSpec::Elasticsearch {
+            conn_id: "es1".into(),
+            index: "hs-logs".into(),
+            query: query.into(),
+            time_field: time_field.into(),
+            follow_secs: 10,
+        };
+        assert_ne!(s.spec.uri(), with("level:WARN", "@timestamp").uri());
+        assert_ne!(
+            s.spec.uri(),
+            with("level:ERROR AND app:payments", "event.created").uri()
+        );
+        assert_eq!(s.spec.saved_uri(), s.spec.uri());
+        // No query matches everything, and says so in no words.
+        assert_eq!(with("", "@timestamp").describe(), "Elasticsearch · hs-logs");
+        // A source written with only its connection and pattern reads
+        // `@timestamp` and follows every five seconds.
+        let bare: SourceSpec = serde_json::from_value(serde_json::json!({
+            "kind": "elasticsearch", "conn_id": "es1", "index": "logs-*"
+        }))
+        .expect("the saved shape");
+        assert_eq!(
+            bare,
+            SourceSpec::Elasticsearch {
+                conn_id: "es1".into(),
+                index: "logs-*".into(),
+                query: String::new(),
+                time_field: "@timestamp".into(),
                 follow_secs: 5,
             }
         );

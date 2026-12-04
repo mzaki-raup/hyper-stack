@@ -123,7 +123,7 @@ trait LogSource: Send {
 | Clipboard / paste | P0 | ad-hoc text |
 | Grafana data source (Loki, Elasticsearch) | P2 | a saved `grafana` connection, a log data source and a query, read through Grafana's query API and polled for new lines (§21) |
 | HTTP server | P2 | the log files a web server serves, by its URL: the server's folder listing in a browse column, the picked file's tail by a byte-range request, polled for the bytes added since (§22) |
-| Elasticsearch / OpenSearch index pattern | P2 | a saved `elasticsearch` connection, an index pattern and a query, read through `_search` newest first, polled for new hits, older pages by `search_after` ([elk.md](elk.md) §5; not built yet, FEAT-0168) |
+| Elasticsearch / OpenSearch index pattern | P2 | a saved `elasticsearch` connection, an index pattern and a query, read through `_search` newest first, polled for new hits, older pages inside a point in time ([elk.md](elk.md) §5 and its *As built (FEAT-0168)* note: the first read is the last 24 hours, so an index with nothing that recent opens empty and Load Older reads it back) |
 
 ## 5. Engine
 

@@ -252,6 +252,247 @@ fn close_closes_the_connection_form() {
     assert!(h.state().state.conn_selected.is_none());
 }
 
+/// An Elasticsearch form open on a draft with this credential, the typed
+/// secret still plain text as it is until Save (FEAT-0167).
+fn elastic_state(auth: &str, user: &str, secret: &str) -> SettingsState {
+    let f = hs_core::elastic::ElasticFields {
+        url: "http://127.0.0.1:9200".into(),
+        credential: hs_core::service_auth::Credential {
+            auth: auth.into(),
+            user: user.into(),
+            secret: secret.into(),
+            header: String::new(),
+        },
+        ..Default::default()
+    };
+    let mut c = ConnectionProfile {
+        name: format!("bench {auth}"),
+        kind: "elasticsearch".into(),
+        ..Default::default()
+    };
+    f.write_into(&mut c.fields);
+    SettingsState {
+        page: settings_ui::page_for_kind("elasticsearch"),
+        conn_selected: Some(c.id.clone()),
+        conn_draft: Some((c, String::new())),
+        ..Default::default()
+    }
+}
+
+fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(files_under(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The kind has a form of its own on Settings → Connections, and it shows
+/// only the chosen credential kind's fields: an API key has no header
+/// row, and no credential asks for nothing (docs/tools/elk.md §3).
+#[test]
+fn the_elasticsearch_form_shows_only_the_chosen_credentials_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    assert!(settings_ui::page_for_kind("elasticsearch") == Page::Connections);
+    let shown = |state: SettingsState, label: &str| {
+        let mut h = harness(&boot.services, state);
+        h.run();
+        h.query_all_by_label(label).next().is_some()
+    };
+    for label in [
+        "URL",
+        "Verify TLS",
+        "CA File",
+        "Kibana URL",
+        "Default Index Pattern",
+    ] {
+        assert!(shown(elastic_state("none", "", ""), label), "{label}");
+    }
+    // Its own form, not the raw field box a kind without one falls back to.
+    assert!(!shown(
+        elastic_state("none", "", ""),
+        "Kind-Specific Fields (TOML)"
+    ));
+    assert!(!shown(elastic_state("none", "", ""), "Username"));
+    assert!(shown(elastic_state("password", "elastic", ""), "Username"));
+    assert!(shown(elastic_state("password", "elastic", ""), "Password"));
+    assert!(!shown(elastic_state("token", "", ""), "Username"));
+    assert!(shown(elastic_state("api-key", "", ""), "API Key"));
+    assert!(!shown(elastic_state("api-key", "", ""), "Header"));
+    // Test Connection is offered, and so is Use Saved Credential.
+    assert!(crate::conn_test::testable("elasticsearch"));
+    assert!(crate::credentials::accepts("elasticsearch"));
+}
+
+/// Security: a password and an API key typed into the form are moved into
+/// the vault by Save, the profile keeps a reference, and the typed text is
+/// nowhere in the data folder afterwards.
+#[test]
+fn a_saved_elasticsearch_secret_is_in_the_vault_and_nowhere_else() {
+    use hs_core::elastic::ElasticFields;
+    use secrecy::ExposeSecret;
+    for (auth, user, typed) in [
+        ("password", "elastic", "es-pw-4b7e91d0"),
+        ("api-key", "", "ZXMta2V5LWMyMGQ1NWFh"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let boot = boot(dir.path());
+        let s = &boot.services;
+        s.secrets
+            .initialize(&secrecy::SecretString::from("master".to_string()))
+            .unwrap();
+        let state = elastic_state(auth, user, typed);
+        let id = state.conn_selected.clone().unwrap();
+        let mut h = harness(s, state);
+        h.run();
+        h.get_by_label("Save").click();
+        h.run();
+        let saved = s.connections.read().by_id(&id).cloned().expect("saved");
+        // A new profile's save opens it where the kind opens: the NoSQL
+        // activity, in its Search tab (FEAT-0169).
+        assert!(
+            h.state().effects.iter().any(|e| matches!(
+                e,
+                SettingsEffect::OpenConnection { tool, id: opened }
+                    if tool == "nosql" && *opened == id
+            )),
+            "{auth}: Save asked to open the new profile in NoSQL"
+        );
+        let f = ElasticFields::from_table(&saved.fields);
+        let reference = hs_core::secrets::SecretRef::parse(&f.credential.secret)
+            .unwrap_or_else(|| panic!("{auth}: the profile keeps a reference"));
+        assert_eq!(s.secrets.get(&reference).unwrap().expose_secret(), typed);
+        // Settings → Security lists it, with the reference and no value.
+        let row = crate::credentials::row(&saved).expect("listed");
+        assert_eq!(row.user, user);
+        assert_eq!(row.password, crate::credentials::Password::Vault(reference));
+        s.secrets.lock();
+        let files = files_under(dir.path());
+        // The profile's own file is among them, under its kind's folder.
+        assert!(files.iter().any(|p| {
+            p.extension().is_some_and(|e| e == "toml")
+                && p.parent().is_some_and(|d| d.ends_with("elasticsearch"))
+        }));
+        for file in files {
+            let bytes = std::fs::read(&file).unwrap();
+            assert!(
+                !String::from_utf8_lossy(&bytes).contains(typed),
+                "{auth}: {} holds the typed secret",
+                file.display()
+            );
+        }
+    }
+}
+
+/// A locked vault refuses the save: nothing is written, the typed value
+/// stays on the form, and it never reaches the profile's file.
+#[test]
+fn a_locked_vault_refuses_to_save_an_elasticsearch_secret() {
+    let typed = "es-pw-locked-77aa";
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let s = &boot.services;
+    s.secrets
+        .initialize(&secrecy::SecretString::from("master".to_string()))
+        .unwrap();
+    s.secrets.lock();
+    let state = elastic_state("password", "elastic", typed);
+    let id = state.conn_selected.clone().unwrap();
+    let mut h = harness(s, state);
+    h.run();
+    h.get_by_label("Save").click();
+    h.run();
+    assert!(s.connections.read().by_id(&id).is_none(), "nothing saved");
+    let st = h.state();
+    assert!(
+        st.effects.iter().any(|e| matches!(
+            e,
+            SettingsEffect::Toast(hs_core::tool::ToastLevel::Warning, _)
+        )),
+        "the refusal is said"
+    );
+    let (draft, _) = st.state.conn_draft.as_ref().expect("the form stays open");
+    assert_eq!(
+        hs_core::elastic::ElasticFields::from_table(&draft.fields)
+            .credential
+            .secret,
+        typed,
+        "the typed value is not dropped"
+    );
+    for file in files_under(dir.path()) {
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains(typed),
+            "{} holds the typed secret",
+            file.display()
+        );
+    }
+}
+
+/// A sign-in typed into the cluster's address, or Kibana's, would be
+/// written to the profile in plain text and shown as its host: the form
+/// says so under the field, the save is refused with the reason, and
+/// nothing of it reaches the data folder.
+#[test]
+fn an_elasticsearch_address_with_a_sign_in_is_not_saved() {
+    let password = "changeme-91c3";
+    for in_kibana in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let boot = boot(dir.path());
+        let s = &boot.services;
+        s.secrets
+            .initialize(&secrecy::SecretString::from("master".to_string()))
+            .unwrap();
+        let mut state = elastic_state("none", "", "");
+        let id = state.conn_selected.clone().unwrap();
+        {
+            let (draft, _) = state.conn_draft.as_mut().unwrap();
+            let mut f = hs_core::elastic::ElasticFields::from_table(&draft.fields);
+            if in_kibana {
+                f.kibana_url = format!("https://elastic:{password}@kibana.example.com");
+            } else {
+                f.url = format!("https://elastic:{password}@127.0.0.1:9200");
+            }
+            f.write_into(&mut draft.fields);
+        }
+        let mut h = harness(s, state);
+        h.run();
+        let sentence = s.t("conn-elastic-url-sign-in");
+        assert!(sentence.starts_with("Put the sign-in in the Credential fields"));
+        assert!(
+            h.query_all_by_label_contains(&sentence).next().is_some(),
+            "the form says why under the field (Kibana: {in_kibana})"
+        );
+        h.get_by_label("Save").click();
+        h.run();
+        assert!(s.connections.read().by_id(&id).is_none(), "nothing saved");
+        let st = h.state();
+        assert!(
+            st.effects.iter().any(|e| matches!(
+                e,
+                SettingsEffect::Toast(hs_core::tool::ToastLevel::Warning, why) if *why == sentence
+            )),
+            "the refusal is said"
+        );
+        assert!(st.state.conn_draft.is_some(), "the form stays open");
+        s.secrets.lock();
+        for file in files_under(dir.path()) {
+            let bytes = std::fs::read(&file).unwrap();
+            assert!(
+                !String::from_utf8_lossy(&bytes).contains(password),
+                "{} holds the address's password",
+                file.display()
+            );
+        }
+    }
+}
+
 /// CR-0038: the database form states what Oracle and Db2 need on this
 /// machine, in the bundled locale, whether or not the driver is installed.
 #[test]

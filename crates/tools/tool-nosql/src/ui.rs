@@ -21,7 +21,10 @@ use tokio::sync::mpsc;
 use crate::flatten;
 use crate::profile::{NoSqlFields, ProfileError};
 use crate::runner::{self, Cmd, Load, Shared, Status};
+use crate::search::{KibanaSetup, SearchState};
+use crate::search_ui::SearchTab;
 use crate::store::{ContainerRef, DocStore, Document, PutMode, Query, StoreKind};
+use hs_core::elastic::kibana::KibanaConfig;
 
 pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
     id: "nosql",
@@ -34,8 +37,78 @@ pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
 /// The connection kinds this tool opens.
 /// The kinds this activity opens. Qdrant joined on 2026-10-24: a
 /// collection is a container and a point is a document, so the whole
-/// pane serves it unchanged.
-pub const KINDS: &[&str] = &["mongodb", "couchdb", "qdrant"];
+/// pane serves it unchanged. Elasticsearch joined on 2026-12-04 with a
+/// tab of its own shape, the Search tab (docs/tools/elk.md §6): a cluster
+/// of indices is not a database of containers, so it has no `StoreKind`.
+pub const KINDS: &[&str] = &["mongodb", "couchdb", "qdrant", SEARCH_KIND];
+
+/// The kind that opens the Search tab instead of a document store.
+pub const SEARCH_KIND: &str = "elasticsearch";
+
+/// Where a saved profile's server is, for its sidebar row and its
+/// dashboard card. The document stores keep a host and a port in their
+/// own table; an Elasticsearch profile keeps an address, and is shown by
+/// that address's host.
+fn profile_place(c: &hs_core::connections::ConnectionProfile, with_user: bool) -> String {
+    if c.kind == SEARCH_KIND {
+        return hs_core::elastic::ElasticFields::from_table(&c.fields).host();
+    }
+    let f = NoSqlFields::from_table(&c.kind, &c.fields);
+    if with_user {
+        f.label()
+    } else {
+        format!("{}:{}", f.host, f.port)
+    }
+}
+
+/// Why an Elasticsearch profile could not be resolved, in the reader's
+/// language: the sentences the document stores use for a locked vault
+/// and an undefined variable, and the connection form's for a sign-in in
+/// the address; a credential half filled in and an address that is not
+/// `http` or `https` have their own. What the vault itself said (a secret
+/// it does not hold) is shown as the document stores show it.
+pub(crate) fn auth_sentence(s: &Services, e: &hs_core::service_auth::AuthError) -> String {
+    use hs_core::elastic::{
+        ADDRESS_SCHEME, ENTER_API_KEY, ENTER_TOKEN, ENTER_USERNAME, SIGN_IN_IN_ADDRESS,
+    };
+    use hs_core::service_auth::AuthError;
+    match e {
+        AuthError::VaultLocked => s.t("nosql-vault-locked"),
+        AuthError::MissingVariables(v) => s
+            .i18n
+            .t_args("nosql-missing-vars", &[("names", &v.join(", "))]),
+        AuthError::Secret(why) => match why.as_str() {
+            SIGN_IN_IN_ADDRESS => s.t("conn-elastic-url-sign-in"),
+            ENTER_USERNAME => s.t("nosql-elastic-enter-user"),
+            ENTER_TOKEN => s.t("nosql-elastic-enter-token"),
+            ENTER_API_KEY => s.t("nosql-elastic-enter-api-key"),
+            ADDRESS_SCHEME => s.t("nosql-elastic-scheme"),
+            other => hs_core::fmt::sentence(other),
+        },
+    }
+}
+
+/// The profile's Kibana, resolved on its own: a Kibana URL that cannot be
+/// used is said in the Saved Objects section alone, not as the
+/// connection's failure. Read from the saved profile each time, so the
+/// Search tab's Refresh picks up a Kibana URL added in Settings.
+pub(crate) fn kibana_setup(
+    s: &Services,
+    conn_id: &str,
+    cluster: &hs_core::elastic::ElasticConfig,
+) -> KibanaSetup {
+    let Some(profile) = s.connections.read().by_id(conn_id).cloned() else {
+        return KibanaSetup::NoUrl;
+    };
+    let envs = s.environments.read().clone();
+    let env_id = profile.environment.clone();
+    let lookup = move |v: &str| envs.substitute(v, env_id.as_deref(), &[]);
+    match hs_core::elastic::ElasticFields::from_table(&profile.fields).kibana_url(&lookup) {
+        Ok(base) if base.is_empty() => KibanaSetup::NoUrl,
+        Ok(base) => KibanaSetup::Ready(KibanaConfig::for_cluster(cluster, &base)),
+        Err(e) => KibanaSetup::Unusable(auth_sentence(s, &e)),
+    }
+}
 
 /// How wide the container tree is beside the documents.
 const TREE_WIDTH: f32 = 230.0;
@@ -75,6 +148,8 @@ pub struct State {
     pub limit: i64,
     pub skip: i64,
     pub pipeline: String,
+    /// The Search tab's own state, for an Elasticsearch connection.
+    pub search: SearchState,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +211,24 @@ pub struct NoSqlTool {
     assistant: hs_ui::ai_assistant::AssistantPanel,
     /// The database column is shown (the toolbar's first item).
     show_tree: bool,
+    /// The Search tab, when the connection is an Elasticsearch cluster
+    /// rather than a document store (docs/tools/elk.md §6).
+    search: Option<SearchTab>,
+    /// The dashboard's Elasticsearch cards' health (docs/tools/elk.md §8).
+    health: crate::health::Board,
+    /// This is the activity's home tab, the dashboard: only it lists
+    /// Refresh Cluster Health, the one place that command acts.
+    home: bool,
+    /// The saved Elasticsearch profiles' ids; `None` once the connections
+    /// changed, to be read again.
+    cluster_ids: Option<Vec<String>>,
+    /// The cards' status lines, and the board version and theme colours
+    /// they were worded for.
+    #[allow(clippy::type_complexity)] // a cache key beside what it keys
+    cards: Option<(
+        (u64, egui::Color32, egui::Color32),
+        std::collections::HashMap<String, hs_ui::dashboard::CardStatus>,
+    )>,
 }
 
 impl NoSqlTool {
@@ -164,6 +257,161 @@ impl NoSqlTool {
             seen_run: 0,
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
             show_tree: true,
+            search: None,
+            health: crate::health::Board::default(),
+            home: false,
+            cluster_ids: None,
+            cards: None,
+        }
+    }
+
+    /// Ask each saved Elasticsearch cluster for its health, on the runtime
+    /// (docs/tools/elk.md §8). The profile, the environment's variables
+    /// and the vault are read here, as Connect reads them, so a locked
+    /// vault is said at once and the master password is never asked for.
+    fn ask_health(&mut self, s: &Services, ids: &[String]) {
+        use crate::health::Read;
+        use hs_core::service_auth::AuthError;
+        let envs = s.environments.read().clone();
+        for id in ids {
+            // A read still on its way is waited for, not asked again.
+            if !self.health.wants(id) {
+                continue;
+            }
+            let Some(profile) = s.connections.read().by_id(id).cloned() else {
+                continue;
+            };
+            let env_id = profile.environment.clone();
+            let lookup = |v: &str| envs.substitute(v, env_id.as_deref(), &[]);
+            let config = hs_core::elastic::ElasticFields::from_table(&profile.fields)
+                .resolve(s.secrets.as_ref(), &lookup);
+            let mut config = match config {
+                Ok(config) => config,
+                Err(AuthError::VaultLocked) => {
+                    self.health.set(id, Read::VaultLocked);
+                    continue;
+                }
+                Err(other) => {
+                    self.health.set(id, Read::Failed(auth_sentence(s, &other)));
+                    continue;
+                }
+            };
+            config.timeout = crate::health::HEALTH_TIMEOUT;
+            let writer = self.health.start(id);
+            // The client is built on the runtime: it opens the CA file.
+            s.runtime.spawn(async move {
+                let answer = async { hs_core::elastic::Elastic::new(config)?.health().await }.await;
+                writer.put(match answer {
+                    Ok(h) => Read::Health(h),
+                    Err(e) => Read::Failed(hs_core::fmt::sentence(&e)),
+                });
+            });
+        }
+        self.health.asked_all();
+    }
+
+    /// The saved Elasticsearch profiles' ids, read again when the
+    /// connections changed; and their cards' status lines, worded again
+    /// when a read landed, the profiles changed or the theme did - never
+    /// in every frame.
+    fn health_cards(
+        &mut self,
+        s: &Services,
+        theme: &Theme,
+    ) -> Option<&std::collections::HashMap<String, hs_ui::dashboard::CardStatus>> {
+        if self.cluster_ids.is_none() {
+            self.cluster_ids = Some(
+                s.connections
+                    .read()
+                    .all()
+                    .iter()
+                    .filter(|c| c.kind == SEARCH_KIND)
+                    .map(|c| c.id.clone())
+                    .collect(),
+            );
+            self.cards = None;
+        }
+        let ids = self.cluster_ids.clone().unwrap_or_default();
+        if ids.is_empty() {
+            return None;
+        }
+        let key = (
+            self.health.version(),
+            crate::health::tone_colour(theme, crate::health::Tone::Muted),
+            theme.success,
+        );
+        if self.cards.as_ref().is_none_or(|(k, _)| *k != key) {
+            let cards = self
+                .health
+                .reads()
+                .into_iter()
+                .filter(|(id, _)| ids.contains(id))
+                .map(|(id, (read, refreshing))| {
+                    let (tone, key, args) = crate::health::card_status(&read);
+                    let args: Vec<(&str, &str)> =
+                        args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                    let mut text = s.i18n.t_args(key, &args);
+                    if refreshing {
+                        text = s.i18n.t_args("nosql-health-refreshing", &[("line", &text)]);
+                    }
+                    (
+                        id,
+                        hs_ui::dashboard::CardStatus {
+                            colour: crate::health::tone_colour(theme, tone),
+                            text,
+                        },
+                    )
+                })
+                .collect();
+            self.cards = Some((key, cards));
+        }
+        self.cards.as_ref().map(|(_, cards)| cards)
+    }
+
+    /// The connection kind on screen, for its mark: the store's, or the
+    /// Search tab's.
+    fn conn_kind(&self) -> Option<&'static str> {
+        if self.search.is_some() {
+            Some(SEARCH_KIND)
+        } else {
+            self.kind.map(|k| k.connection_kind())
+        }
+    }
+
+    /// Open an Elasticsearch profile in the Search tab. The profile, the
+    /// environment's variables and the vault are read here, so a locked
+    /// vault is a sentence; the client is built by the tab's first read,
+    /// on the runtime.
+    fn connect_search(&mut self, s: &Services, profile: &hs_core::connections::ConnectionProfile) {
+        use hs_core::service_auth::AuthError;
+        let envs = s.environments.read().clone();
+        let env_id = profile.environment.clone();
+        let lookup = move |v: &str| envs.substitute(v, env_id.as_deref(), &[]);
+        let fields = hs_core::elastic::ElasticFields::from_table(&profile.fields);
+        match fields.resolve(s.secrets.as_ref(), &lookup) {
+            Ok(config) => {
+                tracing::info!("nosql: opening {} ({SEARCH_KIND})", self.conn_name);
+                let mut tab = SearchTab::new(s, config, &mut self.state.search);
+                // Its Kibana, read again by the tab's Refresh.
+                tab.set_kibana(s, &profile.id);
+                self.search = Some(tab);
+            }
+            Err(e) => {
+                self.waiting_for_vault = e == AuthError::VaultLocked;
+                self.conn_error = Some(auth_sentence(s, &e));
+            }
+        }
+    }
+
+    /// Open what the Search tab asked for - Discover, a saved object - in
+    /// the Browser activity, or say in a toast why it could not.
+    fn open_search_url(&mut self, cx: &mut ToolContext) {
+        let Some(answer) = self.search.as_mut().and_then(SearchTab::take_url) else {
+            return;
+        };
+        match answer {
+            Ok(url) => cx.open("browser", Some(OpenRequest::Url { url })),
+            Err(e) => cx.toast(ToastLevel::Error, e),
         }
     }
 
@@ -202,22 +450,40 @@ impl NoSqlTool {
         self.popup = None;
         self.editing = None;
         self.open_dbs.clear();
+        // Dropping the Search tab stops its session: what it still has on
+        // its way is dropped with it.
+        self.search = None;
+        self.kind = None;
         let Some(id) = self.state.conn_id.clone() else {
             return;
         };
-        let (fields, read_only, env_id, name) = {
+        let profile = {
             let conns = s.connections.read();
             let Some(c) = conns.by_id(&id) else {
                 self.conn_error = Some(s.t("nosql-no-profile"));
                 return;
             };
-            (
-                NoSqlFields::from_table(&c.kind, &c.fields),
-                c.read_only,
-                c.environment.clone(),
-                c.name.clone(),
-            )
+            c.clone()
         };
+        if profile.kind == SEARCH_KIND {
+            self.conn_name = profile.name.clone();
+            self.session_user.clear();
+            self.session_label = profile_place(&profile, false);
+            self.read_only_profile = profile.read_only;
+            self.env_id = profile.environment.clone();
+            // The Search tab reads; there is nothing for a protected
+            // environment to lock.
+            self.protected = false;
+            self.env_name.clear();
+            self.connect_search(s, &profile);
+            return;
+        }
+        let (fields, read_only, env_id, name) = (
+            NoSqlFields::from_table(&profile.kind, &profile.fields),
+            profile.read_only,
+            profile.environment.clone(),
+            profile.name.clone(),
+        );
         self.conn_name = name;
         self.session_user = fields.user.clone();
         self.session_label = if fields.user.is_empty() {
@@ -369,6 +635,9 @@ impl Tool for NoSqlTool {
         true
     }
     fn subtitle(&self) -> Option<String> {
+        if let Some(tab) = &self.search {
+            return Some(tab.subtitle(&self.conn_name));
+        }
         let kind = self.kind.map(|k| k.label().to_string()).unwrap_or_default();
         match (kind.is_empty(), self.conn_name.is_empty()) {
             (true, true) => None,
@@ -399,6 +668,9 @@ impl Tool for NoSqlTool {
         if self.conn_name.is_empty() {
             return None;
         }
+        if let Some(tab) = &self.search {
+            return Some(tab.header(&self.conn_name));
+        }
         let (store, version) = match self.shared.lock().status.clone() {
             Some(Status::Ready { kind, version }) => (kind.label().to_string(), version),
             _ => (String::new(), String::new()),
@@ -426,25 +698,35 @@ impl Tool for NoSqlTool {
         if self.conn_name.is_empty() {
             return None;
         }
-        let kind = self.kind?.connection_kind();
+        let kind = self.conn_kind()?;
         Some(hs_ui::icons::connection_icon(kind, ""))
     }
 
     /// The product's logo on the tab, where it has one (CR-0036).
     fn tab_icon_uri(&self) -> Option<String> {
         self.tab_icon()?;
-        hs_ui::icons::conn_icon(self.kind?.connection_kind(), "").uri()
+        hs_ui::icons::conn_icon(self.conn_kind()?, "").uri()
     }
 
     /// The product's colour for the tab's glyph, where it has no logo.
     fn tab_icon_colour(&self) -> Option<egui::Color32> {
         self.tab_icon()?;
-        hs_ui::icons::conn_icon(self.kind?.connection_kind(), "").brand()
+        hs_ui::icons::conn_icon(self.conn_kind()?, "").brand()
     }
 
     /// A renamed profile renames its tab. The name is the only thing
     /// taken: a rename must not disturb a live session.
     fn on_event(&mut self, ev: &hs_core::events::Event, cx: &mut ToolContext) {
+        match ev {
+            // The dashboard reads its clusters' ids again.
+            hs_core::events::Event::ConnectionsChanged => self.cluster_ids = None,
+            // Cards that said the vault was locked are asked again.
+            hs_core::events::Event::VaultUnlocked => {
+                self.health.unlocked();
+                cx.services.runtime.waker().request_repaint();
+            }
+            _ => {}
+        }
         if matches!(ev, hs_core::events::Event::ConnectionsChanged)
             && let Some(id) = self.state.conn_id.clone()
             && let Some(name) = cx
@@ -465,7 +747,16 @@ impl Tool for NoSqlTool {
     fn open(&mut self, item: OpenRequest, cx: &mut ToolContext) -> bool {
         match item {
             OpenRequest::Connection { id } => {
-                if self.state.conn_id.as_deref() != Some(&id) || self.cmd.is_none() {
+                // Open, unless this tab already holds a live session of it
+                // - a store's, or the Search tab.
+                if self.state.conn_id.as_deref() != Some(&id)
+                    || (self.cmd.is_none() && self.search.is_none())
+                {
+                    if self.state.conn_id.as_deref() != Some(&id) {
+                        // Another cluster's index, body and views are not
+                        // this one's.
+                        self.state.search = SearchState::default();
+                    }
                     self.state.conn_id = Some(id);
                     self.state.database = None;
                     self.state.container = None;
@@ -478,6 +769,9 @@ impl Tool for NoSqlTool {
     }
 
     fn commands(&self) -> Vec<CommandDescriptor> {
+        if let Some(tab) = &self.search {
+            return tab.commands();
+        }
         let c = |id: &str, title: &str| CommandDescriptor {
             id: id.into(),
             title: title.into(),
@@ -492,9 +786,28 @@ impl Tool for NoSqlTool {
             c("nosql.reconnect", "NoSQL: Reconnect"),
             c("nosql.ai", "NoSQL: AI Assistant"),
         ]
+        .into_iter()
+        // The dashboard's health is the home tab's: a connection's tab
+        // has nothing for it to refresh.
+        .chain(
+            self.home
+                .then(|| c("nosql.health.refresh", "NoSQL: Refresh Cluster Health")),
+        )
+        .collect()
     }
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
+        // The Search tab runs its own; the column, the assistant and
+        // Reconnect below are the same for both shapes of tab.
+        if let Some(tab) = &mut self.search {
+            if tab.run_command(id, cx.services, &mut self.state.search) {
+                self.open_search_url(cx);
+                return true;
+            }
+            if !matches!(id, "nosql.db_column" | "nosql.ai" | "nosql.reconnect") {
+                return false;
+            }
+        }
         match id {
             "nosql.db_column" => {
                 self.show_tree = !self.show_tree;
@@ -533,11 +846,20 @@ impl Tool for NoSqlTool {
                 self.connect(cx.services);
                 true
             }
+            // The dashboard asks its clusters again the next time it is
+            // drawn (elk.md §8).
+            "nosql.health.refresh" if self.home => {
+                self.health.refresh();
+                true
+            }
             _ => false,
         }
     }
 
     fn printable(&self) -> Option<Printable> {
+        if let Some(tab) = &self.search {
+            return tab.printable(&self.conn_name);
+        }
         let sh = self.shared.lock();
         if sh.docs.is_empty() {
             return None;
@@ -561,20 +883,26 @@ impl Tool for NoSqlTool {
     fn sidebar(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) -> bool {
         let s = cx.services;
         let theme = Theme::from_settings(&s.settings.read().appearance);
-        if form::sidebar_head(
+        if let Some(i) = form::sidebar_head(
             ui,
             &theme,
             &s.t("nosql-connections"),
-            &[hs_ui::form::SideAction {
-                icon: ph::PLUS,
-                label: &s.t("nosql-add"),
-                tip: &s.t("nosql-new-profile"),
-            }],
-        )
-        .is_some()
-        {
+            &[
+                hs_ui::form::SideAction {
+                    icon: ph::PLUS,
+                    label: &s.t("nosql-add"),
+                    tip: &s.t("nosql-new-profile"),
+                },
+                hs_ui::form::SideAction {
+                    icon: ph::PLUS,
+                    label: &s.t("nosql-add-elastic"),
+                    tip: &s.t("nosql-new-elastic"),
+                },
+            ],
+        ) {
+            let kind = if i == 0 { "mongodb" } else { SEARCH_KIND };
             cx.actions.push(Action::RunCommand {
-                id: "settings:connection:new:mongodb".into(),
+                id: format!("settings:connection:new:{kind}"),
             });
         }
         // One pass over the store, not one per kind, so the list is in the
@@ -591,7 +919,7 @@ impl Tool for NoSqlTool {
                     (
                         c.id.clone(),
                         c.name.clone(),
-                        NoSqlFields::from_table(&c.kind, &c.fields).label(),
+                        profile_place(c, true),
                         c.pinned,
                         hs_ui::icons::conn_icon(&c.kind, ""),
                     )
@@ -691,6 +1019,22 @@ impl Tool for NoSqlTool {
     fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
         let s = cx.services;
         let theme = hs_ui::theme::Theme::from_settings(&s.settings.read().appearance);
+        if let Some(tab) = &mut self.search {
+            // The Search tab's own strip - its column's toggle first, as
+            // every browse column's is - and the same assistant, hard
+            // right. It writes nothing, so it has no Protected lock.
+            tab.toolbar(ui, &theme, s, &mut self.state.search, &mut self.show_tree);
+            hs_ui::toolbar::hard_right(ui, |ui| {
+                if hs_ui::toolbar::btn(ui, &theme, ph::SPARKLE, &s.t("ai-assistant"))
+                    .tip(s.t("ai-shared-button-tip"))
+                    .clicked()
+                {
+                    self.assistant.toggle("NoSQL");
+                }
+            });
+            self.open_search_url(cx);
+            return;
+        }
         // Show/hide toggles come first (CR-0073): the database column.
         hs_ui::toolbar::toggle(
             ui,
@@ -755,22 +1099,28 @@ impl NoSqlTool {
         let s = cx.services;
         let theme = Theme::from_settings(&s.settings.read().appearance);
         let tabs = s.open_tabs.of("nosql");
+        // The Elasticsearch cards' health: asked on the first frame of a
+        // showing, after Refresh and after an unlock, on the runtime
+        // (elk.md §8).
+        let has_clusters = self.health_cards(s, &theme).is_some();
+        if has_clusters && self.health.showing(ui.ctx().cumulative_frame_nr()) {
+            let ids = self.cluster_ids.clone().unwrap_or_default();
+            self.ask_health(s, &ids);
+        }
+        let clusters = self.health_cards(s, &theme).is_some();
         let saved: Vec<hs_ui::dashboard::Entry> = {
             let conns = s.connections.read();
             conns
                 .all()
                 .iter()
                 .filter(|c| KINDS.contains(&c.kind.as_str()))
-                .map(|c| {
-                    let f = NoSqlFields::from_table(&c.kind, &c.fields);
-                    hs_ui::dashboard::Entry {
-                        id: c.id.clone(),
-                        name: c.name.clone(),
-                        detail: format!("{}:{}", f.host, f.port),
-                        icon: hs_ui::icons::profile_conn_icon(c).glyph.to_string(),
-                        image: hs_ui::icons::profile_conn_icon(c).uri(),
-                        tint: hs_ui::icons::profile_conn_icon(c).fixed_colour(&theme),
-                    }
+                .map(|c| hs_ui::dashboard::Entry {
+                    id: c.id.clone(),
+                    name: c.name.clone(),
+                    detail: profile_place(c, false),
+                    icon: hs_ui::icons::profile_conn_icon(c).glyph.to_string(),
+                    image: hs_ui::icons::profile_conn_icon(c).uri(),
+                    tint: hs_ui::icons::profile_conn_icon(c).fixed_colour(&theme),
                 })
                 .collect()
         };
@@ -792,7 +1142,18 @@ impl NoSqlTool {
             extra: None,
             entry_menu: None,
         };
-        let pick = hs_ui::dashboard::saved_dashboard(
+        let mut buttons = vec![
+            format!("{} {}", hs_ui::icons::ph::PLUS, s.t("nosql-add")),
+            format!("{} {}", hs_ui::icons::ph::PLUS, s.t("nosql-add-elastic")),
+        ];
+        if clusters {
+            buttons.push(format!(
+                "{} {}",
+                hs_ui::icons::ph::ARROWS_CLOCKWISE,
+                s.t("nosql-health-refresh")
+            ));
+        }
+        let pick = hs_ui::dashboard::saved_dashboard_with_status(
             ui,
             &theme,
             &page,
@@ -808,13 +1169,24 @@ impl NoSqlTool {
                     label: &s.t("dash-open-tabs"),
                 },
             ],
-            &[format!("{} {}", hs_ui::icons::ph::PLUS, s.t("nosql-add"))],
+            &buttons,
             &saved,
+            if clusters {
+                self.cards.as_ref().map(|(_, cards)| cards)
+            } else {
+                None
+            },
         );
         match pick {
-            Some(hs_ui::dashboard::Pick::Action(_)) => {
+            // Refresh Health, third when there is a cluster to ask.
+            Some(hs_ui::dashboard::Pick::Action(2)) => {
+                self.health.refresh();
+                ui.ctx().request_repaint();
+            }
+            Some(hs_ui::dashboard::Pick::Action(i)) => {
+                let kind = if i == 0 { "mongodb" } else { SEARCH_KIND };
                 cx.actions.push(hs_core::tool::Action::RunCommand {
-                    id: "settings:connection:new:mongodb".into(),
+                    id: format!("settings:connection:new:{kind}"),
                 });
             }
             Some(hs_ui::dashboard::Pick::Open(id)) => {
@@ -833,6 +1205,7 @@ impl NoSqlTool {
     fn body(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
         // The activity's home tab lists what is open rather than being
         // one of them.
+        self.home = cx.is_home;
         if cx.is_home {
             self.dashboard(ui, cx);
             return;
@@ -865,6 +1238,11 @@ impl NoSqlTool {
             {
                 self.connect(s);
             }
+            return;
+        }
+        if let Some(tab) = &mut self.search {
+            tab.ui(ui, &theme, s, &mut self.state.search, self.show_tree);
+            self.open_search_url(cx);
             return;
         }
         let status = self.shared.lock().status.clone();
@@ -955,6 +1333,10 @@ impl NoSqlTool {
         }
         let s = cx.services;
         let theme = Theme::from_settings(&s.settings.read().appearance);
+        if self.search.is_some() {
+            self.search_assistant(outer, panel, s, &theme);
+            return;
+        }
         let (status, summary) = {
             let sh = self.shared.lock();
             (sh.status.clone(), sh.summary.clone())
@@ -1013,6 +1395,49 @@ impl NoSqlTool {
                         Tab::Aggregate => self.state.pipeline = block.trim().to_string(),
                         _ => self.state.filter = block.trim().to_string(),
                     }
+                }
+            });
+    }
+
+    /// The assistant beside the Search tab: told the index, the mapping's
+    /// field names and the body on screen - never a hit - and a body it
+    /// writes lands in the editor for the user to run (ADR-019).
+    fn search_assistant(
+        &mut self,
+        outer: &mut egui::Ui,
+        panel: Option<egui::Rect>,
+        s: &Services,
+        theme: &Theme,
+    ) {
+        let Some(tab) = &mut self.search else {
+            return;
+        };
+        self.assistant.set_context(
+            s.t("nosql-search-ai-label"),
+            tab.assistant_context(&self.conn_name, &self.state.search),
+        );
+        if self.assistant.quick_actions.is_empty() {
+            self.assistant.quick_actions =
+                hs_ui::ai_assistant::QuickAction::for_activity(s, "nosql");
+        }
+        let Some(panel) = panel else {
+            return;
+        };
+        let mut child = outer.new_child(
+            egui::UiBuilder::new()
+                .max_rect(panel)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        child.set_clip_rect(panel.intersect(outer.clip_rect()));
+        egui::Frame::new()
+            .fill(theme.panel_bg)
+            .stroke(egui::Stroke::new(1.0, theme.border))
+            .show(&mut child, |ui| {
+                ui.set_min_width(370.0);
+                self.assistant.can_insert = true;
+                let out = self.assistant.ui(ui, s, theme, "NoSQL");
+                if let Some(block) = out.use_block {
+                    tab.set_body(block.trim(), &mut self.state.search);
                 }
             });
     }
@@ -1798,9 +2223,20 @@ mod tests {
     /// nowhere when clicked.
     #[test]
     fn every_kind_the_tool_lists_is_one_it_can_open() {
-        assert_eq!(KINDS, &["mongodb", "couchdb", "qdrant"]);
+        assert_eq!(KINDS, &["mongodb", "couchdb", "qdrant", "elasticsearch"]);
         assert_eq!(DESCRIPTOR.id, "nosql");
-        for k in KINDS {
+        // Elasticsearch is no document store: `connect` opens it in the
+        // Search tab, and it has no `StoreKind` to open it any other way.
+        assert_eq!(SEARCH_KIND, "elasticsearch");
+        assert!(
+            crate::profile::NoSqlFields {
+                kind: SEARCH_KIND.to_string(),
+                ..Default::default()
+            }
+            .store_kind()
+            .is_none()
+        );
+        for k in KINDS.iter().filter(|k| **k != SEARCH_KIND) {
             let f = crate::profile::NoSqlFields {
                 kind: (*k).to_string(),
                 ..Default::default()

@@ -75,6 +75,32 @@ pub struct Shared {
     pub max_chars: usize,
     /// What an HTTP server source knows about the file it reads (§22).
     pub http: Option<HttpInfo>,
+    /// What an Elasticsearch source's first read left for Load Older
+    /// (docs/tools/elk.md §5); `None` until that read has answered.
+    pub elastic: Option<ElasticInfo>,
+}
+
+/// What an Elasticsearch source knows beside its records.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ElasticInfo {
+    /// Where the first read's window started, in epoch milliseconds: with
+    /// no record held, Load Older reads the documents before it.
+    pub first_from: i64,
+    /// Which point-in-time API the server has, once a Load Older has
+    /// tried: `Some(None)` is a server without one. Kept so that the next
+    /// Load Older neither tries again nor asks the cluster's root.
+    pub pit: Option<Option<hs_core::elastic::PitApi>>,
+    /// The last read's answer was only part of what matches; the status
+    /// line says so until a read is whole again.
+    pub partial: Option<crate::elastic::Partial>,
+    /// More arrives than one Follow interval reads: the tab is behind,
+    /// and the next interval goes on from where this one stopped.
+    pub behind: bool,
+    /// The window Follow reads again was shortened, to bound how many
+    /// documents it remembers.
+    pub shortened: bool,
+    /// Documents of a millisecond too crowded to reach were passed over.
+    pub passed_over: bool,
 }
 
 /// The file an HTTP server source is reading (docs/tools/logs.md §22).
@@ -686,6 +712,26 @@ pub fn start(
                 wake,
             );
         }
+        SourceSpec::Elasticsearch {
+            conn_id,
+            index,
+            query,
+            time_field,
+            follow_secs,
+        } => {
+            start_elastic(
+                services,
+                conn_id,
+                index,
+                query,
+                time_field,
+                *follow_secs,
+                tail_lines,
+                shared,
+                stop,
+                wake,
+            );
+        }
         SourceSpec::K8sPod {
             conn_id,
             namespace,
@@ -1157,6 +1203,26 @@ pub async fn older_page(
     if let SourceSpec::Http { url, file, .. } = spec {
         return older_http(url, file, shared, max_lines, stop).await;
     }
+    if let SourceSpec::Elasticsearch {
+        conn_id,
+        index,
+        query,
+        time_field,
+        ..
+    } = spec
+    {
+        // The search clamps History Lines to what one search returns.
+        let lines = u32::try_from(max_lines).unwrap_or(u32::MAX);
+        // On the runtime already: the client, whose making reads the CA
+        // file, is built here and not where the button was pressed.
+        let config = crate::elastic::config(services, conn_id)?;
+        let client = Arc::new(hs_core::elastic::Elastic::new(config)?);
+        let search = crate::elastic::Search::new(index, query, time_field, lines)
+            .map_err(|e| e.sentence(services, index))?;
+        return older_elastic(&client, &search, &shared, stop)
+            .await
+            .map_err(|e| e.sentence(services, index));
+    }
     let SourceSpec::Grafana {
         conn_id,
         datasource,
@@ -1531,6 +1597,234 @@ async fn older_http(
     if let Some(h) = sh.http.as_mut() {
         h.oldest = older.start;
     }
+    Ok(added)
+}
+
+/// Follow one Elasticsearch or OpenSearch index pattern
+/// (docs/tools/elk.md §5): the newest History Lines of the last 24 hours,
+/// then a poll each interval for what arrived since.
+// The same nine every source's starter takes, and the time field.
+#[allow(clippy::too_many_arguments)]
+fn start_elastic(
+    services: &Services,
+    conn_id: &str,
+    index: &str,
+    query: &str,
+    time_field: &str,
+    follow_secs: u32,
+    tail_lines: u32,
+    shared: Arc<Mutex<Shared>>,
+    stop: Arc<AtomicBool>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+) {
+    // The profile, the environment's variables and the vault are read on
+    // this thread, so a locked vault is a sentence in the tab at once -
+    // and so is a query that cannot be sent.
+    let ready = crate::elastic::config(services, conn_id).and_then(|config| {
+        crate::elastic::Search::new(index, query, time_field, tail_lines)
+            .map(|search| (config, search))
+            .map_err(|e| e.sentence(services, index))
+    });
+    let (config, search) = match ready {
+        Ok(ready) => ready,
+        Err(e) => {
+            set_status(&shared, Status::Failed(e));
+            wake();
+            return;
+        }
+    };
+    let words = services.clone();
+    services.runtime.spawn(async move {
+        // The client is built here, on the runtime: making it reads the
+        // profile's CA file, which must not hold the window.
+        let out = match hs_core::elastic::Elastic::new(config) {
+            Ok(client) => {
+                follow_elastic(&client, &search, follow_secs, &shared, &stop, &wake).await
+            }
+            Err(e) => Err(crate::elastic::Failure::Said(e)),
+        };
+        if let Err(e) = out {
+            // Under the window's lock: a tab that stopped has given the
+            // window to another read, and this is not its failure.
+            let mut sh = shared.lock();
+            if !stop.load(Ordering::Relaxed) {
+                sh.status = Status::Failed(e.sentence(&words, &search.index));
+                sh.version += 1;
+            }
+        }
+        wake();
+    });
+}
+
+/// The first read and then the poll, for a client and a search already
+/// resolved. `Ok` is a source that ended or was stopped; `Err` is what
+/// the tab's error state says.
+///
+/// Every read is raced against the tab's stop flag, so the request in
+/// flight is dropped with it and an answer that comes back afterwards is
+/// not fed; every write into the window looks at the flag again under the
+/// window's own lock, because the tab sets it before it gives the window
+/// to another read.
+pub async fn follow_elastic(
+    client: &hs_core::elastic::Elastic,
+    search: &crate::elastic::Search,
+    follow_secs: u32,
+    shared: &Mutex<Shared>,
+    stop: &AtomicBool,
+    wake: &Arc<dyn Fn() + Send + Sync>,
+) -> Result<(), crate::elastic::Failure> {
+    // Feed a read's records and change what the window says of the
+    // source, in one hold of its lock. `false` when the tab has stopped.
+    let feed = |records: Vec<Record>, tell: &mut dyn FnMut(&mut Shared)| {
+        let mut sh = shared.lock();
+        if stop.load(Ordering::Relaxed) {
+            return false;
+        }
+        for rec in records {
+            sh.push_service_record(rec);
+        }
+        tell(&mut sh);
+        sh.version += 1;
+        true
+    };
+    if !feed(Vec::new(), &mut |sh| sh.status = Status::Reading) {
+        return Ok(());
+    }
+    wake();
+    let now = Utc::now().timestamp_millis();
+    let first = crate::elastic::Tail::first(client, search, now);
+    let Some(first) = or_stop(stop, first).await else {
+        return Ok(());
+    };
+    let (mut tail, read) = first?;
+    let fed = feed(read.records, &mut |sh| {
+        sh.elastic = Some(ElasticInfo {
+            first_from: tail.first_from,
+            partial: read.partial.clone(),
+            shortened: read.shortened,
+            ..Default::default()
+        });
+        sh.status = if follow_secs == 0 {
+            Status::Done
+        } else {
+            Status::Following
+        };
+    });
+    if !fed || follow_secs == 0 {
+        return Ok(());
+    }
+    wake();
+    loop {
+        let pause = tokio::time::sleep(Duration::from_secs(u64::from(follow_secs.max(1))));
+        if or_stop(stop, pause).await.is_none() {
+            return Ok(());
+        }
+        // One interval reads so many pages at most (10,000 documents):
+        // when that is not the end of what arrived, the tab says it is
+        // behind and the next interval goes on from there.
+        let (mut behind, mut partial) = (true, None);
+        let (mut shortened, mut passed_over) = (false, false);
+        for _ in 0..crate::elastic::MAX_PAGES {
+            let now = Utc::now().timestamp_millis();
+            let Some(read) = or_stop(stop, tail.poll(client, search, now)).await else {
+                return Ok(());
+            };
+            let read = read?;
+            partial = partial.or(read.partial);
+            shortened |= read.shortened;
+            passed_over |= read.passed_over;
+            let arrived = !read.records.is_empty();
+            if !feed(read.records, &mut |_| {}) {
+                return Ok(());
+            }
+            if arrived {
+                wake();
+            }
+            if !read.more {
+                behind = false;
+                break;
+            }
+        }
+        let told = feed(Vec::new(), &mut |sh| {
+            if let Some(info) = sh.elastic.as_mut() {
+                // A read that ended whole takes the note away; one that
+                // has not ended yet only adds to it.
+                if partial.is_some() || !behind {
+                    info.partial = partial.clone();
+                }
+                info.behind = behind;
+                info.shortened = shortened;
+                info.passed_over |= passed_over;
+            }
+        });
+        if !told {
+            return Ok(());
+        }
+        wake();
+    }
+}
+
+/// The page before the oldest document an Elasticsearch source's window
+/// holds (docs/tools/elk.md §5), put in front of it. Returns how many
+/// records were added.
+pub async fn older_elastic(
+    client: &Arc<hs_core::elastic::Elastic>,
+    search: &crate::elastic::Search,
+    shared: &Mutex<Shared>,
+    stop: &AtomicBool,
+) -> Result<usize, crate::elastic::Failure> {
+    use crate::elastic::OlderFrom;
+    let (from, held, pit) = {
+        let sh = shared.lock();
+        // The first read has not answered yet.
+        let Some(info) = sh.elastic.as_ref() else {
+            return Ok(0);
+        };
+        let oldest = sh
+            .records
+            .iter()
+            .filter_map(|r| r.ts)
+            .map(|t| t.timestamp_millis())
+            .min();
+        match oldest {
+            // The documents held of the oldest millisecond are passed by
+            // their number, and dropped by `_index` and `_id` should the
+            // server give them again; the rest of it is read, then what
+            // is before it.
+            Some(at) => {
+                let held: HashSet<(String, String)> = sh
+                    .records
+                    .iter()
+                    .filter(|r| r.ts.map(|t| t.timestamp_millis()) == Some(at))
+                    .filter_map(crate::elastic::key_of)
+                    .collect();
+                (OlderFrom::Oldest(at), held, info.pit)
+            }
+            // Nothing held: the first read found nothing in its window,
+            // and the page before it ends where that window started.
+            None => (OlderFrom::Before(info.first_from), HashSet::new(), info.pit),
+        }
+    };
+    let read = crate::elastic::older(client, search, from, &held, pit);
+    let Some(page) = or_stop(stop, read).await else {
+        return Ok(0);
+    };
+    let page = page?;
+    let added = page.records.len();
+    let mut sh = shared.lock();
+    // A window given to another read is not this one's to change.
+    if stop.load(Ordering::Relaxed) {
+        return Ok(0);
+    }
+    sh.prepend(page.records);
+    if let Some(info) = sh.elastic.as_mut() {
+        info.pit = Some(page.pit);
+        if page.partial.is_some() {
+            info.partial = page.partial;
+        }
+        info.passed_over |= page.passed_over;
+    }
+    sh.version += 1;
     Ok(added)
 }
 

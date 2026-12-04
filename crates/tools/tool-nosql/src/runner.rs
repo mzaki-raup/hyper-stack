@@ -148,6 +148,8 @@ pub struct Shared {
     pub bulk: Option<BulkSummary>,
     /// A count is being read (it can be a full scan).
     pub counting: bool,
+    /// Why the last Find failed, for the pane's error state.
+    pub find_error: Option<String>,
     /// A planned write, waiting for its review.
     pub review: Option<Review>,
     /// Bumped after a reviewed write ran, so the tab reads its page again
@@ -288,13 +290,15 @@ async fn serve(
                 Ok((docs, summary)) => {
                     sh.docs = docs;
                     sh.summary = Some(summary);
+                    sh.find_error = None;
                 }
                 // A cancelled read leaves the page that was there.
                 Err(e) if is_cancel(&e) => {}
+                // Said in the pane, as its error state, not as a toast.
                 Err(e) => {
                     sh.docs.clear();
                     sh.summary = None;
-                    sh.fail("find", &e);
+                    sh.find_error = Some(e.to_string());
                 }
             }
         }

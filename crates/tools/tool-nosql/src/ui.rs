@@ -162,6 +162,19 @@ fn load_error(s: &Services, e: &str) -> String {
     }
 }
 
+/// The table view's columns: the documents' flattened paths in the
+/// store's order, or - for a page with no rows - the store's own columns,
+/// so an empty table still shows its header (ui.md, "An empty table says
+/// so").
+fn result_columns(values: &[serde_json::Value], order: &[String]) -> Vec<String> {
+    if values.is_empty() {
+        return order.to_vec();
+    }
+    let mut columns = flatten::columns(values);
+    order_columns(&mut columns, order);
+    columns
+}
+
 /// The column a flattened path belongs to: `c_udt.length_cm` is `c_udt`.
 fn top_level(path: &str) -> &str {
     path.split('.').next().unwrap_or(path)
@@ -239,6 +252,10 @@ pub struct State {
     pub tab: Tab,
     pub view: View,
     pub filter: String,
+    /// Each container's filter, kept when another container is picked
+    /// and restored on coming back: a filter is written for one table's
+    /// columns and is never run on another's.
+    pub filters: std::collections::HashMap<String, String>,
     pub projection: String,
     pub sort: String,
     pub limit: i64,
@@ -776,6 +793,33 @@ impl NoSqlTool {
         self.page_no = 1;
         self.walk = (self.state.filter.clone(), self.page_limit());
         self.find_page();
+    }
+
+    /// Open another container: the filter of the one left is kept under
+    /// its name, and the new one's own filter (or none) comes back.
+    fn pick_container(&mut self, db: String, name: String) {
+        let new = ContainerRef::new(db.clone(), name.clone());
+        if let Some(old) = self.container()
+            && old != new
+        {
+            let filter = std::mem::take(&mut self.state.filter);
+            if filter.trim().is_empty() {
+                self.state.filters.remove(&old.display());
+            } else {
+                self.state.filters.insert(old.display(), filter);
+            }
+        }
+        if self.container().as_ref() != Some(&new) {
+            self.state.filter = self
+                .state
+                .filters
+                .get(&new.display())
+                .cloned()
+                .unwrap_or_default();
+        }
+        self.state.database = Some(db);
+        self.state.container = Some(name);
+        self.state.skip = 0;
     }
 
     /// Read the page on screen (again).
@@ -1864,9 +1908,7 @@ impl NoSqlTool {
             }
         }
         if let Some((db, name)) = pick {
-            self.state.database = Some(db);
-            self.state.container = Some(name);
-            self.state.skip = 0;
+            self.pick_container(db, name);
             self.run_find();
         }
     }
@@ -2049,7 +2091,7 @@ impl NoSqlTool {
     /// The documents a run returned, and the editor under them.
     fn results(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
         let s = cx.services;
-        let (docs, summary, finding, counting, count, run_id) = {
+        let (docs, summary, finding, counting, count, run_id, find_error) = {
             let sh = self.shared.lock();
             (
                 sh.docs.clone(),
@@ -2058,8 +2100,11 @@ impl NoSqlTool {
                 sh.counting,
                 sh.count,
                 sh.run_id,
+                sh.find_error.clone(),
             )
         };
+        // Cassandra speaks of rows; the other stores of documents.
+        let cql = self.kind == Some(StoreKind::Cassandra);
         if run_id != self.seen_run {
             self.seen_run = run_id;
             self.table = TableState::default();
@@ -2097,7 +2142,11 @@ impl NoSqlTool {
             }
             if let Some(sum) = &summary {
                 let text = s.i18n.t_args(
-                    "nosql-summary",
+                    if cql {
+                        "nosql-cql-summary"
+                    } else {
+                        "nosql-summary"
+                    },
                     &[
                         ("n", &sum.returned.to_string()),
                         ("ms", &sum.elapsed.as_millis().to_string()),
@@ -2118,23 +2167,45 @@ impl NoSqlTool {
             }
         });
         ui.add_space(form::PANE_GAP);
-        if docs.is_empty() {
-            form::hint(ui, theme, &s.t("nosql-no-documents"));
+        // The error state: the store's sentence in the pane, not an empty
+        // list (and for a filter that needs ALLOW FILTERING, why the pane
+        // does not add it).
+        if let Some(e) = find_error {
+            form::note(ui, theme, ph::WARNING, &hs_core::fmt::sentence(&e));
+            if cql && e.contains("ALLOW FILTERING") {
+                ui.add_space(form::ROW_GAP);
+                form::hint(ui, theme, &s.t("nosql-cql-allow-filtering-hint"));
+            }
+            return;
+        }
+        let known_columns = summary.as_ref().is_some_and(|s| !s.columns.is_empty());
+        if docs.is_empty() && !known_columns {
+            form::hint(
+                ui,
+                theme,
+                &s.t(if cql {
+                    "nosql-cql-no-rows"
+                } else {
+                    "nosql-no-documents"
+                }),
+            );
         }
         let values: Vec<serde_json::Value> = docs.iter().map(|d| d.json.clone()).collect();
+        // A Cassandra page with no rows keeps its header and says so under it.
+        let empty_hint = cql.then(|| s.t("nosql-cql-empty-table"));
         egui::ScrollArea::both()
             .id_salt("nosql-results")
             .auto_shrink([false, false])
             .show(ui, |ui| match self.state.view {
                 View::Table => {
-                    let mut columns = flatten::columns(&values);
                     // The store's own column order (Cassandra: the key
-                    // first), and its key columns marked.
+                    // first), and its key columns marked; an empty page
+                    // still shows its header.
                     let (order, keys) = summary
                         .as_ref()
                         .map(|s| (s.columns.clone(), s.keys.clone()))
                         .unwrap_or_default();
-                    order_columns(&mut columns, &order);
+                    let columns = result_columns(&values, &order);
                     let specs: Vec<ColumnSpec> = columns
                         .iter()
                         .map(|c| {
@@ -2163,7 +2234,7 @@ impl NoSqlTool {
                         copy_row_label: &s.t("nosql-copy-row"),
                         built_in_menu: true,
                         row_icons: None,
-                        empty_hint: None,
+                        empty_hint: empty_hint.as_deref(),
                     };
                     let resp = table.show(ui, &mut self.table);
                     if let Some(text) = resp.copied {
@@ -2844,6 +2915,55 @@ mod tests {
 
     /// The table puts the store's columns first in its order (the key
     /// first), a column's flattened paths kept together (FEAT-0173).
+    /// A filter belongs to its table: picking another table brings that
+    /// table's own filter (or none), and coming back restores the first.
+    #[test]
+    fn a_filter_stays_with_its_table() {
+        let mut t = NoSqlTool::new(State::default());
+        t.pick_container("shop".into(), "orders_by_customer".into());
+        t.state.filter = "status = 'paid'".into();
+        t.pick_container("shop".into(), "products".into());
+        assert_eq!(t.state.filter, "");
+        t.state.filter = "category = 'tools'".into();
+        t.pick_container("shop".into(), "all_types".into());
+        assert_eq!(t.state.filter, "");
+        t.pick_container("shop".into(), "orders_by_customer".into());
+        assert_eq!(t.state.filter, "status = 'paid'");
+        t.pick_container("shop".into(), "products".into());
+        assert_eq!(t.state.filter, "category = 'tools'");
+        // Picking the open table again keeps what is typed.
+        t.state.filter = "x = 1".into();
+        t.pick_container("shop".into(), "products".into());
+        assert_eq!(t.state.filter, "x = 1");
+    }
+
+    /// An empty page shows the table's header; a page with rows its
+    /// flattened paths in the store's order.
+    #[test]
+    fn an_empty_page_keeps_its_header() {
+        let order = vec!["customer_id".to_string(), "order_id".to_string()];
+        assert_eq!(result_columns(&[], &order), order);
+        let rows = [serde_json::json!({"order_id": "x", "customer_id": 1})];
+        assert_eq!(result_columns(&rows, &order), order);
+        assert!(result_columns(&[], &[]).is_empty());
+    }
+
+    /// Cassandra's status line counts rows, with the plural right.
+    #[test]
+    fn a_cassandra_page_counts_rows() {
+        let en = hs_core::i18n::I18n::load("en");
+        let line = |n: &str| en.t_args("nosql-cql-summary", &[("n", n), ("ms", "5")]);
+        assert_eq!(line("1"), "1 row · 5 ms");
+        assert_eq!(line("50"), "50 rows · 5 ms");
+        assert_eq!(line("0"), "0 rows · 5 ms");
+        assert_ne!(en.t("nosql-cql-no-rows"), "nosql-cql-no-rows");
+        assert_ne!(en.t("nosql-cql-empty-table"), "nosql-cql-empty-table");
+        assert_ne!(
+            en.t("nosql-cql-allow-filtering-hint"),
+            "nosql-cql-allow-filtering-hint"
+        );
+    }
+
     #[test]
     fn columns_follow_the_stores_order() {
         let mut cols: Vec<String> = ["c_udt.length_cm", "id", "label", "c_udt.width_cm", "extra"]

@@ -3732,6 +3732,13 @@ nosql-view-json = JSON
 nosql-summary = { $n } documents · { $ms } ms
 nosql-more = There is more
 nosql-no-documents = No documents. Run a query, or change the filter.
+nosql-cql-summary = { $n ->
+    [one] { $n } row
+   *[other] { $n } rows
+} · { $ms } ms
+nosql-cql-no-rows = No rows. Run a query, or change the filter.
+nosql-cql-empty-table = This table has no rows that match.
+nosql-cql-allow-filtering-hint = The pane never adds ALLOW FILTERING, because it reads the whole table. Filter on the partition key (and the clustering columns in order) instead.
 nosql-copy-row = Copy Row
 nosql-bad-json = That is not valid JSON: { $error }
 nosql-pipeline-hint = A JSON array of stages. Preview runs it with the page limit on the end.

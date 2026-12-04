@@ -495,8 +495,14 @@ tables and views.
 - **Find** is `SELECT * FROM "ks"."table"` with the filter box after
   `WHERE`. A `;` outside a string in the filter is refused (it would start
   another statement); `ALLOW FILTERING` is never added, and the server's
-  refusal is the toast. Projection, Sort and Skip are hidden for this
-  store.
+  refusal is said in the pane as its error state (the server's own
+  sentence, without the driver's framing, and for a filter that needs
+  `ALLOW FILTERING` why the pane does not add it). Projection, Sort and
+  Skip are hidden for this store. A filter belongs to its table: picking
+  another table brings that table's own filter (or none), and coming back
+  restores it (every store). The status line counts rows ("1 row", "50
+  rows"), and a page with no rows keeps its table's header with "This
+  table has no rows that match." under it.
 - **Paging** is the driver's: one `query_single_page` per page with the
   page size as the limit (at most 10 000), **Next** from the state the
   page returned, **Previous** by reading a walked page again from the

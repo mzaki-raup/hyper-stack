@@ -266,7 +266,19 @@ impl CassandraStore {
 /// which say why (a filter that needs `ALLOW FILTERING`, a role without
 /// `MODIFY`).
 fn server(e: impl std::fmt::Display) -> Error {
-    Error::msg(e.to_string())
+    Error::msg(server_sentence(&e.to_string()))
+}
+
+/// The server's own sentence out of the driver's framing: "Database
+/// returned an error: The query is syntactically correct but invalid,
+/// Error message: Cannot execute this query …" reads "Cannot execute this
+/// query …". Text without that framing (a connection's failure) is kept.
+pub fn server_sentence(text: &str) -> String {
+    const MARK: &str = "Error message: ";
+    match text.find(MARK) {
+        Some(i) => text[i + MARK.len()..].trim().to_string(),
+        None => text.to_string(),
+    }
 }
 
 /// The shape of `c` in the schema metadata, a table or a view.
@@ -568,6 +580,12 @@ impl DocStore for CassandraStore {
             let id = key_id(&shape, &map);
             docs.push(Document::new(Value::Object(map), id, None));
         }
+        // An empty page still has its columns, for the table's header.
+        let names = if names.is_empty() {
+            shape.columns.iter().map(|(n, _)| n.clone()).collect()
+        } else {
+            names
+        };
         let next_page = match next {
             PagingStateResponse::HasMorePages { state } => {
                 state.as_bytes_slice().map(|b| b.to_vec())
@@ -854,6 +872,20 @@ mod tests {
         assert!(hint.contains("broadcast_rpc_address"), "{hint}");
         assert_eq!(advertised_hint(&points, &points), "");
         assert_eq!(advertised_hint(&[], &points), "");
+    }
+
+    #[test]
+    fn a_refusal_is_the_servers_own_sentence() {
+        assert_eq!(
+            server_sentence(
+                "Database returned an error: The query is syntactically correct but invalid, Error message: Cannot execute this query as it might involve data filtering. use ALLOW FILTERING"
+            ),
+            "Cannot execute this query as it might involve data filtering. use ALLOW FILTERING"
+        );
+        assert_eq!(
+            server_sentence("Connect timeout elapsed"),
+            "Connect timeout elapsed"
+        );
     }
 
     #[test]

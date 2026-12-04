@@ -20,7 +20,7 @@ use tokio::sync::mpsc;
 
 use crate::flatten;
 use crate::profile::{NoSqlFields, ProfileError};
-use crate::runner::{self, Cmd, Load, Shared, Status};
+use crate::runner::{self, Cmd, Load, Review, Shared, Status, WriteKind};
 use crate::search::{KibanaSetup, SearchState};
 use crate::search_ui::SearchTab;
 use crate::store::{ContainerRef, DocStore, Document, PutMode, Query, StoreKind};
@@ -112,6 +112,10 @@ pub(crate) fn kibana_setup(
 const TREE_WIDTH: f32 = 230.0;
 /// Documents per page unless the user changes it.
 const DEFAULT_LIMIT: i64 = 50;
+/// How many page starts a store that pages by state keeps for Previous
+/// (nosql.md, *Cassandra*: "the tab keeps the pages it has walked,
+/// bounded").
+const MAX_WALKED: usize = 200;
 
 /// The Fluent keys of the browse column and of the empty state before a
 /// container is picked, by store. A Cassandra connection has keyspaces and
@@ -145,6 +149,53 @@ fn tree_words(kind: Option<StoreKind>) -> TreeWords {
             column_tip: "nosql-db-column-tip",
             pick: "nosql-pick-container",
         },
+    }
+}
+
+/// A tree's or a pane's load error in words: a read the user cancelled
+/// says so through Fluent, anything else is the store's sentence.
+fn load_error(s: &Services, e: &str) -> String {
+    if e == runner::CANCELLED {
+        s.t("nosql-cancelled")
+    } else {
+        e.to_string()
+    }
+}
+
+/// The column a flattened path belongs to: `c_udt.length_cm` is `c_udt`.
+fn top_level(path: &str) -> &str {
+    path.split('.').next().unwrap_or(path)
+}
+
+/// Sort flattened columns by their column's place in `order` (the store's
+/// own, key columns first); a column `order` does not name keeps its place
+/// after them. Stable, so a column's own paths stay together.
+fn order_columns(columns: &mut [String], order: &[String]) {
+    if order.is_empty() {
+        return;
+    }
+    columns.sort_by_key(|c| {
+        order
+            .iter()
+            .position(|o| o == top_level(c))
+            .unwrap_or(order.len())
+    });
+}
+
+/// A Cassandra table's key, as the tree's tooltip says it.
+fn key_tip(s: &Services, k: &crate::store::KeyColumns) -> String {
+    let partition = k.partition.join(", ");
+    if k.clustering.is_empty() {
+        s.i18n
+            .t_args("nosql-cql-table-key", &[("partition", &partition)])
+    } else {
+        s.i18n.t_args(
+            "nosql-cql-table-keys",
+            &[
+                ("partition", &partition),
+                ("clustering", &k.clustering.join(", ")),
+            ],
+        )
     }
 }
 
@@ -220,6 +271,8 @@ enum Popup {
     Delete { doc: Document },
     /// Delete everything the filter matches; the count arrives first.
     DeleteMany { filter: String, typed: String },
+    /// A planned write's statement, shown before it runs.
+    Review(Review),
 }
 
 pub struct NoSqlTool {
@@ -250,6 +303,22 @@ pub struct NoSqlTool {
     inserting: bool,
     popup: Option<Popup>,
     seen_run: u64,
+    /// Cancels the read in flight; dropped with the tab, which cancels it
+    /// too.
+    cancel: Option<runner::Cancel>,
+    /// A store that pages by state: where each page walked so far
+    /// started (`None` for the first), the last being the page on screen.
+    /// Kept here, never in the persisted `State`.
+    pages: Vec<Option<Vec<u8>>>,
+    /// The number of the page on screen, from 1.
+    page_no: usize,
+    /// The filter and page size the walk started with: a page state
+    /// belongs to its query, so Next and Previous keep reading that one
+    /// even after the boxes are edited (Run starts a new walk).
+    walk: (String, i64),
+    /// The runner's write count last seen, to read the page again after a
+    /// reviewed write.
+    seen_written: u64,
     /// Review-only assistant (ADR-019): it reads the open container and the
     /// query on screen, and a filter it writes can be inserted but not run
     /// by it.
@@ -300,6 +369,11 @@ impl NoSqlTool {
             inserting: false,
             popup: None,
             seen_run: 0,
+            cancel: None,
+            pages: vec![None],
+            page_no: 1,
+            walk: (String::new(), DEFAULT_LIMIT),
+            seen_written: 0,
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
             show_tree: true,
             search: None,
@@ -473,7 +547,19 @@ impl NoSqlTool {
         ))
     }
 
+    fn pages_by_state(&self) -> bool {
+        self.kind.is_some_and(StoreKind::pages_by_state)
+    }
+
     fn query(&self) -> Query {
+        if self.pages_by_state() {
+            return Query {
+                filter: self.walk.0.clone(),
+                limit: self.walk.1,
+                page: self.pages.last().cloned().flatten(),
+                ..Default::default()
+            };
+        }
         Query {
             filter: self.state.filter.clone(),
             projection: self.state.projection.clone(),
@@ -484,10 +570,25 @@ impl NoSqlTool {
                 DEFAULT_LIMIT
             },
             skip: self.state.skip.max(0),
+            page: None,
+        }
+    }
+
+    fn page_limit(&self) -> i64 {
+        if self.state.limit > 0 {
+            self.state.limit
+        } else {
+            DEFAULT_LIMIT
         }
     }
 
     fn connect(&mut self, s: &Services) {
+        // A read the old session still has in flight is not waited for.
+        if let Some(c) = self.cancel.take() {
+            c.cancel();
+        }
+        self.pages = vec![None];
+        self.page_no = 1;
         self.cmd = None;
         self.shared = Arc::new(Mutex::new(Shared::default()));
         self.conn_error = None;
@@ -657,7 +758,9 @@ impl NoSqlTool {
             }
         };
         tracing::info!("nosql: connecting {} ({})", self.conn_name, fields.kind);
-        self.cmd = Some(runner::spawn(&s.runtime, opener, self.shared.clone()));
+        let (tx, cancel) = runner::spawn(&s.runtime, opener, self.shared.clone());
+        self.cmd = Some(tx);
+        self.cancel = Some(cancel);
     }
 
     fn send(&self, cmd: Cmd) -> bool {
@@ -667,7 +770,16 @@ impl NoSqlTool {
         }
     }
 
+    /// Run the query from its first page.
     fn run_find(&mut self) {
+        self.pages = vec![None];
+        self.page_no = 1;
+        self.walk = (self.state.filter.clone(), self.page_limit());
+        self.find_page();
+    }
+
+    /// Read the page on screen (again).
+    fn find_page(&mut self) {
         if let Some(c) = self.container() {
             self.editing = None;
             self.send(Cmd::Find {
@@ -677,15 +789,67 @@ impl NoSqlTool {
         }
     }
 
+    /// The next page: by the state the last page returned, or by skip.
+    fn next_page(&mut self) {
+        if self.pages_by_state() {
+            let next = self
+                .shared
+                .lock()
+                .summary
+                .as_ref()
+                .and_then(|s| s.next_page.clone());
+            let Some(next) = next else {
+                return;
+            };
+            self.pages.push(Some(next));
+            if self.pages.len() > MAX_WALKED {
+                self.pages.remove(0);
+            }
+            self.page_no += 1;
+        } else {
+            self.state.skip += self.page_limit();
+        }
+        self.find_page();
+    }
+
+    /// The page before: one already walked, read again from where it
+    /// started; or by skip.
+    fn previous_page(&mut self) {
+        if self.pages_by_state() {
+            if self.pages.len() < 2 {
+                return;
+            }
+            self.pages.pop();
+            self.page_no = self.page_no.saturating_sub(1).max(1);
+        } else {
+            self.state.skip = (self.state.skip - self.page_limit()).max(0);
+        }
+        self.find_page();
+    }
+
+    /// Why a write is refused here, as its Fluent key: a read-only profile,
+    /// or a protected environment until the tab unlocks writes.
+    fn write_refusal(&self) -> Option<&'static str> {
+        if self.read_only_profile {
+            Some("nosql-refused-read-only")
+        } else if self.protected && !self.writes_unlocked {
+            Some("nosql-refused-protected")
+        } else {
+            None
+        }
+    }
+
+    /// The refusal in words, naming the protected environment; `None`
+    /// when a write may go.
+    fn refusal_text(&self, s: &Services) -> Option<String> {
+        self.write_refusal()
+            .map(|key| s.i18n.t_args(key, &[("env", &self.env_name)]))
+    }
+
     /// Ask before a write the guards cover, or run it now.
     fn guarded(&mut self, cx: &mut ToolContext, cmd: Cmd) {
-        if self.read_only() {
-            let key = if self.read_only_profile {
-                "nosql-refused-read-only"
-            } else {
-                "nosql-refused-protected"
-            };
-            cx.toast(ToastLevel::Error, cx.services.t(key));
+        if let Some(why) = self.refusal_text(cx.services) {
+            cx.toast(ToastLevel::Error, why);
             return;
         }
         self.send(cmd);
@@ -851,6 +1015,9 @@ impl Tool for NoSqlTool {
             c("nosql.refresh", "NoSQL: Refresh Containers"),
             c("nosql.reconnect", "NoSQL: Reconnect"),
             c("nosql.ai", "NoSQL: AI Assistant"),
+            c("nosql.next_page", "NoSQL: Next Page"),
+            c("nosql.previous_page", "NoSQL: Previous Page"),
+            c("nosql.cancel", "NoSQL: Cancel the Read"),
         ]
         .into_iter()
         // The dashboard's health is the home tab's: a connection's tab
@@ -877,6 +1044,20 @@ impl Tool for NoSqlTool {
         match id {
             "nosql.db_column" => {
                 self.show_tree = !self.show_tree;
+                true
+            }
+            "nosql.next_page" => {
+                self.next_page();
+                true
+            }
+            "nosql.previous_page" => {
+                self.previous_page();
+                true
+            }
+            "nosql.cancel" => {
+                if let Some(c) = &self.cancel {
+                    c.cancel();
+                }
                 true
             }
             "nosql.ai" => {
@@ -1546,6 +1727,7 @@ impl NoSqlTool {
         };
         let mut open_db: Option<String> = None;
         let mut pick: Option<(String, String)> = None;
+        let cql_kind = self.kind == Some(StoreKind::Cassandra);
         egui::ScrollArea::vertical()
             .id_salt("nosql-tree")
             .auto_shrink([false, false])
@@ -1567,7 +1749,14 @@ impl NoSqlTool {
                                 ui,
                                 egui::Button::selectable(
                                     self.state.database.as_deref() == Some(db.as_str()),
-                                    format!("{icon} {db}"),
+                                    // Cassandra's own keyspaces come last,
+                                    // muted (nosql.md, *Cassandra*).
+                                    if cql_kind && crate::cassandra::is_system_keyspace(db) {
+                                        egui::RichText::new(format!("{icon} {db}"))
+                                            .color(theme.text_muted)
+                                    } else {
+                                        egui::RichText::new(format!("{icon} {db}"))
+                                    },
                                 ),
                             );
                             if let Some(src) = material
@@ -1589,12 +1778,6 @@ impl NoSqlTool {
                     if !expanded {
                         continue;
                     }
-                    // A keyspace's tables come with FEAT-0173: a known
-                    // limit, said in a muted note, not a failed read.
-                    if !self.kind.is_none_or(StoreKind::lists_containers) {
-                        tree_note(ui, theme, &s.t("nosql-cql-tables-later"));
-                        continue;
-                    }
                     match containers.get(db) {
                         Some(Load::Ready(list)) => {
                             for c in list {
@@ -1613,13 +1796,19 @@ impl NoSqlTool {
                                     let picture = material
                                         .then(|| hs_ui::fileicons::for_kind("collection"))
                                         .flatten();
+                                    // A view wears its own glyph.
+                                    let glyph = if c.kind == crate::store::ContainerKind::View {
+                                        ph::EYE
+                                    } else {
+                                        ph::TABLE
+                                    };
                                     let label = match (&picture, c.count) {
                                         (Some(_), Some(n)) => format!("{} ({n})", c.name),
                                         (Some(_), None) => c.name.clone(),
                                         (None, Some(n)) => {
-                                            format!("{} {} ({n})", ph::TABLE, c.name)
+                                            format!("{glyph} {} ({n})", c.name)
                                         }
-                                        (None, None) => format!("{} {}", ph::TABLE, c.name),
+                                        (None, None) => format!("{glyph} {}", c.name),
                                     };
                                     let mut r = None;
                                     if let Some(src) = picture {
@@ -1631,10 +1820,15 @@ impl NoSqlTool {
                                             ),
                                         );
                                     }
-                                    let lr = hs_ui::form::add_selectable(
+                                    let mut lr = hs_ui::form::add_selectable(
                                         ui,
                                         egui::Button::selectable(selected, label),
                                     );
+                                    // A table's key, on hover (nosql.md,
+                                    // *Cassandra*: the tree).
+                                    if let Some(k) = &c.keys {
+                                        lr = lr.on_hover_text(key_tip(s, k));
+                                    }
                                     let hit = match r {
                                         Some(ir) => (lr | ir).clicked(),
                                         None => lr.clicked(),
@@ -1649,7 +1843,7 @@ impl NoSqlTool {
                                 tree_note(ui, theme, &s.t("nosql-no-containers"));
                             }
                         }
-                        Some(Load::Failed(e)) => tree_note(ui, theme, e),
+                        Some(Load::Failed(e)) => tree_note(ui, theme, &load_error(s, e)),
                         _ => {
                             ui.horizontal(|ui| {
                                 ui.add_space(14.0);
@@ -1664,9 +1858,7 @@ impl NoSqlTool {
                 self.open_dbs.remove(&db);
             } else {
                 self.open_dbs.insert(db.clone());
-                if !containers.contains_key(&db)
-                    && self.kind.is_none_or(StoreKind::lists_containers)
-                {
+                if !containers.contains_key(&db) {
                     self.send(Cmd::Containers { database: db });
                 }
             }
@@ -1741,7 +1933,15 @@ impl NoSqlTool {
             {
                 self.run_find();
             }
-            if hs_ui::toolbar::btn(ui, theme, ph::HASH, &s.t("nosql-count")).clicked()
+            let cql = self.kind == Some(StoreKind::Cassandra);
+            let count_btn = hs_ui::toolbar::btn(ui, theme, ph::HASH, &s.t("nosql-count"));
+            // COUNT(*) reads the whole table (nosql.md, *Cassandra*).
+            let count_btn = if cql {
+                count_btn.tip(s.t("nosql-cql-count-tip"))
+            } else {
+                count_btn
+            };
+            if count_btn.clicked()
                 && let Some(c) = self.container()
             {
                 self.send(Cmd::Count {
@@ -1761,29 +1961,74 @@ impl NoSqlTool {
             {
                 self.state.limit = limit;
             }
-            if hs_ui::toolbar::btn(ui, theme, ph::CARET_LEFT, &s.t("nosql-previous-page"))
-                .tip(s.t("nosql-previous"))
+            // A store that pages by state has no skip: Previous walks
+            // back over the pages read, Next follows the page state.
+            let by_state = self.pages_by_state();
+            let (can_back, can_next) = if by_state {
+                let next = self
+                    .shared
+                    .lock()
+                    .summary
+                    .as_ref()
+                    .is_some_and(|s| s.next_page.is_some());
+                (self.pages.len() > 1, next)
+            } else {
+                (true, true)
+            };
+            if ui
+                .add_enabled_ui(can_back, |ui| {
+                    hs_ui::toolbar::btn(ui, theme, ph::CARET_LEFT, &s.t("nosql-previous-page"))
+                        .tip(s.t("nosql-previous"))
+                })
+                .inner
                 .clicked()
             {
-                self.state.skip = (self.state.skip - limit).max(0);
-                self.run_find();
+                self.previous_page();
             }
-            ui.label(format!("{}", self.state.skip));
-            if hs_ui::toolbar::btn(ui, theme, ph::CARET_RIGHT, &s.t("nosql-next-page"))
-                .tip(s.t("nosql-next"))
+            if by_state {
+                ui.label(
+                    s.i18n
+                        .t_args("nosql-page-number", &[("n", &self.page_no.to_string())]),
+                );
+            } else {
+                ui.label(format!("{}", self.state.skip));
+            }
+            if ui
+                .add_enabled_ui(can_next, |ui| {
+                    hs_ui::toolbar::btn(ui, theme, ph::CARET_RIGHT, &s.t("nosql-next-page"))
+                        .tip(s.t("nosql-next"))
+                })
+                .inner
                 .clicked()
             {
-                self.state.skip += limit;
-                self.run_find();
+                self.next_page();
             }
-            if hs_ui::toolbar::btn(ui, theme, ph::FILE_PLUS, &s.t("nosql-new-document")).clicked() {
+            let new_label = if cql {
+                s.t("nosql-cql-new-row")
+            } else {
+                s.t("nosql-new-document")
+            };
+            if hs_ui::toolbar::btn(ui, theme, ph::FILE_PLUS, &new_label).clicked() {
                 self.editing = Some((
                     Document::new(serde_json::json!({}), "", None),
                     "{\n  \n}".to_string(),
                 ));
                 self.inserting = true;
             }
-            if hs_ui::toolbar::btn(ui, theme, ph::TRASH, &s.t("nosql-delete-matching")).clicked() {
+            // Not offered for Cassandra, and drawn disabled with the reason
+            // (nosql.md, *Cassandra*).
+            let bulk = self.kind.is_none_or(StoreKind::has_delete_matching);
+            let delete_matching = ui
+                .add_enabled_ui(bulk, |ui| {
+                    hs_ui::toolbar::btn(ui, theme, ph::TRASH, &s.t("nosql-delete-matching"))
+                })
+                .inner;
+            let delete_matching = if bulk {
+                delete_matching
+            } else {
+                delete_matching.tip_disabled(s.t("nosql-cql-no-delete-matching"))
+            };
+            if delete_matching.clicked() {
                 self.popup = Some(Popup::DeleteMany {
                     filter: self.state.filter.clone(),
                     typed: String::new(),
@@ -1804,12 +2049,13 @@ impl NoSqlTool {
     /// The documents a run returned, and the editor under them.
     fn results(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
         let s = cx.services;
-        let (docs, summary, finding, count, run_id) = {
+        let (docs, summary, finding, counting, count, run_id) = {
             let sh = self.shared.lock();
             (
                 sh.docs.clone(),
                 sh.summary.clone(),
                 sh.finding,
+                sh.counting,
                 sh.count,
                 sh.run_id,
             )
@@ -1839,8 +2085,15 @@ impl NoSqlTool {
                     self.state.view = view;
                 }
             }
-            if finding {
+            if finding || counting {
                 ui.spinner();
+                if hs_ui::toolbar::btn(ui, theme, ph::X, &s.t("cancel"))
+                    .tip(s.t("nosql-cancel-tip"))
+                    .clicked()
+                    && let Some(c) = &self.cancel
+                {
+                    c.cancel();
+                }
             }
             if let Some(sum) = &summary {
                 let text = s.i18n.t_args(
@@ -1874,10 +2127,24 @@ impl NoSqlTool {
             .auto_shrink([false, false])
             .show(ui, |ui| match self.state.view {
                 View::Table => {
-                    let columns = flatten::columns(&values);
+                    let mut columns = flatten::columns(&values);
+                    // The store's own column order (Cassandra: the key
+                    // first), and its key columns marked.
+                    let (order, keys) = summary
+                        .as_ref()
+                        .map(|s| (s.columns.clone(), s.keys.clone()))
+                        .unwrap_or_default();
+                    order_columns(&mut columns, &order);
                     let specs: Vec<ColumnSpec> = columns
                         .iter()
-                        .map(|c| ColumnSpec::new(c.clone(), 160.0))
+                        .map(|c| {
+                            let title = if keys.iter().any(|k| k == top_level(c)) {
+                                format!("{} {c}", ph::KEY)
+                            } else {
+                                c.clone()
+                            };
+                            ColumnSpec::new(title, 160.0)
+                        })
                         .collect();
                     let rows: Vec<Vec<String>> = flatten::rows(&values, &columns)
                         .into_iter()
@@ -1966,7 +2233,11 @@ impl NoSqlTool {
         let doc = doc.clone();
         ui.horizontal(|ui| {
             let title = if self.inserting {
-                s.t("nosql-new-document")
+                if self.kind == Some(StoreKind::Cassandra) {
+                    s.t("nosql-cql-new-row")
+                } else {
+                    s.t("nosql-new-document")
+                }
             } else {
                 doc.id.clone()
             };
@@ -2018,6 +2289,20 @@ impl NoSqlTool {
                 .map(|(_, t)| t.clone())
                 .unwrap_or_default();
             match serde_json::from_str::<serde_json::Value>(&text) {
+                Ok(json) if self.kind.is_some_and(StoreKind::reviews_writes) => {
+                    // The statement first, in a review; the editor stays
+                    // open until it has run (nosql.md, *Cassandra*).
+                    if let Some(why) = self.refusal_text(cx.services) {
+                        cx.toast(ToastLevel::Error, why);
+                    } else if let Some(c) = self.container() {
+                        let edited = Document::new(json, doc.id.clone(), None);
+                        self.send(Cmd::Plan {
+                            container: c,
+                            original: (!self.inserting).then(|| doc.clone()),
+                            edited,
+                        });
+                    }
+                }
                 Ok(json) => {
                     let mode = if self.inserting {
                         PutMode::Insert
@@ -2049,7 +2334,17 @@ impl NoSqlTool {
             }
         }
         if delete {
-            self.popup = Some(Popup::Delete { doc });
+            if self.kind.is_some_and(StoreKind::reviews_writes) {
+                // The DELETE statement, in a review that is its
+                // confirmation.
+                if let Some(why) = self.refusal_text(cx.services) {
+                    cx.toast(ToastLevel::Error, why);
+                } else if let Some(c) = self.container() {
+                    self.send(Cmd::PlanDelete { container: c, doc });
+                }
+            } else {
+                self.popup = Some(Popup::Delete { doc });
+            }
         }
         if close {
             self.editing = None;
@@ -2147,7 +2442,7 @@ impl NoSqlTool {
                     ui.ctx().copy_text(text);
                 }
             }
-            Load::Failed(e) => form::note(ui, theme, ph::WARNING, &e),
+            Load::Failed(e) => form::note(ui, theme, ph::WARNING, &load_error(s, &e)),
             _ => {
                 ui.spinner();
                 if let Some(c) = self.container() {
@@ -2160,6 +2455,37 @@ impl NoSqlTool {
     fn dialogs(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
         let s = cx.services;
         let theme = Theme::from_settings(&s.settings.read().appearance);
+        // A planned write waits for its review; a reviewed write that ran
+        // reads the page on screen again.
+        let (review, written, last_write, unchanged) = {
+            let mut sh = self.shared.lock();
+            (
+                sh.review.take(),
+                sh.written,
+                sh.last_write,
+                std::mem::take(&mut sh.nothing_changed),
+            )
+        };
+        if let Some(r) = review {
+            self.popup = Some(Popup::Review(r));
+        }
+        if unchanged {
+            cx.toast(ToastLevel::Info, s.t("nosql-cql-nothing-changed"));
+        }
+        if written != self.seen_written {
+            self.seen_written = written;
+            if let Some(what) = last_write {
+                cx.toast(
+                    ToastLevel::Success,
+                    s.t(match what {
+                        WriteKind::Insert => "nosql-cql-inserted",
+                        WriteKind::Update => "nosql-cql-saved",
+                        WriteKind::Delete => "nosql-cql-deleted",
+                    }),
+                );
+            }
+            self.find_page();
+        }
         let Some(popup) = self.popup.take() else {
             return;
         };
@@ -2195,6 +2521,77 @@ impl NoSqlTool {
                         self.guarded(cx, Cmd::Delete { container: c, doc });
                     }
                     self.editing = None;
+                    close = true;
+                }
+                if close {
+                    keep = None;
+                }
+            }
+            Popup::Review(review) => {
+                let review = review.clone();
+                let mut go = false;
+                let mut close = false;
+                egui::Modal::new(egui::Id::new("nosql-review")).show(ui.ctx(), |ui| {
+                    ui.set_width(560.0);
+                    ui.heading(s.t("nosql-cql-review"));
+                    ui.add_space(form::ROW_GAP);
+                    let body = match review.what {
+                        WriteKind::Insert => "nosql-cql-review-insert",
+                        WriteKind::Update => "nosql-cql-review-update",
+                        WriteKind::Delete => "nosql-cql-review-delete",
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            s.i18n
+                                .t_args(body, &[("container", &review.container.display())]),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(form::ROW_GAP);
+                    let mut text = review.statement.clone();
+                    form::well(ui, &theme, None, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut text)
+                                .code_editor()
+                                .interactive(false)
+                                .desired_rows(3)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+                    ui.add_space(form::ROW_GAP);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let run = if review.what == WriteKind::Delete {
+                            form::danger_button(
+                                ui,
+                                &theme,
+                                &format!("{} {}", ph::TRASH, s.t("nosql-delete")),
+                            )
+                        } else {
+                            form::primary_button(
+                                ui,
+                                &theme,
+                                &format!("{} {}", ph::PLAY, s.t("nosql-cql-run")),
+                            )
+                        };
+                        if run.clicked() {
+                            go = true;
+                        }
+                        if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                if go {
+                    self.guarded(
+                        cx,
+                        Cmd::RunReviewed {
+                            container: review.container,
+                            statement: review.statement,
+                            what: review.what,
+                        },
+                    );
+                    self.editing = None;
+                    self.inserting = false;
                     close = true;
                 }
                 if close {
@@ -2325,7 +2722,7 @@ mod tests {
         assert_eq!(en.t(cql.heading), "Keyspaces");
         assert_eq!(en.t(cql.reload), "Reload Keyspaces");
         assert_eq!(en.t(cql.column), "Keyspaces");
-        assert!(en.t(cql.pick).contains("keyspaces"), "{}", en.t(cql.pick));
+        assert!(en.t(cql.pick).contains("table"), "{}", en.t(cql.pick));
         for k in [StoreKind::Mongo, StoreKind::Couch, StoreKind::Qdrant] {
             let w = tree_words(Some(k));
             assert_eq!(en.t(w.reload), "Reload Databases", "{k:?}");
@@ -2341,14 +2738,10 @@ mod tests {
                 w.column,
                 w.column_tip,
                 w.pick,
-                "nosql-cql-tables-later",
             ] {
                 assert_ne!(en.t(key), key, "{key} is in en.ftl");
             }
         }
-        // Expanding a keyspace asks for no tables until FEAT-0173.
-        assert!(!StoreKind::Cassandra.lists_containers());
-        assert!(StoreKind::Mongo.lists_containers());
     }
 
     /// Each store's filter box takes its own language; showing Mongo's
@@ -2372,6 +2765,99 @@ mod tests {
         // Qdrant has neither a projection nor a sort.
         assert!(!StoreKind::Qdrant.has_projection_and_sort());
         assert!(StoreKind::Mongo.has_projection_and_sort());
+    }
+
+    /// Writes are refused on a read-only profile always, and on a
+    /// protected environment until the tab's Allow Writes; the review's
+    /// Run and the plan before it both ask this (FEAT-0173).
+    #[test]
+    fn a_protected_environment_refuses_writes_until_unlocked() {
+        let mut t = NoSqlTool::new(State::default());
+        t.kind = Some(StoreKind::Cassandra);
+        assert_eq!(t.write_refusal(), None);
+        t.protected = true;
+        assert_eq!(t.write_refusal(), Some("nosql-refused-protected"));
+        t.writes_unlocked = true;
+        assert_eq!(t.write_refusal(), None);
+        t.read_only_profile = true;
+        assert_eq!(t.write_refusal(), Some("nosql-refused-read-only"));
+    }
+
+    /// Cassandra pages by state: Next follows the state the page returned,
+    /// Previous goes back over the walked pages, a new run starts again,
+    /// and nothing of it is in the saved state (FEAT-0173).
+    #[test]
+    fn a_store_that_pages_by_state_walks_forwards_and_back() {
+        let mut t = NoSqlTool::new(State::default());
+        t.kind = Some(StoreKind::Cassandra);
+        assert_eq!(t.query().page, None);
+        let returned = |t: &NoSqlTool, next: Option<Vec<u8>>| {
+            t.shared.lock().summary = Some(crate::store::FindSummary {
+                next_page: next,
+                ..Default::default()
+            });
+        };
+        t.state.filter = "customer_id = 42".into();
+        t.run_find();
+        returned(&t, Some(vec![1]));
+        t.next_page();
+        assert_eq!((t.page_no, t.query().page), (2, Some(vec![1])));
+        // The boxes edited mid-walk: the walk keeps its own query, since a
+        // page state belongs to it; Run starts a new walk.
+        t.state.filter = "customer_id = 7".into();
+        t.state.limit = 5;
+        assert_eq!(t.query().filter, "customer_id = 42");
+        assert_eq!(t.query().limit, DEFAULT_LIMIT);
+        returned(&t, Some(vec![2]));
+        t.next_page();
+        assert_eq!((t.page_no, t.query().page), (3, Some(vec![2])));
+        // The last page: Next does nothing.
+        returned(&t, None);
+        t.next_page();
+        assert_eq!(t.page_no, 3);
+        t.previous_page();
+        assert_eq!((t.page_no, t.query().page), (2, Some(vec![1])));
+        t.previous_page();
+        t.previous_page();
+        assert_eq!((t.page_no, t.query().page), (1, None));
+        assert_eq!(t.query().skip, 0, "no skip for this store");
+        // Bounded: the oldest starts go first.
+        for i in 0..(MAX_WALKED + 10) {
+            returned(&t, Some(vec![i as u8]));
+            t.next_page();
+        }
+        assert_eq!(t.pages.len(), MAX_WALKED);
+        t.run_find();
+        assert_eq!((t.page_no, t.query().page), (1, None));
+        assert_eq!(t.query().filter, "customer_id = 7");
+        assert_eq!(t.query().limit, 5);
+        let saved = serde_json::to_string(&t.save_state()).unwrap();
+        assert!(!saved.contains("page"), "{saved}");
+        // Mongo keeps its skip.
+        let mut m = NoSqlTool::new(State::default());
+        m.kind = Some(StoreKind::Mongo);
+        m.next_page();
+        assert_eq!(m.state.skip, DEFAULT_LIMIT);
+        m.previous_page();
+        assert_eq!(m.state.skip, 0);
+    }
+
+    /// The table puts the store's columns first in its order (the key
+    /// first), a column's flattened paths kept together (FEAT-0173).
+    #[test]
+    fn columns_follow_the_stores_order() {
+        let mut cols: Vec<String> = ["c_udt.length_cm", "id", "label", "c_udt.width_cm", "extra"]
+            .map(String::from)
+            .to_vec();
+        order_columns(&mut cols, &["id".into(), "c_udt".into(), "label".into()]);
+        assert_eq!(
+            cols,
+            ["id", "c_udt.length_cm", "c_udt.width_cm", "label", "extra"]
+        );
+        assert_eq!(top_level("c_udt.width_cm"), "c_udt");
+        let mut same = vec!["b".to_string(), "a".to_string()];
+        order_columns(&mut same, &[]);
+        assert_eq!(same, ["b", "a"]);
     }
 
     #[test]

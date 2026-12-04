@@ -187,6 +187,7 @@ impl DocStore for CouchStore {
                 .pointer("/sizes/active")
                 .or_else(|| info.get("data_size"))
                 .and_then(|v| v.as_u64()),
+            keys: None,
         }])
     }
 
@@ -262,6 +263,7 @@ impl DocStore for CouchStore {
                 returned: out.len(),
                 elapsed: started.elapsed(),
                 more,
+                ..Default::default()
             },
         ))
     }

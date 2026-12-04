@@ -247,6 +247,7 @@ impl DocStore for QdrantStore {
                 kind: ContainerKind::Collection,
                 count,
                 size_bytes: None,
+                keys: None,
             });
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -289,6 +290,7 @@ impl DocStore for QdrantStore {
             returned: docs.len(),
             elapsed: started.elapsed(),
             more,
+            ..Default::default()
         };
         Ok((docs, summary))
     }

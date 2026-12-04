@@ -1656,5 +1656,9 @@ ADR-004), and every crate passing `cargo deny`.
   advertised addresses when they are not the contact points, and the
   server has to advertise an address this machine reaches (found on the
   bench, whose node advertises `172.19.0.9`).
-- The tab's runner has no cancel yet (`runner.rs`): FEAT-0173 and
-  FEAT-0174 add one for a statement in flight.
+- The tab's runner had no cancel; FEAT-0173 added one for its reads (the
+  tree, a page, Count, Indexes), and FEAT-0174 is to use it for a
+  statement in flight. FEAT-0173 added no `scylla` feature: CQL values
+  are mapped from `CqlValue` by the tool's own code (dates through
+  `hs_ui::datefield`, decimals and varints from their bytes), so
+  `chrono-04`, `num-bigint-04` and `bigdecimal-04` stay off.

@@ -364,8 +364,9 @@ is a resizable panel that can be hidden from the toolbar's first item
 
 ## Cassandra / ScyllaDB (depth phase I, 2026-12-03)
 
-**This section is the design; the connection (FEAT-0172) is built, see
-*As built* at its end; FEAT-0173 and FEAT-0174 are not yet.**
+**This section is the design; the connection (FEAT-0172) and the
+keyspaces, tables and rows (FEAT-0173) are built, see the *As built*
+notes at its end; the CQL console (FEAT-0174) is not yet.**
 `kind = "cassandra"` opens in this activity for Apache Cassandra 3.11
 and later and for ScyllaDB, through the `scylla` crate (ADR-008b; pinned,
 with its TLS feature, by an ADR written with FEAT-0172 once `cargo deny`
@@ -479,6 +480,72 @@ session whose queries then fail, and the error names the advertised
 addresses. The bench's node does exactly that (`172.19.0.9`); with a
 temporary address translator, removed again, the live test read
 `5.0.9 · hs-bench · dc1` and the keyspaces from it.
+
+**As built (FEAT-0173, 2026-12-04).** Keyspaces, tables and rows. This
+replaces FEAT-0172's note under an expanded keyspace: it now lists its
+tables and views.
+
+- **The tree** reads tables and views from the session's schema metadata
+  (read again once when a table is not there yet); a table's tooltip names
+  its partition key and clustering columns, a view wears an eye glyph
+  (for every store's views), and Cassandra's own keyspaces (`system` and
+  `system_…`, not a user's `systems`) come after the user's, muted. The runner no
+  longer sorts Cassandra's keyspaces, which had put a keyspace named `zoo`
+  after them.
+- **Find** is `SELECT * FROM "ks"."table"` with the filter box after
+  `WHERE`. A `;` outside a string in the filter is refused (it would start
+  another statement); `ALLOW FILTERING` is never added, and the server's
+  refusal is the toast. Projection, Sort and Skip are hidden for this
+  store.
+- **Paging** is the driver's: one `query_single_page` per page with the
+  page size as the limit (at most 10 000), **Next** from the state the
+  page returned, **Previous** by reading a walked page again from the
+  state it started at (the tab keeps up to 200 starts, on the tab and
+  never in the saved state), and **Page n** in place of the skip count. A
+  page that ends at the last row may hand back a state whose next page is
+  empty; that is an empty page. A page state belongs to its query, so the
+  walk keeps the filter and page size it started with: editing the boxes
+  and pressing Next or Previous goes on with the walk's query, and Run
+  starts a new one.
+- **A row as a document** follows the type table above. A `time` keeps
+  its nanoseconds; a `timestamp` reads `2026-12-01T13:30:54.234Z`;
+  `decimal` and `varint` are converted from their bytes without a big
+  number crate; `NaN` and `±Infinity` are strings; a `vector` is an
+  array and read-only. The table view puts the columns in the server's
+  order (the key first) and marks the key columns with a key glyph; the
+  JSON editor stays in name order (*What is implemented*, above).
+- **Writes are statements, reviewed.** Save asks the session for the
+  statement and shows it in **Review the Statement** - an `UPDATE … SET`
+  of only the columns that changed, on the whole primary key, or for
+  **New Row** an `INSERT` with the sentence that it overwrites a row with
+  the same key - and **Run** sends that same text. **Delete** is a
+  `DELETE … WHERE` on the whole key in the same review, whose Delete
+  button is the confirmation. A column taken out of the JSON is left as
+  it is, never set to null. Refused in words: an edited key column, an
+  edited counter, `INSERT` into a table with counters, a column the
+  table does not have, any write to a materialised view, and a `blob`
+  edited as shown (it is shown shortened; a new value typed as `0x…` hex
+  is taken). The guard (read-only profile, protected environment until
+  Allow Writes) is checked before the statement is asked for and again
+  before it runs; the session itself refuses a reviewed write on a
+  read-only profile and anything that is not an `INSERT`, `UPDATE` or
+  `DELETE`.
+- **Count** is `SELECT COUNT(*)`, with the full-scan note as its tooltip;
+  **Delete Matching** is drawn disabled with its reason.
+- **Indexes**: `PRIMARY KEY` with its partition and clustering columns
+  and their clustering order (`((customer_id), placed_at DESC, order_id
+  ASC)`), then each secondary index's target and kind
+  (`stock · sai` for a storage-attached index on Cassandra 5,
+  `category · COMPOSITES` for a legacy one).
+- **Cancel**: the tab's reads (the tree, a page, Count, Indexes) can be
+  cancelled - the Cancel button beside the spinner, or **NoSQL: Cancel
+  the Read** - and so can whatever is in flight when the tab closes or
+  reconnects; the driver stops waiting for it. A cancelled page or count
+  leaves what was on screen and raises no error; a cancelled tree or
+  Indexes read says "Cancelled.". A write is not cancelled. The Cancel
+  button shows for every store's reads, a MongoDB aggregation included.
+  **NoSQL: Next Page** and **NoSQL: Previous Page** are palette commands
+  for every store.
 
 ## Elasticsearch / OpenSearch (depth phase M, 2026-12-03)
 

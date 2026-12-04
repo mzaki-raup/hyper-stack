@@ -98,6 +98,7 @@ fn mongo_documents_round_trip_with_their_types() {
             sort: r#"{"_id": 1}"#.into(),
             limit: 10,
             skip: 0,
+            page: None,
         };
         let (docs, summary) = s.find(&c, &q).await.expect("find");
         assert_eq!(summary.returned, 1);
@@ -294,17 +295,20 @@ fn cassandra_connects_names_the_server_and_lists_its_keyspaces() {
         for k in ["shop", "audit", "hstest"] {
             assert!(keyspaces.iter().any(|x| x == k), "{k}: {keyspaces:?}");
         }
-        let first_system = keyspaces.iter().position(|k| k.starts_with("system"));
-        let last_user = keyspaces.iter().rposition(|k| !k.starts_with("system"));
+        use tool_nosql::cassandra::is_system_keyspace;
+        let first_system = keyspaces.iter().position(|k| is_system_keyspace(k));
+        let last_user = keyspaces.iter().rposition(|k| !is_system_keyspace(k));
         assert!(first_system > last_user, "{keyspaces:?}");
-        // The parts FEAT-0173 builds say so.
-        let not_yet = s
+        // A keyspace's tables (FEAT-0173).
+        let tables = s
             .containers(&Scope {
                 database: "shop".into(),
             })
             .await
-            .unwrap_err();
-        assert!(not_yet.message.contains("cannot be browsed"), "{not_yet}");
+            .expect("tables");
+        for t in ["all_types", "orders_by_customer", "page_views", "products"] {
+            assert!(tables.iter().any(|x| x.name == t), "{t}: {tables:?}");
+        }
         // The datacenter the server reports is accepted by name.
         let named = cassandra::ConnectConfig {
             datacenter: s.datacenter().to_string(),
@@ -369,5 +373,308 @@ fn cassandra_refusals_are_sentences() {
             .expect("TLS to a plaintext port fails");
         eprintln!("TLS to the plaintext port says: {e}");
         assert!(!e.message.is_empty());
+    });
+}
+
+/// FEAT-0173: customer 42's 260 orders read 100 at a time by the driver's
+/// paging state - three pages forwards, then the second again from the
+/// state it started at - with the key columns first; the filter the server
+/// refuses without ALLOW FILTERING is its refusal, in its words; and a
+/// row's key, written as literals by the pane's own code, finds that row
+/// again (the timestamp and uuid literals of a real key). Reads only.
+#[test]
+fn cassandra_pages_a_large_partition_by_state() {
+    let Some(cfg) = cassandra_config() else {
+        eprintln!("HS_CASSANDRA not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let mut s = CassandraStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("shop", "orders_by_customer");
+        let page = |page: Option<Vec<u8>>| Query {
+            filter: "customer_id = 42".into(),
+            limit: 100,
+            page,
+            ..Default::default()
+        };
+        let (p1, s1) = s.find(&c, &page(None)).await.expect("page 1");
+        assert_eq!(p1.len(), 100);
+        assert_eq!(&s1.columns[..3], ["customer_id", "placed_at", "order_id"]);
+        assert_eq!(s1.keys, ["customer_id", "placed_at", "order_id"]);
+        let start2 = s1.next_page.clone().expect("a second page");
+        let (p2, s2) = s
+            .find(&c, &page(Some(start2.clone())))
+            .await
+            .expect("page 2");
+        assert_eq!(p2.len(), 100);
+        assert_ne!(p1[0].id, p2[0].id);
+        let (p3, s3) = s
+            .find(&c, &page(s2.next_page.clone()))
+            .await
+            .expect("page 3");
+        let mut total = p1.len() + p2.len() + p3.len();
+        // A page that ends at the partition's last row may still hand back
+        // a state; the page after it is then empty, not an error.
+        if let Some(more) = s3.next_page.clone() {
+            let (p4, s4) = s.find(&c, &page(Some(more))).await.expect("page 4");
+            total += p4.len();
+            assert!(s4.next_page.is_none());
+        }
+        assert_eq!(total, 260);
+        eprintln!(
+            "pages of customer 42: {} · {} · {}",
+            p1.len(),
+            p2.len(),
+            p3.len()
+        );
+        // Previous: the second page again, from where it started.
+        let (again, _) = s.find(&c, &page(Some(start2))).await.expect("page 2 again");
+        assert_eq!(again[0].id, p2[0].id);
+        // The newest first, as the table clusters it.
+        let first = p1[0].json.as_object().unwrap();
+        assert_eq!(first["customer_id"], 42);
+        assert!(first["placed_at"].as_str().unwrap().ends_with('Z'));
+
+        // The refused filter is the server's sentence; the pane adds
+        // nothing to the statement.
+        let refused = s
+            .find(
+                &c,
+                &Query {
+                    filter: "status = 'paid'".into(),
+                    limit: 10,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        eprintln!("a filter that needs ALLOW FILTERING says: {refused}");
+        assert!(refused.message.contains("ALLOW FILTERING"), "{refused}");
+
+        // A real key, as literals, selects exactly its row.
+        let shape = s.shape(&c).await.expect("shape");
+        let row = p2[7].json.as_object().unwrap();
+        let key = tool_nosql::cassandra::cql::key_where(&shape, row).expect("key");
+        eprintln!("a key as literals: {key}");
+        let (one, _) = s
+            .find(
+                &c,
+                &Query {
+                    filter: key,
+                    limit: 10,
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("the row by its key");
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].id, p2[7].id);
+
+        // The tree: tables with their keys; Count; Indexes.
+        let tables = s
+            .containers(&Scope {
+                database: "shop".into(),
+            })
+            .await
+            .expect("tables");
+        let t = tables
+            .iter()
+            .find(|t| t.name == "orders_by_customer")
+            .expect("listed");
+        let keys = t.keys.clone().expect("its key");
+        assert_eq!(keys.partition, ["customer_id"]);
+        assert_eq!(keys.clustering, ["placed_at", "order_id"]);
+        assert_eq!(s.count(&c, "customer_id = 42").await.expect("count"), 260);
+        let indexes = s
+            .indexes(&ContainerRef::new("shop", "products"))
+            .await
+            .expect("indexes");
+        eprintln!("shop.products indexes: {indexes:?}");
+        assert_eq!(indexes[0].definition, "((id))");
+        // Cassandra 5 names the storage-attached index's class `sai`.
+        assert!(indexes.iter().any(|i| i.definition == "stock · sai"));
+        assert_eq!(indexes.len(), 4);
+        let pk = s.indexes(&c).await.expect("indexes");
+        assert_eq!(
+            pk[0].definition,
+            "((customer_id), placed_at DESC, order_id ASC)"
+        );
+    });
+}
+
+/// FEAT-0173: `shop.all_types` read back as documents, one column per CQL
+/// type - typical values, the extremes (a 30-digit varint and decimal, a
+/// nanosecond time, the smallest bigint), nulls, and the floats JSON
+/// cannot hold. Reads only.
+#[test]
+fn cassandra_reads_every_type_into_its_document_value() {
+    let Some(cfg) = cassandra_config() else {
+        eprintln!("HS_CASSANDRA not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let mut s = CassandraStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("shop", "all_types");
+        let (docs, _) = s.find(&c, &Query::with_limit(10)).await.expect("rows");
+        assert_eq!(docs.len(), 4);
+        let row = |id: i64| {
+            docs.iter()
+                .find(|d| d.json["id"] == id)
+                .unwrap_or_else(|| panic!("row {id}"))
+                .json
+                .clone()
+        };
+        let typical = row(1);
+        let expect = serde_json::json!({
+            "c_ascii": "plain ascii",
+            "c_bigint": 1234567890123_i64,
+            "c_blob": "4 bytes: 0xcafebabe",
+            "c_boolean": true,
+            "c_date": "2026-12-01",
+            "c_decimal": "19.99",
+            "c_duration": "1h30m",
+            "c_inet": "192.168.1.10",
+            "c_int": 42,
+            "c_smallint": 1200,
+            "c_text": "Hello, bench",
+            "c_time": "13:30:54.234",
+            "c_timestamp": "2026-12-01T13:30:54.234Z",
+            "c_timeuuid": "bbf12000-ed7e-11f1-8fa1-0242ac110002",
+            "c_tinyint": 7,
+            "c_uuid": "6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5",
+            "c_varchar": "a varchar",
+            "c_varint": "1000000",
+            "c_list": [1, 2, 3],
+            "c_set": ["blue", "green"],
+            "c_map": {"a": 1.5, "b": 2.5},
+            "c_tuple": [1, "one", true],
+            "c_frozen_list": ["x", "y"],
+            "c_nested": {"even": [2, 4], "odd": [1, 3]},
+        });
+        for (k, v) in expect.as_object().unwrap() {
+            assert_eq!(&typical[k], v, "row 1, {k}");
+        }
+        assert_eq!(typical["c_udt"]["weight_kg"], 1.25);
+        // A float reads as its shortest text, not as the f64 it widens to.
+        assert_eq!(typical["c_float"].to_string(), "3.14");
+        let extremes = row(2);
+        assert_eq!(extremes["c_varint"], "-123456789012345678901234567890");
+        assert_eq!(extremes["c_decimal"], "-1234567890.123456789012345678");
+        assert_eq!(extremes["c_time"], "23:59:59.999999999");
+        assert_eq!(extremes["c_bigint"], i64::MIN);
+        assert_eq!(extremes["c_blob"], "0 bytes");
+        assert_eq!(extremes["c_ascii"], "");
+        assert_eq!(extremes["c_date"], "1970-01-01");
+        assert_eq!(extremes["c_timestamp"], "1999-12-31T23:59:59.999Z");
+        assert_eq!(extremes["c_duration"], "1y2mo3d4h5m6s7ms");
+        assert_eq!(
+            extremes["c_tuple"],
+            serde_json::json!([null, "no number", false])
+        );
+        assert_eq!(extremes["c_text"], "naïve café — 日本語 🚀 it's \"quoted\"");
+        let nulls = row(3);
+        assert!(nulls["c_text"].is_null() && nulls["c_list"].is_null());
+        let floats = row(4);
+        assert_eq!(floats["c_double"], "NaN");
+        assert_eq!(floats["c_float"], "-Infinity");
+        eprintln!("all_types row 2: {extremes}");
+    });
+}
+
+/// FEAT-0173: a write is a statement shown before it runs, and the
+/// statement is what runs - on `hstest.orders` only: insert, read back,
+/// update one column, a key edit refused, delete. A read-only connection,
+/// a statement that is not a row write, and a keyspace the login may only
+/// read (`audit`) are refused, in words.
+#[test]
+fn cassandra_writes_go_through_a_reviewed_statement() {
+    let Some(cfg) = cassandra_config() else {
+        eprintln!("HS_CASSANDRA not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let mut s = CassandraStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest", "orders");
+        let mine = Query {
+            filter: "customer_id = 9042".into(),
+            limit: 50,
+            ..Default::default()
+        };
+        // A clean slate, however the last run ended.
+        let (old, _) = s.find(&c, &mine).await.expect("read");
+        for d in &old {
+            let del = s.plan_delete(&c, d).await.expect("plan");
+            s.run_reviewed(&c, &del).await.expect("clean");
+        }
+        let row = Document::new(
+            serde_json::json!({
+                "customer_id": 9042,
+                "order_id": "0f8e3c2a-1b4d-4e6f-8a9b-0c1d2e3f4a5b",
+                "status": "new",
+                "total": "12.50",
+                "note": "it's a test"
+            }),
+            "",
+            None,
+        );
+        let insert = s.plan_put(&c, None, &row).await.expect("plan insert");
+        eprintln!("insert: {insert}");
+        assert!(insert.starts_with(r#"INSERT INTO "hstest"."orders""#), "{insert}");
+        s.run_reviewed(&c, &insert).await.expect("insert");
+        let (got, _) = s.find(&c, &mine).await.expect("read back");
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].json["note"], "it's a test");
+        assert_eq!(got[0].json["total"], "12.50");
+
+        let mut edited = got[0].clone();
+        edited.json["status"] = serde_json::json!("paid");
+        let update = s.plan_put(&c, Some(&got[0]), &edited).await.expect("plan update");
+        eprintln!("update: {update}");
+        assert_eq!(
+            update,
+            r#"UPDATE "hstest"."orders" SET "status" = 'paid' WHERE "customer_id" = 9042 AND "order_id" = 0f8e3c2a-1b4d-4e6f-8a9b-0c1d2e3f4a5b"#
+        );
+        s.run_reviewed(&c, &update).await.expect("update");
+        let (got, _) = s.find(&c, &mine).await.expect("read back");
+        assert_eq!(got[0].json["status"], "paid");
+
+        let mut moved = got[0].clone();
+        moved.json["customer_id"] = serde_json::json!(9043);
+        let refused = s.plan_put(&c, Some(&got[0]), &moved).await.unwrap_err();
+        assert!(refused.message.contains("primary key"), "{refused}");
+
+        let not_a_row_write = s.run_reviewed(&c, "TRUNCATE hstest.orders").await.unwrap_err();
+        assert!(not_a_row_write.message.contains("INSERT, UPDATE or DELETE"));
+
+        let delete = s.plan_delete(&c, &got[0]).await.expect("plan delete");
+        eprintln!("delete: {delete}");
+        s.run_reviewed(&c, &delete).await.expect("delete");
+        assert!(s.find(&c, &mine).await.expect("read").0.is_empty());
+
+        // A read-only profile's session refuses a reviewed write itself.
+        let ro = cassandra::ConnectConfig {
+            read_only: true,
+            ..cfg.clone()
+        };
+        let mut r = CassandraStore::connect(&ro).await.expect("connect");
+        let e = r.run_reviewed(&c, &insert).await.unwrap_err();
+        assert!(e.message.contains("read-only"), "{e}");
+        assert!(s.find(&c, &mine).await.expect("read").0.is_empty());
+
+        // `dev` may only read `audit`: the server refuses, in its words.
+        let a = ContainerRef::new("audit", "changes");
+        let (rows, _) = s.find(&a, &Query::with_limit(1)).await.expect("audit");
+        // Built so that, were it ever allowed, it would write back the
+        // value already there: "from" a row that differs only in `actor`
+        // "to" the real one. Only `hstest` is ever really written.
+        let real = rows[0].json.as_object().unwrap().clone();
+        let mut fake = real.clone();
+        fake.insert("actor".into(), serde_json::json!("not-the-actor"));
+        let shape = s.shape(&a).await.expect("shape");
+        let plan = tool_nosql::cassandra::cql::update(&shape, &fake, &real).expect("plan");
+        assert!(plan.contains(r#"SET "actor" = '"#), "{plan}");
+        let e = s.run_reviewed(&a, &plan).await.unwrap_err();
+        eprintln!("a write to audit says: {e}");
+        assert!(e.message.contains("MODIFY"), "{e}");
     });
 }

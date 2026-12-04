@@ -189,7 +189,7 @@ Change Request : CR-0104
 - [x] Test: `test_connection_uses_the_forms_translation_rows` (hyperstack) - a draft whose translation row differs from the text beside it is tested with the draft's — 2026-12-04, 7cf1cc8 (it did not compile before the fix: the profile was built inline from the text)
 - [x] Fix: `settings_ui::test_profile` — 2026-12-04, 7cf1cc8
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — an edited, unsaved connection of each NoSQL kind tested as the form shows it — 2026-12-04: Cassandra seen on screen (the unsaved `localhost:9042` row tested and connected); MongoDB, CouchDB and Qdrant not seen on screen
+- [ ] App: `--data-dir ./tmp-data` — an edited, unsaved connection of each NoSQL kind tested as the form shows it — 2026-12-04: Cassandra seen on screen (the unsaved `localhost:9042` row tested and connected); MongoDB seen on screen too (the bench MongoDB, Port changed to 27099 unsaved: Test Connection failed on `127.0.0.1:27099`, the form's value); CouchDB and Qdrant not seen on screen. Observed, not changed: a MongoDB profile that also holds a `uri` connects by it, so an edit of the Host or Port shown is not what is tested (or used) while it is set - older behaviour, not this bug's
 - [x] Docs: CHANGELOG · GOTCHAS — 2026-12-04
 
 

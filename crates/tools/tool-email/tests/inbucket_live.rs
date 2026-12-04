@@ -48,6 +48,9 @@ fn inbucket_live_reads_the_seed_and_marks_and_deletes_only_its_own() {
             .rendered_url(&barbara.messages[0].id)
             .expect("Inbucket renders a message");
         assert!(url.contains("/serve/mailbox/barbara/"), "{url}");
+        // The status line's unread count (P2 of the screen check).
+        let listed = p.list(&live::in_mailbox("", "ada")).await.expect("list");
+        assert!(listed.unread.is_some() && listed.total_unread.is_some());
         let before = live::snapshot(p.as_ref(), "ada").await;
         let subject = format!("{} mark and delete me", live::token());
         let own = live::send_own(

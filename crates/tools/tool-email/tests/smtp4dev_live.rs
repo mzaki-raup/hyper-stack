@@ -33,6 +33,9 @@ fn smtp4dev_live_reads_the_seed_and_marks_and_deletes_only_its_own() {
         let boxes = p.mailboxes().await.expect("mailboxes");
         assert!(boxes.iter().any(|b| b == "Default"), "{boxes:?}");
         live::reads_the_seed(p.as_ref(), "Reset").await;
+        // The status line's unread count (P2 of the screen check).
+        let listed = p.list(&live::in_mailbox("", "")).await.expect("list");
+        assert!(listed.unread.is_some() && listed.total_unread.is_some());
         let before = live::snapshot(p.as_ref(), "").await;
         let subject = format!("{} mark and delete me", live::token());
         let own = live::send_own(

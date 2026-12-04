@@ -56,6 +56,15 @@ pub fn parse_item(v: &Value) -> Summary {
     }
 }
 
+/// The unread count of rows that all carry smtp4dev's flag.
+pub fn unread_of(rows: &[Summary]) -> Option<u64> {
+    Some(rows.iter().filter(|s| s.read == Some(false)).count() as u64)
+}
+
+/// The most rows read to count a mailbox's unread mail: past it the
+/// status line gives no unread count rather than a wrong one.
+const COUNT_CAP: u64 = super::common::LOCAL_CAP as u64;
+
 /// The page smtp4dev numbers from 1, for an offset that is a multiple of
 /// the page size (the list only asks for those).
 pub fn page_number(start: u64, limit: u64) -> u64 {
@@ -151,13 +160,29 @@ impl MailProvider for Smtp4dev {
         } else {
             self.page(&mailbox, 0, 1, "").await?.0
         };
+        // smtp4dev gives no unread count: the mailbox's rows (and the
+        // search's) are read once more to count it, up to 5,000.
+        let total_unread = if total == 0 {
+            Some(0)
+        } else if total <= COUNT_CAP {
+            unread_of(&self.page(&mailbox, 0, total, "").await?.1)
+        } else {
+            None
+        };
+        let unread = if search.is_empty() {
+            total_unread
+        } else if matched <= COUNT_CAP {
+            unread_of(&self.page(&mailbox, 0, matched.max(1), search).await?.1)
+        } else {
+            None
+        };
         Ok(Listing {
             messages,
             start: q.start,
             matched,
-            unread: None,
+            unread,
             total,
-            total_unread: None,
+            total_unread,
             capped: false,
             mailbox,
         })
@@ -261,6 +286,20 @@ mod tests {
         assert_eq!(s.to.len(), 2);
         assert_eq!((s.attachments, s.read), (1, Some(false)));
         assert!(s.received.is_some());
+    }
+
+    /// P2 of the screen check: the unread count of a mailbox's rows.
+    #[test]
+    fn unread_is_counted_over_the_rows() {
+        let rows: Vec<Summary> = [Some(false), Some(true), Some(false)]
+            .into_iter()
+            .map(|read| Summary {
+                read,
+                ..Default::default()
+            })
+            .collect();
+        assert_eq!(unread_of(&rows), Some(2));
+        assert_eq!(unread_of(&[]), Some(0));
     }
 
     #[test]

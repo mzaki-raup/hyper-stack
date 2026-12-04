@@ -117,6 +117,7 @@ pub fn local_page(mut all: Vec<Summary>, q: &ListQuery) -> Listing {
     let capped = all.len() > LOCAL_CAP;
     all.truncate(LOCAL_CAP);
     let total = all.len() as u64;
+    let total_unread = unread_count(&all);
     let search = q.search.trim();
     let found: Vec<Summary> = if search.is_empty() {
         all
@@ -124,18 +125,26 @@ pub fn local_page(mut all: Vec<Summary>, q: &ListQuery) -> Listing {
         all.into_iter().filter(|s| matches(s, search)).collect()
     };
     let matched = found.len() as u64;
+    let unread = unread_count(&found);
     let start = usize::try_from(q.start).unwrap_or(usize::MAX);
     let limit = usize::try_from(q.limit.max(1)).unwrap_or(usize::MAX);
     Listing {
         messages: found.into_iter().skip(start).take(limit).collect(),
         start: q.start,
         matched,
-        unread: None,
+        unread,
         total,
-        total_unread: None,
+        total_unread,
         capped,
         mailbox: q.mailbox.clone(),
     }
+}
+
+/// How many rows are unread, where the rows carry a read flag at all.
+pub fn unread_count(rows: &[Summary]) -> Option<u64> {
+    rows.iter()
+        .any(|s| s.read.is_some())
+        .then(|| rows.iter().filter(|s| s.read == Some(false)).count() as u64)
 }
 
 /// `"Name" <a@b>` or `<a@b> size=384` (MailCatcher's sender keeps the
@@ -204,6 +213,38 @@ mod tests {
         let many: Vec<Summary> = (0..5_010).map(row).collect();
         let p = local_page(many, &q(0, 50, ""));
         assert_eq!((p.total, p.capped), (5_000, true));
+    }
+
+    /// P2 of the screen check: a server with a read flag listed here
+    /// (Inbucket) gives its unread count, of what matches and of all.
+    #[test]
+    fn a_list_with_read_flags_counts_its_unread() {
+        let mut all: Vec<Summary> = (0..6).map(row).collect();
+        for (i, s) in all.iter_mut().enumerate() {
+            s.read = Some(i >= 4);
+        }
+        let p = local_page(
+            all.clone(),
+            &ListQuery {
+                start: 0,
+                limit: 2,
+                search: String::new(),
+                mailbox: String::new(),
+            },
+        );
+        assert_eq!((p.unread, p.total_unread), (Some(4), Some(4)));
+        let p = local_page(
+            all,
+            &ListQuery {
+                start: 0,
+                limit: 50,
+                search: "ada".into(),
+                mailbox: String::new(),
+            },
+        );
+        assert_eq!((p.unread, p.total_unread), (Some(2), Some(4)));
+        let p = local_page((0..3).map(row).collect(), &ListQuery::default());
+        assert_eq!(p.unread, None, "no read flag, no count");
     }
 
     #[test]

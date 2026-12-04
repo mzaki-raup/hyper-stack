@@ -6004,7 +6004,7 @@ analytics-explore-not-run = Not run yet. Write a query and press Run Query.
 
 ## Email activity (docs/tools/email.md)
 tool-email = Email
-email-dashboard-sub = The test mail a local SMTP catcher holds (Mailpit), listed and searched without leaving HyperStack. It never sends mail.
+email-dashboard-sub = The test mail a local SMTP catcher holds (Mailpit, MailCatcher, MailHog, smtp4dev, Inbucket), listed, searched and read without leaving HyperStack. It never sends mail.
 email-stat-servers = Servers
 email-stat-messages = Messages
 email-stat-unread = Unread

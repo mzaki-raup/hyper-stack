@@ -1701,6 +1701,20 @@ impl HyperStackApp {
             // Edit This Connection, from any activity's sidebar: the page
             // opens with that profile already selected in its form, so the
             // user is not left to find it in the list again.
+            // Add a Translation from a Cassandra tab's connect error: the
+            // profile's form, with a row from the advertised address to the
+            // first contact point, for the user to check and save
+            // (FEAT-0175).
+            _ if action.starts_with("settings:connection-translate:") => {
+                if let Some((id, addr)) = tool_nosql::ui::parse_translate_command(action) {
+                    self.open_settings(Some(settings_ui::Page::Connections));
+                    self.select_connection_in_settings(&id);
+                    let mut ui = self.settings_ui.lock();
+                    if let Some((draft, _)) = &mut ui.state.conn_draft {
+                        settings_ui::add_translation_to_draft(draft, &addr);
+                    }
+                }
+            }
             _ if action.starts_with("settings:connection:") => {
                 let id = action
                     .trim_start_matches("settings:connection:")

@@ -12,6 +12,7 @@ pub mod console;
 pub mod cql;
 pub mod value;
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -48,6 +49,10 @@ pub struct ConnectConfig {
     pub tls_verify: bool,
     /// A PEM file of extra roots; read when the session is built.
     pub ca_file: String,
+    /// Address Translation: a node advertised at the address on the left
+    /// is reached at the `host:port` on the right, resolved when the
+    /// session opens (FEAT-0175).
+    pub translations: Vec<(std::net::SocketAddr, String)>,
     pub read_only: bool,
     pub connect_timeout: Duration,
     /// How long one statement may take before the driver gives up.
@@ -69,6 +74,7 @@ impl std::fmt::Debug for ConnectConfig {
             .field("tls", &self.tls)
             .field("tls_verify", &self.tls_verify)
             .field("ca_file", &self.ca_file)
+            .field("translations", &self.translations)
             .field("read_only", &self.read_only)
             .finish_non_exhaustive()
     }
@@ -116,6 +122,12 @@ impl CassandraStore {
             .known_nodes(&cfg.contact_points)
             .connection_timeout(cfg.connect_timeout)
             .default_execution_profile_handle(handle.clone());
+        // Address Translation: the reachable names resolved now, on the
+        // runtime, as the session opens.
+        let map = resolve_translations(&cfg.translations).await?;
+        if !map.is_empty() {
+            builder = builder.address_translator(std::sync::Arc::new(Translations(map.clone())));
+        }
         if !cfg.user.is_empty() {
             builder = builder.user(cfg.user.clone(), cfg.password.clone().unwrap_or_default());
         }
@@ -148,7 +160,7 @@ impl CassandraStore {
             .map_err(|e| {
                 Error::msg(format!(
                     "system.local could not be read: {e}{}",
-                    unreachable_hint(&session, &cfg.contact_points)
+                    unreachable_hint(&session, &cfg.contact_points, &map)
                 ))
             })?;
         let rows = local
@@ -466,24 +478,123 @@ fn datacenter_known(wanted: &str, known: &[String]) -> Result<()> {
 /// point answered) and then every query fails with "no connections in the
 /// pool". When the advertised addresses are not the contact points, the
 /// sentence names them.
-fn unreachable_hint(session: &Session, contact_points: &[String]) -> String {
-    let advertised: Vec<String> = session
+fn unreachable_hint(
+    session: &Session,
+    contact_points: &[String],
+    map: &HashMap<std::net::SocketAddr, std::net::SocketAddr>,
+) -> String {
+    // A translated node's address is the one it is reached at; the map
+    // gives back what it advertised.
+    let nodes: Vec<(String, Option<String>)> = session
         .get_cluster_state()
         .get_nodes_info()
         .iter()
-        .map(|n| n.address.to_string())
+        .map(|n| {
+            // The cluster state may keep a node at the address it
+            // advertised or at the one it was translated to: either way
+            // both are named.
+            let at = std::net::SocketAddr::new(n.address.ip(), n.address.port());
+            if let Some(reached) = map.get(&at) {
+                return (at.to_string(), Some(reached.to_string()));
+            }
+            match map.iter().find(|(_, reached)| **reached == at) {
+                Some((adv, reached)) => (adv.to_string(), Some(reached.to_string())),
+                None => (at.to_string(), None),
+            }
+        })
         .collect();
-    advertised_hint(&advertised, contact_points)
+    advertised_hint(&nodes, contact_points)
 }
 
-fn advertised_hint(advertised: &[String], contact_points: &[String]) -> String {
-    if advertised.is_empty() || advertised.iter().all(|a| contact_points.contains(a)) {
+/// The words that name the advertised addresses, which Add a Translation
+/// reads back ([`advertised_addresses`]).
+const ADVERTISES: &str = "The cluster advertises its nodes at ";
+const REACHED: &str = " (reached at ";
+
+/// Each node as advertised, and where it was reached when a translation
+/// moved it; said when one is not a contact point.
+fn advertised_hint(nodes: &[(String, Option<String>)], contact_points: &[String]) -> String {
+    let reached = |(a, r): &(String, Option<String>)| r.clone().unwrap_or_else(|| a.clone());
+    if nodes.is_empty() || nodes.iter().all(|n| contact_points.contains(&reached(n))) {
         return String::new();
     }
+    let list: Vec<String> = nodes
+        .iter()
+        .map(|(a, r)| match r {
+            Some(r) => format!("{a}{REACHED}{r})"),
+            None => a.clone(),
+        })
+        .collect();
     format!(
-        ". The cluster advertises its nodes at {}; this machine has to reach those addresses (the server's broadcast_rpc_address)",
-        advertised.join(", ")
+        ". {ADVERTISES}{}; this machine has to reach those addresses (the server's broadcast_rpc_address, or an Address Translation in the connection)",
+        list.join(", ")
     )
+}
+
+/// The advertised addresses a connect error names, for Add a Translation:
+/// empty when it names none.
+pub fn advertised_addresses(message: &str) -> Vec<String> {
+    let Some(i) = message.find(ADVERTISES) else {
+        return Vec::new();
+    };
+    let rest = &message[i + ADVERTISES.len()..];
+    let list = rest.split(';').next().unwrap_or("");
+    list.split(", ")
+        .map(|a| a.split(REACHED).next().unwrap_or(a).trim().to_string())
+        .filter(|a| a.parse::<std::net::SocketAddr>().is_ok())
+        .collect()
+}
+
+/// Address Translation as the driver takes it: a node whose advertised
+/// address is in the map is reached at its value; any other is reached as
+/// it advertises (the driver's own map would refuse it).
+#[derive(Debug)]
+struct Translations(HashMap<std::net::SocketAddr, std::net::SocketAddr>);
+
+#[async_trait]
+impl scylla::policies::address_translator::AddressTranslator for Translations {
+    async fn translate_address(
+        &self,
+        peer: &scylla::policies::address_translator::UntranslatedPeer,
+    ) -> std::result::Result<std::net::SocketAddr, scylla::errors::TranslationError> {
+        Ok(translate(&self.0, peer.untranslated_address()))
+    }
+}
+
+fn translate(
+    map: &HashMap<std::net::SocketAddr, std::net::SocketAddr>,
+    advertised: std::net::SocketAddr,
+) -> std::net::SocketAddr {
+    map.get(&advertised).copied().unwrap_or(advertised)
+}
+
+/// The reachable side of each row resolved (an IPv4 address first, where
+/// a name has both: `localhost` must not become `::1` on a machine that
+/// forwards only 127.0.0.1).
+async fn resolve_translations(
+    rows: &[(std::net::SocketAddr, String)],
+) -> Result<HashMap<std::net::SocketAddr, std::net::SocketAddr>> {
+    let mut map = HashMap::with_capacity(rows.len());
+    for (adv, reach) in rows {
+        let found: Vec<std::net::SocketAddr> = tokio::net::lookup_host(reach.as_str())
+            .await
+            .map_err(|e| {
+                Error::msg(format!(
+                    "the reachable address {reach} could not be resolved: {e}"
+                ))
+            })?
+            .collect();
+        let pick = found
+            .iter()
+            .find(|a| a.is_ipv4())
+            .or_else(|| found.first())
+            .copied()
+            .ok_or_else(|| {
+                Error::msg(format!("the reachable address {reach} resolves to nothing"))
+            })?;
+        map.insert(*adv, pick);
+    }
+    Ok(map)
 }
 
 /// ScyllaDB keeps its own version in `system.versions`, a table
@@ -950,11 +1061,72 @@ mod tests {
     #[test]
     fn a_node_advertised_at_another_address_is_named() {
         let points = vec!["127.0.0.1:9042".to_string()];
-        let hint = advertised_hint(&["172.19.0.9:9042".to_string()], &points);
+        let node = |a: &str, r: Option<&str>| (a.to_string(), r.map(str::to_string));
+        let hint = advertised_hint(&[node("172.19.0.9:9042", None)], &points);
         assert!(hint.contains("172.19.0.9:9042"), "{hint}");
         assert!(hint.contains("broadcast_rpc_address"), "{hint}");
-        assert_eq!(advertised_hint(&points, &points), "");
+        assert_eq!(advertised_addresses(&hint), ["172.19.0.9:9042"]);
+        assert_eq!(
+            advertised_hint(&[node("127.0.0.1:9042", None)], &points),
+            ""
+        );
         assert_eq!(advertised_hint(&[], &points), "");
+        // Translated: both named; Add a Translation reads the advertised.
+        let hint = advertised_hint(&[node("127.0.0.1:9042", Some("127.0.0.1:1"))], &points);
+        assert!(
+            hint.contains("127.0.0.1:9042 (reached at 127.0.0.1:1)"),
+            "{hint}"
+        );
+        assert_eq!(
+            advertised_addresses(&format!("x{hint}")),
+            ["127.0.0.1:9042"]
+        );
+        // A translation that reaches a contact point says nothing.
+        assert_eq!(
+            advertised_hint(&[node("172.19.0.9:9042", Some("127.0.0.1:9042"))], &points),
+            ""
+        );
+        assert!(advertised_addresses("Connect timeout elapsed").is_empty());
+    }
+
+    /// A node in the list is reached at its translation; any other as it
+    /// advertises (FEAT-0175).
+    #[test]
+    fn the_translator_maps_only_the_nodes_in_its_list() {
+        let a = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
+        let map = HashMap::from([(a("172.19.0.9:9042"), a("127.0.0.1:9042"))]);
+        assert_eq!(translate(&map, a("172.19.0.9:9042")), a("127.0.0.1:9042"));
+        assert_eq!(
+            translate(&map, a("172.19.0.10:9042")),
+            a("172.19.0.10:9042")
+        );
+        // The same IP on another port is another node.
+        assert_eq!(translate(&map, a("172.19.0.9:9043")), a("172.19.0.9:9043"));
+        assert_eq!(
+            translate(&HashMap::new(), a("10.0.0.1:9042")),
+            a("10.0.0.1:9042")
+        );
+    }
+
+    /// The reachable side is resolved when the session opens, IPv4 first.
+    #[test]
+    fn a_reachable_name_is_resolved_ipv4_first() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let adv: std::net::SocketAddr = "172.19.0.9:9042".parse().unwrap();
+        let map = rt
+            .block_on(resolve_translations(&[(adv, "localhost:9042".into())]))
+            .unwrap();
+        assert_eq!(map[&adv], "127.0.0.1:9042".parse().unwrap());
+        let e = rt
+            .block_on(resolve_translations(&[(
+                adv,
+                "no-such-host.invalid:9042".into(),
+            )]))
+            .unwrap_err();
+        assert!(e.message.contains("no-such-host.invalid"), "{e}");
     }
 
     #[test]

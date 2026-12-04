@@ -150,13 +150,48 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.19.0
-Features : FEAT-0174
-Bugs : BUG-0103
+Version : v0.20.0
+Features : FEAT-0175
+Bugs : BUG-0104
 Change Request : CR-0104
 ```
 
 ---
+
+## v0.20.0 — Planned
+
+> **Cassandra address translation**, the owner's request of 2026-12-04
+> after phase I shipped: a node that advertises an address this machine
+> cannot reach (Docker, NAT) made the session fail although the contact
+> point answered; the bench needed `CASSANDRA_BROADCAST_RPC_ADDRESS` to
+> work around it (bb31978).
+
+### FEAT-0175 · NoSQL: address translation for a Cassandra connection
+- **State:** Completed · **Spec:** docs/tools/nosql.md (*Cassandra / ScyllaDB*: Address Translation) · **Phase:** I
+- **Branch:** feat/cassandra-address-translation
+- **Depends on:** FEAT-0172
+- **Notes:** 2026-12-04, seen on screen by the coordinator (debug build of b53a816, bench, 1736 x 900): a scratch profile saved with `127.0.0.1:9042 → 127.0.0.1:1`; the tab's error state naming "127.0.0.1:9042 (reached at 127.0.0.1:1)" with Add a Translation for 127.0.0.1:9042, which opened Settings → Connections → the profile with the row replaced by `127.0.0.1:9042 → 127.0.0.1:9042`; the Address Translation table (header band, two field columns, the remove icon, Add Translation, the hint); a row `cass-1 → localhost` said in red under the table; the row removed. Fixed after it: Test Connection tried the saved rows, not the form's (`settings_ui::test_profile` now takes the NoSQL kinds' fields from the draft, as the other forms' are); the tab's error put a small Try Again over a field-height Add a Translation - now one wrapping row of standard buttons. To be checked again. Also 2026-12-04: no new dependency (tokio's `net` feature named for `tool-nosql`, already on through `scylla`). A reachable name is resolved IPv4 first. From the tab, Add a Translation opens the profile's form with the row added (`settings:connection-translate:<id>:<address>`); nothing is saved until the user saves.
+- **Source:** owner, 2026-12-04 ("add an address-translation option to the connection")
+- **Scope:** the profile's translation list (advertised IP[:port] → reachable host[:port], variables allowed, port defaulting to the profile's) with its round trip; the driver's address translator built from it when the session opens (the reachable side resolved then); the Settings form's **Address Translation** editable table under Server, rows that do not parse said under it and blocking Save; the connect / Test Connection error that names an unreachable advertised address and offers **Add a Translation** (a row from it to the first contact point); Fluent strings
+- [x] The profile field, its parse and round trip; the translator from it — 2026-12-04: `profile` tests (both sides' parse, variables, round trip, resolve with the profile's port), `the_translator_maps_only_the_nodes_in_its_list`, `a_reachable_name_is_resolved_ipv4_first`; live against the bench
+- [x] The Settings form's Address Translation table, its validation and Save guard — 2026-12-04: headless `a_cassandra_translation_row_that_does_not_parse_blocks_save` (the table and Add Translation drawn, the row's problem said under it, Save refused with a toast); not yet seen on screen
+- [x] The unreachable-address error naming the address, and Add a Translation — 2026-12-04: live, the error names "127.0.0.1:9042 (reached at 127.0.0.1:1)" and `advertised_addresses` reads 127.0.0.1:9042 back; the draft helper and the tab's command tested headlessly; the buttons not yet seen on screen
+- [x] Test: parse (IP with and without port, IPv6, a host name refused on the advertised side, variables), the translator's mapping (in the list, not in the list, the default port), the profile round trip; live against `HS_CASSANDRA`: a list that sends the bench node to a wrong port fails naming the translated address, one that maps it to `localhost:9042` (a host name, resolved when the session opens) connects - `127.0.0.2` does not reach the bench here (WSL forwards 127.0.0.1 only) — 2026-12-04: the unit tests above; live `cassandra_address_translation_moves_a_node` (127.0.0.1:9042 → 127.0.0.1:1 refused naming 127.0.0.1:1; → localhost:9042 connects, Cassandra 5.0.9); 7 of 7 Cassandra live tests pass
+- [x] Gate: fmt — 2026-12-04: fmt, clippy -D warnings, test --workspace -j 4 (2256 passed), cargo deny and --self-test passed at d4c7669; live Cassandra 9/9, MongoDB and CouchDB 2/2 against the bench · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — the bench Cassandra: the table in the form, a bad row refused, a translation that breaks the connect and its error with Add a Translation, a working one; the form through *Checking a screen* — 2026-12-04, seen on screen by the coordinator (debug builds of b53a816 and 7cf1cc8, bench, 1736 x 900): the Address Translation table under Server (header band, two field columns, the remove icon, Add Translation, the hint); a row `cass-1 → localhost` said in red under it ("Row 2: the advertised address is an IP address…") and removed; a saved row `127.0.0.1:9042 → 127.0.0.1:1` breaking the connect, the tab's error naming "127.0.0.1:9042 (reached at 127.0.0.1:1)" with Try Again and Add a Translation for 127.0.0.1:9042 on one row of standard buttons, which opened the form with the row replaced; the reachable side changed to `localhost:9042`, unsaved, and Test Connection "Connected. Cassandra 5.0.9 · hs-bench · dc1". Not seen: Save refused with a bad row (the scratch folder had no vault, so Save was not pressed; headless `a_cassandra_translation_row_that_does_not_parse_blocks_save` covers it) and a `{{variable}}` row
+- [x] Docs: spec (*As built*) · README · CHANGELOG · CHECKLIST · GOTCHAS — 2026-12-04: nosql.md *As built* with the fix round, the README's Cassandra text with `nosql-cassandra-translation.png`, CHANGELOG Added and BUG-0104's Fixed line, the CHECKLIST Cassandra row, GOTCHAS (the translated node's address, the driver's map translator, Test Connection reading the TOML text)
+
+### BUG-0104 · NoSQL: Test Connection tried the saved profile, not the form
+- **State:** In-Progress · **Spec:** docs/tools/nosql.md §11 (Test connection button)
+- **Branch:** feat/cassandra-address-translation
+- **Source:** found 2026-12-04 by the on-screen check of FEAT-0175: with Add a Translation's row on the form, unsaved, Test Connection failed with the saved row's address
+- **Scope:** every NoSQL kind (MongoDB, CouchDB, Qdrant, Cassandra) built Test Connection's profile from the TOML text beside the form, which the NoSQL form never updates, so an unsaved edit on the form was not what got tested - the saved profile was. The NoSQL kinds now take their fields from the draft (`settings_ui::test_profile`), as the other forms' kinds already did
+- [x] Test: `test_connection_uses_the_forms_translation_rows` (hyperstack) - a draft whose translation row differs from the text beside it is tested with the draft's — 2026-12-04, 7cf1cc8 (it did not compile before the fix: the profile was built inline from the text)
+- [x] Fix: `settings_ui::test_profile` — 2026-12-04, 7cf1cc8
+- [x] Gate: fmt — 2026-12-04: fmt, clippy -D warnings, test --workspace -j 4 (2256 passed), cargo deny and --self-test passed at d4c7669; live Cassandra 9/9, MongoDB and CouchDB 2/2 against the bench · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — an edited, unsaved connection of each NoSQL kind tested as the form shows it — 2026-12-04: Cassandra seen on screen (the unsaved `localhost:9042` row tested and connected); MongoDB seen on screen too (the bench MongoDB, Port changed to 27099 unsaved: Test Connection failed on `127.0.0.1:27099`, the form's value); CouchDB and Qdrant not seen on screen. Observed, not changed: a MongoDB profile that also holds a `uri` connects by it, so an edit of the Host or Port shown is not what is tested (or used) while it is set - older behaviour, not this bug's
+- [x] Docs: CHANGELOG · GOTCHAS — 2026-12-04
+
 
 ## v0.19.0 — Planned
 

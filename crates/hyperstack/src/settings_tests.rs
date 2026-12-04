@@ -616,6 +616,77 @@ fn a_saved_cassandra_password_is_in_the_vault_and_nowhere_else() {
     }
 }
 
+/// Address Translation (FEAT-0175): the table under Server with its
+/// Add button; a row that does not parse is said under it and Save is
+/// refused until it does; Add a Translation fills a row from the
+/// advertised address to the first contact point.
+#[test]
+fn a_cassandra_translation_row_that_does_not_parse_blocks_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let s = &boot.services;
+    let mut state = cassandra_state(false, "");
+    let id = state.conn_selected.clone().unwrap();
+    {
+        let (draft, _) = state.conn_draft.as_mut().unwrap();
+        let mut f = tool_nosql::profile::NoSqlFields::from_table("cassandra", &draft.fields);
+        f.translations.push(tool_nosql::profile::Translation {
+            advertised: "cass-1".into(),
+            reachable: "localhost".into(),
+        });
+        f.write_into(&mut draft.fields);
+    }
+    let mut h = harness(s, state);
+    h.run();
+    for label in ["Address Translation", "Add Translation"] {
+        assert!(h.query_all_by_label(label).next().is_some(), "{label}");
+    }
+    assert!(
+        h.query_all_by_label_contains("Row 1: the advertised address is an IP address")
+            .next()
+            .is_some(),
+        "the row's problem is said under the table"
+    );
+    h.get_by_label("Save").click();
+    h.run();
+    assert!(s.connections.read().by_id(&id).is_none(), "nothing saved");
+    assert!(h.state().effects.iter().any(|e| matches!(
+        e,
+        SettingsEffect::Toast(hs_core::tool::ToastLevel::Warning, _)
+    )));
+    // Add a Translation: from the advertised address to the first contact
+    // point, in the draft until the user saves.
+    let mut draft = h.state().state.conn_draft.clone().unwrap().0;
+    settings_ui::add_translation_to_draft(&mut draft, "172.19.0.9:9042");
+    let f = tool_nosql::profile::NoSqlFields::from_table("cassandra", &draft.fields);
+    let added = f.translations.last().unwrap();
+    assert_eq!(added.advertised, "172.19.0.9:9042");
+    assert_eq!(added.reachable, "127.0.0.1:9042");
+}
+
+/// Test Connection tries the form's Address Translation rows, not the
+/// saved profile's: Add a Translation edits the draft, and the stale TOML
+/// text beside it must not win (FEAT-0175 fix round).
+#[test]
+fn test_connection_uses_the_forms_translation_rows() {
+    let state = cassandra_state(false, "");
+    let (mut draft, _) = state.conn_draft.clone().unwrap();
+    // What was saved: a row to a closed port, as the text beside the form.
+    let mut saved = tool_nosql::profile::NoSqlFields::from_table("cassandra", &draft.fields);
+    saved.translations = vec![tool_nosql::profile::Translation {
+        advertised: "127.0.0.1:9042".into(),
+        reachable: "127.0.0.1:1".into(),
+    }];
+    saved.write_into(&mut draft.fields);
+    let saved_text = toml::to_string_pretty(&draft.fields).unwrap();
+    // On the form: Add a Translation replaced it.
+    settings_ui::add_translation_to_draft(&mut draft, "127.0.0.1:9042");
+    let probe = settings_ui::test_profile(&draft, &saved_text);
+    let f = tool_nosql::profile::NoSqlFields::from_table("cassandra", &probe.fields);
+    assert_eq!(f.translations.len(), 1);
+    assert_eq!(f.translations[0].reachable, "127.0.0.1:9042");
+}
+
 /// CR-0038: the database form states what Oracle and Db2 need on this
 /// machine, in the bundled locale, whether or not the driver is installed.
 #[test]

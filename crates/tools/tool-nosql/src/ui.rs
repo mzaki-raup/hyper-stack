@@ -152,6 +152,21 @@ fn tree_words(kind: Option<StoreKind>) -> TreeWords {
     }
 }
 
+/// The command that opens a Cassandra profile's form with Add a
+/// Translation applied for `advertised` (the shell's route,
+/// `settings:connection-translate:<id>:<address>`).
+pub fn translate_command(id: &str, advertised: &str) -> String {
+    format!("settings:connection-translate:{id}:{advertised}")
+}
+
+/// The profile id and the advertised address of a
+/// [`translate_command`].
+pub fn parse_translate_command(command: &str) -> Option<(String, String)> {
+    let rest = command.strip_prefix("settings:connection-translate:")?;
+    let (id, addr) = rest.split_once(':')?;
+    (!id.is_empty() && !addr.is_empty()).then(|| (id.to_string(), addr.to_string()))
+}
+
 /// What a console statement may do here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Decision {
@@ -1631,11 +1646,47 @@ impl NoSqlTool {
             }
             Some(Status::Failed(e)) => {
                 form::note(ui, &theme, ph::WARNING, &hs_core::fmt::sentence(&e));
-                if ui
-                    .button(format!("{} {}", ph::ARROW_CLOCKWISE, s.t("nosql-retry")))
-                    .clicked()
-                {
+                ui.add_space(form::ROW_GAP);
+                // Try Again and, for a Cassandra node advertised at an
+                // address this machine does not reach, Add a Translation
+                // (the connection's form with a row from it to the first
+                // contact point, FEAT-0175): one row of standard buttons,
+                // wrapping when narrow.
+                let translate: Vec<String> = match (&self.state.conn_id, self.kind) {
+                    (Some(_), Some(StoreKind::Cassandra)) => {
+                        crate::cassandra::advertised_addresses(&e)
+                    }
+                    _ => Vec::new(),
+                };
+                let mut retry = false;
+                let mut add: Option<String> = None;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = form::BUTTON_GAP;
+                    if form::button(ui, &theme, ph::ARROW_CLOCKWISE, &s.t("nosql-retry")).clicked()
+                    {
+                        retry = true;
+                    }
+                    for addr in &translate {
+                        if form::button(
+                            ui,
+                            &theme,
+                            ph::ARROWS_LEFT_RIGHT,
+                            &s.i18n
+                                .t_args("conn-cql-translation-add-for", &[("address", addr)]),
+                        )
+                        .clicked()
+                        {
+                            add = Some(addr.clone());
+                        }
+                    }
+                });
+                if retry {
                     self.connect(s);
+                }
+                if let (Some(addr), Some(id)) = (add, self.state.conn_id.clone()) {
+                    cx.actions.push(Action::RunCommand {
+                        id: translate_command(&id, &addr),
+                    });
                 }
                 return;
             }
@@ -3258,6 +3309,16 @@ mod tests {
         assert_eq!(t.breadcrumb(), None);
         t.cql_keyspace = "shop".into();
         assert_eq!(t.breadcrumb().map(|b| b.0), Some("shop".into()));
+    }
+
+    #[test]
+    fn add_a_translation_travels_as_a_command() {
+        let c = translate_command("01HZX5J9K2", "[::1]:9042");
+        assert_eq!(
+            parse_translate_command(&c),
+            Some(("01HZX5J9K2".to_string(), "[::1]:9042".to_string()))
+        );
+        assert_eq!(parse_translate_command("settings:connection:01HZ"), None);
     }
 
     #[test]

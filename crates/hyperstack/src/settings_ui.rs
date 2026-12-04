@@ -5227,6 +5227,15 @@ fn save_draft(
                 draft.fields = table.clone();
             } else if is_nosql {
                 let mut f = tool_nosql::profile::NoSqlFields::from_table(&draft.kind, &table);
+                // An Address Translation row that does not parse is said
+                // under the table; nothing is saved until it does.
+                if draft.kind == "cassandra" && !translation_problem_lines(s, &f).is_empty() {
+                    effects.push(SettingsEffect::Toast(
+                        hs_core::tool::ToastLevel::Warning,
+                        s.t("conn-cql-translation-fix"),
+                    ));
+                    return false;
+                }
                 secrets_ok = store_typed_secrets(
                     s,
                     &draft.name,
@@ -5677,6 +5686,26 @@ fn conn_detail(
                     theme.error,
                     format!("{} {}", hs_ui::icons::WARNING, hs_core::fmt::sentence(&e)),
                 );
+                // A Cassandra node advertised at an address this machine
+                // does not reach: Add a Translation puts a row from it to
+                // the first contact point in the form, to check and save
+                // (FEAT-0175).
+                if draft.kind == "cassandra" {
+                    for addr in tool_nosql::cassandra::advertised_addresses(&e) {
+                        ui.add_space(form::ROW_GAP);
+                        if form::button(
+                            ui,
+                            theme,
+                            hs_ui::icons::ph::ARROWS_LEFT_RIGHT,
+                            &s.i18n
+                                .t_args("conn-cql-translation-add-for", &[("address", &addr)]),
+                        )
+                        .clicked()
+                        {
+                            add_translation_to_draft(draft, &addr);
+                        }
+                    }
+                }
             }
             crate::conn_test::Outcome::UnknownHostKey(fingerprint) => {
                 ui.colored_label(
@@ -5714,18 +5743,7 @@ fn conn_detail(
         }
     }
     if start_test {
-        // Test what is on the form, not what was last saved.
-        let mut probe = draft.clone();
-        if !matches!(probe.kind.as_str(), "ssh" | "s3" | "db" | "elasticsearch")
-            && !hs_core::connections::is_queue_kind(&probe.kind)
-            && !hs_core::connections::is_automation_kind(&probe.kind)
-            && !hs_core::connections::is_tracker_kind(&probe.kind)
-            && !hs_core::connections::is_idm_kind(&probe.kind)
-            && !hs_core::connections::is_analytics_kind(&probe.kind)
-            && let Ok(table) = toml::from_str::<toml::Table>(fields_text)
-        {
-            probe.fields = table;
-        }
+        let probe = test_profile(draft, fields_text);
         state.conn_test = Some(crate::conn_test::start(s, &probe));
     }
 }
@@ -11082,6 +11100,9 @@ fn nosql_form(
                 ui.end_row();
             }
         });
+        if is_cassandra {
+            changed |= translation_table(ui, theme, s, &mut f);
+        }
     });
     form::section(ui, theme, &s.t("conn-ssh-section-auth"), |ui| {
         form::field_grid(ui, "nosql-auth", |ui| {
@@ -11188,6 +11209,149 @@ fn nosql_form(
         f.kind = draft.kind.clone();
         f.write_into(&mut draft.fields);
     }
+}
+
+/// The profile Test Connection tries: what is on the form, not what was
+/// last saved. A kind with a form of its own keeps its fields in the
+/// draft (the NoSQL kinds among them - Address Translation's Add a
+/// Translation edits the draft too, FEAT-0175); the others are the TOML
+/// text the raw field box holds.
+pub(crate) fn test_profile(draft: &ConnectionProfile, fields_text: &str) -> ConnectionProfile {
+    let mut probe = draft.clone();
+    if !matches!(
+        probe.kind.as_str(),
+        "ssh" | "s3" | "db" | "elasticsearch" | "mongodb" | "couchdb" | "qdrant" | "cassandra"
+    ) && !hs_core::connections::is_queue_kind(&probe.kind)
+        && !hs_core::connections::is_automation_kind(&probe.kind)
+        && !hs_core::connections::is_tracker_kind(&probe.kind)
+        && !hs_core::connections::is_idm_kind(&probe.kind)
+        && !hs_core::connections::is_analytics_kind(&probe.kind)
+        && let Ok(table) = toml::from_str::<toml::Table>(fields_text)
+    {
+        probe.fields = table;
+    }
+    probe
+}
+
+/// Add a Translation into a Cassandra profile's draft: a row from
+/// `advertised` to its first contact point, not saved until the user saves.
+pub(crate) fn add_translation_to_draft(draft: &mut ConnectionProfile, advertised: &str) {
+    let mut f = tool_nosql::profile::NoSqlFields::from_table("cassandra", &draft.fields);
+    tool_nosql::profile::add_translation(&mut f, advertised);
+    f.write_into(&mut draft.fields);
+}
+
+/// Address Translation (FEAT-0175, nosql.md *Cassandra*): rows of the
+/// address a node advertises and the one this machine reaches it at, in
+/// an editable table under Server, with Add and a remove per row; a row
+/// that does not parse is said under the table (and blocks Save, in
+/// `save_draft`). Returns whether a row changed.
+fn translation_table(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    f: &mut tool_nosql::profile::NoSqlFields,
+) -> bool {
+    use hs_ui::table::{EditColumn, edit_table};
+    let mut changed = false;
+    ui.add_space(form::ROW_GAP);
+    form::subsection(ui, theme, &s.t("conn-cql-translation"));
+    ui.add_space(form::ROW_GAP);
+    let (h_adv, h_reach) = (
+        s.t("conn-cql-translation-advertised"),
+        s.t("conn-cql-translation-reachable"),
+    );
+    let columns = [
+        EditColumn::new(&h_adv, 220.0),
+        EditColumn::new(&h_reach, 220.0),
+        EditColumn::new("", 0.0),
+    ];
+    let empty = s.t("conn-cql-translation-empty");
+    let remove_tip = s.t("conn-cql-translation-remove");
+    let mut remove: Option<usize> = None;
+    let n = f.translations.len();
+    let rows = &mut f.translations;
+    edit_table(
+        ui,
+        theme,
+        "conn-cql-translations",
+        &columns,
+        n,
+        Some(&empty),
+        |ui, i, col| {
+            let w = ui.available_width() - 6.0;
+            let r = &mut rows[i];
+            match col {
+                0 => {
+                    changed |= ui
+                        .add(
+                            form::line_edit(&mut r.advertised)
+                                .hint_text("172.19.0.9:9042")
+                                .desired_width(w),
+                        )
+                        .changed()
+                }
+                1 => {
+                    changed |= ui
+                        .add(
+                            form::line_edit(&mut r.reachable)
+                                .hint_text("localhost:9042")
+                                .desired_width(w),
+                        )
+                        .changed()
+                }
+                _ => {
+                    if form::icon_button(ui, theme, hs_ui::icons::ph::X, 14.0, false)
+                        .tip(&remove_tip)
+                        .clicked()
+                    {
+                        remove = Some(i);
+                    }
+                }
+            }
+        },
+    );
+    if let Some(i) = remove {
+        f.translations.remove(i);
+        changed = true;
+    }
+    ui.add_space(form::ROW_GAP);
+    if form::button(
+        ui,
+        theme,
+        hs_ui::icons::ph::PLUS,
+        &s.t("conn-cql-translation-add"),
+    )
+    .clicked()
+    {
+        f.translations
+            .push(tool_nosql::profile::Translation::default());
+        changed = true;
+    }
+    ui.add_space(form::ROW_GAP);
+    form::hint(ui, theme, &s.t("conn-cql-translation-hint"));
+    for line in translation_problem_lines(s, f) {
+        ui.add_space(form::ROW_GAP);
+        ui.colored_label(theme.error, format!("{} {line}", hs_ui::icons::WARNING));
+    }
+    changed
+}
+
+/// What is wrong with each Address Translation row, in words; empty when
+/// every row parses (or waits for a variable).
+fn translation_problem_lines(s: &Services, f: &tool_nosql::profile::NoSqlFields) -> Vec<String> {
+    use tool_nosql::profile::{TranslationProblem as P, translation_problems};
+    translation_problems(&f.translations, f.port)
+        .into_iter()
+        .map(|(i, p)| {
+            let key = match p {
+                P::Empty => "conn-cql-translation-row-empty",
+                P::AdvertisedNotIp => "conn-cql-translation-row-ip",
+                P::BadReachable => "conn-cql-translation-row-reachable",
+            };
+            s.i18n.t_args(key, &[("row", &(i + 1).to_string())])
+        })
+        .collect()
 }
 
 /// The broker kinds' form (`kind` one of `QUEUE_KINDS`): where the broker

@@ -362,6 +362,19 @@ stays in view while one document is read or edited. The database column
 is a resizable panel that can be hidden from the toolbar's first item
 (palette **NoSQL: Toggle Database Column**).
 
+## Addendum (2026-12-04): what depth phase I changed for every store
+
+Three changes made for Cassandra apply to MongoDB, CouchDB and Qdrant
+too: a failed **Find** is said in the pane as its error state (the
+store's sentence) rather than as a toast over an empty list; each
+container keeps **its own filter**, restored when it is picked again,
+so one collection's filter is never run on another; and a read in
+flight - the tree, a page, Count, Indexes, an aggregation - can be
+cancelled (**Cancel** beside the spinner, **NoSQL: Cancel the Read**, and
+on closing the tab), the driver no longer waited for. A view in the tree
+wears an eye glyph, and **NoSQL: Next Page** / **Previous Page** are
+palette commands for every store.
+
 ## Cassandra / ScyllaDB (depth phase I, 2026-12-03)
 
 **This section is the design; the connection (FEAT-0172), the

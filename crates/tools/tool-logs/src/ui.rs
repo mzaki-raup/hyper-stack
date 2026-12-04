@@ -414,14 +414,10 @@ fn ensure_elastic_indices(form: &Arc<Mutex<ElasticForm>>, s: &Services, conn_id:
     let (slot, conn, waker) = (form.clone(), conn_id.to_string(), s.runtime.waker());
     s.runtime.spawn(async move {
         let result = match config.and_then(hs_core::elastic::Elastic::new) {
-            Ok(c) => c.indices().await.map(|list| {
-                Arc::new(
-                    list.into_iter()
-                        .filter(|i| !i.hidden() && i.status == "open")
-                        .map(|i| i.name)
-                        .collect::<Vec<_>>(),
-                )
-            }),
+            Ok(c) => c
+                .indices()
+                .await
+                .map(|list| Arc::new(crate::elastic::index_choices(list))),
             Err(e) => Err(e),
         };
         let mut e = slot.lock();
@@ -1525,15 +1521,22 @@ impl LogsTool {
         };
         let time = {
             let sh = self.shared.lock();
-            let oldest = sh
-                .records
-                .iter()
-                .filter_map(|r| r.ts)
-                .min()
-                .map(|t| t.timestamp_millis());
+            // Late lines are appended where they arrive, so the ends are
+            // looked for rather than read off the window's ends.
+            let (oldest, newest) = sh.records.iter().filter_map(|r| r.ts).fold(
+                (None, None),
+                |(lo, hi): (Option<i64>, Option<i64>), t| {
+                    let t = t.timestamp_millis();
+                    (
+                        Some(lo.map_or(t, |l| l.min(t))),
+                        Some(hi.map_or(t, |h| h.max(t))),
+                    )
+                },
+            );
             crate::elastic::discover_time(
                 sh.elastic.as_ref().map(|e| e.first_from),
                 oldest,
+                newest,
                 self.state.follow,
             )
         };

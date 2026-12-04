@@ -1142,6 +1142,10 @@ pub fn list_row_icon(
     list_row_art(ui, theme, selected, art, title, subtitle)
 }
 
+/// How tall a [`list_row`] without a subtitle is: a column that draws
+/// only the rows on screen lays them out by it.
+pub const LIST_ROW_HEIGHT: f32 = 34.0;
+
 /// What a row draws in its icon column.
 enum RowArt<'a> {
     Glyph(&'a str),
@@ -1161,7 +1165,11 @@ fn list_row_art(
     title: &str,
     subtitle: Option<&str>,
 ) -> egui::Response {
-    let height = if subtitle.is_some() { 44.0 } else { 34.0 };
+    let height = if subtitle.is_some() {
+        44.0
+    } else {
+        LIST_ROW_HEIGHT
+    };
     let (rect, resp) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), height),
         egui::Sense::click(),

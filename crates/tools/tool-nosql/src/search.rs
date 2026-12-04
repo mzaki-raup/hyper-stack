@@ -98,6 +98,11 @@ impl Default for SearchState {
     }
 }
 
+/// The most hits a search holds, however it pages: Load More stops here
+/// (by `search_after` as by `from`). Every page held is kept in memory and
+/// laid out in the table, the tree and the JSON view.
+pub const MAX_HELD_HITS: usize = 10_000;
+
 /// What a search answered: every page loaded so far.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Answer {
@@ -105,14 +110,16 @@ pub struct Answer {
     pub index: String,
     /// The first page's body, as it was sent.
     pub body: Value,
-    pub hits: Vec<Hit>,
+    /// The pages, each shared: a next page is pushed beside them, and
+    /// what is held is never copied (review of 2026-12-04).
+    pub pages: Vec<Arc<[Hit]>>,
     pub total: u64,
     /// The server stopped counting: there are at least `total`.
     pub total_is_lower_bound: bool,
     /// The last page's time.
     pub took_ms: u64,
     /// The first page's aggregations; `Null` when the body asked for none.
-    pub aggregations: Value,
+    pub aggregations: Arc<Value>,
     pub shards: u64,
     pub failed_shards: u64,
     pub shard_failure: Option<String>,
@@ -122,15 +129,49 @@ pub struct Answer {
 }
 
 impl Answer {
-    /// Whether the server may hold another page: the last one was full,
-    /// and the total - where the server counted to it - is not reached.
+    /// How many hits are held.
+    pub fn len(&self) -> usize {
+        self.pages.iter().map(|p| p.len()).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pages.iter().all(|p| p.is_empty())
+    }
+
+    /// Every hit held, in order.
+    pub fn hits(&self) -> impl Iterator<Item = &Hit> {
+        self.pages.iter().flat_map(|p| p.iter())
+    }
+
+    /// The `i`th hit held.
+    pub fn hit(&self, mut i: usize) -> Option<&Hit> {
+        for page in &self.pages {
+            if i < page.len() {
+                return page.get(i);
+            }
+            i -= page.len();
+        }
+        None
+    }
+
+    pub fn last_hit(&self) -> Option<&Hit> {
+        self.pages.iter().rev().find_map(|p| p.last())
+    }
+
+    /// [`MAX_HELD_HITS`] are held: Load More reads no further.
+    pub fn at_cap(&self) -> bool {
+        self.len() >= MAX_HELD_HITS
+    }
+
+    /// Whether the server may hold another page that may be read: the
+    /// last one was full, the total - where the server counted to it - is
+    /// not reached, and fewer than [`MAX_HELD_HITS`] are held.
     pub fn has_more(&self) -> bool {
         let size = body_size(&self.body);
-        size > 0
+        !self.at_cap()
+            && size > 0
             && self.last_page >= size
-            && (self.total_is_lower_bound
-                || self.total == 0
-                || (self.hits.len() as u64) < self.total)
+            && (self.total_is_lower_bound || self.total == 0 || (self.len() as u64) < self.total)
     }
 }
 
@@ -166,9 +207,20 @@ pub struct Slots {
     /// Kibana's saved objects (docs/tools/elk.md §7): `Idle` while the
     /// connection names no usable Kibana URL.
     pub saved: Load<Arc<Saved>>,
-    /// Bumped by every write, so the tab rebuilds what it derived from
-    /// these only when one of them changed.
+    /// Bumped by every write, so the tab looks again only when something
+    /// changed.
     pub version: u64,
+    /// Bumped by a write to the cluster's lists (info, health, indices,
+    /// aliases, data streams), to the search on screen, and to the saved
+    /// objects: the tab rebuilds each part only when its own input
+    /// changed, not on every write.
+    pub cluster_version: u64,
+    pub answer_version: u64,
+    pub saved_version: u64,
+    /// The cluster's read and the saved objects' read on their way: an
+    /// answer to an earlier one - Refresh pressed twice - is dropped.
+    pub cluster_gen: u64,
+    pub saved_gen: u64,
 }
 
 /// Kibana beside the cluster, as the connection names it
@@ -221,8 +273,13 @@ impl Session {
     /// Kibana beside the cluster, as the connection names it.
     pub fn set_kibana(&self, setup: KibanaSetup) {
         *self.kibana.lock() = setup;
-        // The tab lays its button out again.
-        self.put(|s| s.saved = Load::Idle);
+        // The tab lays its button out again; a read still on its way was
+        // for the Kibana before.
+        self.put(|s| {
+            s.saved = Load::Idle;
+            s.saved_gen += 1;
+            s.saved_version += 1;
+        });
     }
 
     pub fn kibana(&self) -> KibanaSetup {
@@ -230,29 +287,38 @@ impl Session {
     }
 
     /// Whether Kibana's saved objects are to be asked for: the connection
-    /// names a usable Kibana. Marks them as on their way when they are;
-    /// the tab then spawns [`Session::load_saved`].
-    pub fn saved_loading(&self) -> bool {
+    /// names a usable Kibana. Marks them as on their way when they are,
+    /// and gives the read its number; the tab then spawns
+    /// [`Session::load_saved`] with it.
+    pub fn saved_loading(&self) -> Option<u64> {
         if !matches!(*self.kibana.lock(), KibanaSetup::Ready(_)) {
-            return false;
+            return None;
         }
-        let mut wanted = false;
+        let mut wanted = None;
         self.put(|s| {
             s.saved = Load::Loading;
-            wanted = true;
+            s.saved_gen += 1;
+            s.saved_version += 1;
+            wanted = Some(s.saved_gen);
         });
         wanted
     }
 
     /// Kibana's dashboards, saved searches and data views. A Kibana that
     /// refuses fails this read alone: the cluster's reads are their own.
-    pub async fn load_saved(&self) {
+    /// Dropped when a later read was asked for meanwhile.
+    pub async fn load_saved(&self, generation: u64) {
         let KibanaSetup::Ready(cfg) = self.kibana() else {
             return;
         };
         let read = async { Kibana::new(cfg)?.saved_objects().await };
         if let Some(r) = self.or_stop(read).await {
-            self.put(|s| s.saved = loaded(r.map(Arc::new)));
+            self.put(|s| {
+                if s.saved_gen == generation {
+                    s.saved = loaded(r.map(Arc::new));
+                    s.saved_version += 1;
+                }
+            });
         }
     }
 
@@ -301,28 +367,46 @@ impl Session {
             .cloned()
     }
 
-    /// Show the cluster's reads as on their way. Called by the tab before
-    /// it spawns [`Session::load_cluster`], so the first frame already
-    /// shows the loading state.
-    pub fn cluster_loading(&self) {
+    /// Show the cluster's reads as on their way, and give them their
+    /// number. Called by the tab before it spawns
+    /// [`Session::load_cluster`] with that number, so the first frame
+    /// already shows the loading state.
+    pub fn cluster_loading(&self) -> u64 {
+        let mut generation = 0;
         self.put(|s| {
             s.info = Load::Loading;
             s.health = Load::Loading;
             s.indices = Load::Loading;
             s.aliases = Load::Loading;
             s.streams = Load::Loading;
+            s.cluster_gen += 1;
+            s.cluster_version += 1;
+            generation = s.cluster_gen;
+        });
+        generation
+    }
+
+    /// Write one of the cluster's reads, unless a later read of the
+    /// cluster was asked for meanwhile (Refresh pressed twice).
+    fn put_cluster(&self, generation: u64, f: impl FnOnce(&mut Slots)) {
+        self.put(|s| {
+            if s.cluster_gen == generation {
+                f(s);
+                s.cluster_version += 1;
+            }
         });
     }
 
     /// What the cluster is and what it holds: `GET /`, its health, its
-    /// indices, aliases and data streams. Each lands as it answers.
-    pub async fn load_cluster(&self) {
+    /// indices, aliases and data streams. Each lands as it answers, while
+    /// `generation` is still the cluster's latest read.
+    pub async fn load_cluster(&self, generation: u64) {
         let client = match self.or_stop(self.client()).await {
             None => return,
             Some(Ok(c)) => c,
             Some(Err(e)) => {
                 let e = hs_core::fmt::sentence(&e);
-                self.put(|s| {
+                self.put_cluster(generation, |s| {
                     s.info = Load::Failed(e.clone());
                     s.health = Load::Failed(e.clone());
                     s.indices = Load::Failed(e.clone());
@@ -335,27 +419,27 @@ impl Session {
         tokio::join!(
             async {
                 if let Some(r) = self.or_stop(client.info()).await {
-                    self.put(|s| s.info = loaded(r));
+                    self.put_cluster(generation, |s| s.info = loaded(r));
                 }
             },
             async {
                 if let Some(r) = self.or_stop(client.health()).await {
-                    self.put(|s| s.health = loaded(r));
+                    self.put_cluster(generation, |s| s.health = loaded(r));
                 }
             },
             async {
                 if let Some(r) = self.or_stop(client.indices()).await {
-                    self.put(|s| s.indices = loaded(r));
+                    self.put_cluster(generation, |s| s.indices = loaded(r));
                 }
             },
             async {
                 if let Some(r) = self.or_stop(client.aliases()).await {
-                    self.put(|s| s.aliases = loaded(r));
+                    self.put_cluster(generation, |s| s.aliases = loaded(r));
                 }
             },
             async {
                 if let Some(r) = self.or_stop(client.data_streams()).await {
-                    self.put(|s| s.streams = loaded(r));
+                    self.put_cluster(generation, |s| s.streams = loaded(r));
                 }
             },
         );
@@ -427,6 +511,7 @@ impl Session {
             slots.answer = None;
         }
         slots.version += 1;
+        slots.answer_version += 1;
         slots.run_no
     }
 
@@ -440,12 +525,32 @@ impl Session {
             None => RunState::Idle,
         };
         slots.version += 1;
+        slots.answer_version += 1;
+    }
+
+    /// The search numbered `no` was given up - its job cancelled from the
+    /// tab or from the Jobs panel: it stops being the one running, if it
+    /// still is. A later search that took its place is left alone.
+    pub fn end_run_of(&self, no: u64) {
+        let mut slots = self.slots.lock();
+        if slots.run_no != no || slots.run != RunState::Running {
+            return;
+        }
+        slots.run = match slots.answer {
+            Some(_) => RunState::Done,
+            None => RunState::Idle,
+        };
+        slots.version += 1;
+        slots.answer_version += 1;
     }
 
     /// One page: `body` sent to `<index>/_search` and nowhere else,
     /// whatever it says, so it cannot write. `next_page` adds the hits to
     /// the answer on screen; otherwise they replace it. The error is the
     /// refusal, for the job that ran it.
+    ///
+    /// A next page is pushed beside the pages held, which are shared: the
+    /// lock is held for a push, never for a copy of what is held.
     pub async fn run(
         &self,
         no: u64,
@@ -460,23 +565,30 @@ impl Session {
             return Ok(());
         };
         let outcome = r.as_ref().map(|_| ()).map_err(Clone::clone);
+        // Everything that can be made outside the lock is made here.
+        let r = r.map(|mut page| {
+            let hits: Arc<[Hit]> = std::mem::take(&mut page.hits).into();
+            let aggregations = Arc::new(std::mem::take(&mut page.aggregations));
+            (page, hits, aggregations)
+        });
         self.put(|s| {
             if s.run_no != no {
                 return;
             }
             match r {
-                Ok(page) => {
+                Ok((page, hits, aggregations)) => {
                     let mut answer = match (&s.answer, next_page) {
+                        // A clone of the pages' handles, not of the hits.
                         (Some(held), true) => Answer::clone(held),
                         _ => Answer {
                             index,
                             body,
-                            aggregations: page.aggregations,
+                            aggregations,
                             ..Default::default()
                         },
                     };
-                    answer.last_page = page.hits.len();
-                    answer.hits.extend(page.hits);
+                    answer.last_page = hits.len();
+                    answer.pages.push(hits);
                     answer.total = page.total;
                     answer.total_is_lower_bound = page.total_is_lower_bound;
                     answer.took_ms = page.took_ms;
@@ -489,8 +601,48 @@ impl Session {
                 }
                 Err(e) => s.run = RunState::Failed(hs_core::fmt::sentence(&e)),
             }
+            s.answer_version += 1;
         });
         outcome
+    }
+}
+
+/// Run one page of a search as a Job (`nosql` in the Jobs panel): the
+/// session's run numbered by [`Session::begin_run`], raced against the
+/// job's cancel token. A cancel - from the tab's Cancel or from the Jobs
+/// panel - drops the request and ends that run, so the tab does not stay
+/// in Running; `cancelled` is the job's detail then.
+pub fn spawn_search(
+    jobs: &hs_core::jobs::Jobs,
+    title: String,
+    cancelled: String,
+    session: Arc<Session>,
+    index: String,
+    body: Value,
+    next_page: bool,
+) -> hs_core::jobs::JobId {
+    let no = session.begin_run(next_page);
+    jobs.spawn(title, "nosql", move |h| async move {
+        let token = h.cancel_token();
+        tokio::select! {
+            // Dropping the search drops its request with it.
+            _ = token.cancelled() => {
+                session.end_run_of(no);
+                Err(cancelled)
+            }
+            r = session.run(no, index, body, next_page) => r,
+        }
+    })
+    .id()
+}
+
+/// Whether `new` is `old` with more pages - Load More's answer - rather
+/// than another search: it shares `old`'s pages, the first one the very
+/// same. The same body run again is another search, and is laid out anew.
+pub fn continues(old: &Answer, new: &Answer) -> bool {
+    match (old.pages.first(), new.pages.first()) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b) && new.pages.len() >= old.pages.len(),
+        _ => false,
     }
 }
 
@@ -550,23 +702,34 @@ pub enum NoNext {
     /// Paging by `from` reached the result window: only a sorted search
     /// goes further.
     Window,
+    /// [`MAX_HELD_HITS`] are held: nothing more is read, however it pages.
+    Held,
 }
 
 /// The body of the page after the `held` hits already loaded: the first
 /// page's body going on from the last hit's sort values (`search_after`)
 /// when it sorts, and from `from` when it does not - which the server
 /// bounds at its result window. The aggregations are not asked for
-/// again; the first page's are on screen.
+/// again; the first page's are on screen. The page asks for no more than
+/// [`MAX_HELD_HITS`] leaves room for.
 pub fn next_body(body: &Value, held: usize, last_sort: &[Value]) -> Result<Value, NoNext> {
+    let room = MAX_HELD_HITS.saturating_sub(held);
+    if room == 0 {
+        return Err(NoNext::Held);
+    }
+    let size = body_size(body).min(room);
     let mut next: Map<String, Value> = body.as_object().cloned().unwrap_or_default();
     next.remove("aggs");
     next.remove("aggregations");
+    if size < body_size(body) {
+        next.insert("size".into(), json!(size));
+    }
     if sorted(body) && !last_sort.is_empty() {
         next.remove("from");
         next.insert("search_after".into(), Value::Array(last_sort.to_vec()));
     } else {
         let from = body.get("from").and_then(Value::as_u64).unwrap_or(0) as usize + held;
-        if from + body_size(body) > MAX_RESULT_WINDOW {
+        if from + size > MAX_RESULT_WINDOW {
             return Err(NoNext::Window);
         }
         next.insert("from".into(), json!(from));
@@ -639,13 +802,19 @@ pub const INDEX_COLUMNS: usize = 8;
 /// One index as the Overview's row: Health, Status, Name, Documents,
 /// Deleted, Size in bytes, Primaries, Replicas. A closed index has no
 /// health and no figures the server knows, so those cells are empty
-/// rather than zero.
-pub fn index_row(i: &Index) -> Vec<String> {
+/// rather than zero. `words` is how the reader's language says Open and
+/// Closed: the server writes `open` and `close`.
+pub fn index_row(i: &Index, words: (&str, &str)) -> Vec<String> {
     let open = i.status != "close";
     let figure = |n: u64| if open { grouped(n) } else { String::new() };
+    let status = match i.status.as_str() {
+        "open" => words.0.to_string(),
+        "close" => words.1.to_string(),
+        other => capitalised(other),
+    };
     vec![
         capitalised(&i.health),
-        capitalised(&i.status),
+        status,
         i.name.clone(),
         figure(i.docs),
         figure(i.deleted),
@@ -739,55 +908,93 @@ pub fn hit_json(hit: &Hit) -> Value {
     Value::Object(out)
 }
 
-/// The hits as a table.
+/// The hits as a table, built a page at a time: a next page adds its
+/// rows (and any column it brings) to those held, and never lays the held
+/// ones out again (review of 2026-12-04).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HitTable {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<String>>,
+    /// The hits come from more than one index, so `_index` is a column.
+    several: bool,
+    /// The first hit's index, while there has been only one.
+    first_index: Option<String>,
+    /// The `_source` paths, in the order they were first seen.
+    source_columns: Vec<String>,
+}
+
+impl HitTable {
+    /// Add a page's hits. `true` when a column went in before others -
+    /// `_index`, once a second index shows up - so a sort the table holds
+    /// by column number no longer points where it did.
+    pub fn push(&mut self, hits: &[Hit]) -> bool {
+        let mut shifted = false;
+        if self.first_index.is_none()
+            && let Some(first) = hits.first()
+        {
+            self.first_index = Some(first.index.clone());
+        }
+        if !self.several
+            && let Some(first) = &self.first_index
+            && hits.iter().any(|h| &h.index != first)
+        {
+            // Every row held so far came from the first index.
+            self.several = true;
+            shifted = !self.rows.is_empty();
+            for row in &mut self.rows {
+                row.insert(2, first.clone());
+            }
+        }
+        let flats: Vec<Vec<(String, String)>> =
+            hits.iter().map(|h| flatten::flatten(&h.source)).collect();
+        let before = self.source_columns.len();
+        for flat in &flats {
+            for (path, _) in flat {
+                // A `_source` cannot hold `_id`; one that does is the hit's
+                // own id.
+                if path != "_id" && !self.source_columns.contains(path) {
+                    self.source_columns.push(path.clone());
+                }
+            }
+        }
+        let added = self.source_columns.len() - before;
+        if added > 0 {
+            for row in &mut self.rows {
+                row.extend(std::iter::repeat_n(String::new(), added));
+            }
+        }
+        self.columns = vec!["_id".to_string(), "_score".to_string()];
+        if self.several {
+            self.columns.push("_index".into());
+        }
+        self.columns.extend(self.source_columns.iter().cloned());
+        self.rows.reserve(hits.len());
+        for (hit, flat) in hits.iter().zip(&flats) {
+            let mut row = Vec::with_capacity(self.columns.len());
+            row.push(hit.id.clone());
+            row.push(hit.score.map(|s| json!(s).to_string()).unwrap_or_default());
+            if self.several {
+                row.push(hit.index.clone());
+            }
+            row.extend(self.source_columns.iter().map(|c| {
+                flat.iter()
+                    .find(|(p, _)| p == c)
+                    .map(|(_, v)| v.clone())
+                    .unwrap_or_default()
+            }));
+            self.rows.push(row);
+        }
+        shifted
+    }
 }
 
 /// The hits as a table: `_id` and `_score` first, `_index` after them
 /// when the hits come from more than one index, then each hit's `_source`
 /// flattened to dotted paths as the document stores' results are.
 pub fn hit_table(hits: &[Hit]) -> HitTable {
-    let several = hits
-        .first()
-        .is_some_and(|first| hits.iter().any(|h| h.index != first.index));
-    let sources: Vec<Value> = hits.iter().map(|h| h.source.clone()).collect();
-    let source_columns = flatten::columns(&sources);
-    let mut columns = vec!["_id".to_string(), "_score".to_string()];
-    if several {
-        columns.push("_index".into());
-    }
-    // A `_source` cannot hold `_id`; one that does is the hit's own id.
-    columns.extend(source_columns.iter().filter(|c| *c != "_id").cloned());
-    let rows = flatten::rows(&sources, &source_columns)
-        .into_iter()
-        .zip(hits)
-        .map(|(cells, hit)| {
-            let mut row = Vec::with_capacity(columns.len());
-            row.push(hit.id.clone());
-            row.push(hit.score.map(|s| json!(s).to_string()).unwrap_or_default());
-            if several {
-                row.push(hit.index.clone());
-            }
-            row.extend(
-                cells
-                    .into_iter()
-                    .zip(&source_columns)
-                    .filter(|(_, c)| *c != "_id")
-                    .map(|(cell, _)| {
-                        if cell.missing {
-                            String::new()
-                        } else {
-                            cell.text
-                        }
-                    }),
-            );
-            row
-        })
-        .collect();
-    HitTable { columns, rows }
+    let mut table = HitTable::default();
+    table.push(hits);
+    table
 }
 
 /// One line of an indented tree: the Tree view of the hits, and the
@@ -864,7 +1071,15 @@ pub fn outline_of(value: &Value) -> Vec<OutlineRow> {
 /// index beside it, and its `_source` under it by dotted path.
 pub fn hits_outline(hits: &[Hit]) -> Vec<OutlineRow> {
     let mut out = Vec::new();
+    push_hits_outline(&mut out, hits, 0);
+    out
+}
+
+/// Add a page's hits to the tree, the first of them the `offset`th hit
+/// held: a next page is laid out alone.
+pub fn push_hits_outline(out: &mut Vec<OutlineRow>, hits: &[Hit], offset: usize) {
     for (i, hit) in hits.iter().enumerate() {
+        let i = offset + i;
         out.push(OutlineRow {
             depth: 0,
             key: if hit.id.is_empty() {
@@ -886,7 +1101,6 @@ pub fn hits_outline(hits: &[Hit]) -> Vec<OutlineRow> {
                 }),
         );
     }
-    out
 }
 
 /// Whether an index name is one a target names: the name itself, or a
@@ -1193,7 +1407,7 @@ mod tests {
             ["archive-2025", "hs-logs", "hs-orders", "hs-products"],
             "by name, the server's own left out"
         );
-        let logs = index_row(shown[1]);
+        let logs = index_row(shown[1], ("Open", "Closed"));
         assert_eq!(logs.len(), INDEX_COLUMNS);
         assert_eq!(
             logs,
@@ -1201,7 +1415,7 @@ mod tests {
             "the size in bytes, its thousands apart"
         );
         assert_eq!(
-            index_row(shown[2]),
+            index_row(shown[2], ("Open", "Closed")),
             [
                 "Yellow",
                 "Open",
@@ -1215,8 +1429,9 @@ mod tests {
         );
         // A closed index has no health and no figures: empty, not zero.
         assert_eq!(
-            index_row(shown[0]),
-            ["", "Close", "archive-2025", "", "", "", "1", "1"]
+            index_row(shown[0], ("Open", "Closed")),
+            ["", "Closed", "archive-2025", "", "", "", "1", "1"],
+            "the reader's word, not the server's `close`"
         );
         // The figures sort as numbers in the table, separators and all.
         assert_eq!(hs_ui::table::numeric_cell("1,064,695"), 1_064_695.0);
@@ -1445,19 +1660,21 @@ mod tests {
             next_body(&json!({ "size": 50 }), 9_950, &[]),
             Ok(json!({ "size": 50, "from": 9_950 }))
         );
+        // From the first hit, MAX_HELD_HITS cuts the last page first; a
+        // body that starts further in meets the window.
         assert_eq!(
             next_body(&json!({ "size": 50 }), 9_951, &[]),
+            Ok(json!({ "size": 49, "from": 9_951 }))
+        );
+        assert_eq!(
+            next_body(&json!({ "size": 50, "from": 100 }), 9_851, &[]),
             Err(NoNext::Window)
         );
-        // A sorted search has no such bound.
-        assert!(
-            next_body(
-                &json!({ "size": 50, "sort": ["_doc"] }),
-                20_000,
-                &[json!(7)]
-            )
-            .is_ok()
-        );
+        // A sorted search has no result window, only the hits a search
+        // holds (MAX_HELD_HITS).
+        let sorted = json!({ "size": 50, "sort": ["_doc"] });
+        assert!(next_body(&sorted, 9_000, &[json!(7)]).is_ok());
+        assert_eq!(next_body(&sorted, 20_000, &[json!(7)]), Err(NoNext::Held));
     }
 
     /// The bench's answer to a search of `hs-orders` with an aggregation.
@@ -1510,12 +1727,10 @@ mod tests {
                 "_source": { "name": "Lamp", "price": { "amount": 12.5 } }, "sort": [3] })
         );
         assert!(hit_json(&hits[0]).get("sort").is_none());
+        let empty = hit_table(&[]);
         assert_eq!(
-            hit_table(&[]),
-            HitTable {
-                columns: vec!["_id".into(), "_score".into()],
-                rows: Vec::new()
-            }
+            (empty.columns, empty.rows),
+            (vec!["_id".to_string(), "_score".to_string()], Vec::new())
         );
     }
 
@@ -1572,7 +1787,7 @@ mod tests {
     fn an_answer_knows_whether_there_is_more() {
         let answer = |held: usize, last: usize, total: u64, lower: bool| Answer {
             body: json!({ "size": 2 }),
-            hits: vec![Hit::default(); held],
+            pages: vec![vec![Hit::default(); held].into()],
             last_page: last,
             total,
             total_is_lower_bound: lower,
@@ -1585,9 +1800,12 @@ mod tests {
             "a short page is the last"
         );
         assert!(
-            answer(10_000, 2, 10_000, true).has_more(),
+            answer(4, 2, 10_000, true).has_more(),
             "a lower bound is no end"
         );
+        // MAX_HELD_HITS are held: no more is read, however it pages.
+        let full = answer(MAX_HELD_HITS, 2, 50_000, true);
+        assert!(full.at_cap() && !full.has_more());
         assert!(
             answer(2, 2, 0, false).has_more(),
             "a total the body turned off"
@@ -1855,5 +2073,135 @@ mod tests {
             all,
             "http://k:5601/app/discover#/?_g=(time:(from:'1970-01-01T00:00:00.000Z',to:now))"
         );
+    }
+
+    /// Hits of two pages from two indices, the second bringing a field
+    /// the first had not.
+    fn two_pages() -> (Vec<Hit>, Vec<Hit>) {
+        let hit = |index: &str, id: &str, source: Value| Hit {
+            index: index.into(),
+            id: id.into(),
+            score: Some(1.0),
+            source,
+            sort: Vec::new(),
+        };
+        (
+            vec![
+                hit(
+                    "hs-orders",
+                    "o-1",
+                    json!({ "status": "paid", "total": 75.19 }),
+                ),
+                hit("hs-orders", "o-2", json!({ "status": "pending" })),
+            ],
+            vec![
+                hit("hs-logs", "l-1", json!({ "level": "ERROR", "status": "x" })),
+                hit("hs-orders", "o-3", json!({ "items": { "sku": "HS-1" } })),
+            ],
+        )
+    }
+
+    /// A next page is laid out alone, and the table it makes is the one
+    /// a layout of every hit at once makes: a column it brings is added
+    /// to the rows held, and `_index` goes in once a second index shows.
+    #[test]
+    fn a_page_at_a_time_makes_the_table_all_the_hits_make() {
+        let (first, second) = two_pages();
+        let mut table = HitTable::default();
+        assert!(!table.push(&first), "one index: no `_index` column");
+        assert_eq!(table.columns, ["_id", "_score", "status", "total"]);
+        assert!(table.push(&second), "`_index` went in before the fields");
+        let all: Vec<Hit> = first.iter().chain(&second).cloned().collect();
+        assert_eq!(table, hit_table(&all));
+        assert_eq!(
+            table.columns,
+            [
+                "_id",
+                "_score",
+                "_index",
+                "status",
+                "total",
+                "level",
+                "items.sku"
+            ]
+        );
+        assert_eq!(table.rows[0][2], "hs-orders", "a held row gained its index");
+        assert_eq!(table.rows[1][6], "", "and the new columns, empty");
+        // The tree is the same, page by page.
+        let mut tree = Vec::new();
+        push_hits_outline(&mut tree, &first, 0);
+        push_hits_outline(&mut tree, &second, first.len());
+        assert_eq!(tree, hits_outline(&all));
+    }
+
+    /// No more than MAX_HELD_HITS are asked for, however the search
+    /// pages: the next page is cut to the room left, and none is asked
+    /// for at the cap.
+    #[test]
+    fn the_next_page_stops_at_the_hits_a_search_holds() {
+        let sorted = json!({ "size": 500, "sort": [{ "@timestamp": "desc" }] });
+        let next = next_body(&sorted, MAX_HELD_HITS - 200, &[json!(1)]).unwrap();
+        assert_eq!(next["size"], json!(200));
+        assert_eq!(
+            next_body(&sorted, MAX_HELD_HITS, &[json!(1)]),
+            Err(NoNext::Held)
+        );
+        let plain = json!({ "size": 500 });
+        assert_eq!(next_body(&plain, MAX_HELD_HITS, &[]), Err(NoNext::Held));
+        // Below the cap a page keeps its own size.
+        let next = next_body(&sorted, 500, &[json!(1)]).unwrap();
+        assert!(next.get("size") == Some(&json!(500)));
+    }
+
+    /// Load More's answer continues the search on screen by sharing its
+    /// pages; the same body run again is another search.
+    #[test]
+    fn a_next_page_continues_and_a_second_run_does_not() {
+        let (first, second) = two_pages();
+        let page: Arc<[Hit]> = first.into();
+        let old = Answer {
+            pages: vec![page.clone()],
+            ..Default::default()
+        };
+        let more = Answer {
+            pages: vec![page.clone(), second.clone().into()],
+            ..Default::default()
+        };
+        assert!(continues(&old, &more));
+        let again = Answer {
+            pages: vec![page.to_vec().into()],
+            ..Default::default()
+        };
+        assert!(!continues(&old, &again), "equal hits, another search");
+        assert!(!continues(&old, &Answer::default()));
+        assert_eq!(more.len(), 4);
+        assert_eq!(more.hit(2).map(|h| h.id.as_str()), Some("l-1"));
+        assert_eq!(more.last_hit().map(|h| h.id.as_str()), Some("o-3"));
+        assert_eq!(more.hits().count(), 4);
+    }
+
+    /// An index the server hides by `index.hidden`, whatever its name,
+    /// is out of the column and the Overview unless Show Hidden is on.
+    #[test]
+    fn an_index_the_server_hides_is_out_of_the_column() {
+        let index = |name: &str, hidden: bool| Index {
+            name: name.into(),
+            status: "open".into(),
+            hidden_setting: hidden,
+            ..Default::default()
+        };
+        let all = [
+            index("hs-logs", false),
+            index("top_queries-2026.12.04", true),
+            index(".kibana_1", false),
+        ];
+        let names = |show: bool| -> Vec<String> {
+            shown_indices(&all, show, "")
+                .iter()
+                .map(|i| i.name.clone())
+                .collect()
+        };
+        assert_eq!(names(false), ["hs-logs"]);
+        assert_eq!(names(true).len(), 3);
     }
 }

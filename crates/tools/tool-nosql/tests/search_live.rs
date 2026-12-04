@@ -55,11 +55,10 @@ fn find(session: &Session, index: &str, body: Value) -> Arc<search::Answer> {
 fn more(session: &Session) -> Arc<search::Answer> {
     let answer = session.read(|s| s.answer.clone()).expect("an answer");
     let last_sort = answer
-        .hits
-        .last()
+        .last_hit()
         .map(|h| h.sort.clone())
         .unwrap_or_default();
-    let next = search::next_body(&answer.body, answer.hits.len(), &last_sort).expect("a next page");
+    let next = search::next_body(&answer.body, answer.len(), &last_sort).expect("a next page");
     let no = session.begin_run(true);
     run(session.run(no, answer.index.clone(), next, true)).expect("the next page");
     session.read(|s| s.answer.clone()).expect("an answer")
@@ -70,15 +69,18 @@ fn the_bench_cluster_fills_the_overview_and_the_views() {
     let Some(session) = bench() else {
         return;
     };
-    session.cluster_loading();
-    run(session.load_cluster());
+    let generation = session.cluster_loading();
+    run(session.load_cluster(generation));
     session.read(|s| {
         let info = s.info.ready().expect("info");
         assert_eq!(info.product, Product::Elasticsearch);
         assert!(!s.health.ready().expect("health").status.is_empty());
         let indices = s.indices.ready().expect("indices");
         let shown = search::shown_indices(indices, false, "hs-");
-        let rows: Vec<Vec<String>> = shown.iter().map(|i| search::index_row(i)).collect();
+        let rows: Vec<Vec<String>> = shown
+            .iter()
+            .map(|i| search::index_row(i, ("Open", "Closed")))
+            .collect();
         let figures = |name: &str| -> (String, String) {
             let row = rows
                 .iter()
@@ -155,20 +157,20 @@ fn the_bench_orders_are_searched_paged_and_aggregated() {
         serde_json::from_str(&search::quick_body(r#"{"match": {"status": "paid"}}"#, 5).unwrap())
             .unwrap();
     let first = find(&session, "hs-orders", body);
-    assert_eq!(first.hits.len(), 5);
+    assert_eq!(first.len(), 5);
     assert!(
         first.total > 5 && !first.total_is_lower_bound,
         "{}",
         first.total
     );
     assert!(first.has_more());
-    assert!(first.hits.iter().all(|h| h.source["status"] == "paid"));
-    let table = search::hit_table(&first.hits);
+    assert!(first.hits().all(|h| h.source["status"] == "paid"));
+    let table = search::hit_table(&first.hits().cloned().collect::<Vec<_>>());
     assert_eq!(&table.columns[..2], ["_id", "_score"]);
     assert!(table.columns.contains(&"customer".to_string()));
     let second = more(&session);
-    assert_eq!(second.hits.len(), 10);
-    let ids: HashSet<&str> = second.hits.iter().map(|h| h.id.as_str()).collect();
+    assert_eq!(second.len(), 10);
+    let ids: HashSet<&str> = second.hits().map(|h| h.id.as_str()).collect();
     assert_eq!(ids.len(), 10, "no hit twice");
 
     // The same in Lucene: the same total.
@@ -188,8 +190,7 @@ fn the_bench_orders_are_searched_paged_and_aggregated() {
     }
     assert_eq!(pages, 3);
     let order_ids: Vec<i64> = answer
-        .hits
-        .iter()
+        .hits()
         .map(|h| h.source["order_id"].as_i64().expect("an order id"))
         .collect();
     assert_eq!(order_ids.len(), 60);
@@ -225,7 +226,10 @@ fn the_bench_orders_are_searched_paged_and_aggregated() {
         "hs-*",
         json!({ "size": 200, "sort": [{ "_index": "desc" }] }),
     );
-    assert_eq!(search::hit_table(&all.hits).columns[2], "_index");
+    assert_eq!(
+        search::hit_table(&all.hits().cloned().collect::<Vec<_>>()).columns[2],
+        "_index"
+    );
 
     // A refusal is the server's own sentence.
     let no = session.begin_run(false);

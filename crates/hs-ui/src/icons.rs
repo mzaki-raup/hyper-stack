@@ -1617,9 +1617,6 @@ pub fn ai_kind_icon(kind: hs_core::ai::Provider) -> ConnIcon {
 mod tests {
     use super::*;
 
-    /// CR-0046: the object-store kinds with no logo wear a colour of
-    /// their own, so the S3 sidebar and its tabs never show a plain glyph
-    /// (S3 itself gained a mark in CR-0052 and is checked with the logos).
     /// A status dot is a picture in the colour asked for, and one colour
     /// is one picture however many rows wear it.
     #[test]
@@ -1640,6 +1637,9 @@ mod tests {
         assert_ne!(uri, other);
     }
 
+    /// CR-0046: the object-store kinds with no logo wear a colour of
+    /// their own, so the S3 sidebar and its tabs never show a plain glyph
+    /// (S3 itself gained a mark in CR-0052 and is checked with the logos).
     #[test]
     fn nexus_keeps_its_green_box_and_webdav_wears_the_shared_folder() {
         // Nexus: the green package glyph (owner, 2026-11-06: "use the

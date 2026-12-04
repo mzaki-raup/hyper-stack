@@ -165,11 +165,16 @@ fn the_cluster_says_what_it_is_and_how_it_is() {
         assert_eq!(aliases[0].routing_index, "", "a dash is nothing");
     });
     let seen = mock.seen.lock().unwrap();
+    // The index list and its `index.hidden` settings are asked together,
+    // so their order is the network's; the rest is in the calls' order.
+    let mut asked = asked(&seen);
+    asked[2..4].sort();
     assert_eq!(
-        asked(&seen),
+        asked,
         [
             "GET /",
             "GET /_cluster/health",
+            "GET /_all/_settings/index.hidden?expand_wildcards=all&flat_settings=true",
             "GET /_cat/indices?format=json&bytes=b&expand_wildcards=all",
             "GET /hs-logs/_mapping",
             "GET /_cat/aliases?format=json",
@@ -645,4 +650,48 @@ fn data_streams_are_read_where_the_server_has_them() {
         run(client(&refused.base, Auth::None).data_streams()).unwrap_err(),
         "unable to authenticate user [elastic] for REST request [/] (security_exception)"
     );
+}
+
+/// The index settings' `index.hidden` as the bench answers it (only the
+/// indices that set it), with an index made hidden whose name has no dot.
+const HIDDEN: &str = r#"{".internal.alerts-default.alerts-default-000001":{"settings":{"index.hidden":"true"}},"top_queries-2026.12.04":{"settings":{"index.hidden":"true"}},"archive-2025":{"settings":{"index.hidden":false}}}"#;
+
+/// An index is hidden when its name starts with a dot or the server says
+/// so (`index.hidden`): `expand_wildcards=all` lists both kinds. Where the
+/// settings may not be read, the dot alone decides.
+#[test]
+fn an_index_the_server_hides_is_hidden_whatever_its_name() {
+    const WITH_HIDDEN: &str = r#"[
+{"health":"green","status":"open","index":"hs-logs","pri":"1","rep":"0","docs.count":"360","docs.deleted":"0","store.size":"49135"},
+{"health":"green","status":"open","index":"top_queries-2026.12.04","pri":"1","rep":"0","docs.count":"3","docs.deleted":"0","store.size":"900"},
+{"health":"green","status":"open","index":".internal.alerts-default.alerts-default-000001","pri":"1","rep":"0","docs.count":"0","docs.deleted":"0","store.size":"249"}
+]"#;
+    let mock = serve(Arc::new(|r: &Seen| match r.path.as_str() {
+        "/_cat/indices?format=json&bytes=b&expand_wildcards=all" => reply(200, WITH_HIDDEN),
+        "/_all/_settings/index.hidden?expand_wildcards=all&flat_settings=true" => {
+            reply(200, HIDDEN)
+        }
+        _ => reply(404, NO_INDEX),
+    }));
+    let indices = run(client(&mock.base, Auth::None).indices()).expect("indices");
+    let hidden: Vec<(&str, bool)> = indices
+        .iter()
+        .map(|i| (i.name.as_str(), i.hidden()))
+        .collect();
+    assert_eq!(
+        hidden,
+        [
+            (".internal.alerts-default.alerts-default-000001", true),
+            ("hs-logs", false),
+            ("top_queries-2026.12.04", true),
+        ]
+    );
+    // The settings are refused (a key without `view_index_metadata`):
+    // the dot decides, and the list is still read.
+    let refusing = serve(Arc::new(|r: &Seen| match r.path.as_str() {
+        "/_cat/indices?format=json&bytes=b&expand_wildcards=all" => reply(200, WITH_HIDDEN),
+        _ => reply(403, UNAUTHORIZED),
+    }));
+    let indices = run(client(&refusing.base, Auth::None).indices()).expect("indices");
+    assert_eq!(indices.iter().filter(|i| i.hidden()).count(), 1);
 }

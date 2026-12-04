@@ -202,9 +202,9 @@ fn the_cluster_is_read_into_the_tabs_slots() {
     let mock = cluster();
     let session = connect(&mock.base);
     assert!(session.read(|s| s.indices == Load::Idle && s.version == 0));
-    session.cluster_loading();
+    let generation = session.cluster_loading();
     assert!(session.read(|s| s.indices == Load::Loading && s.info == Load::Loading));
-    run(session.load_cluster());
+    run(session.load_cluster(generation));
     session.read(|s| {
         let info = s.info.ready().expect("info");
         assert_eq!(info.product, Product::Elasticsearch);
@@ -219,7 +219,7 @@ fn the_cluster_is_read_into_the_tabs_slots() {
         assert_eq!(
             shown
                 .iter()
-                .map(|i| search::index_row(i))
+                .map(|i| search::index_row(i, ("Open", "Closed")))
                 .collect::<Vec<_>>(),
             [
                 ["Green", "Open", "hs-logs", "360", "0", "49,135", "1", "0"],
@@ -238,6 +238,7 @@ fn the_cluster_is_read_into_the_tabs_slots() {
         asked,
         [
             "GET /",
+            "GET /_all/_settings/index.hidden?expand_wildcards=all&flat_settings=true",
             "GET /_cat/aliases?format=json",
             "GET /_cat/indices?format=json&bytes=b&expand_wildcards=all",
             "GET /_cluster/health",
@@ -332,10 +333,7 @@ fn a_search_body_is_sent_to_search_only() {
     session.read(|s| {
         assert_eq!(s.run, RunState::Done);
         let answer = s.answer.as_ref().expect("an answer");
-        assert_eq!(
-            (answer.hits.len(), answer.total, answer.took_ms),
-            (2, 60, 1)
-        );
+        assert_eq!((answer.len(), answer.total, answer.took_ms), (2, 60, 1));
         assert_eq!(answer.index, "hs-orders");
         assert!(answer.has_more());
         assert!(answer.aggregations.get("by_status").is_some());
@@ -369,7 +367,7 @@ fn the_next_page_is_asked_by_from_without_a_sort_and_by_search_after_with_one() 
     let no = session.begin_run(false);
     run(session.run(no, "hs-orders".into(), first.clone(), false)).expect("page 1");
     let answer = session.read(|s| s.answer.clone()).expect("an answer");
-    let next = search::next_body(&answer.body, answer.hits.len(), &[]).expect("a next page");
+    let next = search::next_body(&answer.body, answer.len(), &[]).expect("a next page");
     let no = session.begin_run(true);
     assert!(
         session.read(|s| s.answer.is_some()),
@@ -378,7 +376,7 @@ fn the_next_page_is_asked_by_from_without_a_sort_and_by_search_after_with_one() 
     run(session.run(no, answer.index.clone(), next, true)).expect("page 2");
     session.read(|s| {
         let answer = s.answer.as_ref().expect("an answer");
-        let ids: Vec<&str> = answer.hits.iter().map(|h| h.id.as_str()).collect();
+        let ids: Vec<&str> = answer.hits().map(|h| h.id.as_str()).collect();
         assert_eq!(
             ids,
             ["o-0000", "o-0001", "o-0002", "o-0003"],
@@ -409,16 +407,15 @@ fn the_next_page_is_asked_by_from_without_a_sort_and_by_search_after_with_one() 
     run(session.run(no, "hs-logs".into(), first.clone(), false)).expect("page 1");
     let answer = session.read(|s| s.answer.clone()).expect("an answer");
     let last_sort = answer
-        .hits
-        .last()
+        .last_hit()
         .map(|h| h.sort.clone())
         .unwrap_or_default();
-    let next = search::next_body(&answer.body, answer.hits.len(), &last_sort).expect("next");
+    let next = search::next_body(&answer.body, answer.len(), &last_sort).expect("next");
     let no = session.begin_run(true);
     run(session.run(no, answer.index.clone(), next, true)).expect("page 2");
     session.read(|s| {
         let answer = s.answer.as_ref().expect("an answer");
-        let ids: Vec<&str> = answer.hits.iter().map(|h| h.id.as_str()).collect();
+        let ids: Vec<&str> = answer.hits().map(|h| h.id.as_str()).collect();
         assert_eq!(ids, ["log-0359", "log-0358", "log-0357"]);
         assert!(!answer.has_more(), "a short page is the last");
     });
@@ -459,7 +456,7 @@ fn a_refusal_is_the_servers_sentence_and_the_hits_on_screen_stay() {
     run(session.run(no, "hs-logs".into(), bad, true)).unwrap_err();
     session.read(|s| {
         assert!(matches!(s.run, RunState::Failed(_)));
-        assert_eq!(s.answer.as_ref().map(|a| a.hits.len()), Some(2));
+        assert_eq!(s.answer.as_ref().map(|a| a.len()), Some(2));
     });
 }
 
@@ -502,14 +499,14 @@ fn a_read_that_answers_after_the_tab_moved_on_is_dropped() {
         }
     }));
     let session = connect(&slow.base);
-    session.cluster_loading();
+    let generation = session.cluster_loading();
     let no = session.begin_run(false);
     let version = session.read(|s| s.version);
     let started = std::time::Instant::now();
     run(async {
         let reading = {
             let session = session.clone();
-            tokio::spawn(async move { session.load_cluster().await })
+            tokio::spawn(async move { session.load_cluster(generation).await })
         };
         let searching = {
             let session = session.clone();
@@ -538,7 +535,7 @@ fn a_read_that_answers_after_the_tab_moved_on_is_dropped() {
     // And nothing new is started for a session that has stopped.
     assert!(!session.want_mapping("hs-orders"));
     assert!(!session.want_lifecycle("hs-orders"));
-    run(session.load_cluster());
+    run(session.load_cluster(generation));
     assert_eq!(session.read(|s| s.version), version);
 }
 
@@ -581,10 +578,10 @@ fn a_refused_kibana_leaves_the_rest_of_the_tab_working() {
     let refusing = serve(Arc::new(|_: &Seen| (401, KIBANA_401.to_string())));
     let session = connect(&es.base);
     session.set_kibana(kibana_at(&refusing.base));
-    session.cluster_loading();
-    assert!(session.saved_loading());
+    let generation = session.cluster_loading();
+    let saved = session.saved_loading().expect("a Kibana to ask");
     assert!(session.read(|s| s.saved == Load::Loading));
-    run(async { tokio::join!(session.load_cluster(), session.load_saved()) });
+    run(async { tokio::join!(session.load_cluster(generation), session.load_saved(saved)) });
     session.read(|s| {
         assert_eq!(
             s.saved,
@@ -610,8 +607,8 @@ fn a_refused_kibana_leaves_the_rest_of_the_tab_working() {
     // A Kibana that answers fills the section.
     let answering = serve(Arc::new(|_: &Seen| (200, KIBANA_FIND.to_string())));
     session.set_kibana(kibana_at(&answering.base));
-    assert!(session.saved_loading());
-    run(session.load_saved());
+    let saved = session.saved_loading().expect("a Kibana to ask");
+    run(session.load_saved(saved));
     session.read(|s| {
         let saved = s.saved.ready().expect("saved objects");
         assert_eq!(saved.total, 2);
@@ -621,8 +618,123 @@ fn a_refused_kibana_leaves_the_rest_of_the_tab_working() {
 
     // No Kibana URL: nothing is asked, and the section stays idle.
     session.set_kibana(KibanaSetup::NoUrl);
-    assert!(!session.saved_loading());
-    run(session.load_saved());
+    assert_eq!(session.saved_loading(), None);
+    run(session.load_saved(saved + 1));
     assert_eq!(session.read(|s| s.saved.clone()), Load::Idle);
     assert_eq!(answering.asked().len(), 1);
+}
+
+/// A cluster whose searches never answer: what is running stays running
+/// until it is cancelled.
+fn held_search() -> Mock {
+    serve(Arc::new(|r: &Seen| {
+        if r.path.ends_with("/_search") {
+            thread::sleep(Duration::from_secs(30));
+        }
+        (200, INFO.to_string())
+    }))
+}
+
+/// Wait for `done`, five seconds at most.
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let start = std::time::Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(5), "{what}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A search cancelled from the Jobs panel - the job's own cancel, as the
+/// dock sends it - ends its run: the tab does not stay in Running, and the
+/// job is Cancelled with its sentence (review of 2026-12-04).
+#[test]
+fn a_search_cancelled_from_the_jobs_panel_ends_its_run() {
+    use hs_core::jobs::{JobStatus, Jobs};
+    use hs_core::runtime::{AppRuntime, NoopWaker};
+    let mock = held_search();
+    let session = connect(&mock.base);
+    let jobs = Jobs::new(AppRuntime::new(Arc::new(NoopWaker)).expect("runtime"));
+    let spawn = |session: &Arc<Session>| {
+        search::spawn_search(
+            &jobs,
+            "Searching hs-logs".into(),
+            "Cancelled".into(),
+            session.clone(),
+            "hs-logs".into(),
+            json!({ "size": 2 }),
+            false,
+        )
+    };
+    let id = spawn(&session);
+    assert_eq!(session.read(|s| s.run.clone()), RunState::Running);
+    jobs.cancel(id);
+    wait_until("the run ended", || {
+        session.read(|s| s.run.clone()) != RunState::Running
+    });
+    assert_eq!(session.read(|s| s.run.clone()), RunState::Idle);
+    wait_until("the job ended", || {
+        jobs.snapshot()
+            .iter()
+            .any(|j| j.status == JobStatus::Cancelled)
+    });
+
+    // Run, then Run again: the first job's cancel ends the first run
+    // only, and the second stays Running until it is cancelled in turn.
+    let first = spawn(&session);
+    let second = spawn(&session);
+    jobs.cancel(first);
+    wait_until("the first job ended", || {
+        jobs.snapshot()
+            .iter()
+            .filter(|j| j.status == JobStatus::Cancelled)
+            .count()
+            == 2
+    });
+    assert_eq!(session.read(|s| s.run.clone()), RunState::Running);
+    jobs.cancel(second);
+    wait_until("the second run ended", || {
+        session.read(|s| s.run.clone()) != RunState::Running
+    });
+}
+
+/// Refresh pressed twice: the first read of the cluster answers after
+/// the second was asked for, and is dropped (review of 2026-12-04).
+#[test]
+fn an_earlier_read_of_the_cluster_is_dropped() {
+    let mock = cluster();
+    let session = connect(&mock.base);
+    let first = session.cluster_loading();
+    let second = session.cluster_loading();
+    run(session.load_cluster(first));
+    session.read(|s| {
+        assert_eq!(s.indices, Load::Loading, "the earlier read wrote nothing");
+        assert_eq!(s.info, Load::Loading);
+    });
+    run(session.load_cluster(second));
+    assert_eq!(session.read(|s| s.indices.ready().map(Vec::len)), Some(3));
+}
+
+/// Load More pushes its page beside the pages held: they are shared, not
+/// copied (review of 2026-12-04: every hit was copied under the lock).
+#[test]
+fn a_next_page_shares_the_pages_held() {
+    let mock = cluster();
+    let session = connect(&mock.base);
+    let no = session.begin_run(false);
+    run(session.run(no, "hs-orders".into(), json!({ "size": 2 }), false)).expect("page 1");
+    let before = session.read(|s| s.answer.clone()).expect("an answer");
+    let next = search::next_body(&before.body, before.len(), &[]).expect("a next page");
+    let no = session.begin_run(true);
+    run(session.run(no, "hs-orders".into(), next, true)).expect("page 2");
+    let after = session.read(|s| s.answer.clone()).expect("an answer");
+    assert_eq!((before.pages.len(), after.pages.len()), (1, 2));
+    assert!(
+        Arc::ptr_eq(&before.pages[0], &after.pages[0]),
+        "held, not copied"
+    );
+    // The answer on screen and the one after it hold the page: two
+    // handles, one copy.
+    assert_eq!(Arc::strong_count(&before.pages[0]), 2);
+    assert!(search::continues(&before, &after));
+    assert_eq!(after.len(), 4);
 }

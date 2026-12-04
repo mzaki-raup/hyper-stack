@@ -192,11 +192,34 @@ fn the_search_tab_says_it_is_reading_the_cluster() {
             "nosql.refresh",
             "nosql.reconnect",
             "nosql.ai",
-            "nosql.kibana"
+            "nosql.kibana",
+            "nosql.search.quick",
+            "nosql.search.show_hidden",
+            "nosql.search.close_hit",
+            "nosql.search.mapping.fields",
+            "nosql.search.mapping.json",
+            "nosql.search.view.overview",
+            "nosql.search.view.search",
+            "nosql.search.view.mappings",
+            "nosql.search.view.aliases",
+            "nosql.search.view.lifecycle",
+            "nosql.search.hits.table",
+            "nosql.search.hits.tree",
+            "nosql.search.hits.json",
+            "nosql.search.hits.aggregations",
         ]
     );
     assert_eq!(commands[1].shortcut_action.as_deref(), Some("run"));
     assert_eq!(commands[1].title, s.t("nosql-search-cmd-run"));
+    // Only Run has a key: no new default chord (ui.md).
+    assert!(
+        commands
+            .iter()
+            .filter(|c| c.id != "nosql.run")
+            .all(|c| c.shortcut_action.is_none())
+    );
+    // Every title is the locale's.
+    assert!(commands.iter().all(|c| !c.title.starts_with("nosql-")));
 }
 
 #[test]
@@ -580,4 +603,40 @@ fn the_dashboard_shows_each_clusters_health_once_per_showing() {
         h.step();
     }
     assert_eq!(HEALTH_ASKED.load(Ordering::SeqCst), 2);
+}
+
+/// Refresh Cluster Health is listed where it acts - the activity's home
+/// tab, the dashboard - and not in a connection's tab, where it would do
+/// nothing (review of 2026-12-04).
+#[test]
+fn refresh_cluster_health_is_listed_only_on_the_dashboard() {
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let s = &boot.services;
+    let listed = |tool: &dyn Tool| {
+        tool.commands()
+            .iter()
+            .any(|c| c.id == "nosql.health.refresh")
+    };
+    for home in [false, true] {
+        let mut tool = tool_nosql::NoSqlFactory.create(s, None);
+        assert!(!listed(&*tool), "not before it is drawn");
+        {
+            let mut actions = Vec::new();
+            let mut h = Harness::builder()
+                .with_size(egui::vec2(900.0, 500.0))
+                .build_ui(|ui| {
+                    let mut cx = ToolContext {
+                        services: s,
+                        tab_id: 1,
+                        env_id: None,
+                        actions: &mut actions,
+                        is_home: home,
+                    };
+                    tool.ui(ui, &mut cx);
+                });
+            h.run();
+        }
+        assert_eq!(listed(&*tool), home, "home: {home}");
+    }
 }

@@ -47,7 +47,7 @@ itself.
 | **URL** | one node or the load balancer, `http` or `https` (`https://es.example.com:9200`); variables allowed |
 | **Credential** | `hs_core::service_auth::Credential`, with the shared `AUTH_KINDS` less `ntlm`: **None**, **Username and Password** (basic), **Token** (bearer) and **API Key** - the encoded key Elasticsearch shows once, always sent as `Authorization: ApiKey <key>` (§4), so the form asks for no header name. The form shows only the chosen kind's fields; the secret is a `secret:<ulid>`; Use Saved Credential is offered as on the other connection forms |
 | **Verify TLS**, **CA File** | `hs_core::service_http::Tls`, as the Identity and Analytics forms have them |
-| **Kibana URL** | optional; the base of Kibana (or OpenSearch Dashboards), with its space path where there is one (`https://kibana.example.com/s/ops`). Empty hides Open in Kibana |
+| **Kibana URL** | optional; the base of Kibana (or OpenSearch Dashboards), with its space path where there is one (`https://kibana.example.com/s/ops`). Empty leaves Open in Kibana drawn disabled, its tooltip saying why (ui.md: an action that cannot apply is drawn disabled, never left out; corrected 2026-12-04) |
 | **Default Index Pattern** | optional; pre-fills the Logs source form and the Search tab (`logs-*`) |
 
 - The profile is edited in **Settings → Connections**, where the
@@ -124,7 +124,7 @@ not accepted: `resolve` narrows the credential to the four kinds of §3.
 |---|---|
 | `info` | `GET /` - product, version, cluster name |
 | `health` | `GET /_cluster/health` - status, nodes, shards (active, relocating, initialising, unassigned) |
-| `indices` | `GET /_cat/indices?format=json&bytes=b&expand_wildcards=open,closed` - health, status, name, docs, deleted, size, primaries, replicas |
+| `indices` | `GET /_cat/indices?format=json&bytes=b&expand_wildcards=all` - health, status, name, docs, deleted, size, primaries, replicas - and beside it `GET /_all/_settings/index.hidden?expand_wildcards=all&flat_settings=true`, for the indices the server hides whatever their name; a credential that may not read settings leaves the leading dot to decide (corrected 2026-12-04) |
 | `mapping` | `GET /<index>/_mapping` |
 | `aliases` | `GET /_cat/aliases?format=json` |
 | `lifecycle` | `GET /<index>/_ilm/explain` (Elasticsearch) or `GET /_plugins/_ism/explain/<index>` (OpenSearch); a 400 or 404 means none |
@@ -794,6 +794,54 @@ follows §6, with these differences and additions:
   Overview and the column, a locked vault);
   `tool-nosql/tests/search_live.rs` behind `HS_ELASTIC`.
 
+- **The review of 2026-12-04** (the Rust review and the UI audit of
+  this item, fixed in one commit):
+  - **Load More holds the pages it read, shared**: an answer is its
+    pages (`Answer::pages`, each an `Arc<[Hit]>`), so a next page is
+    pushed beside them rather than every hit copied under the slots'
+    lock, and the table, the tree and the JSON view add the new page
+    alone (`HitTable::push`, `push_hits_outline`); the JSON view is
+    built only when it is shown. A search holds **10,000 hits at most**
+    (`MAX_HELD_HITS`), by `search_after` as by `from`: the page that
+    would pass it is cut, and Load More is then disabled with the
+    reason. Load More's answer is told from the same body run again by
+    sharing the first page (`continues`), so a second Run lays the hits
+    out anew.
+  - **A search cancelled from the Jobs panel ends its run** (it stayed
+    "Searching…" for ever): the job ends that run number on its cancel
+    path (`spawn_search`, `Session::end_run_of`), from the tab's Cancel
+    or the dock's, and leaves a later search alone.
+  - **Hidden indices are the server's word** (`Index::hidden`): a name
+    that starts with a dot, or `index.hidden` (§4's table). They are out
+    of the column, the Overview and the Logs source's Index Pattern list
+    while Show Hidden is off.
+  - **Each part is laid out when its own input changed**: the slots
+    keep a stamp for the cluster's lists, the search and the saved
+    objects, and the theme's health colours are part of the key, so a
+    switch to the light theme repaints the dots. A read of the cluster
+    and one of the saved objects carry a number, and an answer to an
+    earlier one - Refresh pressed twice - is dropped. The browse column
+    draws only the rows on screen (`culled_rows`, by
+    `form::LIST_ROW_HEIGHT`; not `show_rows`, since its headings and
+    sentences are taller than its rows). `DataTable`'s own sort, older
+    code in `hs-ui`, is left as it is.
+  - **The UI audit**: Lifecycle's column floors add up to 1,040 px and
+    Mappings' to 1,040 with its Index column (with the browse column
+    open, the table scrolls sideways inside its column); a hit's line in
+    the tree and an alias's row wear their kind's Material picture
+    (`document`, `link`), and so do the Saved Objects rows (`view`,
+    `saved-query`, `dataset`); the five views, the hit views, the
+    mapping's two views, Show Hidden, the quick bar's Search and closing
+    the preview are palette commands (`nosql.search.*`; no new default
+    key); Run's tooltip names no key when none is bound; the AI
+    assistant's label, a cancelled job's word and every connection
+    sentence come from Fluent (`auth_sentence`, shared by the tab, its
+    Kibana and the health card); a closed index reads Closed; a partial
+    answer without a reason is a sentence of its own; the preview's id
+    gives way to the index's name; shard and time-out warnings are
+    notes. Keyboard navigation of the browse rows and the tree waits for
+    a shared helper (FEAT-0169's Notes).
+
 ### As built (FEAT-0170, 2026-12-04)
 
 The code is `hs_core::elastic::kibana` (the Discover address, the
@@ -831,9 +879,9 @@ these differences and additions:
 - **Nothing is fetched on the click.** The data views are read when the
   Logs source starts and with the Search tab's Saved Objects; the click
   only builds the address. Open in Kibana is drawn **disabled with its
-  reason** while it cannot act - no Kibana URL (where §3 says the
-  button is hidden: ui.md draws an action that cannot apply disabled,
-  never leaves it out), a Kibana URL that cannot be used, the data views
+  reason** while it cannot act - no Kibana URL (§3 now says so too;
+  ui.md draws an action that cannot apply disabled, never leaves it
+  out), a Kibana URL that cannot be used, the data views
   still being read, OpenSearch Dashboards, and in the Search tab no
   target. A Kibana that refused the credential leaves the button working:
   Discover opens on its default data view, and Kibana asks for its own

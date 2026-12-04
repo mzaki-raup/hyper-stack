@@ -1007,11 +1007,13 @@ pub async fn read_kibana(cfg: KibanaConfig, pattern: String) -> KibanaLink {
 /// The time range Discover opens on: what the source has read. Before its
 /// first read has answered, the 24 hours that read asks for; then from
 /// where that read started - or from the oldest line held, once Load
-/// Older went further back - to where it ended, or until now while the
-/// tab follows.
+/// Older went further back - to where it ended or to the newest line
+/// held, whichever is later (lines Follow brought before it was turned
+/// off), or until now while the tab follows.
 pub fn discover_time(
     first_from: Option<i64>,
     oldest_held: Option<i64>,
+    newest_held: Option<i64>,
     follow: bool,
 ) -> DiscoverTime {
     let Some(first_from) = first_from else {
@@ -1024,11 +1026,23 @@ pub fn discover_time(
     if follow {
         DiscoverTime::Since(from)
     } else {
+        let first_to = first_from + FIRST_WINDOW_MS;
         DiscoverTime::Absolute {
             from_ms: from,
-            to_ms: first_from + FIRST_WINDOW_MS,
+            to_ms: newest_held.map_or(first_to, |n| n.max(first_to)),
         }
     }
+}
+
+/// The names the Add Source form's Index Pattern offers: the open
+/// indices that are not hidden - by a leading dot or by the server's
+/// `index.hidden` setting.
+pub fn index_choices(indices: Vec<hs_core::elastic::Index>) -> Vec<String> {
+    indices
+        .into_iter()
+        .filter(|i| !i.hidden() && i.status == "open")
+        .map(|i| i.name)
+        .collect()
 }
 
 #[cfg(test)]
@@ -1492,7 +1506,7 @@ mod tests {
     #[test]
     fn discover_opens_on_the_range_the_tab_has_read() {
         assert_eq!(
-            discover_time(None, None, true),
+            discover_time(None, None, None, true),
             DiscoverTime::Relative {
                 from: "now-24h".into(),
                 to: "now".into()
@@ -1500,7 +1514,7 @@ mod tests {
         );
         let first = 1_794_009_600_000; // 2026-11-07T00:00:00Z
         assert_eq!(
-            discover_time(Some(first), None, false),
+            discover_time(Some(first), None, None, false),
             DiscoverTime::Absolute {
                 from_ms: first,
                 to_ms: first + FIRST_WINDOW_MS
@@ -1509,7 +1523,7 @@ mod tests {
         // A line held from inside the first read's window does not narrow
         // it; Load Older's older lines widen it.
         assert_eq!(
-            discover_time(Some(first), Some(first + 5_000), false),
+            discover_time(Some(first), Some(first + 5_000), Some(first + 9_000), false),
             DiscoverTime::Absolute {
                 from_ms: first,
                 to_ms: first + FIRST_WINDOW_MS
@@ -1517,15 +1531,47 @@ mod tests {
         );
         let older = first - 3 * FIRST_WINDOW_MS;
         assert_eq!(
-            discover_time(Some(first), Some(older), false),
+            discover_time(Some(first), Some(older), None, false),
             DiscoverTime::Absolute {
                 from_ms: older,
                 to_ms: first + FIRST_WINDOW_MS
             }
         );
         assert_eq!(
-            discover_time(Some(first), Some(older), true),
+            discover_time(Some(first), Some(older), None, true),
             DiscoverTime::Since(older)
+        );
+        // Follow brought lines after the first read, then was turned off:
+        // the range runs to the newest of them, not to where that read
+        // ended.
+        let followed = first + FIRST_WINDOW_MS + 3_600_000;
+        assert_eq!(
+            discover_time(Some(first), Some(first), Some(followed), false),
+            DiscoverTime::Absolute {
+                from_ms: first,
+                to_ms: followed
+            }
+        );
+    }
+
+    /// The Index Pattern's list leaves out hidden indices - a dot name and
+    /// one the server hides by `index.hidden` - and closed ones.
+    #[test]
+    fn the_index_pattern_list_leaves_hidden_and_closed_indices_out() {
+        let index = |name: &str, status: &str, hidden: bool| hs_core::elastic::Index {
+            name: name.into(),
+            status: status.into(),
+            hidden_setting: hidden,
+            ..Default::default()
+        };
+        assert_eq!(
+            index_choices(vec![
+                index("hs-logs", "open", false),
+                index(".kibana_1", "open", false),
+                index("top_queries-2026.12.04", "open", true),
+                index("archive-2025", "close", false),
+            ]),
+            ["hs-logs"]
         );
     }
 }

@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use hs_core::Services;
-use hs_core::elastic::{ElasticConfig, Health, Info};
+use hs_core::elastic::{ElasticConfig, Health, Hit, Info};
 use hs_core::tool::{CommandDescriptor, Printable, ToolHeader};
 use hs_editor::buffer::Buffer;
 use hs_editor::cursor::Cursors;
@@ -43,6 +43,107 @@ const BROWSE_MIN: f32 = 200.0;
 /// How tall the body's editor is.
 const BODY_HEIGHT: f32 = 170.0;
 
+/// The least height a table is given above the line under it: its header
+/// and three rows.
+const TABLE_MIN_HEIGHT: f32 = hs_ui::table::HEADER_HEIGHT + 3.0 * hs_ui::table::ROW_HEIGHT;
+
+/// How wide the quick bar's Size is: five digits and the drag value's air.
+const SIZE_WIDTH: f32 = 64.0;
+
+/// The palette's commands for the toolbar's views.
+const VIEW_COMMANDS: [(&str, Sub); 5] = [
+    ("nosql.search.view.overview", Sub::Overview),
+    ("nosql.search.view.search", Sub::Search),
+    ("nosql.search.view.mappings", Sub::Mappings),
+    ("nosql.search.view.aliases", Sub::Aliases),
+    ("nosql.search.view.lifecycle", Sub::Lifecycle),
+];
+
+/// The palette's commands for the ways the hits are shown.
+const HIT_VIEW_COMMANDS: [(&str, HitView); 4] = [
+    ("nosql.search.hits.table", HitView::Table),
+    ("nosql.search.hits.tree", HitView::Tree),
+    ("nosql.search.hits.json", HitView::Json),
+    ("nosql.search.hits.aggregations", HitView::Aggregations),
+];
+
+/// The slots' stamps a layout was made from.
+struct Stamps {
+    version: u64,
+    cluster: u64,
+    answer: u64,
+    saved: u64,
+}
+
+/// Which parts of the tab are to be laid out again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Changes {
+    /// The browse column, the Overview and the target's choices: the
+    /// cluster's lists, Show Hidden, the filter, or the theme's health
+    /// colours (which the dots are painted in) changed.
+    cluster: bool,
+    target: bool,
+    answer: bool,
+    saved: bool,
+}
+
+/// What changed since `d` was laid out; `None` when nothing did. Each
+/// part is laid out again only when its own input changed: a search's
+/// answer does not rebuild the cluster's lists, nor the other way round.
+fn changes(
+    d: &Derived,
+    stamps: &Stamps,
+    state: &SearchState,
+    committed: &str,
+    dots: [egui::Color32; 4],
+) -> Option<Changes> {
+    let same_inputs = d.show_hidden == state.show_hidden
+        && d.filter == state.filter
+        && d.target == committed
+        && d.dot_colours == dots;
+    if d.built && d.version == stamps.version && same_inputs {
+        return None;
+    }
+    let target = !d.built || d.target != committed;
+    Some(Changes {
+        cluster: !d.built
+            || d.cluster_version != stamps.cluster
+            || d.show_hidden != state.show_hidden
+            || d.filter != state.filter
+            || d.dot_colours != dots,
+        target,
+        answer: !d.built || d.answer_version != stamps.answer,
+        saved: !d.built || d.saved_version != stamps.saved || d.filter != state.filter || target,
+    })
+}
+
+/// Why Load More reads no further: the most hits a search holds.
+fn more_cap(s: &Services) -> String {
+    s.i18n.t_args(
+        "nosql-search-more-cap",
+        &[("n", &search::grouped(search::MAX_HELD_HITS as u64))],
+    )
+}
+
+fn view_command_key(view: Sub) -> &'static str {
+    match view {
+        Sub::Overview => "nosql-search-cmd-view-overview",
+        Sub::Search => "nosql-search-cmd-view-search",
+        Sub::Mappings => "nosql-search-cmd-view-mappings",
+        Sub::Aliases => "nosql-search-cmd-view-aliases",
+        Sub::Lifecycle => "nosql-search-cmd-view-lifecycle",
+    }
+}
+
+fn hit_view_command_key(view: HitView) -> &'static str {
+    match view {
+        HitView::Table => "nosql-search-cmd-hits-table",
+        HitView::Tree => "nosql-search-cmd-hits-tree",
+        HitView::Json => "nosql-search-cmd-hits-json",
+        HitView::Aggregations => "nosql-search-cmd-hits-aggregations",
+    }
+}
+
 /// The colour a health wears: the theme's success, warning and error for
 /// green, yellow and red, and the muted text colour for none.
 pub fn health_colour(theme: &Theme, health: &str) -> egui::Color32 {
@@ -54,12 +155,45 @@ pub fn health_colour(theme: &Theme, health: &str) -> egui::Color32 {
     }
 }
 
-/// The glyph a saved object of Kibana's leads its row with.
-fn saved_glyph(kind: SavedKind) -> &'static str {
-    match kind {
-        SavedKind::Dashboard => ph::GAUGE,
-        SavedKind::Search => ph::LIST_MAGNIFYING_GLASS,
-        SavedKind::DataView => ph::DATABASE,
+/// The picture a saved object of Kibana's leads its row with: its kind's
+/// Material picture where those are on (CR-0068) - a dashboard as a view,
+/// a saved search as a saved query, a data view as a dataset - else its
+/// glyph.
+fn saved_icon(material: bool, kind: SavedKind) -> TreeIcon {
+    let (item, glyph) = match kind {
+        SavedKind::Dashboard => ("view", ph::GAUGE),
+        SavedKind::Search => ("saved-query", ph::LIST_MAGNIFYING_GLASS),
+        SavedKind::DataView => ("dataset", ph::DATABASE),
+    };
+    hs_ui::fileicons::item_icon(material, item, glyph)
+}
+
+/// Rows of one height in a scrolling column, of which only those on
+/// screen are drawn: the space of every row is taken, so the column
+/// scrolls as if all were there (review of 2026-12-04: a cluster of a
+/// thousand indices drew a thousand rows a frame). Used where a column
+/// mixes these rows with headings and sentences of other heights, which
+/// `ScrollArea::show_rows` cannot.
+fn culled_rows(ui: &mut egui::Ui, n: usize, mut draw: impl FnMut(&mut egui::Ui, usize)) {
+    if n == 0 {
+        return;
+    }
+    let gap = ui.spacing().item_spacing.y;
+    let step = form::LIST_ROW_HEIGHT + gap;
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(width, n as f32 * step - gap),
+        egui::Sense::hover(),
+    );
+    let clip = ui.clip_rect();
+    let first = ((clip.top() - rect.top()) / step).floor().max(0.0) as usize;
+    let last = (((clip.bottom() - rect.top()) / step).ceil().max(0.0) as usize).min(n);
+    for i in first..last {
+        let row = egui::Rect::from_min_size(
+            rect.min + egui::vec2(0.0, i as f32 * step),
+            egui::vec2(width, form::LIST_ROW_HEIGHT),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| draw(ui, i));
     }
 }
 
@@ -148,7 +282,36 @@ impl Words {
                 c("nosql.reconnect", "nosql-search-cmd-reconnect", None),
                 c("nosql.ai", "nosql-search-cmd-ai", None),
                 c("nosql.kibana", "nosql-search-cmd-kibana", None),
-            ],
+                c("nosql.search.quick", "nosql-search-cmd-quick", None),
+                c(
+                    "nosql.search.show_hidden",
+                    "nosql-search-cmd-show-hidden",
+                    None,
+                ),
+                c("nosql.search.close_hit", "nosql-search-cmd-close-hit", None),
+                c(
+                    "nosql.search.mapping.fields",
+                    "nosql-search-cmd-mapping-fields",
+                    None,
+                ),
+                c(
+                    "nosql.search.mapping.json",
+                    "nosql-search-cmd-mapping-json",
+                    None,
+                ),
+            ]
+            .into_iter()
+            .chain(
+                VIEW_COMMANDS
+                    .iter()
+                    .map(|(id, view)| c(id, view_command_key(*view), None)),
+            )
+            .chain(
+                HIT_VIEW_COMMANDS
+                    .iter()
+                    .map(|(id, view)| c(id, hit_view_command_key(*view), None)),
+            )
+            .collect(),
         }
     }
 }
@@ -167,9 +330,14 @@ fn state_of<T>(load: &Load<T>) -> Load<()> {
 /// of them changed - never in the frame.
 #[derive(Default)]
 struct Derived {
-    /// The slots' version this was laid out from, and the inputs of the
-    /// tab's own that it depends on.
+    /// The slots' version this was laid out from, each part's own stamp,
+    /// and the inputs of the tab's own that it depends on - the theme's
+    /// health colours among them, which the dots are painted in.
     version: u64,
+    cluster_version: u64,
+    answer_version: u64,
+    saved_version: u64,
+    dot_colours: [egui::Color32; 4],
     show_hidden: bool,
     filter: String,
     target: String,
@@ -209,7 +377,10 @@ struct Derived {
     run: RunState,
     answer: Option<Arc<Answer>>,
     hit_specs: Vec<ColumnSpec>,
-    hit_rows: Vec<Vec<String>>,
+    /// The hits' table and tree, built a page at a time: `pages_done` of
+    /// the answer's pages are in them.
+    hit_table: search::HitTable,
+    pages_done: usize,
     hit_tree: Vec<OutlineRow>,
     aggregations: Vec<OutlineRow>,
     /// The status line, and what the answer lacks (shards that did not
@@ -254,9 +425,13 @@ pub(crate) struct SearchTab {
     body: JsonPane,
     /// The picked hit, beside the list.
     hit: JsonPane,
-    /// The JSON view of the hits, and the answer it was laid out for.
+    /// The JSON view of the hits, built when that view is shown: the
+    /// search it is of (its first page) and how many of its pages it
+    /// holds, and the text of their hits - a next page's hits are added
+    /// to it, the held ones are not laid out again.
     hits_json: JsonPane,
-    hits_json_of: Option<Arc<Answer>>,
+    hits_json_of: Option<(Arc<[Hit]>, usize)>,
+    hits_json_text: String,
     /// The mapping's raw JSON, and the mapping it was laid out for.
     mapping_json: JsonPane,
     mapping_json_of: Option<Arc<Value>>,
@@ -305,6 +480,7 @@ impl SearchTab {
             hit: JsonPane::new(s, "hs-nosql-search-hit", true),
             hits_json: JsonPane::new(s, "hs-nosql-search-hits", true),
             hits_json_of: None,
+            hits_json_text: String::new(),
             mapping_json: JsonPane::new(s, "hs-nosql-search-mapping", true),
             mapping_json_of: None,
             mapping_raw: false,
@@ -332,9 +508,10 @@ impl SearchTab {
     }
 
     fn load_saved(&self, s: &Services) {
-        if self.session.saved_loading() {
+        if let Some(generation) = self.session.saved_loading() {
             let session = self.session.clone();
-            s.runtime.spawn(async move { session.load_saved().await });
+            s.runtime
+                .spawn(async move { session.load_saved(generation).await });
         }
     }
 
@@ -374,9 +551,10 @@ impl SearchTab {
     }
 
     fn load_cluster(&self, s: &Services) {
-        self.session.cluster_loading();
+        let generation = self.session.cluster_loading();
         let session = self.session.clone();
-        s.runtime.spawn(async move { session.load_cluster().await });
+        s.runtime
+            .spawn(async move { session.load_cluster(generation).await });
     }
 
     /// Read the cluster again: its indices, aliases and data streams, and
@@ -441,9 +619,44 @@ impl SearchTab {
             "nosql.search.cancel" => self.cancel(s),
             "nosql.refresh" => self.reload(s),
             "nosql.kibana" => self.open_kibana(s),
-            _ => return false,
+            "nosql.search.quick" => self.quick_search(s, state),
+            "nosql.search.show_hidden" => state.show_hidden = !state.show_hidden,
+            "nosql.search.close_hit" => self.picked = None,
+            "nosql.search.mapping.fields" => self.mapping_raw = false,
+            "nosql.search.mapping.json" => self.mapping_raw = true,
+            other => {
+                if let Some(view) = VIEW_COMMANDS
+                    .iter()
+                    .find(|(c, _)| *c == other)
+                    .map(|(_, v)| *v)
+                {
+                    state.view = view;
+                } else if let Some(hits) = HIT_VIEW_COMMANDS
+                    .iter()
+                    .find(|(c, _)| *c == other)
+                    .map(|(_, v)| *v)
+                {
+                    state.view = Sub::Search;
+                    state.hits = hits;
+                } else {
+                    return false;
+                }
+            }
         }
         true
+    }
+
+    /// The quick bar's Search: write the body for its line and run it.
+    fn quick_search(&mut self, s: &Services, state: &mut SearchState) {
+        match search::quick_body(&state.quick, state.size) {
+            Ok(body) => {
+                self.set_body(&body, state);
+                self.run(s, state);
+            }
+            Err(e) => {
+                self.refusal = Some(s.i18n.t_args("nosql-search-bad-quick", &[("error", &e)]));
+            }
+        }
     }
 
     /// What the AI Assistant is told: the product, the target, the
@@ -469,7 +682,7 @@ impl SearchTab {
     /// The hits on screen as a printable table.
     pub fn printable(&self, name: &str) -> Option<Printable> {
         let answer = self.derived.answer.as_ref()?;
-        if self.derived.hit_rows.is_empty() {
+        if self.derived.hit_table.rows.is_empty() {
             return None;
         }
         let columns: Vec<String> = self
@@ -481,7 +694,7 @@ impl SearchTab {
         Some(Printable {
             title: answer.index.clone(),
             subtitle: self.subtitle(name),
-            html: hs_core::html::table(&columns, &self.derived.hit_rows),
+            html: hs_core::html::table(&columns, &self.derived.hit_table.rows),
         })
     }
 
@@ -514,18 +727,16 @@ impl SearchTab {
         if let Some(id) = self.job.take() {
             s.jobs.cancel(id);
         }
-        let no = self.session.begin_run(next_page);
-        let session = self.session.clone();
         let title = s.i18n.t_args("nosql-search-job", &[("index", &index)]);
-        let handle = s.jobs.spawn(title, "nosql", move |h| async move {
-            let token = h.cancel_token();
-            tokio::select! {
-                // Dropping the search drops its request with it.
-                _ = token.cancelled() => Err("Cancelled".to_string()),
-                r = session.run(no, index, body, next_page) => r,
-            }
-        });
-        self.job = Some(handle.id());
+        self.job = Some(search::spawn_search(
+            &s.jobs,
+            title,
+            s.t("nosql-search-job-cancelled"),
+            self.session.clone(),
+            index,
+            body,
+            next_page,
+        ));
     }
 
     /// Give the running search up: its request is dropped, and the hits
@@ -548,44 +759,75 @@ impl SearchTab {
         let Some(answer) = answer else {
             return;
         };
+        if answer.at_cap() {
+            self.refusal = Some(more_cap(s));
+            return;
+        }
         if running || !answer.has_more() {
             return;
         }
         let last_sort = answer
-            .hits
-            .last()
+            .last_hit()
             .map(|h| h.sort.clone())
             .unwrap_or_default();
-        match search::next_body(&answer.body, answer.hits.len(), &last_sort) {
+        match search::next_body(&answer.body, answer.len(), &last_sort) {
             Ok(body) => self.start(s, answer.index.clone(), body, true),
             Err(NoNext::Window) => self.refusal = Some(s.t("nosql-search-more-window")),
+            Err(NoNext::Held) => self.refusal = Some(more_cap(s)),
         }
     }
 
     /// Lay out what the views draw, when a read landed or one of the
     /// tab's own inputs changed since the last frame.
     fn refresh(&mut self, s: &Services, theme: &Theme, state: &SearchState) {
-        let version = self.session.read(|slots| slots.version);
-        let d = &self.derived;
-        let same_inputs = d.show_hidden == state.show_hidden
-            && d.filter == state.filter
-            && d.target == self.committed;
-        if d.built && d.version == version && same_inputs {
+        let (version, cluster_version, answer_version, saved_version) =
+            self.session.read(|slots| {
+                (
+                    slots.version,
+                    slots.cluster_version,
+                    slots.answer_version,
+                    slots.saved_version,
+                )
+            });
+        let dots = [theme.success, theme.warning, theme.error, theme.text_muted];
+        let stamps = Stamps {
+            version,
+            cluster: cluster_version,
+            answer: answer_version,
+            saved: saved_version,
+        };
+        let Some(Changes {
+            cluster: cluster_changed,
+            target: target_changed,
+            answer: answer_changed,
+            saved: saved_changed,
+        }) = changes(&self.derived, &stamps, state, &self.committed, dots)
+        else {
             return;
-        }
-        let cluster_changed = !d.built
-            || d.version != version
-            || d.show_hidden != state.show_hidden
-            || d.filter != state.filter;
-        // One look under the lock; everything is laid out after it.
+        };
+        // One look under the lock, for what changed; everything is laid
+        // out after it.
         let (info, health, indices, aliases, streams, mapping, lifecycle, run, answer) =
             self.session.read(|slots| {
+                let lists = cluster_changed || target_changed;
                 (
                     slots.info.clone(),
                     slots.health.clone(),
-                    slots.indices.clone(),
-                    slots.aliases.clone(),
-                    slots.streams.clone(),
+                    if lists {
+                        slots.indices.clone()
+                    } else {
+                        Load::Idle
+                    },
+                    if lists {
+                        slots.aliases.clone()
+                    } else {
+                        Load::Idle
+                    },
+                    if lists {
+                        slots.streams.clone()
+                    } else {
+                        Load::Idle
+                    },
                     slots.mapping.clone(),
                     slots.lifecycle.clone(),
                     slots.run.clone(),
@@ -596,6 +838,10 @@ impl SearchTab {
         let d = &mut self.derived;
         d.built = true;
         d.version = version;
+        d.cluster_version = cluster_version;
+        d.answer_version = answer_version;
+        d.saved_version = saved_version;
+        d.dot_colours = dots;
         d.show_hidden = state.show_hidden;
         d.filter.clone_from(&state.filter);
         d.target.clone_from(&self.committed);
@@ -623,7 +869,11 @@ impl SearchTab {
                 .collect();
             // The Overview has a filter of its own; it shares Show Hidden.
             let overview = search::shown_indices(all_indices, state.show_hidden, "");
-            d.overview_rows = overview.iter().map(|i| search::index_row(i)).collect();
+            let (open, closed) = (s.t("nosql-search-open"), s.t("nosql-search-closed"));
+            d.overview_rows = overview
+                .iter()
+                .map(|i| search::index_row(i, (&open, &closed)))
+                .collect();
             d.overview_health = overview.iter().map(|i| i.health.clone()).collect();
             d.overview_note = s.i18n.t_args(
                 "nosql-search-overview-note",
@@ -647,18 +897,20 @@ impl SearchTab {
         }
 
         // The aliases of the target; every alias while none is picked.
-        let all_aliases = aliases.ready().map(Vec::as_slice).unwrap_or_default();
-        d.alias_rows = if self.committed.is_empty() {
-            all_aliases
-                .iter()
-                .map(|a| search::alias_row(a, &yes, &no))
-                .collect()
-        } else {
-            search::aliases_of(all_aliases, &self.committed)
-                .into_iter()
-                .map(|a| search::alias_row(a, &yes, &no))
-                .collect()
-        };
+        if cluster_changed || target_changed {
+            let all_aliases = aliases.ready().map(Vec::as_slice).unwrap_or_default();
+            d.alias_rows = if self.committed.is_empty() {
+                all_aliases
+                    .iter()
+                    .map(|a| search::alias_row(a, &yes, &no))
+                    .collect()
+            } else {
+                search::aliases_of(all_aliases, &self.committed)
+                    .into_iter()
+                    .map(|a| search::alias_row(a, &yes, &no))
+                    .collect()
+            };
+        }
 
         // The mapping, laid out when it is another one than last time.
         let mapping_is_targets = mapping.0 == self.committed;
@@ -731,27 +983,44 @@ impl SearchTab {
             }
         }
 
-        // The hits, laid out when the answer is another one.
+        // The hits, laid out when the answer is another one - and for a
+        // next page, only that page.
         d.run = run;
         let same_answer = match (&d.answer, &answer) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
         };
-        if !same_answer {
-            // A next page keeps the sort and the picked hit; a new search
-            // starts the table over.
-            let next_page = matches!((&d.answer, &answer), (Some(old), Some(new))
-                if old.index == new.index && old.body == new.body
-                    && new.hits.len() >= old.hits.len());
+        if answer_changed && !same_answer {
+            // A next page shares the pages held - the same first page -
+            // and keeps the sort and the picked hit; anything else, the
+            // same body run again included, starts the table over.
+            let next_page = match (&d.answer, &answer) {
+                (Some(old), Some(new)) => search::continues(old, new),
+                _ => false,
+            };
             if !next_page {
                 self.hits = TableState::default();
                 self.picked = None;
+                d.hit_table = search::HitTable::default();
+                d.hit_tree.clear();
+                d.pages_done = 0;
             }
             match &answer {
                 Some(a) => {
-                    let table = search::hit_table(&a.hits);
-                    d.hit_specs = table
+                    let mut held = d.hit_table.rows.len();
+                    for page in &a.pages[d.pages_done.min(a.pages.len())..] {
+                        if d.hit_table.push(page) {
+                            // `_index` went in before other columns: a sort
+                            // held by column number would point elsewhere.
+                            self.hits = TableState::default();
+                        }
+                        search::push_hits_outline(&mut d.hit_tree, page, held);
+                        held += page.len();
+                    }
+                    d.pages_done = a.pages.len();
+                    d.hit_specs = d
+                        .hit_table
                         .columns
                         .iter()
                         .enumerate()
@@ -761,10 +1030,10 @@ impl SearchTab {
                             if c == "_score" { spec.numeric() } else { spec }
                         })
                         .collect();
-                    d.hit_rows = table.rows;
-                    d.hit_tree = search::hits_outline(&a.hits);
-                    d.aggregations = search::outline_of(&a.aggregations);
-                    let shown = search::grouped(a.hits.len() as u64);
+                    if !next_page {
+                        d.aggregations = search::outline_of(&a.aggregations);
+                    }
+                    let shown = search::grouped(a.len() as u64);
                     let total = search::grouped(a.total);
                     let ms = a.took_ms.to_string();
                     d.status = if a.total_is_lower_bound {
@@ -772,7 +1041,7 @@ impl SearchTab {
                             "nosql-search-status-lower",
                             &[("shown", &shown), ("total", &total), ("ms", &ms)],
                         )
-                    } else if a.total == 0 && !a.hits.is_empty() {
+                    } else if a.total == 0 && !a.is_empty() {
                         s.i18n.t_args(
                             "nosql-search-status-untracked",
                             &[("shown", &shown), ("ms", &ms)],
@@ -785,14 +1054,17 @@ impl SearchTab {
                     };
                     d.warnings.clear();
                     if a.failed_shards > 0 {
-                        d.warnings.push(s.i18n.t_args(
-                            "nosql-search-partial",
-                            &[
-                                ("failed", &a.failed_shards.to_string()),
-                                ("shards", &a.shards.to_string()),
-                                ("reason", a.shard_failure.as_deref().unwrap_or("")),
-                            ],
-                        ));
+                        let (failed, shards) = (a.failed_shards.to_string(), a.shards.to_string());
+                        d.warnings.push(match a.shard_failure.as_deref() {
+                            Some(reason) if !reason.trim().is_empty() => s.i18n.t_args(
+                                "nosql-search-partial",
+                                &[("failed", &failed), ("shards", &shards), ("reason", reason)],
+                            ),
+                            _ => s.i18n.t_args(
+                                "nosql-search-partial-bare",
+                                &[("failed", &failed), ("shards", &shards)],
+                            ),
+                        });
                     }
                     if a.timed_out {
                         d.warnings.push(s.t("nosql-search-timed-out"));
@@ -800,7 +1072,8 @@ impl SearchTab {
                 }
                 None => {
                     d.hit_specs.clear();
-                    d.hit_rows.clear();
+                    d.hit_table = search::HitTable::default();
+                    d.pages_done = 0;
                     d.hit_tree.clear();
                     d.aggregations.clear();
                     d.status.clear();
@@ -811,6 +1084,9 @@ impl SearchTab {
         }
 
         // Kibana's saved objects and Open in Kibana (docs/tools/elk.md §7).
+        if !saved_changed {
+            return;
+        }
         let setup = self.session.kibana();
         let saved = self.session.read(|slots| slots.saved.clone());
         let d = &mut self.derived;
@@ -992,6 +1268,10 @@ impl SearchTab {
         let mut picked: Option<String> = None;
         let mut open: Option<Result<String, String>> = None;
         let filtering = !state.filter.trim().is_empty();
+        // An alias is a link to its indices: the same picture in every row,
+        // the kind's Material picture where those are on (CR-0068).
+        let material = s.settings.read().appearance.material_icons("nosql");
+        let alias_icon = hs_ui::fileicons::item_icon(material, "link", ph::LINK);
         egui::ScrollArea::vertical()
             .id_salt("nosql-search-browse")
             .auto_shrink([false, false])
@@ -1033,12 +1313,13 @@ impl SearchTab {
                     d.browse_indices.is_empty(),
                     "nosql-search-no-indices",
                 ) {
-                    for (name, icon) in &d.browse_indices {
+                    culled_rows(ui, d.browse_indices.len(), |ui, i| {
+                        let (name, icon) = &d.browse_indices[i];
                         let selected = state.target == *name;
                         if form::list_row_icon(ui, theme, selected, icon, name, None).clicked() {
                             picked = Some(name.clone());
                         }
-                    }
+                    });
                 }
 
                 section(ui, "nosql-search-aliases", d.browse_aliases.len());
@@ -1048,12 +1329,15 @@ impl SearchTab {
                     d.browse_aliases.is_empty(),
                     "nosql-search-no-aliases",
                 ) {
-                    for name in &d.browse_aliases {
+                    culled_rows(ui, d.browse_aliases.len(), |ui, i| {
+                        let name = &d.browse_aliases[i];
                         let selected = state.target == *name;
-                        if form::list_row(ui, theme, selected, ph::LINK, name, None).clicked() {
+                        if form::list_row_icon(ui, theme, selected, &alias_icon, name, None)
+                            .clicked()
+                        {
                             picked = Some(name.clone());
                         }
-                    }
+                    });
                 }
 
                 section(ui, "nosql-search-streams", d.browse_streams.len());
@@ -1063,12 +1347,13 @@ impl SearchTab {
                     d.browse_streams.is_empty(),
                     "nosql-search-no-streams",
                 ) {
-                    for (name, icon) in &d.browse_streams {
+                    culled_rows(ui, d.browse_streams.len(), |ui, i| {
+                        let (name, icon) = &d.browse_streams[i];
                         let selected = state.target == *name;
                         if form::list_row_icon(ui, theme, selected, icon, name, None).clicked() {
                             picked = Some(name.clone());
                         }
-                    }
+                    });
                 }
 
                 // Kibana's saved objects, each opened in the Browser
@@ -1089,19 +1374,16 @@ impl SearchTab {
                             };
                             form::hint(ui, theme, &s.t(key));
                         }
-                        for (row, tip) in d.saved_rows.iter().zip(&d.saved_tips) {
-                            let r = form::list_row(
-                                ui,
-                                theme,
-                                false,
-                                saved_glyph(row.kind),
-                                &row.title,
-                                None,
-                            );
-                            if r.tip(tip.as_str()).clicked() {
+                        culled_rows(ui, d.saved_rows.len(), |ui, i| {
+                            let row = &d.saved_rows[i];
+                            let icon = saved_icon(material, row.kind);
+                            let r = form::list_row_icon(ui, theme, false, &icon, &row.title, None);
+                            if let Some(tip) = d.saved_tips.get(i)
+                                && r.tip(tip.as_str()).clicked()
+                            {
                                 open = Some(row.url.clone());
                             }
-                        }
+                        });
                         if let Some((shown, total)) = more_of {
                             ui.add_space(form::ROW_GAP);
                             form::hint(
@@ -1163,7 +1445,7 @@ impl SearchTab {
         // The line under the table keeps its place: the table takes what
         // is left above it.
         let note_height = ui.text_style_height(&egui::TextStyle::Body) + form::ROW_GAP;
-        let table_height = (ui.available_height() - note_height).max(120.0);
+        let table_height = (ui.available_height() - note_height).max(TABLE_MIN_HEIGHT);
         let mut clicked: Option<usize> = None;
         ui.allocate_ui(egui::vec2(ui.available_width(), table_height), |ui| {
             let d = &self.derived;
@@ -1242,8 +1524,19 @@ impl SearchTab {
         form::centred_row_wrapped(ui, |ui| {
             ui.label(s.t("nosql-search-quick"));
             let button = form::button_width(ui, ph::LIGHTNING, &s.t("nosql-search-quick-run"));
-            // The field leaves the size and the button their room.
-            let width = (ui.available_width() - button - 190.0)
+            let size_label = ui
+                .painter()
+                .layout_no_wrap(
+                    s.t("nosql-search-size"),
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    theme.text,
+                )
+                .size()
+                .x;
+            // The field leaves the Size, its label and the button their
+            // room, with the row's spacing between the four.
+            let spacing = 3.0 * ui.spacing().item_spacing.x;
+            let width = (ui.available_width() - button - size_label - SIZE_WIDTH - spacing)
                 .clamp(form::FIELD_MIN_WIDTH, form::FIELD_MAX_WIDTH);
             let r = ui.add(
                 form::line_edit(&mut state.quick)
@@ -1255,7 +1548,8 @@ impl SearchTab {
                 quick_run = true;
             }
             ui.label(s.t("nosql-search-size"));
-            ui.add(
+            ui.add_sized(
+                [SIZE_WIDTH, form::field_height(ui)],
                 egui::DragValue::new(&mut state.size).range(1..=search::MAX_RESULT_WINDOW as u32),
             );
             if form::button(ui, theme, ph::LIGHTNING, &s.t("nosql-search-quick-run"))
@@ -1273,6 +1567,7 @@ impl SearchTab {
         });
         ui.add_space(form::PANE_GAP);
         let has_more = self.derived.answer.as_ref().is_some_and(|a| a.has_more());
+        let at_cap = self.derived.answer.as_ref().is_some_and(|a| a.at_cap());
         let (mut run, mut cancel, mut more) = (false, false, false);
         form::centred_row_wrapped(ui, |ui| {
             ui.spacing_mut().item_spacing.x = form::BUTTON_GAP;
@@ -1287,7 +1582,11 @@ impl SearchTab {
                 theme,
                 &format!("{} {}", ph::PLAY, s.t("nosql-search-run")),
             )
-            .tip(s.i18n.t_args("nosql-search-run-tip", &[("key", &key)]))
+            .tip(if key.is_empty() {
+                s.t("nosql-search-run-tip-no-key")
+            } else {
+                s.i18n.t_args("nosql-search-run-tip", &[("key", &key)])
+            })
             .clicked()
             {
                 run = true;
@@ -1303,7 +1602,11 @@ impl SearchTab {
             ui.add_enabled_ui(has_more && !running, |ui| {
                 if form::button(ui, theme, ph::ARROW_LINE_DOWN, &s.t("nosql-search-more"))
                     .tip(s.t("nosql-search-more-tip"))
-                    .tip_disabled(s.t("nosql-search-more-none"))
+                    .tip_disabled(if at_cap {
+                        more_cap(s)
+                    } else {
+                        s.t("nosql-search-more-none")
+                    })
                     .clicked()
                 {
                     more = true;
@@ -1311,15 +1614,7 @@ impl SearchTab {
             });
         });
         if quick_run {
-            match search::quick_body(&state.quick, state.size) {
-                Ok(body) => {
-                    self.set_body(&body, state);
-                    run = true;
-                }
-                Err(e) => {
-                    self.refusal = Some(s.i18n.t_args("nosql-search-bad-quick", &[("error", &e)]));
-                }
-            }
+            self.quick_search(s, state);
         }
         if run {
             self.run(s, state);
@@ -1378,7 +1673,7 @@ impl SearchTab {
             ui.add_space(form::PANE_GAP);
         }
         for warning in &self.derived.warnings {
-            ui.label(egui::RichText::new(warning).color(theme.warning));
+            form::note(ui, theme, ph::WARNING, warning);
             ui.add_space(form::PANE_GAP);
         }
         let Some(answer) = self.derived.answer.clone() else {
@@ -1394,7 +1689,7 @@ impl SearchTab {
                 let table = DataTable {
                     theme,
                     columns: &d.hit_specs,
-                    rows: &d.hit_rows,
+                    rows: &d.hit_table.rows,
                     row_height: hs_ui::table::ROW_HEIGHT,
                     show_filter: false,
                     copy_row_label: &s.t("nosql-copy-row"),
@@ -1412,30 +1707,25 @@ impl SearchTab {
                 if self.derived.hit_tree.is_empty() {
                     form::hint(ui, theme, &s.t("nosql-search-no-hits"));
                 } else {
+                    // A hit's line wears a document's picture, as its
+                    // preview's header does (CR-0068).
+                    let material = s.settings.read().appearance.material_icons("nosql");
+                    let icon = hs_ui::fileicons::item_icon(material, "document", ph::FILE_TEXT);
                     pick = outline(
                         ui,
                         theme,
                         "nosql-search-tree",
                         &self.derived.hit_tree,
                         self.picked,
+                        Some(&icon),
                     );
                 }
             }
             HitView::Json => {
-                if answer.hits.is_empty() {
+                if answer.is_empty() {
                     form::hint(ui, theme, &s.t("nosql-search-no-hits"));
                 } else {
-                    // Laid out when the view is first shown for an answer,
-                    // not for every answer: ten thousand hits are megabytes.
-                    let stale = self
-                        .hits_json_of
-                        .as_ref()
-                        .is_none_or(|of| !Arc::ptr_eq(of, &answer));
-                    if stale {
-                        let all: Vec<Value> = answer.hits.iter().map(search::hit_json).collect();
-                        self.hits_json.set(&flatten::pretty(&Value::Array(all)));
-                        self.hits_json_of = Some(answer.clone());
-                    }
+                    self.lay_out_hits_json(&answer);
                     form::well(ui, theme, None, |ui| {
                         self.hits_json.show(ui, theme);
                     });
@@ -1451,16 +1741,50 @@ impl SearchTab {
                         "nosql-search-aggregations",
                         &self.derived.aggregations,
                         None,
+                        None,
                     );
                 }
             }
         }
         if let Some(i) = pick
-            && let Some(hit) = answer.hits.get(i)
+            && let Some(hit) = answer.hit(i)
         {
             self.picked = Some(i);
             self.hit.set(&flatten::pretty(&search::hit_json(hit)));
         }
+    }
+
+    /// The JSON view's text: built when the view is shown, not with every
+    /// answer, and for a next page only that page's hits are added to it.
+    fn lay_out_hits_json(&mut self, answer: &Answer) {
+        let Some(first) = answer.pages.first() else {
+            return;
+        };
+        let done = match &self.hits_json_of {
+            Some((of, n)) if Arc::ptr_eq(of, first) => *n,
+            _ => {
+                self.hits_json_text.clear();
+                0
+            }
+        };
+        if done == answer.pages.len() && self.hits_json_of.is_some() {
+            return;
+        }
+        for hit in answer.pages[done..].iter().flat_map(|p| p.iter()) {
+            if !self.hits_json_text.is_empty() {
+                self.hits_json_text.push_str(",\n");
+            }
+            for (n, line) in flatten::pretty(&search::hit_json(hit)).lines().enumerate() {
+                if n > 0 {
+                    self.hits_json_text.push('\n');
+                }
+                self.hits_json_text.push_str("  ");
+                self.hits_json_text.push_str(line);
+            }
+        }
+        self.hits_json
+            .set(&format!("[\n{}\n]", self.hits_json_text));
+        self.hits_json_of = Some((first.clone(), answer.pages.len()));
     }
 
     /// The picked hit's JSON, in the column right of the hits: the
@@ -1471,7 +1795,7 @@ impl SearchTab {
             self.derived
                 .answer
                 .as_ref()
-                .and_then(|a| a.hits.get(i))
+                .and_then(|a| a.hit(i))
                 .map(|h| (h.id.clone(), h.index.clone()))
         }) else {
             self.picked = None;
@@ -1490,15 +1814,23 @@ impl SearchTab {
         ui.add_space(form::PANE_GAP);
         let material = s.settings.read().appearance.material_icons("nosql");
         form::centred_row(ui, |ui| {
-            match hs_ui::fileicons::item_icon(material, "document", ph::FILE_TEXT) {
-                TreeIcon::Image(src) => {
-                    ui.add(egui::Image::new(src).fit_to_exact_size(egui::Vec2::splat(16.0)));
-                }
-                TreeIcon::Glyph(g) => {
-                    ui.label(egui::RichText::new(g).color(theme.accent));
-                }
-            }
-            ui.add(egui::Label::new(egui::RichText::new(&id).strong()).truncate());
+            let icon = hs_ui::fileicons::item_icon(material, "document", ph::FILE_TEXT);
+            hs_ui::fileicons::show_icon(ui, &icon, form::MARK_SIZE, theme.accent);
+            // The id gives way to the index's name, which stays whole.
+            let index_width = ui
+                .painter()
+                .layout_no_wrap(
+                    index.clone(),
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    theme.text_muted,
+                )
+                .size()
+                .x;
+            let id_width =
+                (ui.available_width() - index_width - ui.spacing().item_spacing.x).max(0.0);
+            ui.allocate_ui(egui::vec2(id_width, ui.available_height()), |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(&id).strong()).truncate());
+            });
             ui.label(egui::RichText::new(&index).color(theme.text_muted));
         });
         ui.add_space(form::PANE_GAP);
@@ -1707,17 +2039,19 @@ impl SearchTab {
             return;
         }
         let specs = [
-            ColumnSpec::new(s.t("nosql-search-col-index"), 240.0),
+            // Floors that add up to 1,040 px, inside a usual work pane
+            // (ui.md: a table fits its pane); spare width is shared out.
+            ColumnSpec::new(s.t("nosql-search-col-index"), 200.0),
             ColumnSpec::new(s.t("nosql-search-col-managed"), 90.0),
-            ColumnSpec::new(s.t("nosql-search-col-policy"), 160.0),
+            ColumnSpec::new(s.t("nosql-search-col-policy"), 140.0),
             ColumnSpec::new(s.t("nosql-search-col-phase"), 90.0),
             ColumnSpec::new(s.t("nosql-search-col-action"), 120.0),
-            ColumnSpec::new(s.t("nosql-search-col-step"), 160.0),
+            ColumnSpec::new(s.t("nosql-search-col-step"), 140.0),
             ColumnSpec::new(s.t("nosql-search-col-age"), 80.0),
-            ColumnSpec::new(s.t("nosql-search-col-error"), 280.0),
+            ColumnSpec::new(s.t("nosql-search-col-error"), 180.0),
         ];
         let note_height = ui.text_style_height(&egui::TextStyle::Body) + form::ROW_GAP;
-        let table_height = (ui.available_height() - note_height).max(120.0);
+        let table_height = (ui.available_height() - note_height).max(TABLE_MIN_HEIGHT);
         ui.allocate_ui(egui::vec2(ui.available_width(), table_height), |ui| {
             let table = DataTable {
                 theme,
@@ -1748,8 +2082,8 @@ fn outline(
     salt: &str,
     rows: &[OutlineRow],
     picked: Option<usize>,
+    hit_icon: Option<&TreeIcon>,
 ) -> Option<usize> {
-    const INDENT: f32 = 16.0;
     let row_height = hs_ui::table::ROW_HEIGHT;
     let mut clicked = None;
     egui::ScrollArea::both()
@@ -1761,13 +2095,18 @@ fn outline(
                 ui.spacing_mut().interact_size.y = row_height;
                 ui.horizontal(|ui| {
                     ui.set_min_height(row_height);
-                    ui.add_space(INDENT * row.depth as f32);
+                    ui.add_space(hs_ui::tree::INDENT * row.depth as f32);
                     match row.hit {
                         Some(i) => {
-                            let button = egui::Button::selectable(
-                                picked == Some(i),
-                                format!("{} {}", ph::FILE_TEXT, row.key),
-                            );
+                            if let Some(icon) = hit_icon {
+                                hs_ui::fileicons::show_icon(
+                                    ui,
+                                    icon,
+                                    form::MARK_SIZE,
+                                    theme.accent,
+                                );
+                            }
+                            let button = egui::Button::selectable(picked == Some(i), &row.key);
                             if form::add_selectable(ui, button).clicked() {
                                 clicked = Some(i);
                             }
@@ -1809,5 +2148,63 @@ mod tests {
             state_of(&Load::<u8>::Failed("No.".into())),
             Load::Failed("No.".into())
         );
+    }
+
+    /// Each part is laid out again when its own input changed, and only
+    /// then; a switch between dark and light repaints the health dots
+    /// (review of 2026-12-04: they kept the old theme's colours).
+    #[test]
+    fn each_part_is_laid_out_again_when_its_own_input_changed() {
+        let state = SearchState::default();
+        let dark = Theme::dark();
+        let light = Theme::light();
+        let dots = |t: &Theme| [t.success, t.warning, t.error, t.text_muted];
+        let stamps = |version, cluster, answer, saved| Stamps {
+            version,
+            cluster,
+            answer,
+            saved,
+        };
+        let laid_out = Derived {
+            built: true,
+            version: 4,
+            cluster_version: 2,
+            answer_version: 1,
+            saved_version: 1,
+            dot_colours: dots(&dark),
+            ..Default::default()
+        };
+        // Nothing changed: nothing to do.
+        assert_eq!(
+            changes(&laid_out, &stamps(4, 2, 1, 1), &state, "", dots(&dark)),
+            None
+        );
+        // A search answered: the hits alone.
+        assert_eq!(
+            changes(&laid_out, &stamps(5, 2, 2, 1), &state, "", dots(&dark)),
+            Some(Changes {
+                cluster: false,
+                target: false,
+                answer: true,
+                saved: false
+            })
+        );
+        // The cluster's lists were read again: not the hits.
+        let c = changes(&laid_out, &stamps(5, 3, 1, 1), &state, "", dots(&dark)).unwrap();
+        assert!(c.cluster && !c.answer && !c.saved);
+        // The theme changed, and nothing was read: the dots are painted
+        // again.
+        let c = changes(&laid_out, &stamps(4, 2, 1, 1), &state, "", dots(&light)).unwrap();
+        assert!(c.cluster && !c.answer);
+        // Another target: its aliases and the Kibana button.
+        let c = changes(
+            &laid_out,
+            &stamps(4, 2, 1, 1),
+            &state,
+            "hs-logs",
+            dots(&dark),
+        )
+        .unwrap();
+        assert!(c.target && c.saved && !c.cluster);
     }
 }

@@ -85,6 +85,14 @@ pub struct ElasticConfig {
 pub const SIGN_IN_IN_ADDRESS: &str =
     "Put the sign-in in the Credential fields, not in the address.";
 
+/// What a profile resolved without the part its credential kind needs is
+/// told, and an address that is not `http` or `https`. Named, so a tab
+/// can say them in the reader's language.
+pub const ENTER_USERNAME: &str = "Enter the username.";
+pub const ENTER_TOKEN: &str = "Enter the token.";
+pub const ENTER_API_KEY: &str = "Enter the API key.";
+pub const ADDRESS_SCHEME: &str = "The server's address must start with http:// or https://.";
+
 /// Where an address's sign-in is: the bytes of `user:password@` before its
 /// host, where it has one. Read from the text, so an address that is not
 /// one yet (no scheme, a `{{variable}}`) is still looked at.
@@ -183,9 +191,7 @@ impl ElasticFields {
             return Err(AuthError::Secret(SIGN_IN_IN_ADDRESS.into()));
         }
         if !(url.starts_with("http://") || url.starts_with("https://")) {
-            return Err(AuthError::Secret(
-                "The server's address must start with http:// or https://.".into(),
-            ));
+            return Err(AuthError::Secret(ADDRESS_SCHEME.into()));
         }
         Ok(url)
     }
@@ -219,9 +225,9 @@ impl ElasticFields {
             .allowed(AUTH_KINDS)
             .resolve(secrets, lookup)?;
         let missing = match &auth {
-            Auth::Password { user, .. } if user.trim().is_empty() => Some("Enter the username."),
-            Auth::Token { token, .. } if token.trim().is_empty() => Some("Enter the token."),
-            Auth::ApiKey { key, .. } if key.trim().is_empty() => Some("Enter the API key."),
+            Auth::Password { user, .. } if user.trim().is_empty() => Some(ENTER_USERNAME),
+            Auth::Token { token, .. } if token.trim().is_empty() => Some(ENTER_TOKEN),
+            Auth::ApiKey { key, .. } if key.trim().is_empty() => Some(ENTER_API_KEY),
             _ => None,
         };
         if let Some(what) = missing {
@@ -349,12 +355,16 @@ pub struct Index {
     pub size_bytes: u64,
     pub primaries: u32,
     pub replicas: u32,
+    /// The server's `index.hidden` setting: an index made hidden whatever
+    /// its name (OpenSearch's `top_queries-*`, a user's own).
+    pub hidden_setting: bool,
 }
 
 impl Index {
-    /// A `.`-prefixed index is the server's own.
+    /// A hidden index: one whose name starts with a dot - the server's
+    /// own - or one the server hides by its `index.hidden` setting.
     pub fn hidden(&self) -> bool {
-        self.name.starts_with('.')
+        self.name.starts_with('.') || self.hidden_setting
     }
 }
 
@@ -525,11 +535,25 @@ impl Elastic {
     /// Every index - open, closed and hidden - by name. The hidden ones
     /// are asked for too (the backing indices of a data stream are
     /// hidden): a list that wants none drops them by [`Index::hidden`].
+    ///
+    /// `_cat/indices` has no column for an index's `index.hidden` setting,
+    /// so the setting is asked for beside it, for every index at once
+    /// (`_all/_settings/index.hidden`, which names only the indices that
+    /// set it). A credential that may not read settings is no failure: the
+    /// leading dot alone then decides.
     pub async fn indices(&self) -> Result<Vec<Index>> {
-        let v = self
-            .get("/_cat/indices?format=json&bytes=b&expand_wildcards=all")
-            .await?;
-        Ok(parse_indices(&v))
+        let (listed, hidden) = tokio::join!(
+            self.get("/_cat/indices?format=json&bytes=b&expand_wildcards=all"),
+            self.get("/_all/_settings/index.hidden?expand_wildcards=all&flat_settings=true"),
+        );
+        let mut indices = parse_indices(&listed?);
+        if let Ok(settings) = hidden {
+            let hidden = parse_hidden(&settings);
+            for index in &mut indices {
+                index.hidden_setting = hidden.contains(&index.name);
+            }
+        }
+        Ok(indices)
     }
 
     /// Every data stream, by name. None on a server that has no such API
@@ -840,11 +864,32 @@ pub fn parse_indices(v: &Value) -> Vec<Index> {
             size_bytes: count(i, "store.size"),
             primaries: count(i, "pri") as u32,
             replicas: count(i, "rep") as u32,
+            hidden_setting: false,
         })
         .filter(|i| !i.name.is_empty())
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+/// The indices `GET /_all/_settings/index.hidden?flat_settings=true` says
+/// are hidden. The setting is a string (`"true"`) as the server writes it,
+/// and a bool where something set it as one.
+pub fn parse_hidden(v: &Value) -> std::collections::HashSet<String> {
+    v.as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, body)| {
+            matches!(
+                body.pointer("/settings/index.hidden"),
+                Some(Value::Bool(true))
+            ) || body
+                .pointer("/settings/index.hidden")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.eq_ignore_ascii_case("true"))
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
 }
 
 /// The rows of `GET /_cat/aliases?format=json`, by alias then index. The

@@ -61,6 +61,33 @@ fn profile_place(c: &hs_core::connections::ConnectionProfile, with_user: bool) -
     }
 }
 
+/// Why an Elasticsearch profile could not be resolved, in the reader's
+/// language: the sentences the document stores use for a locked vault
+/// and an undefined variable, and the connection form's for a sign-in in
+/// the address; a credential half filled in and an address that is not
+/// `http` or `https` have their own. What the vault itself said (a secret
+/// it does not hold) is shown as the document stores show it.
+fn auth_sentence(s: &Services, e: &hs_core::service_auth::AuthError) -> String {
+    use hs_core::elastic::{
+        ADDRESS_SCHEME, ENTER_API_KEY, ENTER_TOKEN, ENTER_USERNAME, SIGN_IN_IN_ADDRESS,
+    };
+    use hs_core::service_auth::AuthError;
+    match e {
+        AuthError::VaultLocked => s.t("nosql-vault-locked"),
+        AuthError::MissingVariables(v) => s
+            .i18n
+            .t_args("nosql-missing-vars", &[("names", &v.join(", "))]),
+        AuthError::Secret(why) => match why.as_str() {
+            SIGN_IN_IN_ADDRESS => s.t("conn-elastic-url-sign-in"),
+            ENTER_USERNAME => s.t("nosql-elastic-enter-user"),
+            ENTER_TOKEN => s.t("nosql-elastic-enter-token"),
+            ENTER_API_KEY => s.t("nosql-elastic-enter-api-key"),
+            ADDRESS_SCHEME => s.t("nosql-elastic-scheme"),
+            other => hs_core::fmt::sentence(other),
+        },
+    }
+}
+
 /// How wide the container tree is beside the documents.
 const TREE_WIDTH: f32 = 230.0;
 /// Documents per page unless the user changes it.
@@ -167,6 +194,9 @@ pub struct NoSqlTool {
     search: Option<SearchTab>,
     /// The dashboard's Elasticsearch cards' health (docs/tools/elk.md §8).
     health: crate::health::Board,
+    /// This is the activity's home tab, the dashboard: only it lists
+    /// Refresh Cluster Health, the one place that command acts.
+    home: bool,
 }
 
 impl NoSqlTool {
@@ -197,6 +227,7 @@ impl NoSqlTool {
             show_tree: true,
             search: None,
             health: crate::health::Board::default(),
+            home: false,
         }
     }
 
@@ -219,21 +250,9 @@ impl NoSqlTool {
                     self.health.start(&profile.id, Read::VaultLocked);
                     continue;
                 }
-                Err(AuthError::MissingVariables(v)) => {
-                    let why = s
-                        .i18n
-                        .t_args("nosql-missing-vars", &[("names", &v.join(", "))]);
-                    self.health.start(&profile.id, Read::Failed(why));
-                    continue;
-                }
-                Err(AuthError::Secret(why)) if why == hs_core::elastic::SIGN_IN_IN_ADDRESS => {
-                    let why = s.t("conn-elastic-url-sign-in");
-                    self.health.start(&profile.id, Read::Failed(why));
-                    continue;
-                }
                 Err(other) => {
-                    let why = hs_core::fmt::sentence(&other.to_string());
-                    self.health.start(&profile.id, Read::Failed(why));
+                    self.health
+                        .start(&profile.id, Read::Failed(auth_sentence(s, &other)));
                     continue;
                 }
             };
@@ -277,14 +296,7 @@ impl NoSqlTool {
                 let kibana = match fields.kibana_url(&lookup) {
                     Ok(base) if base.is_empty() => KibanaSetup::NoUrl,
                     Ok(base) => KibanaSetup::Ready(KibanaConfig::for_cluster(&config, &base)),
-                    Err(AuthError::Secret(why)) if why == hs_core::elastic::SIGN_IN_IN_ADDRESS => {
-                        KibanaSetup::Unusable(s.t("conn-elastic-url-sign-in"))
-                    }
-                    Err(AuthError::MissingVariables(v)) => KibanaSetup::Unusable(
-                        s.i18n
-                            .t_args("nosql-missing-vars", &[("names", &v.join(", "))]),
-                    ),
-                    Err(other) => KibanaSetup::Unusable(other.to_string()),
+                    Err(e) => KibanaSetup::Unusable(auth_sentence(s, &e)),
                 };
                 let mut tab = SearchTab::new(s, config, &mut self.state.search);
                 tab.set_kibana(s, kibana);
@@ -292,16 +304,7 @@ impl NoSqlTool {
             }
             Err(e) => {
                 self.waiting_for_vault = e == AuthError::VaultLocked;
-                self.conn_error = Some(match e {
-                    AuthError::VaultLocked => s.t("nosql-vault-locked"),
-                    AuthError::MissingVariables(v) => s
-                        .i18n
-                        .t_args("nosql-missing-vars", &[("names", &v.join(", "))]),
-                    AuthError::Secret(why) if why == hs_core::elastic::SIGN_IN_IN_ADDRESS => {
-                        s.t("conn-elastic-url-sign-in")
-                    }
-                    other => other.to_string(),
-                });
+                self.conn_error = Some(auth_sentence(s, &e));
             }
         }
     }
@@ -678,8 +681,15 @@ impl Tool for NoSqlTool {
             c("nosql.refresh", "NoSQL: Refresh Containers"),
             c("nosql.reconnect", "NoSQL: Reconnect"),
             c("nosql.ai", "NoSQL: AI Assistant"),
-            c("nosql.health.refresh", "NoSQL: Refresh Cluster Health"),
         ]
+        .into_iter()
+        // The dashboard's health is the home tab's: a connection's tab
+        // has nothing for it to refresh.
+        .chain(
+            self.home
+                .then(|| c("nosql.health.refresh", "NoSQL: Refresh Cluster Health")),
+        )
+        .collect()
     }
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
@@ -734,7 +744,7 @@ impl Tool for NoSqlTool {
             }
             // The dashboard asks its clusters again the next time it is
             // drawn (elk.md §8).
-            "nosql.health.refresh" => {
+            "nosql.health.refresh" if self.home => {
                 self.health.refresh();
                 true
             }
@@ -1116,6 +1126,7 @@ impl NoSqlTool {
     fn body(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
         // The activity's home tab lists what is open rather than being
         // one of them.
+        self.home = cx.is_home;
         if cx.is_home {
             self.dashboard(ui, cx);
             return;
@@ -1323,7 +1334,7 @@ impl NoSqlTool {
             return;
         };
         self.assistant.set_context(
-            "Elasticsearch search",
+            s.t("nosql-search-ai-label"),
             tab.assistant_context(&self.conn_name, &self.state.search),
         );
         if self.assistant.quick_actions.is_empty() {

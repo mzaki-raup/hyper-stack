@@ -551,6 +551,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **SFTP `write()`** needs `create()` for new files (see Build and Dependency).
 - **Clipboard copy** from SFTP downloads to `HyperStackData/tmp/` first (see Windows).
 - **Connection profile file names.** `ConnectionStore::file_for` derives the file name from the profile's name (slugified). A hand-written fixture saved under any other name is duplicated on the first write, so the store holds two profiles with the same id. Write fixtures through the app, or name the file exactly `slug(name).toml`.
+- **Test Connection read the text box, not the form.** Settings built the profile it tests from the TOML text beside the form (`fields_text`) for every kind not on an exception list; the NoSQL form edits the draft's fields and never writes that text, so for MongoDB, CouchDB, Qdrant and Cassandra an unsaved edit was not what got tested - the saved profile was. It showed when Add a Translation replaced a row and the test still went to the old address (BUG-0104). A kind with a form of its own belongs in `settings_ui::test_profile`'s list; check a new form there (2026-12-04).
 - **Vault-locked forms.** `store_typed_secrets` used to warn and continue when the vault was locked, so the typed password was saved in the TOML. It now returns `false`, and the form must not save. Any new form must check that result before `upsert`.
 - **SSH Follow Shell Folder** reads the xterm title (`user@host: dir`). A remote prompt that doesn't set it leaves the file pane where it is.
 

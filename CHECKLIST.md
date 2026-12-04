@@ -262,7 +262,7 @@ store that already exists.
 | Kubernetes | Completed | In the Container activity, 2026-10-24: contexts, namespaces, workloads, pod logs/exec/port-forward, describe, apply with a dry-run diff |
 | gRPC, mock server, OpenAPI export | Pending | |
 | SQL: ER diagram, DDL, schema/data compare, ClickHouse/DuckDB | Completed | ER diagram, DDL and the compares in phase H (2026-10-31); ClickHouse and DuckDB with FEAT-0068 (2026-11-01), verified by `tests/engines.rs` and on screen |
-| NoSQL: Cassandra/ScyllaDB | In-Progress | Depth phase I (FEAT-0172 to FEAT-0174), 2026-12-04: the connection, keyspaces → tables → rows with paging by state and reviewed writes, the CQL console; Cassandra 5.0.9 on the bench; ScyllaDB untested (none on the bench); the gate and part of the on-screen check open |
+| NoSQL: Cassandra/ScyllaDB | In-Progress | Depth phase I (FEAT-0172 to FEAT-0174), 2026-12-04: the connection, keyspaces → tables → rows with paging by state and reviewed writes, the CQL console; Cassandra 5.0.9 on the bench; ScyllaDB untested (none on the bench); Address Translation for nodes advertised at an address this machine cannot reach (FEAT-0175, seen on screen); the gate and part of the on-screen check open |
 | Forge integration (GitHub/GitLab/Forgejo) | In-Progress | Project listing, clone and avatars done (Git activity phase 4, 2026-10-29); a tab per host with its repositories, the Files view, shallow clones and clone into a picked folder (FEAT-0100 to FEAT-0102, CR-0053, 2026-11-05); PRs, issues and CI status built 2026-12-03 (depth phase J, FEAT-0162 to FEAT-0166), with the on-screen checks of the row menus and the gate open |
 | Plugin API (WASM) | Pending | |
 | Detachable tabs, audit log, presentation mode | Pending | |

@@ -13,7 +13,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ### Added
 
-- NoSQL: **Address Translation** for a Cassandra connection - rows of the address a node advertises and the one this machine reaches it at (a host or IP, resolved when the session opens, `{{variables}}` allowed) in an editable table under Server in Settings → Connections, rows that do not parse said under it and blocking Save; a node not in the list is reached as it advertises; when a node's advertised address does not answer, the error names it and Test Connection and the tab offer **Add a Translation** to the first contact point (FEAT-0175)
+- NoSQL: **Address Translation** for a Cassandra connection - rows of the address a node advertises and the one this machine reaches it at (a host or IP, resolved when the session opens, `{{variables}}` allowed) in an editable table under Server in Settings → Connections, rows that do not parse said under it and blocking Save; a node not in the list is reached as it advertises; when a node's advertised address does not answer, the error names it and Test Connection and the tab offer **Add a Translation** to the first contact point (in the tab beside Try Again, one row of buttons) (FEAT-0175)
+
+### Fixed
+
+- NoSQL: Test Connection tries a connection as the form shows it - an edit not yet saved is what gets tested, for MongoDB, CouchDB, Qdrant and Cassandra alike; it tried the saved profile (BUG-0104)
 
 ## 0.163.0 — 2026-12-04
 

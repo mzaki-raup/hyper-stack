@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.20.0
 Features : FEAT-0175
-Bugs : BUG-0103
+Bugs : BUG-0104
 Change Request : CR-0104
 ```
 
@@ -178,8 +178,20 @@ Change Request : CR-0104
 - [x] The unreachable-address error naming the address, and Add a Translation — 2026-12-04: live, the error names "127.0.0.1:9042 (reached at 127.0.0.1:1)" and `advertised_addresses` reads 127.0.0.1:9042 back; the draft helper and the tab's command tested headlessly; the buttons not yet seen on screen
 - [x] Test: parse (IP with and without port, IPv6, a host name refused on the advertised side, variables), the translator's mapping (in the list, not in the list, the default port), the profile round trip; live against `HS_CASSANDRA`: a list that sends the bench node to a wrong port fails naming the translated address, one that maps it to `localhost:9042` (a host name, resolved when the session opens) connects - `127.0.0.2` does not reach the bench here (WSL forwards 127.0.0.1 only) — 2026-12-04: the unit tests above; live `cassandra_address_translation_moves_a_node` (127.0.0.1:9042 → 127.0.0.1:1 refused naming 127.0.0.1:1; → localhost:9042 connects, Cassandra 5.0.9); 7 of 7 Cassandra live tests pass
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — the bench Cassandra: the table in the form, a bad row refused, a translation that breaks the connect and its error with Add a Translation, a working one; the form through *Checking a screen*
-- [ ] Docs: spec (*As built*) · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] App: `--data-dir ./tmp-data` — the bench Cassandra: the table in the form, a bad row refused, a translation that breaks the connect and its error with Add a Translation, a working one; the form through *Checking a screen* — 2026-12-04, seen on screen by the coordinator (debug builds of b53a816 and 7cf1cc8, bench, 1736 x 900): the Address Translation table under Server (header band, two field columns, the remove icon, Add Translation, the hint); a row `cass-1 → localhost` said in red under it ("Row 2: the advertised address is an IP address…") and removed; a saved row `127.0.0.1:9042 → 127.0.0.1:1` breaking the connect, the tab's error naming "127.0.0.1:9042 (reached at 127.0.0.1:1)" with Try Again and Add a Translation for 127.0.0.1:9042 on one row of standard buttons, which opened the form with the row replaced; the reachable side changed to `localhost:9042`, unsaved, and Test Connection "Connected. Cassandra 5.0.9 · hs-bench · dc1". Not seen: Save refused with a bad row (the scratch folder had no vault, so Save was not pressed; headless `a_cassandra_translation_row_that_does_not_parse_blocks_save` covers it) and a `{{variable}}` row
+- [x] Docs: spec (*As built*) · README · CHANGELOG · CHECKLIST · GOTCHAS — 2026-12-04: nosql.md *As built* with the fix round, the README's Cassandra text with `nosql-cassandra-translation.png`, CHANGELOG Added and BUG-0104's Fixed line, the CHECKLIST Cassandra row, GOTCHAS (the translated node's address, the driver's map translator, Test Connection reading the TOML text)
+
+### BUG-0104 · NoSQL: Test Connection tried the saved profile, not the form
+- **State:** In-Progress · **Spec:** docs/tools/nosql.md §11 (Test connection button)
+- **Branch:** feat/cassandra-address-translation
+- **Source:** found 2026-12-04 by the on-screen check of FEAT-0175: with Add a Translation's row on the form, unsaved, Test Connection failed with the saved row's address
+- **Scope:** every NoSQL kind (MongoDB, CouchDB, Qdrant, Cassandra) built Test Connection's profile from the TOML text beside the form, which the NoSQL form never updates, so an unsaved edit on the form was not what got tested - the saved profile was. The NoSQL kinds now take their fields from the draft (`settings_ui::test_profile`), as the other forms' kinds already did
+- [x] Test: `test_connection_uses_the_forms_translation_rows` (hyperstack) - a draft whose translation row differs from the text beside it is tested with the draft's — 2026-12-04, 7cf1cc8 (it did not compile before the fix: the profile was built inline from the text)
+- [x] Fix: `settings_ui::test_profile` — 2026-12-04, 7cf1cc8
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — an edited, unsaved connection of each NoSQL kind tested as the form shows it — 2026-12-04: Cassandra seen on screen (the unsaved `localhost:9042` row tested and connected); MongoDB, CouchDB and Qdrant not seen on screen
+- [x] Docs: CHANGELOG · GOTCHAS — 2026-12-04
+
 
 ## v0.19.0 — Planned
 

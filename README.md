@@ -687,6 +687,10 @@ protected environment until Allow Writes, refuse every write; there
 `TRUNCATE` and `DROP` are refused outright. ScyllaDB is the same kind,
 named in Test Connection, but has not been tried against a server here.
 
+| | |
+|---|---|
+| ![Address Translation](docs/screenshots/nosql-cassandra-translation.png) | **Address Translation** - a node in a container or behind NAT advertises an address this machine may not reach. Under Server, rows of **Advertised Address** (an IP, as the node reports it) and **Reachable Address** (a host or IP, resolved when the session opens; `{{variables}}` allowed; a port left out is the Port above) send that node elsewhere; a node not in the list is reached as it advertises. A row that does not parse is said under the table and Save waits for it. When a node does not answer, the error names it (and where a translation sent it), and Test Connection and the tab offer **Add a Translation**, a row from that address to the first contact point, for you to check and save |
+
 For every store, a failed Find is said in the pane, each table or
 collection keeps its own filter, and a read in flight can be cancelled
 (**Cancel** beside the spinner, or **NoSQL: Cancel the Read**).

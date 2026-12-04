@@ -37,6 +37,19 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-04: Cassandra - Address Translation (FEAT-0175)
+
+Taken from the `feat/cassandra-address-translation` debug build on a
+scratch `--data-dir` at 1736 x 900, against the bench's Cassandra 5.0.9.
+
+- `nosql-cassandra-translation.png` - Settings → Connections → the bench
+  Cassandra profile: the Address Translation table under Server with its
+  rows, Add Translation and the hint.
+
+Made as the other Cassandra ones: the window driven from behind with
+posted input, captured with `PrintWindow`, then quantised with
+`magick <in> -colors 256 -depth 8 <out>`.
+
 ## 2026-12-04: Cassandra - rows paged by state and the CQL console (FEAT-0172 to FEAT-0174)
 
 Taken from the `feat/depth-i-cassandra` debug build (6c04d13) on a

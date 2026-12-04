@@ -656,6 +656,11 @@ tables and views.
   to the first contact point, replacing a row for the same address) to
   the form; in the tab it opens the connection's form with the row
   added. Either way the user saves.
+- Fix round (seen on screen): Test Connection tries the form as it
+  stands - Add a Translation's row, unsaved, is what gets tested (it
+  tried the saved profile, for every NoSQL kind: BUG-0104); and in the
+  tab's connect error **Try Again** and **Add a Translation for …** are
+  one wrapping row of standard buttons.
 
 ## Elasticsearch / OpenSearch (depth phase M, 2026-12-03)
 

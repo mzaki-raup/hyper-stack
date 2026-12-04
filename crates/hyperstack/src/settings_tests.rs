@@ -664,6 +664,29 @@ fn a_cassandra_translation_row_that_does_not_parse_blocks_save() {
     assert_eq!(added.reachable, "127.0.0.1:9042");
 }
 
+/// Test Connection tries the form's Address Translation rows, not the
+/// saved profile's: Add a Translation edits the draft, and the stale TOML
+/// text beside it must not win (FEAT-0175 fix round).
+#[test]
+fn test_connection_uses_the_forms_translation_rows() {
+    let state = cassandra_state(false, "");
+    let (mut draft, _) = state.conn_draft.clone().unwrap();
+    // What was saved: a row to a closed port, as the text beside the form.
+    let mut saved = tool_nosql::profile::NoSqlFields::from_table("cassandra", &draft.fields);
+    saved.translations = vec![tool_nosql::profile::Translation {
+        advertised: "127.0.0.1:9042".into(),
+        reachable: "127.0.0.1:1".into(),
+    }];
+    saved.write_into(&mut draft.fields);
+    let saved_text = toml::to_string_pretty(&draft.fields).unwrap();
+    // On the form: Add a Translation replaced it.
+    settings_ui::add_translation_to_draft(&mut draft, "127.0.0.1:9042");
+    let probe = settings_ui::test_profile(&draft, &saved_text);
+    let f = tool_nosql::profile::NoSqlFields::from_table("cassandra", &probe.fields);
+    assert_eq!(f.translations.len(), 1);
+    assert_eq!(f.translations[0].reachable, "127.0.0.1:9042");
+}
+
 /// CR-0038: the database form states what Oracle and Db2 need on this
 /// machine, in the bundled locale, whether or not the driver is installed.
 #[test]

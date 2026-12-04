@@ -5743,18 +5743,7 @@ fn conn_detail(
         }
     }
     if start_test {
-        // Test what is on the form, not what was last saved.
-        let mut probe = draft.clone();
-        if !matches!(probe.kind.as_str(), "ssh" | "s3" | "db" | "elasticsearch")
-            && !hs_core::connections::is_queue_kind(&probe.kind)
-            && !hs_core::connections::is_automation_kind(&probe.kind)
-            && !hs_core::connections::is_tracker_kind(&probe.kind)
-            && !hs_core::connections::is_idm_kind(&probe.kind)
-            && !hs_core::connections::is_analytics_kind(&probe.kind)
-            && let Ok(table) = toml::from_str::<toml::Table>(fields_text)
-        {
-            probe.fields = table;
-        }
+        let probe = test_profile(draft, fields_text);
         state.conn_test = Some(crate::conn_test::start(s, &probe));
     }
 }
@@ -11220,6 +11209,28 @@ fn nosql_form(
         f.kind = draft.kind.clone();
         f.write_into(&mut draft.fields);
     }
+}
+
+/// The profile Test Connection tries: what is on the form, not what was
+/// last saved. A kind with a form of its own keeps its fields in the
+/// draft (the NoSQL kinds among them - Address Translation's Add a
+/// Translation edits the draft too, FEAT-0175); the others are the TOML
+/// text the raw field box holds.
+pub(crate) fn test_profile(draft: &ConnectionProfile, fields_text: &str) -> ConnectionProfile {
+    let mut probe = draft.clone();
+    if !matches!(
+        probe.kind.as_str(),
+        "ssh" | "s3" | "db" | "elasticsearch" | "mongodb" | "couchdb" | "qdrant" | "cassandra"
+    ) && !hs_core::connections::is_queue_kind(&probe.kind)
+        && !hs_core::connections::is_automation_kind(&probe.kind)
+        && !hs_core::connections::is_tracker_kind(&probe.kind)
+        && !hs_core::connections::is_idm_kind(&probe.kind)
+        && !hs_core::connections::is_analytics_kind(&probe.kind)
+        && let Ok(table) = toml::from_str::<toml::Table>(fields_text)
+    {
+        probe.fields = table;
+    }
+    probe
 }
 
 /// Add a Translation into a Cassandra profile's draft: a row from

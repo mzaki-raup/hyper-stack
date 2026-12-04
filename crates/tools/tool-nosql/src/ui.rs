@@ -1646,34 +1646,47 @@ impl NoSqlTool {
             }
             Some(Status::Failed(e)) => {
                 form::note(ui, &theme, ph::WARNING, &hs_core::fmt::sentence(&e));
-                if ui
-                    .button(format!("{} {}", ph::ARROW_CLOCKWISE, s.t("nosql-retry")))
-                    .clicked()
-                {
-                    self.connect(s);
-                }
-                // A node advertised at an address this machine does not
-                // reach: Add a Translation opens the connection's form with
-                // a row from it to the first contact point (FEAT-0175).
-                if self.kind == Some(StoreKind::Cassandra)
-                    && let Some(id) = self.state.conn_id.clone()
-                {
-                    for addr in crate::cassandra::advertised_addresses(&e) {
-                        ui.add_space(form::ROW_GAP);
+                ui.add_space(form::ROW_GAP);
+                // Try Again and, for a Cassandra node advertised at an
+                // address this machine does not reach, Add a Translation
+                // (the connection's form with a row from it to the first
+                // contact point, FEAT-0175): one row of standard buttons,
+                // wrapping when narrow.
+                let translate: Vec<String> = match (&self.state.conn_id, self.kind) {
+                    (Some(_), Some(StoreKind::Cassandra)) => {
+                        crate::cassandra::advertised_addresses(&e)
+                    }
+                    _ => Vec::new(),
+                };
+                let mut retry = false;
+                let mut add: Option<String> = None;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = form::BUTTON_GAP;
+                    if form::button(ui, &theme, ph::ARROW_CLOCKWISE, &s.t("nosql-retry")).clicked()
+                    {
+                        retry = true;
+                    }
+                    for addr in &translate {
                         if form::button(
                             ui,
                             &theme,
                             ph::ARROWS_LEFT_RIGHT,
                             &s.i18n
-                                .t_args("conn-cql-translation-add-for", &[("address", &addr)]),
+                                .t_args("conn-cql-translation-add-for", &[("address", addr)]),
                         )
                         .clicked()
                         {
-                            cx.actions.push(Action::RunCommand {
-                                id: translate_command(&id, &addr),
-                            });
+                            add = Some(addr.clone());
                         }
                     }
+                });
+                if retry {
+                    self.connect(s);
+                }
+                if let (Some(addr), Some(id)) = (add, self.state.conn_id.clone()) {
+                    cx.actions.push(Action::RunCommand {
+                        id: translate_command(&id, &addr),
+                    });
                 }
                 return;
             }

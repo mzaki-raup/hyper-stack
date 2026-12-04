@@ -24,6 +24,8 @@ pub fn default_url(kind: &str) -> &'static str {
     match kind {
         "mailpit" | "mailhog" => "http://127.0.0.1:8025",
         "mailcatcher" => "http://127.0.0.1:1080",
+        "smtp4dev" => "http://127.0.0.1:5000",
+        "inbucket" => "http://127.0.0.1:9000",
         _ => "",
     }
 }
@@ -36,6 +38,9 @@ pub struct EmailFields {
     /// A PEM file of extra roots (a company CA); empty for none.
     pub ca_file: String,
     pub credential: Credential,
+    /// Inbucket: the mailboxes to watch, since the server cannot list
+    /// them (§5).
+    pub mailboxes: Vec<String>,
 }
 
 impl Default for EmailFields {
@@ -48,6 +53,7 @@ impl Default for EmailFields {
                 auth: "none".into(),
                 ..Default::default()
             },
+            mailboxes: Vec::new(),
         }
     }
 }
@@ -61,6 +67,8 @@ pub struct ConnectConfig {
     pub auth: Auth,
     pub tls: Tls,
     pub timeout: Duration,
+    /// Inbucket: the mailboxes named on the connection.
+    pub mailboxes: Vec<String>,
 }
 
 impl ConnectConfig {
@@ -115,6 +123,14 @@ impl EmailFields {
                 .unwrap_or(true),
             ca_file: s("ca_file"),
             credential: Credential::from_table(&t).allowed(AUTH_KINDS),
+            mailboxes: t
+                .get("mailboxes")
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect(),
         }
     }
 
@@ -124,6 +140,17 @@ impl EmailFields {
         t.insert("tls_verify".into(), toml::Value::Boolean(self.tls_verify));
         t.insert("ca_file".into(), toml::Value::String(self.ca_file.clone()));
         self.credential.write_into(&mut t);
+        if !self.mailboxes.is_empty() {
+            t.insert(
+                "mailboxes".into(),
+                toml::Value::Array(
+                    self.mailboxes
+                        .iter()
+                        .map(|m| toml::Value::String(m.clone()))
+                        .collect(),
+                ),
+            );
+        }
         fields.insert("email".into(), toml::Value::Table(t));
     }
 
@@ -199,6 +226,7 @@ impl EmailFields {
                 ca_file: (!ca_file.is_empty()).then(|| PathBuf::from(ca_file)),
             },
             timeout: TIMEOUT,
+            mailboxes: self.mailboxes.clone(),
         })
     }
 }
@@ -274,6 +302,7 @@ mod tests {
                 secret: "secret:01J0000000000000000000000".into(),
                 ..Default::default()
             },
+            mailboxes: vec!["ada".into(), "barbara".into()],
         };
         let mut t = toml::Table::new();
         f.write_into(&mut t);
@@ -292,6 +321,7 @@ mod tests {
                 secret: "pw".into(),
                 ..Default::default()
             },
+            mailboxes: Vec::new(),
         };
         let c = f.resolve("mailpit", &NoVault, &same).unwrap();
         assert_eq!(c.url, "http://127.0.0.1:8025");

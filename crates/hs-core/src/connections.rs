@@ -60,6 +60,8 @@ pub const KINDS: &[&str] = &[
     "mailpit",
     "mailcatcher",
     "mailhog",
+    "smtp4dev",
+    "inbucket",
 ];
 
 /// The kinds the Container activity owns (ADR-026,
@@ -151,7 +153,7 @@ pub const ANALYTICS_KINDS: &[&str] = &[
 /// The kinds the **Email** activity opens (`docs/tools/email.md` §5):
 /// the local SMTP catchers. Mailpit first; MailCatcher, MailHog, smtp4dev
 /// and Inbucket join with their providers (FEAT-0151, FEAT-0152).
-pub const EMAIL_KINDS: &[&str] = &["mailpit", "mailcatcher", "mailhog"];
+pub const EMAIL_KINDS: &[&str] = &["mailpit", "mailcatcher", "mailhog", "smtp4dev", "inbucket"];
 
 /// Whether a kind is opened by the Email activity.
 pub fn is_email_kind(kind: &str) -> bool {
@@ -241,6 +243,8 @@ pub fn kind_label(kind: &str) -> &str {
         "mailpit" => "Mailpit",
         "mailcatcher" => "MailCatcher",
         "mailhog" => "MailHog",
+        "smtp4dev" => "smtp4dev",
+        "inbucket" => "Inbucket",
         other => other,
     }
 }
@@ -587,6 +591,11 @@ mod tests {
             .chain(EMAIL_KINDS)
         {
             assert!(KINDS.contains(k), "{k} is claimed but not offered");
+            // smtp4dev writes its own name in lower case, so its label is
+            // its id; it is listed in `kind_label` all the same.
+            if *k == "smtp4dev" {
+                continue;
+            }
             assert_ne!(kind_label(k), *k, "{k} has no label of its own");
         }
         assert!(

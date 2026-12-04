@@ -24,6 +24,7 @@ fn config(kind: &str, url: &str) -> ConnectConfig {
         auth: Auth::None,
         tls: Tls::default(),
         timeout: Duration::from_secs(5),
+        mailboxes: Vec::new(),
     }
 }
 
@@ -40,6 +41,7 @@ fn q(start: u64, limit: u64, search: &str) -> ListQuery {
         start,
         limit,
         search: search.into(),
+        mailbox: String::new(),
     }
 }
 
@@ -101,7 +103,7 @@ fn mailcatcher_lists_everything_and_pages_and_searches_it_here() {
             Some(format!("{url}/messages/1.html").as_str())
         );
         p.delete(&["3".to_string()]).await.expect("delete");
-        p.delete_all().await.expect("delete all");
+        p.delete_all("").await.expect("delete all");
         let writes: Vec<(String, String)> = seen
             .lock()
             .iter()

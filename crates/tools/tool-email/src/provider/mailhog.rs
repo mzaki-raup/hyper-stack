@@ -166,6 +166,7 @@ impl MailProvider for MailHog {
             total,
             total_unread: None,
             capped: false,
+            mailbox: String::new(),
         })
     }
 
@@ -207,7 +208,7 @@ impl MailProvider for MailHog {
         Ok(())
     }
 
-    async fn delete_all(&self) -> Result<()> {
+    async fn delete_all(&self, _mailbox: &str) -> Result<()> {
         common::bytes(&self.http, reqwest::Method::DELETE, "/api/v1/messages")
             .await
             .map(|_| ())

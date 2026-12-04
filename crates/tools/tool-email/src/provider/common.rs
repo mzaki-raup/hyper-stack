@@ -30,6 +30,28 @@ pub async fn send(http: &Http, method: reqwest::Method, path: &str) -> Result<(u
     Ok((status, body.to_vec()))
 }
 
+/// A write with a JSON body; a 2xx answer is done.
+pub async fn write_json(
+    http: &Http,
+    method: reqwest::Method,
+    path: &str,
+    body: &Value,
+) -> Result<()> {
+    let resp = http
+        .request(method, path)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .map_err(|e| MailError::from_transport(&e))?;
+    let status = resp.status().as_u16();
+    if (200..300).contains(&status) {
+        return Ok(());
+    }
+    let text = resp.text().await.unwrap_or_default();
+    Err(MailError::from_status(status, &text))
+}
+
 /// A 2xx answer's bytes, or the failure.
 pub async fn bytes(http: &Http, method: reqwest::Method, path: &str) -> Result<Vec<u8>> {
     let (status, body) = send(http, method, path).await?;
@@ -112,6 +134,7 @@ pub fn local_page(mut all: Vec<Summary>, q: &ListQuery) -> Listing {
         total,
         total_unread: None,
         capped,
+        mailbox: q.mailbox.clone(),
     }
 }
 
@@ -166,6 +189,7 @@ mod tests {
             start,
             limit,
             search: search.into(),
+            mailbox: String::new(),
         };
         let p = local_page(all.clone(), &q(4, 3, ""));
         assert_eq!(

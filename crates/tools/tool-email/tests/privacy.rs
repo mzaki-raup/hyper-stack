@@ -116,6 +116,7 @@ fn a_message_reaches_no_log_line_and_no_ai_context_until_shared() {
         auth: Auth::None,
         tls: Tls::default(),
         timeout: Duration::from_secs(5),
+        mailboxes: Vec::new(),
     };
     let session = Session::spawn(&runtime, cfg);
     wait("the session", || {
@@ -127,6 +128,7 @@ fn a_message_reaches_no_log_line_and_no_ai_context_until_shared() {
             start: 0,
             limit: 50,
             search: search.to_string(),
+            mailbox: String::new(),
         })));
         let (_, r) = wait("a list", || session.take_listing());
         assert_eq!(r.expect("listed").messages[0].subject, SUBJECT);

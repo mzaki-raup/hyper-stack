@@ -75,6 +75,9 @@ pub fn body(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     }
     if let Some(session) = &tool.session {
         tool.list.caps = session.caps();
+        if tool.list.mailboxes.is_empty() {
+            tool.list.mailboxes = session.mailboxes();
+        }
     }
     // The list (§4.2), left, resizable and hideable; the message beside
     // it, where long content has room (owner, 2026-11-07).

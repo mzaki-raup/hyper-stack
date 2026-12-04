@@ -62,6 +62,8 @@ pub struct Shared {
     /// The provider, once connected: a download runs as a Job of its own
     /// beside the session's queue.
     pub provider: Option<Arc<dyn MailProvider>>,
+    /// The mailboxes to pick from (§4.2), read once when connected.
+    pub mailboxes: Vec<String>,
 }
 
 /// One tab's connection. Dropping it ends the task.
@@ -88,6 +90,7 @@ impl Session {
             raw: None,
             part: None,
             provider: None,
+            mailboxes: Vec::new(),
         }));
         let (tx, mut rx) = mpsc::channel::<Cmd>(8);
         let sh = shared.clone();
@@ -96,13 +99,17 @@ impl Session {
             let started = async {
                 let p = provider::open(&cfg)?;
                 let info = p.info().await?;
-                Ok::<_, MailError>((p, info))
+                // A server whose mailboxes cannot be listed still lists
+                // its first: the picker is then typed.
+                let boxes = p.mailboxes().await.unwrap_or_default();
+                Ok::<_, MailError>((p, info, boxes))
             }
             .await;
             let p = match started {
-                Ok((p, info)) => {
+                Ok((p, info, boxes)) => {
                     let mut g = sh.lock();
                     g.info = info;
+                    g.mailboxes = boxes;
                     g.caps = p.caps();
                     g.status = Status::Ready;
                     g.provider = Some(p.clone());
@@ -210,6 +217,11 @@ impl Session {
 
     pub fn take_part(&self) -> For<(String, String), Vec<u8>> {
         self.shared.lock().part.take()
+    }
+
+    /// The mailboxes to pick from.
+    pub fn mailboxes(&self) -> Vec<String> {
+        self.shared.lock().mailboxes.clone()
     }
 
     /// The provider, once connected.

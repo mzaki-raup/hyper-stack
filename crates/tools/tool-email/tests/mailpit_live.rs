@@ -24,6 +24,7 @@ fn server() -> Option<ConnectConfig> {
         auth: Auth::None,
         tls: Tls::default(),
         timeout: Duration::from_secs(15),
+        mailboxes: Vec::new(),
     })
 }
 
@@ -48,6 +49,7 @@ fn mailpit_live_lists_pages_and_searches_the_seed() {
             start,
             limit,
             search: search.into(),
+            mailbox: String::new(),
         };
         let all = p.list(&q(0, 50, "")).await.expect("list");
         assert!(all.matched >= 6, "the seed's six messages: {}", all.matched);
@@ -104,6 +106,7 @@ fn mailpit_live_reads_each_sample_of_the_seed() {
                 start: 0,
                 limit: 50,
                 search: String::new(),
+                mailbox: String::new(),
             })
             .await
             .expect("list");

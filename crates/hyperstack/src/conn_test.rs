@@ -269,6 +269,8 @@ pub fn testable(kind: &str) -> bool {
             | "mailpit"
             | "mailcatcher"
             | "mailhog"
+            | "smtp4dev"
+            | "inbucket"
     )
 }
 
@@ -730,6 +732,8 @@ mod tests {
             "mailpit",
             "mailcatcher",
             "mailhog",
+            "smtp4dev",
+            "inbucket",
         ] {
             assert!(testable(k), "{k}");
         }

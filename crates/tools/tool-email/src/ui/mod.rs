@@ -203,6 +203,7 @@ impl EmailTool {
                 start: 0,
                 limit: page,
                 search: String::new(),
+                mailbox: String::new(),
             },
         );
         self.session = Some(session);
@@ -232,8 +233,21 @@ impl EmailTool {
         }
         if let Some((id, r)) = session.take_message() {
             // Mailpit marks a message read when it is read (§4.3).
-            if r.is_ok() && session.caps().read_flag.shown() {
-                self.list.mark_read(&id);
+            // Opening a message marks it read where the server keeps the
+            // flag (§4.3): Mailpit does it on the read; smtp4dev and
+            // Inbucket are sent it - a write, so only where the guard lets
+            // writes through.
+            let flag = session.caps().read_flag;
+            let unread = self.list.is_unread(&id);
+            if r.is_ok() && flag.shown() {
+                match flag {
+                    crate::provider::ReadFlag::ReadAndUnread => self.list.mark_read(&id),
+                    _ if unread && self.guard.refusal().is_none() => {
+                        writes::mark_read_on_open(self, s, &id);
+                        self.list.mark_read(&id);
+                    }
+                    _ => {}
+                }
             }
             if let Some(m) = &mut self.message {
                 m.accept(&id, r, &s.i18n);

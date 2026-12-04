@@ -11981,6 +11981,27 @@ fn email_form(
             changed |= form::text_field(ui, &mut f.url, default_url(&kind)).changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("conn-email-url-hint"));
+            // Inbucket cannot list its mailboxes: the connection names the
+            // ones to watch (§5). The text is kept as typed between frames,
+            // so a trailing comma survives until the next name is typed.
+            if kind == "inbucket" {
+                let id = egui::Id::new(("email-mailboxes", draft.id.clone()));
+                let mut text = ui
+                    .data(|d| d.get_temp::<String>(id))
+                    .unwrap_or_else(|| f.mailboxes.join(", "));
+                form::label(ui, &s.t("conn-email-mailboxes"));
+                if form::text_field(ui, &mut text, "ada, barbara").changed() {
+                    f.mailboxes = text
+                        .split(',')
+                        .map(|m| m.trim().to_string())
+                        .filter(|m| !m.is_empty())
+                        .collect();
+                    changed = true;
+                }
+                ui.data_mut(|d| d.insert_temp(id, text));
+                ui.end_row();
+                form::row_hint(ui, theme, &s.t("conn-email-mailboxes-hint"));
+            }
         });
     });
     form::section(ui, theme, &s.t("conn-ssh-section-auth"), |ui| {

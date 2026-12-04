@@ -36,6 +36,10 @@ pub enum ListAsk {
 pub struct ListView {
     /// The search field's text, as typed.
     pub search: String,
+    /// The mailbox on screen, on a server with several (§4.2): typed or
+    /// picked from `mailboxes`.
+    pub mailbox: String,
+    pub mailboxes: Vec<String>,
     /// The query the page on screen (or on its way) answers.
     pub query: ListQuery,
     pub load: Load,
@@ -70,6 +74,8 @@ impl Default for ListView {
     fn default() -> Self {
         ListView {
             search: String::new(),
+            mailbox: String::new(),
+            mailboxes: Vec::new(),
             query: ListQuery::default(),
             load: Load::Idle,
             caps: Product::Mailpit.caps(),
@@ -139,6 +145,9 @@ impl ListView {
         match r {
             Ok(l) => {
                 self.matched = l.matched;
+                if self.mailbox.is_empty() {
+                    self.mailbox = l.mailbox.clone();
+                }
                 self.capped = l.capped;
                 self.unread = l.unread;
                 self.total = l.total;
@@ -229,6 +238,13 @@ impl ListView {
     pub fn counts(&self) -> Option<(u64, Option<u64>)> {
         (self.load == Load::Ready || !self.rows.is_empty())
             .then_some((self.total, self.total_unread))
+    }
+
+    /// Whether the message is listed as unread.
+    pub fn is_unread(&self, id: &str) -> bool {
+        self.summaries
+            .iter()
+            .any(|s| s.id == id && s.read == Some(false))
     }
 
     /// A message the server marked read when it was read (Mailpit, §4.3):
@@ -322,12 +338,38 @@ impl ListView {
             start: 0,
             limit: self.query.limit,
             search: self.search.trim().to_string(),
+            mailbox: self.mailbox.trim().to_string(),
         }
     }
 
     /// Draw the list. Returns what is to be read, if anything.
     pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme, i18n: &I18n) -> Option<ListAsk> {
         let mut ask = None;
+        // The mailbox (§4.2), on a server with several: smtp4dev's listed
+        // by the server, Inbucket's named on the connection; typed or
+        // picked, a new one read from its first page.
+        if self.caps.mailboxes != crate::provider::Mailboxes::None {
+            form::centred_row(ui, |ui| {
+                ui.label(ph::TRAY);
+                ui.label(i18n.t("email-mailbox"));
+                let before = self.mailbox.clone();
+                let r = form::pick_field(
+                    ui,
+                    theme,
+                    &mut self.mailbox,
+                    &self.mailboxes,
+                    &i18n.t("email-mailbox-hint"),
+                )
+                .on_hover_text(i18n.t("email-mailbox-tip"));
+                let entered = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if (r.changed() && !r.has_focus() && self.mailbox != before) || entered {
+                    self.selected_id = None;
+                    self.marked.clear();
+                    ask = Some(ListAsk::Read(self.search_query()));
+                }
+            });
+            ui.add_space(form::PANE_GAP);
+        }
         // The search field (§4.2): Enter sends it to the server.
         form::centred_row(ui, |ui| {
             ui.label(ph::MAGNIFYING_GLASS);
@@ -545,6 +587,7 @@ mod tests {
             total: matched,
             total_unread: Some(1),
             capped: false,
+            mailbox: String::new(),
         }
     }
 
@@ -569,6 +612,7 @@ mod tests {
                 start: 0,
                 limit: 50,
                 search: String::new(),
+                mailbox: String::new(),
             },
             ..Default::default()
         };
@@ -718,6 +762,7 @@ mod tests {
                 start: 0,
                 limit: 50,
                 search: String::new(),
+                mailbox: String::new(),
             },
             Ok(page(5, 5)),
         );
@@ -873,7 +918,8 @@ mod tests {
             Some(ListAsk::Read(ListQuery {
                 start: 50,
                 limit: 50,
-                search: String::new()
+                search: String::new(),
+                mailbox: String::new(),
             }))
         );
     }

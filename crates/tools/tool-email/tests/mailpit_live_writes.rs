@@ -29,6 +29,7 @@ fn server() -> Option<ConnectConfig> {
         auth: Auth::None,
         tls: Tls::default(),
         timeout: Duration::from_secs(15),
+        mailboxes: Vec::new(),
     })
 }
 
@@ -72,6 +73,7 @@ async fn mine(p: &dyn MailProvider, token: &str) -> Vec<Summary> {
         start: 0,
         limit: 50,
         search: format!("to:{RECIPIENT} subject:{token}"),
+        mailbox: String::new(),
     })
     .await
     .expect("search")
@@ -115,6 +117,7 @@ fn mailpit_live_marks_and_deletes_its_own_messages_only() {
             start: 0,
             limit: 200,
             search: String::new(),
+            mailbox: String::new(),
         };
         let before = p.list(&everything).await.expect("list");
         let others: Vec<(String, Option<bool>)> = before

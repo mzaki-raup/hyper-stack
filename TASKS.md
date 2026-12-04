@@ -936,18 +936,19 @@ Change Request : CR-0104
 - **Notes:** 2026-12-04, on `feat/depth-s-email`. Ran: fmt, clippy -D warnings (tool-email, hs-core, hs-ui, hyperstack), `cargo test` of those, `cargo deny check`, the live tests with `HS_MAILCATCHER` and `HS_MAILHOG`. Not run: the workspace test and `--self-test` (Gate), the running app (App); README (Docs; spec, ADR-038, CHANGELOG and GOTCHAS done; bench/README came with ab6bb27). **As built:** every product but Mailpit reads a message from its raw source through `mime.rs` (one read, kept for its headers, parts and raw text); MailCatcher's list has no attachment count, so its rows wear no paperclip (the message's Attachments tab has them); MailHog's rows are decoded from each item's source, so they have the decoded subject, the Cc and the attachment mark; a MailHog search is `from:…`, `to:…` or content, its tooltip says so; MailCatcher's search is the local one and the status line says "searched here".
 
 ### FEAT-0152 · Email: smtp4dev and Inbucket, the servers with mailboxes
-- **State:** Pending · **Spec:** docs/tools/email.md §4.1, §4.2, §5, §8.3 · **Phase:** S
+- **State:** In-Progress · **Spec:** docs/tools/email.md §4.1, §4.2, §5, §8.3 · **Phase:** S
 - **Source:** owner, 2026-12-01: "All five"
 - **Scope:** connection kinds `smtp4dev` and `inbucket` with their providers; the **mailbox** picker above the search field (`form::pick_field`) - smtp4dev's mailboxes listed by the server, Inbucket's named on the connection (the Mailboxes field) since the server cannot list them; smtp4dev's paging and search terms, its read flag (set only: Mark Unread disabled with the reason) and its version; Inbucket's per-mailbox list paged and searched in memory, its `seen` flag (set only), its version-dependent fields as capabilities; whether Inbucket has a rendered-HTML address confirmed against the bench server; both products in the bench's `mail` profile, `HS_SMTP4DEV` and `HS_INBUCKET`
 - **Depends on:** FEAT-0151
-- [ ] The mailbox picker and the Mailboxes field
-- [ ] The smtp4dev provider
-- [ ] The Inbucket provider
-- [ ] Bench: both containers; the seed sends to them; bench/README
-- [ ] Test: each product's recorded answers into the shared types; mailboxes listed and named; the capability table; live tests gated on `HS_SMTP4DEV` and `HS_INBUCKET`
+- [x] The mailbox picker and the Mailboxes field — 2026-12-04
+- [x] The smtp4dev provider — 2026-12-04
+- [x] The Inbucket provider — 2026-12-04
+- [x] Bench: both containers; the seed sends to them; bench/README — 2026-12-04: both containers and the seed in the mail profile - ab6bb27
+- [x] Test: each product's recorded answers into the shared types; mailboxes listed and named; the capability table; live tests gated on `HS_SMTP4DEV` and `HS_INBUCKET` — 2026-12-04: `mailboxes_mock` (smtp4dev's version, listed mailboxes, page numbers, search terms, markRead, delete and Delete All paths; Inbucket's version, named mailboxes, the first named by default, `{mailbox}/{id}` ids newest first, local search, the seen PATCH body, delete and purge, the rendered address, no mailbox named), the capability table changed for both (Inbucket's version and rendered address, smtp4dev's HTML as text), `settings_tests::inbucket_names_its_mailboxes_and_smtp4dev_does_not`; live against the bench's smtp4dev 3.16.1 and Inbucket 3.2.0: Test Connection with the version, the mailboxes, the six samples read, Inbucket's `barbara` mailbox, a message of the test's own sent over SMTP 2525 / 2500 marked read (seen) and deleted, smtp4dev's six and Inbucket's `ada` six unchanged (read flags too)
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the same sample set on each of the two servers, a mailbox picked on each
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS · bench/README
+- **Notes:** 2026-12-04, on `feat/depth-s-email`. Ran: fmt, clippy -D warnings (tool-email, hs-core, hs-ui, hyperstack), `cargo test` of those, `cargo deny check`, the live tests of all five products against the bench. Not run: the workspace test and `--self-test` (Gate), the running app (App); README and CHECKLIST (Docs; spec, CHANGELOG and GOTCHAS done; bench/README came with ab6bb27). **As built:** smtp4dev's Delete All (`DELETE /api/Messages/*?mailboxName=`) is from its API and the mock, not tried against the bench; the mailbox field reads a new mailbox when it is picked from the list or Enter is pressed in it; opening a message on smtp4dev or Inbucket marks it read by a write the tab sends, so a protected server keeps the flag as it was. **A test changed, to be confirmed:** `hs_core::connections`' `every_claimed_kind_is_one_a_user_can_add` asserts a kind's label differs from its id; smtp4dev writes its own name in lower case, so its label is `smtp4dev` and the test now skips that one kind (it is still listed in `kind_label`).
 
 ### BUG-0105 · Text outside the bundled fonts draws as empty boxes
 - **State:** In-Progress · **Spec:** docs/04-ui-design.md (Settings, fonts)

@@ -82,6 +82,7 @@ fn start(tool: &mut EmailTool, s: &Services, verb: Verb, ids: Vec<String>, read:
     let done = tool.done.clone();
     let waker = s.runtime.waker();
     let count = ids.len();
+    let mailbox = tool.list.mailbox.trim().to_string();
     // The Job's title names no message (§6).
     let title = match verb {
         Verb::Delete => s.t("email-job-delete"),
@@ -94,7 +95,7 @@ fn start(tool: &mut EmailTool, s: &Services, verb: Verb, ids: Vec<String>, read:
         let work = async {
             match verb {
                 Verb::Delete => provider.delete(&ids).await,
-                Verb::DeleteAll => provider.delete_all().await,
+                Verb::DeleteAll => provider.delete_all(&mailbox).await,
                 Verb::MarkRead | Verb::MarkUnread => provider.mark(&ids, read).await,
             }
         };
@@ -105,6 +106,19 @@ fn start(tool: &mut EmailTool, s: &Services, verb: Verb, ids: Vec<String>, read:
         done.lock().push((verb, count, r.clone()));
         waker.request_repaint();
         r
+    });
+}
+
+/// Mark a message read because it was opened (smtp4dev, Inbucket, §4.3):
+/// quietly, no toast and no re-list; a failure leaves the server's flag as
+/// it was, which the next list shows.
+pub fn mark_read_on_open(tool: &EmailTool, s: &Services, id: &str) {
+    let Some(provider) = tool.session.as_ref().and_then(|x| x.provider()) else {
+        return;
+    };
+    let ids = vec![id.to_string()];
+    s.runtime.spawn(async move {
+        let _ = provider.mark(&ids, true).await;
     });
 }
 
@@ -199,9 +213,19 @@ pub fn dialogs(tool: &mut EmailTool, ctx: &egui::Context, cx: &mut ToolContext) 
             }
         }
         Dialog::DeleteAll { mut typed } => {
-            let body = s
-                .i18n
-                .t_args("email-delete-all-body", &[("server", &tool.conn_name)]);
+            // A server with mailboxes purges the one on screen.
+            let mailbox = tool.list.mailbox.trim().to_string();
+            let body = if tool.list.caps.mailboxes == crate::provider::Mailboxes::None
+                || mailbox.is_empty()
+            {
+                s.i18n
+                    .t_args("email-delete-all-body", &[("server", &tool.conn_name)])
+            } else {
+                s.i18n.t_args(
+                    "email-delete-all-mailbox-body",
+                    &[("server", &tool.conn_name), ("mailbox", &mailbox)],
+                )
+            };
             let title = s.t("email-delete-all-title");
             let ok = format!("{} {}", ph::BROOM, s.t("email-delete-all"));
             let cancel = s.t("cancel");

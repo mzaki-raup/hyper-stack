@@ -140,7 +140,7 @@ impl MailProvider for MailCatcher {
         Ok(())
     }
 
-    async fn delete_all(&self) -> Result<()> {
+    async fn delete_all(&self, _mailbox: &str) -> Result<()> {
         common::bytes(&self.http, reqwest::Method::DELETE, "/messages")
             .await
             .map(|_| ())

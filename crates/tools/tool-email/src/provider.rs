@@ -18,9 +18,11 @@ use hs_core::service_http::Http;
 use serde_json::Value;
 
 mod common;
+pub mod inbucket;
 pub mod mailcatcher;
 pub mod mailhog;
 pub mod mailpit;
+pub mod smtp4dev;
 
 use crate::profile::ConnectConfig;
 
@@ -109,6 +111,9 @@ impl Product {
                 version_api: false,
                 rendered_html: false,
             },
+            // smtp4dev 3.16 serves `/api/Messages/{id}/html` as
+            // `text/plain`, which a browser shows as source: no rendered
+            // address (seen on the bench, FEAT-0152).
             Product::Smtp4dev => Caps {
                 server_paging: true,
                 search: Search::Terms,
@@ -117,11 +122,11 @@ impl Product {
                 tags: false,
                 mailboxes: Mailboxes::Listed,
                 version_api: true,
-                rendered_html: true,
+                rendered_html: false,
             },
-            // Whether Inbucket has a rendered-HTML address is to be
-            // confirmed against the bench server (FEAT-0152); until then
-            // Open in Browser is drawn disabled there.
+            // Confirmed on the bench (Inbucket 3.2.0, FEAT-0152): the
+            // rendered HTML is `/serve/mailbox/{name}/{id}/html`, and
+            // `/serve/status` says the version.
             Product::Inbucket => Caps {
                 server_paging: false,
                 search: Search::Local,
@@ -129,8 +134,8 @@ impl Product {
                 parsed_cc_bcc: false,
                 tags: false,
                 mailboxes: Mailboxes::Named,
-                version_api: false,
-                rendered_html: false,
+                version_api: true,
+                rendered_html: true,
             },
         }
     }
@@ -265,6 +270,9 @@ pub struct ListQuery {
     pub start: u64,
     pub limit: u64,
     pub search: String,
+    /// The mailbox, on a server that has several (§4.2); empty for its
+    /// first, or a server with none.
+    pub mailbox: String,
 }
 
 /// A page of the list.
@@ -285,6 +293,8 @@ pub struct Listing {
     pub total_unread: Option<u64>,
     /// A server that cannot page listed more than the 5,000 kept here.
     pub capped: bool,
+    /// The mailbox this page is of, on a server that has several.
+    pub mailbox: String,
 }
 
 /// A part of a message that is not its text or HTML body.
@@ -371,7 +381,13 @@ pub trait MailProvider: Send + Sync {
     async fn delete(&self, ids: &[String]) -> Result<()>;
 
     /// Delete every message the server holds.
-    async fn delete_all(&self) -> Result<()>;
+    async fn delete_all(&self, mailbox: &str) -> Result<()>;
+
+    /// The mailboxes to pick from (§4.2): listed by the server (smtp4dev),
+    /// named on the connection (Inbucket), none elsewhere.
+    async fn mailboxes(&self) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
 
     /// Set these messages read or unread, where [`Caps::read_flag`] allows
     /// it. An empty list changes nothing and sends nothing.
@@ -390,6 +406,13 @@ pub fn open(cfg: &ConnectConfig) -> Result<Arc<dyn MailProvider>> {
         ))),
         Some(Product::MailHog) => Ok(Arc::new(mailhog::MailHog::new(
             cfg.http().map_err(MailError::Other)?,
+        ))),
+        Some(Product::Smtp4dev) => Ok(Arc::new(smtp4dev::Smtp4dev::new(
+            cfg.http().map_err(MailError::Other)?,
+        ))),
+        Some(Product::Inbucket) => Ok(Arc::new(inbucket::Inbucket::new(
+            cfg.http().map_err(MailError::Other)?,
+            cfg.mailboxes.clone(),
         ))),
         _ => Err(MailError::Other(format!(
             "{} is not a mail catcher this version can read",
@@ -415,6 +438,7 @@ pub async fn test(cfg: &ConnectConfig) -> Result<String> {
             start: 0,
             limit: 1,
             search: String::new(),
+            mailbox: String::new(),
         })
         .await
     {
@@ -510,13 +534,15 @@ mod tests {
         assert_eq!(c(Inbucket).mailboxes, Mailboxes::Named);
         assert_eq!(c(Mailpit).mailboxes, Mailboxes::None);
         // Version from the API; a rendered-HTML address.
+        // As confirmed on the bench (FEAT-0152): Inbucket says its version
+        // and renders a message's HTML; smtp4dev's HTML comes as text.
         assert_eq!(
             Product::ALL.map(|p| c(p).version_api),
-            [true, false, false, true, false]
+            [true, false, false, true, true]
         );
         assert_eq!(
             Product::ALL.map(|p| c(p).rendered_html),
-            [true, true, false, true, false]
+            [true, true, false, false, true]
         );
     }
 

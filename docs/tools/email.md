@@ -139,8 +139,8 @@ from it:
 | Parsed Cc and Bcc | yes | no | no (from headers) | yes | no (from headers) |
 | Tags | yes | no | no | no | no |
 | Mailboxes | no | no | no | listed by the server | named by the user |
-| Version from the API | `/api/v1/info` | no | no | `/api/Version` | no |
-| A rendered-HTML address | `/view/{id}.html` | `/messages/{id}.html` | no | `/api/Messages/{id}/html` | to be confirmed |
+| Version from the API | `/api/v1/info` | no | no | `/api/Version` | `/serve/status` (seen 2026-12-04) |
+| A rendered-HTML address | `/view/{id}.html` | `/messages/{id}.html` | no | no: `/api/Messages/{id}/html` is served as `text/plain` (seen 2026-12-04) | `/serve/mailbox/{name}/{id}/html` (confirmed 2026-12-04) |
 
 Where a server has no search or no paging, the tab searches and pages
 what it listed, in memory, and says the search is local. Where it has no
@@ -604,3 +604,40 @@ Email's Kind list with their products' default addresses
 (MailCatcher `:1080`, MailHog `:8025`), Test Connection ("MailCatcher",
 "MailHog"), Use Saved Credential, the launcher and the marks (an
 envelope in Ruby red and in MailHog's pink).
+
+### As built (FEAT-0152, 2026-12-04)
+
+A list query carries its **mailbox**; on a server with mailboxes the
+list has a Mailbox field above the search (`form::pick_field`): smtp4dev's
+listed by the server (`/api/Mailboxes`, read once when the tab
+connects), Inbucket's named on the connection - Settings → Email has a
+**Mailboxes** field for Inbucket only, names separated by commas. An
+empty mailbox is the server's first (smtp4dev's `Default`, Inbucket's
+first named), and the page says which it is. Picking or typing another
+reads it from its first page. Delete All on such a server empties the
+mailbox on screen, and its typed confirmation says so. **smtp4dev**
+(3.16.1): `/api/Messages?mailboxName=&page=&pageSize=&searchTerms=` (pages
+numbered from 1, so the list asks at multiples of its page size), the
+rows' `isUnread` and `attachmentCount`; the version from `/api/Version`
+(`3.16.1.0` shown as `3.16.1`). A message is its whole source from
+`/api/Messages/{id}/raw` - **`/source` is only the body** - through the
+MIME decoder. Mark Read is `POST /api/Messages/{id}/markRead`; it has no
+unread (Mark Unread disabled with the reason). Delete is
+`DELETE /api/Messages/{id}`, Delete All `DELETE /api/Messages/*?
+mailboxName=` (from smtp4dev's API; not tried on the bench, which keeps
+its six). Its HTML endpoint answers `text/plain`, so the capability table
+now says no rendered address for smtp4dev. **Inbucket** (3.2.0): a named
+mailbox's whole list (`/api/v1/mailbox/{name}`), paged and searched here;
+a message's id is `{mailbox}/{id}` inside the tab, since Inbucket's ids
+are per mailbox. The version is `/serve/status`'s, the rendered HTML
+`/serve/mailbox/{name}/{id}/html` (both confirmed on the bench, so the
+capability table changed for Inbucket). Its `seen` flag is set with
+`PATCH /api/v1/mailbox/{name}/{id} {"seen":true}`; before 2.0 there is no
+`seen` (the row has no read flag) and before 3.0 no `posix-millis` (the
+row's time is its `date`). Delete is `DELETE …/{name}/{id}`, Delete All
+purges the mailbox (`DELETE /api/v1/mailbox/{name}`). On both, opening a
+message marks it read by a write the tab sends, so only where the guard
+lets writes through (a protected server keeps the flag as it was). Both
+kinds are in Settings → Email with their default addresses (`:5000`,
+`:9000`), Test Connection with their versions, the launcher and the marks
+(an envelope in smtp4dev's blue and Inbucket's orange).

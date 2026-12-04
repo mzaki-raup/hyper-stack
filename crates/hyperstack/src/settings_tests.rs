@@ -858,3 +858,52 @@ fn mailcatcher_and_mailhog_are_email_kinds() {
         assert_eq!(crate::launcher::tool_for_kind(kind), Some("email"));
     }
 }
+
+/// FEAT-0152: smtp4dev and Inbucket are kinds of Settings → Email; only
+/// Inbucket's form has Mailboxes (it cannot list them), and what is typed
+/// there is kept as names.
+#[test]
+fn inbucket_names_its_mailboxes_and_smtp4dev_does_not() {
+    use hs_core::connections as c;
+    for (kind, url) in [
+        ("smtp4dev", "http://127.0.0.1:5000"),
+        ("inbucket", "http://127.0.0.1:9000"),
+    ] {
+        assert!(settings_ui::page_for_kind(kind) == Page::Email, "{kind}");
+        assert_eq!(settings_ui::kind_family(kind), (c::EMAIL_KINDS, true));
+        let f = tool_email::profile::EmailFields::from_table(
+            kind,
+            &settings_ui::new_kind_draft(kind).fields,
+        );
+        assert_eq!(f.url, url, "{kind}");
+        assert!(crate::conn_test::testable(kind), "{kind}");
+        assert_eq!(crate::launcher::tool_for_kind(kind), Some("email"));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let state = |kind: &str| {
+        let mut st = mailpit_state("none", "", "");
+        if let Some((draft, _)) = st.conn_draft.as_mut() {
+            draft.kind = kind.into();
+        }
+        st
+    };
+    let shown = |kind: &str| {
+        let mut h = harness(&boot.services, state(kind));
+        h.run();
+        h.query_all_by_label("Mailboxes").next().is_some()
+    };
+    assert!(shown("inbucket"));
+    assert!(!shown("smtp4dev"));
+    assert!(!shown("mailpit"));
+    let mut t = toml::Table::new();
+    tool_email::profile::EmailFields {
+        mailboxes: vec!["ada".into(), "barbara".into()],
+        ..Default::default()
+    }
+    .write_into(&mut t);
+    assert_eq!(
+        tool_email::profile::EmailFields::from_table("inbucket", &t).mailboxes,
+        ["ada", "barbara"]
+    );
+}

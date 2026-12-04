@@ -254,6 +254,7 @@ pub fn parse_listing(v: &Value) -> Listing {
         total,
         total_unread: n("unread"),
         capped: false,
+        mailbox: String::new(),
     }
 }
 
@@ -329,7 +330,7 @@ impl MailProvider for Mailpit {
             .await
     }
 
-    async fn delete_all(&self) -> Result<()> {
+    async fn delete_all(&self, _mailbox: &str) -> Result<()> {
         self.write(reqwest::Method::DELETE, serde_json::json!({}))
             .await
     }
@@ -377,6 +378,7 @@ mod tests {
             start: 50,
             limit: 50,
             search: r#" from:app@shop.test subject:"Reset pw" "#.into(),
+            mailbox: String::new(),
         };
         assert_eq!(
             list_path(&q),

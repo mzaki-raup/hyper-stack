@@ -29,6 +29,7 @@ fn config(url: &str, auth: Auth) -> ConnectConfig {
         auth,
         tls: Tls::default(),
         timeout: Duration::from_secs(5),
+        mailboxes: Vec::new(),
     }
 }
 
@@ -125,6 +126,7 @@ fn a_page_maps_into_the_shared_types() {
                 start: 50,
                 limit: 25,
                 search: String::new(),
+                mailbox: String::new(),
             })
             .await
             .expect("list");
@@ -168,7 +170,7 @@ fn a_search_is_passed_through_as_typed_under_the_web_root() {
         let l = p.list(&ListQuery {
             start: 0,
             limit: 50,
-            search: r#"from:app@shop.test subject:"Reset pw" is:unread"#.into(),
+            search: r#"from:app@shop.test subject:"Reset pw" is:unread"#.into(), mailbox: String::new(),
         })
         .await
         .expect("search");
@@ -255,6 +257,7 @@ fn nothing_listening_is_said_plainly() {
                 start: 0,
                 limit: 50,
                 search: "subject:reset".into(),
+                mailbox: String::new(),
             })
             .await
             .expect_err("nothing there");
@@ -451,7 +454,7 @@ fn the_writes_send_the_documented_bodies_and_never_an_empty_list() {
         p.delete(&[]).await.expect("nothing to delete");
         p.mark(&[], true).await.expect("nothing to mark");
         assert_eq!(seen.lock().len(), 3, "the empty ones sent nothing");
-        p.delete_all().await.expect("delete all");
+        p.delete_all("").await.expect("delete all");
         let seen = seen.lock().clone();
         let json = |i: usize| -> serde_json::Value {
             serde_json::from_str(&seen[i].body).expect("a JSON body")

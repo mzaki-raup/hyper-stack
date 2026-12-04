@@ -24,6 +24,7 @@ pub fn server(var: &str, kind: &str) -> Option<ConnectConfig> {
         auth: Auth::None,
         tls: Tls::default(),
         timeout: Duration::from_secs(15),
+        mailboxes: Vec::new(),
     })
 }
 
@@ -83,10 +84,15 @@ pub fn runtime() -> tokio::runtime::Runtime {
 }
 
 pub fn query(search: &str) -> ListQuery {
+    in_mailbox(search, "")
+}
+
+pub fn in_mailbox(search: &str, mailbox: &str) -> ListQuery {
     ListQuery {
         start: 0,
         limit: 200,
         search: search.into(),
+        mailbox: mailbox.into(),
     }
 }
 
@@ -151,9 +157,9 @@ pub async fn reads_the_seed(p: &dyn MailProvider, search: &str) {
 
 /// What the list holds, by id, with each read flag: compared before and
 /// after a write test, so the bench is left as it was.
-pub async fn snapshot(p: &dyn MailProvider) -> Vec<(String, Option<bool>)> {
+pub async fn snapshot(p: &dyn MailProvider, mailbox: &str) -> Vec<(String, Option<bool>)> {
     let mut v: Vec<(String, Option<bool>)> = p
-        .list(&query(""))
+        .list(&in_mailbox("", mailbox))
         .await
         .expect("list")
         .messages
@@ -173,6 +179,7 @@ pub async fn send_own(
     to: &str,
     subject: &str,
     search: &str,
+    mailbox: &str,
 ) -> Summary {
     send(host, port, to, subject);
     let start = Instant::now();
@@ -180,7 +187,7 @@ pub async fn send_own(
         assert!(start.elapsed() < Duration::from_secs(10), "it arrived");
         tokio::time::sleep(Duration::from_millis(200)).await;
         if let Some(m) = p
-            .list(&query(search))
+            .list(&in_mailbox(search, mailbox))
             .await
             .expect("search")
             .messages

@@ -31,7 +31,7 @@ fn mailhog_live_reads_the_seed_and_deletes_only_its_own() {
         live::tests_as(&cfg, "MailHog").await;
         let p = provider::open(&cfg).expect("opens");
         live::reads_the_seed(p.as_ref(), SEARCH).await;
-        let before = live::snapshot(p.as_ref()).await;
+        let before = live::snapshot(p.as_ref(), "").await;
         let subject = format!("{} delete me", live::token());
         let own = live::send_own(
             p.as_ref(),
@@ -40,13 +40,14 @@ fn mailhog_live_reads_the_seed_and_deletes_only_its_own() {
             live::RECIPIENT,
             &subject,
             &subject,
+            "",
         )
         .await;
         p.delete(std::slice::from_ref(&own.id))
             .await
             .expect("delete");
         assert_eq!(
-            live::snapshot(p.as_ref()).await,
+            live::snapshot(p.as_ref(), "").await,
             before,
             "the seed is as it was"
         );

@@ -118,12 +118,105 @@ pub struct SystemFont {
 static SYSTEM: OnceLock<Vec<SystemFont>> = OnceLock::new();
 static SCAN_STARTED: OnceLock<()> = OnceLock::new();
 
+/// The installed CJK face every family falls back to last (BUG-0105), or
+/// `None` when the machine has none. Read once, on the scan thread, and
+/// kept for the life of the process: `definitions` runs again on every
+/// font change, and must not read 20 MB each time.
+static CJK: OnceLock<Option<&'static [u8]>> = OnceLock::new();
+/// The family name the CJK fallback is registered under.
+const CJK_FALLBACK: &str = "hs-cjk-fallback";
+/// Who to tell when the fallback has been read ([`wake_when_fallback_read`]).
+static FALLBACK_WAKE: std::sync::Mutex<Option<Box<dyn Fn() + Send>>> = std::sync::Mutex::new(None);
+
+/// The system fonts that cover Chinese, Japanese and Korean, by file name
+/// in the OS font folders, the first found winning: text in any script -
+/// a mail subject, a file name, a database value - draws as glyphs, not
+/// boxes, where the machine has a font for it. Nothing is bundled.
+pub const CJK_CANDIDATES: &[&str] = &[
+    // Windows.
+    "msyh.ttc",
+    "YuGothR.ttc",
+    "YuGothM.ttc",
+    "meiryo.ttc",
+    "msgothic.ttc",
+    // macOS.
+    "PingFang.ttc",
+    "Hiragino Sans GB.ttc",
+    "ヒラギノ角ゴシック W3.ttc",
+    // Linux (Noto CJK, as the distributions package it).
+    "NotoSansCJK-Regular.ttc",
+    "NotoSansCJKsc-Regular.otf",
+    "NotoSansCJKjp-Regular.otf",
+];
+
+/// The first of `names` found in `dirs` (searched a few levels deep, as
+/// Linux keeps its fonts in sub-folders), in the order of `names`.
+pub fn find_cjk(dirs: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
+    let mut files = Vec::new();
+    for d in dirs {
+        walk(d, &mut files, 0);
+    }
+    names.iter().find_map(|n| {
+        files
+            .iter()
+            .find(|f| f.file_name().is_some_and(|x| x == *n))
+            .cloned()
+    })
+}
+
+/// Read the CJK fallback once (idempotent). About 45 ms for Windows'
+/// 19.7 MB `msyh.ttc`; the scan thread does it, never the UI thread.
+fn read_cjk() {
+    let _ = CJK.get_or_init(|| {
+        let path = find_cjk(&font_dirs(), CJK_CANDIDATES)?;
+        let bytes = std::fs::read(&path).ok()?;
+        // Parsed once to be sure it is a font egui can use.
+        ttf_parser::Face::parse(&bytes, 0).ok()?;
+        Some(&*Box::leak(bytes.into_boxed_slice()))
+    });
+    if let Some(wake) = FALLBACK_WAKE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
+        wake();
+    }
+}
+
+/// The CJK fallback's bytes, once read.
+pub fn cjk_font() -> Option<&'static [u8]> {
+    CJK.get().copied().flatten()
+}
+
+/// Whether the scan thread has looked for the CJK fallback (found or
+/// not): the app installs its fonts again once, then.
+pub fn fallback_read() -> bool {
+    CJK.get().is_some()
+}
+
+/// Have `wake` called when the fallback has been looked for, so the app
+/// draws a frame that installs it rather than waiting for input.
+pub fn wake_when_fallback_read(wake: impl Fn() + Send + 'static) {
+    *FALLBACK_WAKE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(wake));
+    // Already read: the scan thread had nobody to tell.
+    if fallback_read()
+        && let Some(w) = FALLBACK_WAKE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+    {
+        w();
+    }
+}
+
 /// Start scanning installed fonts on a background thread (idempotent).
+/// The CJK fallback is read first: it is one file, the scan is all of them.
 pub fn prefetch_system_fonts() {
     if SCAN_STARTED.set(()).is_ok() {
         std::thread::Builder::new()
             .name("hs-font-scan".into())
             .spawn(|| {
+                read_cjk();
                 let found = scan_system_fonts();
                 let _ = SYSTEM.set(found);
             })
@@ -165,6 +258,12 @@ pub fn install(ctx: &egui::Context, choice: &FontChoice) {
 /// families and their fallback order can be asserted directly: a context
 /// has no fonts at all until its first frame has run.
 pub fn definitions(choice: &FontChoice) -> FontDefinitions {
+    definitions_with(choice, cjk_font())
+}
+
+/// [`definitions`] with the CJK fallback given, so a test can say what the
+/// machine has.
+pub fn definitions_with(choice: &FontChoice, cjk: Option<&'static [u8]>) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Fill);
@@ -232,6 +331,21 @@ pub fn definitions(choice: &FontChoice) -> FontDefinitions {
         match list.iter().position(|f| f == EMOJI_ICON_FONT) {
             Some(i) => list.insert(i, ICON_FALLBACK.to_string()),
             None => list.push(ICON_FALLBACK.to_string()),
+        }
+    }
+    // The CJK face last, after every bundled font and the emoji ones
+    // (BUG-0105): it only answers for what nothing before it has, and the
+    // terminal, editor and Scratchpad families inherit it through the
+    // monospace fallbacks below.
+    if let Some(bytes) = cjk {
+        fonts.font_data.insert(
+            CJK_FALLBACK.to_string(),
+            Arc::new(FontData::from_static(bytes)),
+        );
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            if let Some(list) = fonts.families.get_mut(&family) {
+                list.push(CJK_FALLBACK.to_string());
+            }
         }
     }
     let mono_fallback = fonts
@@ -475,6 +589,65 @@ mod tests {
             assert!(
                 !defs.families[&family].iter().any(|f| f == ICON_FALLBACK),
                 "{family:?} must not inherit the interface's icon scale"
+            );
+        }
+    }
+
+    fn bundled_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts")
+    }
+
+    /// BUG-0105: the first candidate found wins, in the candidates' order;
+    /// none found is `None`.
+    #[test]
+    fn the_cjk_fallback_is_the_first_candidate_found() {
+        let dirs = [bundled_dir()];
+        let found = find_cjk(
+            &dirs,
+            &[
+                "no-such-font.ttc",
+                "FiraCodeNerdFontMono-Regular.ttf",
+                "JetBrainsMonoNerdFontMono-Regular.ttf",
+            ],
+        );
+        assert_eq!(
+            found.and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string())),
+            Some("FiraCodeNerdFontMono-Regular.ttf".to_string())
+        );
+        assert_eq!(find_cjk(&dirs, &["no-such-font.ttc"]), None);
+        assert_eq!(find_cjk(&[], CJK_CANDIDATES), None);
+    }
+
+    /// BUG-0105: with a CJK face, every family ends with it, after the
+    /// bundled and emoji fonts; without one, nothing changes.
+    #[test]
+    fn every_family_falls_back_to_the_cjk_face_last() {
+        let choice = FontChoice::default();
+        let without = definitions_with(&choice, None);
+        assert!(!without.font_data.contains_key(CJK_FALLBACK));
+        // A bundled font stands in for the installed one: the lists are
+        // what is asserted, not the glyphs.
+        let stand_in: &'static [u8] = EMBEDDED[1].2;
+        let with = definitions_with(&choice, Some(stand_in));
+        assert!(with.font_data.contains_key(CJK_FALLBACK));
+        for family in [
+            FontFamily::Proportional,
+            FontFamily::Monospace,
+            terminal_family(),
+            editor_family(),
+            scratchpad_family(),
+        ] {
+            let list = &with.families[&family];
+            assert_eq!(
+                list.last().map(String::as_str),
+                Some(CJK_FALLBACK),
+                "{family:?}"
+            );
+            let mut before = list.clone();
+            before.pop();
+            assert_eq!(
+                before, without.families[&family],
+                "{family:?} is otherwise unchanged"
             );
         }
     }

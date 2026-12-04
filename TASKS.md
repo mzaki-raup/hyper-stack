@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.20.0
 Features : FEAT-0175
-Bugs : BUG-0104
+Bugs : BUG-0105
 Change Request : CR-0104
 ```
 
@@ -943,6 +943,17 @@ Change Request : CR-0104
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the same sample set on each of the two servers, a mailbox picked on each
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS · bench/README
+
+### BUG-0105 · Text outside the bundled fonts draws as empty boxes
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md (Settings, fonts)
+- **Source:** found 2026-12-04 by the FEAT-0148 screen check: the seed's subject "Ünïcödé subject – café ☕ 日本語" drew its three Japanese characters as boxes - in every activity, not only Email (a mail subject, a file name, a database value can be in any script)
+- **Scope:** an installed CJK font as the **last** fallback of every family (interface, monospace, terminal, editor, Scratchpad), after the bundled and emoji fonts, never replacing them: the first of `hs_ui::fonts::CJK_CANDIDATES` found in the OS font folders (Windows `msyh.ttc`, `YuGothR.ttc`/`YuGothM.ttc`, `meiryo.ttc`, `msgothic.ttc`; macOS PingFang / Hiragino; Linux Noto Sans CJK), read once on the font-scan thread and kept for the process, the fonts installed again once it has been looked for; nothing bundled or copied into the data folder
+- [x] Test: `the_cjk_fallback_is_the_first_candidate_found` and `every_family_falls_back_to_the_cjk_face_last` (hs-ui, fixture: the bundled fonts' folder) — 2026-12-04, written with the fix (the functions they call are new)
+- [x] Fix: `hs_ui::fonts` (`find_cjk`, `definitions_with`, the read on the scan thread, `wake_when_fallback_read`); the app installs the fonts again when it has been read — 2026-12-04
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the Ünïcödé subject in Email's list and message column, a Japanese file name in the Editor's tree, a value in a Database grid; start-up time with and without the fallback
+- [x] Docs: CHANGELOG · GOTCHAS · docs/04 — 2026-12-04
+- **Notes:** the file is read whole (Windows' `msyh.ttc` is 19.7 MB, about 45 ms to read here, on the scan thread, not the UI thread); a `.ttc` shares its tables between faces, so "one face" is face 0 of the one file, held once for the process (leaked into a `'static` slice so the reinstall on each font change copies nothing). The UI thread pays one more `set_fonts` after the read; not yet measured in the running app (App box). Ran 2026-12-04: fmt, clippy -D warnings on hs-ui and hyperstack, `cargo test -p hs-ui` and `-p hyperstack`.
 
 ## v0.11.0 — Done 2026-11-30
 

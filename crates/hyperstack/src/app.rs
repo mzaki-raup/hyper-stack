@@ -375,6 +375,9 @@ pub struct HyperStackApp {
     pending_actions: Vec<Action>,
     fallback_notice_open: bool,
     first_frame_done: bool,
+    /// The CJK fallback font has been installed, or there is none
+    /// (BUG-0105).
+    fallback_fonts_installed: bool,
     confirm_revert: bool,
     workspace_dialog: WorkspaceDialog,
     update_badge: Option<String>,
@@ -424,6 +427,12 @@ impl HyperStackApp {
         open: Vec<std::path::PathBuf>,
     ) -> Self {
         hs_ui::fonts::prefetch_system_fonts();
+        {
+            // The CJK fallback is read on the scan thread; a frame installs
+            // it once it has been looked for (BUG-0105).
+            let ctx = cc.egui_ctx.clone();
+            hs_ui::fonts::wake_when_fallback_read(move || ctx.request_repaint());
+        }
         hs_term::shells::prefetch();
         hs_ui::icons::install_fonts(&cc.egui_ctx);
         hs_ui::icons::install_image_loaders(&cc.egui_ctx);
@@ -533,6 +542,7 @@ impl HyperStackApp {
             meta_dirty: false,
             pending_actions: Vec::new(),
             first_frame_done: false,
+            fallback_fonts_installed: false,
             confirm_revert: false,
             workspace_dialog: WorkspaceDialog::None,
             update_badge: None,
@@ -4733,6 +4743,14 @@ impl eframe::App for HyperStackApp {
         if let Some((name, true)) = self.switching.clone() {
             self.switching = None;
             self.switch_to_workspace(&name);
+        }
+        // The CJK fallback, once the scan thread has looked for it: the
+        // fonts installed at start-up did not have it yet (BUG-0105).
+        if !self.fallback_fonts_installed && hs_ui::fonts::fallback_read() {
+            self.fallback_fonts_installed = true;
+            if hs_ui::fonts::cjk_font().is_some() {
+                hs_ui::fonts::install(ctx, &font_choice(&self.services));
+            }
         }
         if !self.first_frame_done {
             self.first_frame_done = true;

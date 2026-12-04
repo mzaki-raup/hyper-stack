@@ -317,7 +317,7 @@ suggestion.
 
 | Feature | Priority | Effort |
 |---|---|---|
-| The test mail a local SMTP catcher holds, a tab per server: Mailpit, MailCatcher, MailHog, smtp4dev and Inbucket behind one provider trait; list with search and Live, the message with text, HTML as sanitised text, headers, raw source and attachments, Open in Browser; delete and mark read, guarded; never sends — planned (FEAT-0148 to FEAT-0152) | P1 | L |
+| The test mail a local SMTP catcher holds, a tab per server: Mailpit, MailCatcher, MailHog, smtp4dev and Inbucket behind one provider trait; list with search and Live, the message with text, HTML as sanitised text, headers, raw source and attachments, Open in Browser; delete and mark read, guarded; never sends — built 2026-12-04/05 (FEAT-0148 to FEAT-0152), the gate and part of the on-screen check open | P1 | L |
 
 ## 10. Devtools drawer (suggested) — [spec](tools/devtools.md)
 

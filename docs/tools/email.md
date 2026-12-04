@@ -1,6 +1,6 @@
 # Tool spec — Email
 
-**Status:** draft, decisions recorded (§10) · **Last updated:** 2026-12-01 · **Phase:** S
+**Status:** built (FEAT-0148 to FEAT-0152), the gate open · **Last updated:** 2026-12-05 · **Phase:** S
 (`docs/10-depth-programme.md`) · **Decisions:** ADR-038
 
 ## 1. Purpose
@@ -449,7 +449,12 @@ settled:
 ## What is implemented
 
 Specified 2026-12-01; ledger FEAT-0148 to FEAT-0152 under task version
-v0.12.0. Built so far: FEAT-0148, below.
+v0.12.0. All five are built (2026-12-04/05) as the paragraphs below say,
+with all five providers live against the bench and seen on screen on
+2026-12-05; the gate and part of the on-screen check (multi-select, a
+protected environment, the message's Headers, Raw, saves and image
+preview, the AI toggle, a narrow window) are still open. Push updates,
+Mailpit's extras and smtp4dev's sessions stay as §4.7 says.
 
 ### As built (FEAT-0148, 2026-12-04)
 

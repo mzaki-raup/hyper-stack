@@ -68,7 +68,7 @@ is its summary.
 | P — IDM activity | In-Progress (Keycloak, FEAT-0109 to FEAT-0116, and the LDAP provider, FEAT-0117, shipped; the Active Directory mode, FEAT-0118, is open) |
 | Q — Analytics activity | Completed (all six providers shipped, app v0.139.0 to v0.153.1; closed 2026-12-02 with the on-screen checks of Tableau, SAS Viya and Power BI against the owners' servers unmade) |
 | R — ETL activity | In-Progress (the shell, the tree with Search and Recent, and the canvas with Export SVG shipped, FEAT-0138 to FEAT-0140; node detail and Hop Server, FEAT-0141 and FEAT-0142, are open) |
-| S — Email activity | Pending (specified 2026-12-01; FEAT-0148 to FEAT-0152) |
+| S — Email activity | In-Progress (built 2026-12-04/05 as FEAT-0148 to FEAT-0152, all five providers live against the bench and seen on screen; the gate and part of the screen check open) |
 
 ## Order and rationale
 

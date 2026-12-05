@@ -6816,11 +6816,9 @@ impl LogsTool {
     fn protected_connection(&self, s: &Services, conn_id: &str) -> bool {
         let conns = s.connections.read();
         let envs = s.environments.read();
-        conns
-            .by_id(conn_id)
-            .and_then(|c| c.environment.as_deref())
-            .and_then(|e| envs.by_id(e))
-            .is_some_and(|e| e.protected)
+        // Its own environment, else the active one (BUG-0109).
+        let own = conns.by_id(conn_id).and_then(|c| c.environment.as_deref());
+        envs.effective(own).is_some_and(|e| e.protected)
     }
 
     /// The first shown record at or after a time: `HH:MM[:SS]` today (in

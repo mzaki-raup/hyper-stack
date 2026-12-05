@@ -442,6 +442,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **A URL the user did not type can carry a sign-in too.** The form refused `user:pw@host`, but a listing's link and a redirect's address were taken as they came, and a picked entry's address is what the saved source keeps. `http::without_sign_in` is applied to every address that did not come from the form (2026-12-03).
 
 ## Tool-Specific: Containers (tool-containers)
+- **A guard read live can still read the wrong environment.** `docker::guard` was asked on every frame, so it never went stale - but it took only the profile's own environment, and a host with none was unguarded under an active protected one while the shell drew the Protected frame round its tab. "The environment" of anything is its own, else the active one: `Environments::effective`, never `profile.environment` alone. The Logs note for an SSH command source read it the same way (BUG-0109).
 - **"could not reach the engine" against a WSL host leaves three
   suspects** - `wsl.exe`, the distro name, `docker` on that distro's
   PATH - and the pane used to name none of them. A read error carries

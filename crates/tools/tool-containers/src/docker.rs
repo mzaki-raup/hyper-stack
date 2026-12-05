@@ -160,15 +160,19 @@ pub fn guard(s: &Services, profile: &hs_core::connections::ConnectionProfile) ->
     if !s.settings.read().containers.protected_read_only {
         return None;
     }
-    let envs = s.environments.read();
-    let env = profile
-        .environment
-        .as_deref()
-        .and_then(|id| envs.all().iter().find(|e| e.id == id).cloned());
-    match env {
-        Some(e) if e.protected => Some(Refusal::Protected(e.name)),
-        _ => None,
-    }
+    protected_env(&s.environments.read(), profile).map(Refusal::Protected)
+}
+
+/// The protected environment a host belongs to, by name: the profile's
+/// own, else the active one - the one whose frame is drawn round the
+/// tab (BUG-0109), as S3's and SSH's guards read it.
+fn protected_env(
+    envs: &hs_core::environments::Environments,
+    profile: &hs_core::connections::ConnectionProfile,
+) -> Option<String> {
+    envs.effective(profile.environment.as_deref())
+        .filter(|e| e.protected)
+        .map(|e| e.name.clone())
 }
 
 /// What the detail block is showing.
@@ -737,6 +741,40 @@ mod tests {
         for r in Resource::ALL {
             assert!(r.key().starts_with("container-res-"));
         }
+    }
+
+    /// BUG-0109: a host with no environment of its own is guarded by the
+    /// active one, whose frame is drawn round its tab; its own
+    /// environment, where it has one, still decides.
+    #[test]
+    fn an_unbound_host_under_an_active_protected_environment_is_guarded() {
+        use hs_core::connections::ConnectionProfile;
+        use hs_core::environments::{Environment, Environments};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut envs = Environments::load(tmp.path());
+        let prod = Environment {
+            name: "PROD".into(),
+            protected: true,
+            ..Default::default()
+        };
+        let dev = Environment {
+            name: "DEV".into(),
+            ..Default::default()
+        };
+        let (prod_id, dev_id) = (prod.id.clone(), dev.id.clone());
+        envs.upsert(prod).unwrap();
+        envs.upsert(dev).unwrap();
+        let unbound = ConnectionProfile::default();
+        let bound_dev = ConnectionProfile {
+            environment: Some(dev_id.clone()),
+            ..Default::default()
+        };
+        assert_eq!(protected_env(&envs, &unbound), None, "nothing is active");
+        envs.active = Some(prod_id);
+        assert_eq!(protected_env(&envs, &unbound), Some("PROD".into()));
+        assert_eq!(protected_env(&envs, &bound_dev), None, "its own decides");
+        envs.active = Some(dev_id);
+        assert_eq!(protected_env(&envs, &unbound), None);
     }
 
     /// A refusal has to say *which* refusal: "you cannot" and "you

@@ -83,7 +83,7 @@ with backoff when follow-type consumers exist (logs, tunnels); shells show a
   (CR-0105, owner 2026-12-05), as in every other activity: Upload, Paste,
   the editor's save back, Rename, New Folder, New File, Permissions and
   Delete are refused with a toast naming the environment, until the
-  toolbar's **Protected** button (palette: *SSH: Allow Writes*) allows
+  toolbar's **Allow Writes** button (palette: *SSH: Allow Writes*) allows
   writes for this tab and this environment; a change of environment
   locks it again, and closes a write dialog that was open. Listing, download, copy and the shell are
   not touched - the shell is the shell. The overwrite and delete

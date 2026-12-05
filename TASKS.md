@@ -968,8 +968,8 @@ Change Request : CR-0105
 > Browser, the rail after Queue.
 >
 > **Shipped in:** FEAT-0148 to FEAT-0152 and BUG-0105 in app v0.165.0,
-> 2026-12-05; BUG-0106 in v0.165.2, 2026-12-05. BUG-0107 is not yet
-> released.
+> 2026-12-05; BUG-0106 in v0.165.2, 2026-12-05. BUG-0107 in v0.166.0,
+> 2026-12-06.
 
 ### FEAT-0148 · Email: the shell, the provider trait and Mailpit's list
 - **State:** In-Progress · **Spec:** docs/tools/email.md §3, §4.1, §4.2, §5, §7, §8 · **Phase:** S

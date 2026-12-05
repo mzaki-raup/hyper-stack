@@ -390,7 +390,7 @@ as a grid with a process table under it, and the Kept Forwards list
 scrolls. Bringing a host's tab to the front puts the caret in its shell.
 
 On a **protected environment** the file pane is read-only until **Allow
-Writes** - the toolbar's Protected button, shown while the tab is locked
+Writes** - its toolbar button, shown while the tab is locked
 (palette: SSH: Allow Writes): Upload, Paste, saving an edited file back,
 Rename, New Folder, New File, Permissions and Delete are refused with a
 toast naming the environment, and a change of environment locks the tab
@@ -420,7 +420,7 @@ read of at most 2 MiB that can be cancelled; the bucket and preview
 columns can be hidden from the toolbar and every column resized.
 
 On a **protected environment** the store is read-only until **Allow
-Writes** - the toolbar's Protected button, shown while the tab is locked
+Writes** - its toolbar button, shown while the tab is locked
 (palette: S3: Allow Writes): Upload, New Folder, saving an edited object
 back, Delete, saving tags, restoring or deleting a version and a Sync that
 uploads are refused with a toast naming the environment, and a change of

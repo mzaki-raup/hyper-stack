@@ -78,8 +78,20 @@ and theme.
 > standard for every pane, table and Settings form, products' real logos
 > and coloured marks wherever an item is drawn, **29 colour schemes**,
 > **environment tiers** with their own marks, and lettered tiles for
-> workspaces without a logo. Cassandra, pull requests / issues / CI status in
-> Git, and ELK are still to come. The remaining
+> workspaces without a logo. Since then four more activities: **Identity**
+> (Keycloak, then LDAP, v0.133 to v0.138, 2026-11-15 to 2026-11-20),
+> **Analytics** (Metabase, Tableau Server, SAS Viya, Superset, Power BI
+> Report Server and Grafana, read-only, v0.139 to v0.153), **ETL** (Apache
+> Hop projects: the tree, search and the canvas, v0.154 to v0.157) and
+> **Email** (five SMTP catchers, v0.165.0, 2026-12-05); colour emoji
+> (v0.155.0), five more Devtools tools (v0.158.0), keys for tabs and
+> activities with a stall watch (v0.159.0); and, from the depth programme,
+> pull requests, issues and CI status in the Git activity (v0.161.0,
+> 2026-12-03), Elasticsearch / OpenSearch as a Logs source and a NoSQL
+> Search tab with Kibana links (v0.162.0, 2026-12-04) and Cassandra /
+> ScyllaDB in the NoSQL activity (v0.163.0, 2026-12-04). Still to come:
+> Active Directory mode in Identity, and ETL's node detail and Hop Server.
+> The remaining
 > milestones are in [docs/07-roadmap.md](docs/07-roadmap.md). Sibling project:
 > `../eden-explorer` (Rust + egui file manager) serves as a **reference
 > only**: HyperStack studies how it solved the multi-row tab strip,
@@ -149,6 +161,14 @@ the fixtures behind them.
 | **Workspace switcher** in the title bar, with the selected workspace logo | **New workspace** — name, logo, and copy environments/connections from another |
 | ![Environment switcher](docs/screenshots/environment-switcher.png) | ![Production environment](docs/screenshots/environment-production.png) |
 | **Environment switcher** — colour-coded, protected ones marked | **Protected Production** — red banner and frame on every tab |
+
+A **protected environment** is read-only in every activity until **Allow
+Writes** is given for the tab. A tab follows its environment where it is
+used, not only when it connects: one that was open before its environment
+became protected - the active environment switched, Protected ticked in
+Settings → Environments, a profile bound to another environment, or the
+tab restored at start - is locked from then on, and Allow Writes given for
+one environment or connection does not carry to another.
 
 Every activity opens on a **permanent tab of its own** - named after the
 activity, with its icon, and it cannot be closed, pinned or duplicated.
@@ -369,6 +389,14 @@ tunnel has a coloured tunnel picture; the **Monitor** lays its figures out
 as a grid with a process table under it, and the Kept Forwards list
 scrolls. Bringing a host's tab to the front puts the caret in its shell.
 
+On a **protected environment** the file pane is read-only until **Allow
+Writes** - its toolbar button, shown while the tab is locked
+(palette: SSH: Allow Writes): Upload, Paste, saving an edited file back,
+Rename, New Folder, New File, Permissions and Delete are refused with a
+toast naming the environment, and a change of environment locks the tab
+again. Downloads, Copy and the shell itself are not held back; the
+overwrite and delete confirmations stay on top.
+
 ### S3 and S3-compatible storage
 
 | | |
@@ -390,6 +418,14 @@ details shows it - text (a `.json` object laid out), an image or rendered
 Markdown - from a capped
 read of at most 2 MiB that can be cancelled; the bucket and preview
 columns can be hidden from the toolbar and every column resized.
+
+On a **protected environment** the store is read-only until **Allow
+Writes** - its toolbar button, shown while the tab is locked
+(palette: S3: Allow Writes): Upload, New Folder, saving an edited object
+back, Delete, saving tags, restoring or deleting a version and a Sync that
+uploads are refused with a toast naming the environment, and a change of
+environment locks the tab again. Downloads, a Sync that downloads and
+presigned URLs are not held back; the typed delete stays on top.
 
 ### Containers (Docker, Podman, Kubernetes)
 
@@ -873,6 +909,17 @@ starting at the same x - with even spacing and one button size; About
 keeps the data folder on one row and the update policy and Check for
 Updates share one Updates card; Settings → Workspace has a Switch button per workspace.
 
+**Chinese, Japanese and Korean text** is drawn through fonts already
+installed on the machine, added as the last fallback of every font family
+(interface, monospace, terminal, editor, Scratchpad) after the bundled and
+emoji fonts: the first CJK font found - Microsoft YaHei, Yu Gothic, Meiryo
+or MS Gothic on Windows, PingFang or Hiragino on macOS, Noto Sans CJK on
+Linux - and, where that font has no Hangul (Microsoft YaHei has none), a
+Korean one after it: Malgun Gothic on Windows, Apple SD Gothic Neo on
+macOS, Noto Sans CJK KR or NanumGothic on Linux. They are read once at
+start, off the UI thread; nothing is bundled or copied into the data
+folder, and a machine with none of them installed draws such text as boxes.
+
 ## Why
 
 A typical day for a backend developer touches VS Code, DBeaver, Postman, WinSCP,
@@ -912,7 +959,7 @@ Full reasoning in [docs/08-decisions.md](docs/08-decisions.md).
 | 09 | [CI/CD, releases and in-app updates](docs/09-ci-cd-and-updates.md) | Forgejo workflows, automatic versioning, signed release manifest, Settings → Updates (check, download, verify, install, revert), the public GitHub mirror (§10) |
 | 10 | [Depth programme](docs/10-depth-programme.md) | The Phase 2 / 3 items re-planned on 2026-10-30 as fifteen phases: Redis, SQL, SQL engines, Logs, SSH, S3, Devtools, SQL compare / ERD, Cassandra, forge integration, an Automation activity, a Queue activity (RabbitMQ, Kafka, …), ELK (Elasticsearch / Kibana), a Tracker activity (Jira, Redmine, GitLab, Confluence, …), Scratchpad folders |
 | — | [Workflows](.forgejo/workflows/) and [release scripts](scripts/) | Active Forgejo Actions (`ci.yml`, `release.yml`), their GitHub counterparts in [.github/workflows/](.github/workflows/) and the PowerShell scripts both run; [keys/](keys/) holds the release-signing public key |
-| — | [Tool specs](docs/tools/) | One design document per tool or activity, twenty-four in all; the table below lists them |
+| — | [Tool specs](docs/tools/) | One design document per tool or activity, twenty-five in all; the table below lists them |
 
 ## Tool specs
 
@@ -941,7 +988,7 @@ Full reasoning in [docs/08-decisions.md](docs/08-decisions.md).
 | Identity (Keycloak, LDAP) | [tools/idm.md](docs/tools/idm.md) | Built (Active Directory mode open) |
 | Analytics (Metabase, Tableau Server, SAS Viya, Superset, Power BI Report Server, Grafana) | [tools/analytics.md](docs/tools/analytics.md) | Built, read-only |
 | ETL (Apache Hop) | [tools/etl.md](docs/tools/etl.md) | Built in part: tree, search and canvas; node detail and Hop Server planned |
-| Email (Mailpit, MailCatcher, MailHog, smtp4dev, Inbucket) | [tools/email.md](docs/tools/email.md) | Built (the gate and part of the on-screen check open) |
+| Email (Mailpit, MailCatcher, MailHog, smtp4dev, Inbucket) | [tools/email.md](docs/tools/email.md) | Built (part of the on-screen check open) |
 
 ## Build and run
 
@@ -962,6 +1009,19 @@ On Linux, `cargo clippy --workspace` also needs `libwayland-dev`,
 `libxkbcommon-dev` and `pkg-config` (the UI test harness builds the Wayland
 backend), and linking needs unixODBC (`unixodbc-dev`) for the Oracle and Db2
 connections.
+
+### Test bench
+
+The live tests and the on-screen checks run against the servers of
+[`bench/`](bench/), a Docker Compose kit of fifty services in twelve
+profiles - databases, brokers, forges, CI servers, identity, analytics,
+ELK, Cassandra, Apache Hop with a Hop Server, the five mail catchers and a
+small Kubernetes - started a profile at a time. Each service has a seed
+script that fills it with known data, and each live test reads its
+server's address from an environment variable and skips itself without
+it. The kit's `.env.example` holds placeholders only; copy it to `.env`
+and set your own values. [bench/README.md](bench/README.md) lists every
+service, what its seed holds and the variable its live test takes.
 
 ### Running on a Mac via Parallels (beta testing)
 

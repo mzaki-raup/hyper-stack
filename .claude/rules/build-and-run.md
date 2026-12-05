@@ -48,19 +48,19 @@ Stop-Process -Name HyperStack -Force
 ## Live and container-backed tests
 
 ```bash
-HS_S3_ENDPOINT=http://127.0.0.1:5055 cargo test -p hs-core --test s3_live
+HS_S3_ENDPOINT=http://127.0.0.1:9000 HS_S3_ACCESS_KEY=dev HS_S3_SECRET_KEY=<secret> cargo test -p hs-core --test s3_live
 ```
 
 ```bash
-HS_PG=127.0.0.1:5432:dev:dev:postgres HS_MYSQL=127.0.0.1:3306:dev:dev:shop cargo test -p tool-db --test drivers
+HS_PG=127.0.0.1:5432:dev:<password>:postgres HS_MYSQL=127.0.0.1:3307:dev:<password>:shop cargo test -p tool-db --test drivers
 ```
 
 ```bash
-HS_REDIS=127.0.0.1:6379 cargo test -p tool-redis --test live
+HS_REDIS=127.0.0.1:6381 cargo test -p tool-redis --test live
 ```
 
 ```bash
-HS_MONGO=127.0.0.1:27017 HS_COUCH=http://admin:pw@127.0.0.1:5984 cargo test -p tool-nosql --test live
+HS_MONGO=127.0.0.1:27017 HS_COUCH=http://admin:<password>@127.0.0.1:5984 cargo test -p tool-nosql --test live
 ```
 
 SQLite always runs. Container-backed driver tests run only when

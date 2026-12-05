@@ -441,6 +441,12 @@ pub struct DbTool {
     env_name: String,
     protected: bool,
     writes_unlocked: bool,
+    /// Whether the session was opened read-only. The driver refuses on
+    /// it, so when the guard changes the session reconnects (BUG-0108).
+    session_read_only: bool,
+    /// A reconnect that had to wait for a running statement or an open
+    /// transaction; `ui` makes it once it is safe (BUG-0108).
+    reconnect_due: bool,
     /// The schema column beside the editor is showing: a toolbar toggle
     /// hides it, as the Editor's project column (CR-0069).
     show_schema: bool,
@@ -726,6 +732,8 @@ impl DbTool {
             env_name: String::new(),
             protected: false,
             writes_unlocked: false,
+            session_read_only: false,
+            reconnect_due: false,
             show_schema: true,
             export_cfg: None,
             tree: TreeState::default(),
@@ -809,8 +817,51 @@ impl DbTool {
         )
     }
 
+    /// Before anything is offered or sent: follow the connection's
+    /// environment as it is on this frame (BUG-0108). `protected` and
+    /// `env_name` are kept from the connect, but the environment can
+    /// become protected afterwards: the active one is switched, it is
+    /// ticked Protected in Settings, or it is only known after a restored
+    /// tab has connected. A change locks the tab at once and takes Allow
+    /// Writes back - it was given for the environment it named. The
+    /// session, opened read-only or not, reconnects to match, but never
+    /// under a running statement or an open transaction: then it waits,
+    /// and is asked again on every frame until it can.
+    fn follow_environment(&mut self, s: &Services) {
+        if self.state.conn_id.is_none() {
+            return;
+        }
+        if let Some((name, protected)) = s.env_change(
+            self.state.conn_id.as_deref(),
+            &self.env_name,
+            self.protected,
+        ) {
+            self.env_name = name;
+            self.protected = protected;
+            self.writes_unlocked = false;
+            // An Allow Writes dialog names the environment it was asked for.
+            if matches!(self.dialog, Some(Dialog::AllowWrites)) {
+                self.dialog = None;
+            }
+        }
+        let read_only = self.read_only_profile || (self.protected && !self.writes_unlocked);
+        let stale =
+            self.reconnect_due || (self.cmd.is_some() && self.session_read_only != read_only);
+        if stale && !self.busy() {
+            self.connect(s);
+        }
+    }
+
+    /// A statement is running or a transaction is open: not the moment
+    /// to drop the session.
+    fn busy(&self) -> bool {
+        let sh = self.shared.lock();
+        sh.running || sh.in_tx
+    }
+
     fn connect(&mut self, s: &Services) {
         self.cmd = None; // closes the old session
+        self.reconnect_due = false;
         self.shared = Arc::new(Mutex::new(Shared::default()));
         self.conn_error = None;
         self.waiting_for_vault = false;
@@ -867,6 +918,7 @@ impl DbTool {
         self.engine = engine;
         self.doc_mut().view.error_ranges.clear();
         let session_read_only = read_only || (self.protected && !self.writes_unlocked);
+        self.session_read_only = session_read_only;
         let lookup = {
             let envs = s.environments.read().clone();
             let env_id = env_id.clone();
@@ -1025,6 +1077,9 @@ impl DbTool {
         self.state.query_file = Some(rel);
         if !h.connection.is_empty() && self.state.conn_id.as_deref() != Some(&h.connection) {
             self.state.conn_id = Some(h.connection);
+            // Allow Writes was given for the connection it was asked on
+            // (BUG-0108).
+            self.writes_unlocked = false;
             self.connect(s);
         }
         true
@@ -4497,6 +4552,8 @@ impl Tool for DbTool {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        // The toolbar is drawn before the pane, and offers verbs.
+        self.follow_environment(cx.services);
         let s = cx.services;
         let theme = Theme::from_settings(&s.settings.read().appearance);
         let ready = self.ready();
@@ -4838,6 +4895,7 @@ impl Tool for DbTool {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        self.follow_environment(cx.services);
         self.take_file_answer(cx);
         // Keep the editor and the grid clear of the pane's focus border.
         egui::Frame::NONE
@@ -4916,6 +4974,8 @@ impl Tool for DbTool {
     }
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
+        // A shortcut or the palette sends a verb without a control.
+        self.follow_environment(cx.services);
         self.command(id, cx)
     }
 
@@ -5019,14 +5079,18 @@ impl Tool for DbTool {
             }
             Event::VaultUnlocked if self.waiting_for_vault => self.connect(cx.services),
             Event::EnvironmentSwitched { .. }
-                if self.state.conn_id.is_some()
-                    && self.env_id.is_none()
-                    && !self.shared.lock().in_tx
-                    && !self.shared.lock().running =>
+                if self.state.conn_id.is_some() && self.env_id.is_none() =>
             {
-                // Unbound profile: the active environment decides the guards.
+                // Unbound profile: the active environment decides the
+                // guards and the {{variables}}. Under a running statement
+                // or an open transaction the reconnect waits for `ui`
+                // rather than being dropped (BUG-0108).
                 self.writes_unlocked = false;
-                self.connect(cx.services);
+                if self.busy() {
+                    self.reconnect_due = true;
+                } else {
+                    self.connect(cx.services);
+                }
             }
             _ => {}
         }

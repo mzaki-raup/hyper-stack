@@ -241,6 +241,25 @@ impl Environments {
         self.active.as_deref().and_then(|id| self.by_id(id))
     }
 
+    /// The environment something works in now: its `own`, else the active
+    /// one. A guard reads it where it is used, not once at connect
+    /// (BUG-0108).
+    pub fn effective(&self, own: Option<&str>) -> Option<&Environment> {
+        own.or(self.active.as_deref()).and_then(|id| self.by_id(id))
+    }
+
+    /// The protected environment that refuses writes now, by name: `own`
+    /// else the active one, unless Allow Writes was given for it by that
+    /// name (`unlocked_for`). For an activity that keeps no session flag
+    /// and asks where a write is offered or sent (S3, SFTP: CR-0105); a
+    /// change of environment, or of its name, locks again by itself.
+    pub fn write_lock(&self, own: Option<&str>, unlocked_for: Option<&str>) -> Option<&str> {
+        self.effective(own)
+            .filter(|e| e.protected)
+            .map(|e| e.name.as_str())
+            .filter(|name| unlocked_for != Some(*name))
+    }
+
     pub fn upsert(&mut self, mut e: Environment) -> storage::Result<()> {
         e.schema = SCHEMA;
         if self.by_id(&e.id).is_none() {
@@ -529,6 +548,45 @@ mod tests {
         e.globals.insert("org".into(), "acme".into());
         std::mem::forget(tmp);
         e
+    }
+
+    /// CR-0105: a protected environment refuses writes until Allow Writes
+    /// for it; its own environment decides before the active one, and
+    /// Allow Writes given for one environment does not open another.
+    #[test]
+    fn a_protected_environment_locks_writes_until_allowed_for_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut e = Environments::load(tmp.path());
+        let prod = Environment {
+            name: "PROD".into(),
+            protected: true,
+            ..Default::default()
+        };
+        let support = Environment {
+            name: "PROD-SUPPORT".into(),
+            protected: true,
+            ..Default::default()
+        };
+        let dev = Environment {
+            name: "DEV".into(),
+            ..Default::default()
+        };
+        let (prod_id, support_id, dev_id) = (prod.id.clone(), support.id.clone(), dev.id.clone());
+        for env in [prod, support, dev] {
+            e.upsert(env).unwrap();
+        }
+        assert_eq!(e.write_lock(None, None), None, "nothing is active");
+        e.active = Some(prod_id.clone());
+        assert_eq!(e.write_lock(None, None), Some("PROD"));
+        assert_eq!(e.write_lock(None, Some("PROD")), None, "allowed for it");
+        assert_eq!(e.write_lock(Some(&dev_id), None), None, "its own decides");
+        assert_eq!(
+            e.write_lock(Some(&support_id), Some("PROD")),
+            Some("PROD-SUPPORT")
+        );
+        e.active = Some(dev_id);
+        assert_eq!(e.write_lock(None, Some("PROD")), None, "not protected");
+        assert_eq!(e.write_lock(Some(&prod_id), None), Some("PROD"));
     }
 
     #[test]

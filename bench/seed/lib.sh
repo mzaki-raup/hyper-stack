@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Shared helpers for the seed scripts. Sourced, not run.
-# Needs only docker (with the compose plugin) and curl on the host.
+# Needs only docker (with the compose plugin) and curl on the host; the seeds
+# that speak JSON or SMTP also need python3 (metabase, grafana, superset,
+# elasticsearch, mail, and the tableau, sasviya and powerbirs sign-in checks).
 
 set -euo pipefail
 

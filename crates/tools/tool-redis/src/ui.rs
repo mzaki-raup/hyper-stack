@@ -140,7 +140,7 @@ pub struct RedisTool {
     protected: bool,
     writes_unlocked: bool,
     env_id: Option<String>,
-    env_name: String,
+    pub(crate) env_name: String,
     fields: RedisFields,
     /// Expanded group paths in the key tree.
     open_groups: std::collections::HashSet<String>,
@@ -204,6 +204,35 @@ impl RedisTool {
     /// environment until the tab unlocks them.
     pub(crate) fn read_only(&self) -> bool {
         self.read_only_profile || (self.protected && !self.writes_unlocked)
+    }
+
+    /// Take the environment as it is now (BUG-0108). `protected` and
+    /// `env_name` are kept from the connect, but the environment can
+    /// become protected afterwards: the active one is switched, it is
+    /// ticked Protected in Settings, or it is only known after a restored
+    /// tab has connected. A change takes Allow Writes back - it was given
+    /// for the environment it named. The typed confirmation
+    /// reads `env_name` too, so it asks for the name on screen.
+    fn follow(&mut self, env_name: String, protected: bool) {
+        self.env_name = env_name;
+        self.protected = protected;
+        self.writes_unlocked = false;
+    }
+
+    /// Before anything is offered or sent: follow the connection's
+    /// environment as it is on this frame (BUG-0108). The client keeps
+    /// no flag of its own to refuse on; the tab's is the guard.
+    fn follow_environment(&mut self, s: &Services) {
+        if self.state.conn_id.is_none() {
+            return;
+        }
+        if let Some((name, protected)) = s.env_change(
+            self.state.conn_id.as_deref(),
+            &self.env_name,
+            self.protected,
+        ) {
+            self.follow(name, protected);
+        }
     }
 
     fn connect(&mut self, s: &Services) {
@@ -346,7 +375,10 @@ impl RedisTool {
             } else {
                 "redis-refused-protected"
             };
-            cx.toast(ToastLevel::Error, cx.services.t(key));
+            cx.toast(
+                ToastLevel::Error,
+                cx.services.i18n.t_args(key, &[("env", &self.env_name)]),
+            );
             return;
         }
         self.send(Cmd::Run(w));
@@ -552,6 +584,11 @@ impl Tool for RedisTool {
     fn open(&mut self, item: OpenRequest, cx: &mut ToolContext) -> bool {
         match item {
             OpenRequest::Connection { id } => {
+                if self.state.conn_id.as_deref() != Some(&id) {
+                    // Allow Writes was given for the connection it was
+                    // asked on (BUG-0108).
+                    self.writes_unlocked = false;
+                }
                 self.state.conn_id = Some(id);
                 self.connect(cx.services);
                 true
@@ -585,6 +622,8 @@ impl Tool for RedisTool {
     }
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
+        // A shortcut or the palette sends a verb without a control.
+        self.follow_environment(cx.services);
         match id {
             "redis.key_column" => {
                 self.show_keys = !self.show_keys;
@@ -796,6 +835,8 @@ impl Tool for RedisTool {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        // The toolbar is drawn before the pane, and offers verbs.
+        self.follow_environment(cx.services);
         let s = cx.services;
         let theme = hs_ui::theme::Theme::from_settings(&s.settings.read().appearance);
         // Icon plus label, the way the other tools' toolbars read. With
@@ -862,6 +903,7 @@ impl Tool for RedisTool {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        self.follow_environment(cx.services);
         // The assistant takes its column first, so the tool lays out in
         // what is left rather than into whatever happens to be spare.
         let (mut content, assistant_rect) =
@@ -1848,7 +1890,10 @@ impl RedisTool {
             } else {
                 "redis-refused-protected"
             };
-            cx.toast(ToastLevel::Error, cx.services.t(key));
+            cx.toast(
+                ToastLevel::Error,
+                cx.services.i18n.t_args(key, &[("env", &self.env_name)]),
+            );
             return;
         }
         match class {
@@ -1923,6 +1968,7 @@ impl RedisTool {
 
     fn dialogs(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
         let s = cx.services;
+        let env_name = self.env_name.clone();
         let theme = Theme::from_settings(&s.settings.read().appearance);
         let Some(popup) = self.popup.take() else {
             return;
@@ -2003,7 +2049,11 @@ impl RedisTool {
                     let keys = std::mem::take(keys);
                     self.shared.lock().prefix_count = None;
                     if self.read_only() {
-                        cx.toast(ToastLevel::Error, s.t("redis-refused-protected"));
+                        cx.toast(
+                            ToastLevel::Error,
+                            s.i18n
+                                .t_args("redis-refused-protected", &[("env", &env_name)]),
+                        );
                     } else {
                         self.send(Cmd::Delete { keys });
                     }
@@ -2079,7 +2129,11 @@ impl RedisTool {
                 });
                 if go {
                     if self.read_only() {
-                        cx.toast(ToastLevel::Error, s.t("redis-refused-protected"));
+                        cx.toast(
+                            ToastLevel::Error,
+                            s.i18n
+                                .t_args("redis-refused-protected", &[("env", &env_name)]),
+                        );
                     } else {
                         self.send(Cmd::Bulk {
                             action: *action,
@@ -2117,7 +2171,11 @@ impl RedisTool {
                 });
                 if go {
                     if self.read_only() {
-                        cx.toast(ToastLevel::Error, s.t("redis-refused-protected"));
+                        cx.toast(
+                            ToastLevel::Error,
+                            s.i18n
+                                .t_args("redis-refused-protected", &[("env", &env_name)]),
+                        );
                     } else {
                         self.send(Cmd::KillClient { id: id.clone() });
                     }
@@ -2457,10 +2515,20 @@ impl RedisTool {
                     });
                 });
                 if go {
-                    self.send(Cmd::Console {
-                        line: line.clone(),
-                        args: args.clone(),
-                    });
+                    // Asked again: the environment may have changed while
+                    // the dialog was open (BUG-0108).
+                    if self.read_only() {
+                        cx.toast(
+                            ToastLevel::Error,
+                            s.i18n
+                                .t_args("redis-refused-protected", &[("env", &env_name)]),
+                        );
+                    } else {
+                        self.send(Cmd::Console {
+                            line: line.clone(),
+                            args: args.clone(),
+                        });
+                    }
                     close = true;
                 }
                 if close {
@@ -2475,6 +2543,35 @@ impl RedisTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0108: a tab that connected before its environment was
+    /// protected refuses its writes from the frame the environment is;
+    /// Allow Writes does not survive the change, and the typed
+    /// confirmation asks for the environment as it is named now.
+    #[test]
+    fn a_tab_open_before_its_environment_was_protected_is_guarded_too() {
+        let mut t = RedisTool::new(State::default());
+        assert!(!t.read_only(), "not protected yet");
+        t.follow("PROD".into(), true);
+        assert!(t.read_only());
+        t.writes_unlocked = true;
+        t.follow("PROD-SUPPORT".into(), true);
+        assert!(!t.writes_unlocked, "Allow Writes named another environment");
+        assert!(t.read_only());
+        assert_eq!(t.env_name, "PROD-SUPPORT");
+        t.follow(String::new(), false);
+        assert!(!t.read_only());
+    }
+
+    /// The refusal's message takes the environment's name: sent through a
+    /// bare `t()`, the toast showed the placeholder itself (BUG-0111).
+    #[test]
+    fn the_protected_refusal_is_always_given_its_environment() {
+        for src in [include_str!("ui.rs"), include_str!("depth.rs")] {
+            assert!(!src.contains(concat!("t(\"redis-refused-", "protected\")")));
+            assert!(!src.contains(concat!("services.t(", "key)")));
+        }
+    }
 
     #[test]
     fn info_splits_into_its_sections() {

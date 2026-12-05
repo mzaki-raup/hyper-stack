@@ -335,6 +335,55 @@ fn the_s3_bucket_column_hides_and_shows() {
     assert!((rect_of(&h, hint).left() - shown).abs() < 1.0);
 }
 
+/// CR-0105: on a protected environment S3's write verbs are refused until
+/// Allow Writes; New Folder is the one a test can see without a server -
+/// its dialog does not open. Allowed for this environment it opens, and
+/// it opens where nothing is protected.
+#[test]
+fn s3_refuses_a_write_on_a_protected_environment_until_allow_writes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let boot = boot(tmp.path());
+    let s = &boot.services;
+    let p = s3_profile("http://127.0.0.1:1");
+    let id = p.id.clone();
+    s.connections.write().upsert(p).unwrap();
+    let prod = hs_core::environments::Environment {
+        name: "PROD".into(),
+        protected: true,
+        ..Default::default()
+    };
+    let prod_id = prod.id.clone();
+    s.environments.write().upsert(prod).unwrap();
+    s.environments.write().active = Some(prod_id.clone());
+
+    let mut h = harness(s, &tool_s3::S3Factory, json!({ "conn_id": id }));
+    pump(&mut h, "the bucket column", |h| count(h, "Buckets") == 1);
+    command(&mut h, "s3.new_folder");
+    assert_eq!(
+        count(&h, "New Folder"),
+        0,
+        "refused while PROD locks the tab"
+    );
+
+    command(&mut h, "s3.allow_writes");
+    command(&mut h, "s3.new_folder");
+    assert_eq!(count(&h, "New Folder"), 1, "allowed for this tab");
+    h.get_by_label_contains("Cancel").click();
+    h.run_steps(3);
+    assert_eq!(count(&h, "New Folder"), 0);
+
+    // Another environment: nothing to refuse; back on PROD the tab is
+    // locked again - Allow Writes does not survive the change.
+    s.environments.write().active = None;
+    command(&mut h, "s3.new_folder");
+    assert_eq!(count(&h, "New Folder"), 1, "not protected");
+    h.get_by_label_contains("Cancel").click();
+    h.run_steps(3);
+    s.environments.write().active = Some(prod_id);
+    command(&mut h, "s3.new_folder");
+    assert_eq!(count(&h, "New Folder"), 0, "locked again");
+}
+
 /// The leftmost widget whose label contains `text`: a table row's name
 /// when the preview column shows the same name further right.
 fn leftmost(h: &Harness<'_, Tab<'_>>, text: &str) -> egui::Rect {

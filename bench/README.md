@@ -17,22 +17,27 @@ HyperStack profile works against either by changing only the host.
 
 | Path | What |
 |---|---|
-| `docker-compose.yml` | 44 services in eleven profiles, named volumes, healthchecks, memory limits |
+| `docker-compose.yml` | 50 services in twelve profiles, named volumes, healthchecks, memory limits |
 | `.env.example` | Every variable, host ports included; passwords are `change-me`. Copy to `.env` (gitignored) and fill them in |
-| `config/` | Files mounted into containers: the Kafka SASL JAAS template, Jenkins' init script and job definitions, the PuppetDB fake's nginx config and recorded answers |
+| `config/` | Files mounted into containers: the Kafka SASL JAAS template, Jenkins' init script and job definitions, the PuppetDB fake's nginx config and recorded answers, Grafana's provisioning and dashboard (`config/grafana/`), Superset's bench-only settings (`config/superset/`) |
+| `mock/` | The stand-ins for licensed products, one `server.py` each: `tableau/`, `sasviya/`, `powerbirs/` |
 | `seed/seed-all.sh` | Loads all demo data into whatever is running; idempotent |
-| `seed/seed-<service>.sh` | One script per service (`seed-k8s.sh` for k3s, `seed-heavy.sh` for the whole heavy profile) |
-| `seed/data/` | The data the seeds load: SQL dumps, Mongo/Couch/Qdrant JSON, Cassandra CQL, Redis commands, S3 and WebDAV files, RabbitMQ definitions, Kafka messages, the Redmine seed, the Kubernetes manifests |
+| `seed/seed-<service>.sh` | One script per service (`seed-k8s.sh` for k3s, `seed-heavy.sh` for the whole heavy profile, `seed-mail.sh` for the five catchers, `seed-hop.sh` for Hop and Hop Server) |
+| `seed/data/` | The data the seeds load: SQL dumps, Mongo/Couch/Qdrant JSON, Cassandra CQL, Redis commands, S3 and WebDAV files, RabbitMQ definitions, Kafka messages, the Redmine seed, the Kubernetes manifests, the Keycloak realms, the LDAP tree (`ldap/seed.ldif`), Forgejo's workflow file, Nexus' sample file |
 | `fixtures/` | Files the app was tested with (below) |
 | `fixtures/make-git-fixtures.sh` | Recreates the git fixture repositories from scratch |
-| `.state/` | Written by the seeds: generated tokens, the k3s kubeconfigs (gitignored) |
+| `.state/` | Written by the seeds: generated tokens, the k3s kubeconfigs, Hop's sample project (`hop-samples/`) and the logs of the Hop runs (`hop-run.log`, `hop-server-run.log`) (gitignored) |
 
 ## Requirements
 
 - Linux with Docker Engine and the Compose plugin **v2.24 or later**.
 - `bash`, `curl` 7.75 or later (the S3 seed signs with `--aws-sigv4`), and
-  `git` for the git fixtures. Nothing else on the host: every other tool runs
-  inside the containers.
+  `git` for the git fixtures.
+- `python3` (the standard library only) for the seeds that speak JSON or
+  SMTP: `seed-metabase.sh`, `seed-grafana.sh`, `seed-superset.sh`,
+  `seed-elasticsearch.sh`, `seed-mail.sh`, and the three that only sign in
+  to a mock and print what it holds (`seed-tableau.sh`, `seed-sasviya.sh`,
+  `seed-powerbirs.sh`). Every other tool runs inside the containers.
 - 16 GB of RAM for `core` + `queue` + `ci` (or `core` + `queue` + `k8s`) together; see below for `heavy`.
 
 ## Quick start
@@ -45,7 +50,7 @@ docker compose --profile core --profile queue up -d
 ./seed/seed-all.sh
 ```
 
-Add `--profile ci`, `--profile k8s`, `--profile idm` or `--profile cassandra` (and later `--profile heavy`, a service or two at a time)
+Add `--profile ci`, `--profile k8s`, `--profile idm`, `--profile bi`, `--profile elk`, `--profile cassandra`, `--profile etl` or `--profile mail` (and later `--profile heavy`, a service or two at a time)
 when you need them, then run `./seed/seed-all.sh` again: it skips what is not
 running and re-loads the rest without duplicating anything. Run one service's
 seed alone with `./seed/seed-all.sh redis` or `./seed/seed-kafka.sh`.
@@ -87,10 +92,10 @@ The limits are ceilings (`mem_limit`); idle use is much lower.
 | `k8s` | k3s (single-node Kubernetes) with the demo workloads | 2 GB | about 0.8-1 GB |
 | `heavy` | mssql (2 GB), oracle (2.5 GB), db2 (4 GB), clickhouse (1.5 GB), nexus (2.5 GB) | 12.5 GB | each at its limit once warm |
 | `idm` | keycloak (dev mode, embedded H2), openldap | 1.25 GB | about 0.65 GB |
-| `bi` | metabase (v0.52.4, embedded H2), grafana, loki, superset (the real products), tableau-mock, sasviya-mock and powerbirs-mock (stand-ins, see below) | 4.4 GB | about 2.6 GB |
+| `bi` | metabase (v0.52.4, embedded H2), grafana, grafana-renderer, loki, superset (the real products), tableau-mock, sasviya-mock and powerbirs-mock (stand-ins, see below) | 4.4 GB | about 2.6 GB |
 | `elk` | elasticsearch 8.15 (512 MB heap), kibana | 2.6 GB | about 1.6 GB |
 | `cassandra` | cassandra (Apache Cassandra 5.0, one node, 512 MB heap) | 1.5 GB | about 0.8 GB |
-| `etl` | hop (Apache Hop 2.20, kept alive for `docker exec` / `docker cp`) | 0.9 GB | about 0.4 GB |
+| `etl` | hop (Apache Hop 2.20, kept alive for `docker exec` / `docker cp`), hop-server (the same image as a Hop Server) | 1.8 GB | about 0.5 GB (hop 0.05 GB idle, hop-server 0.45 GB) |
 | `mail` | mailpit, mailcatcher, mailhog, smtp4dev, inbucket (the Email activity's SMTP catchers) | 1 GB | about 0.2 GB |
 | `tools` | nats-box (only run by the NATS seed) | - | - |
 
@@ -101,11 +106,16 @@ time** (`docker compose --profile heavy up -d mssql`) and stop them when done
 (`docker compose stop mssql`). SQL Server, Oracle and Db2 accept connections
 minutes before they are ready (Oracle 3-5 min on first start, Db2 up to 10);
 their healthchecks probe the database itself, and the seed waits on them.
+The later profiles (`bi`, `elk`, `cassandra`, `etl`, `mail`) have the
+table's figures only (about 2.6, 1.6, 0.8, 0.5 and 0.2 GB in use); what
+fits beside `core` + `queue` + `ci` in 16 GB with several of them up has
+not been measured, so add them one at a time.
 
 Measured on 2026-11-08 (`docker stats`, a few minutes after seeding):
 `core` 1.1 GB, `queue` 0.9 GB, `ci` without TeamCity 0.7 GB, TeamCity server
 and agent 1.9 GB, k3s with the demo workloads 0.5 GB, SQL Server 0.9 GB,
 ClickHouse 0.35 GB. Cassandra, measured on 2026-12-03 after seeding: 0.8 GB.
+Hop Server, measured on 2026-12-05 after one run: 0.45 GB.
 
 ## Credentials
 
@@ -126,7 +136,7 @@ defaults; each is a variable in `.env` ([Host ports](#host-ports)).
 | Cassandra (profile `cassandra`) | `<host>:9042` (`CASSANDRA_PORT`), CQL native protocol, no TLS | `$CASSANDRA_USER` (`dev`); also `reader` (read-only) and the superuser `cassandra` | `$CASSANDRA_PASSWORD`; `$CASSANDRA_READER_PASSWORD`; `$CASSANDRA_ADMIN_PASSWORD` | keyspaces `shop`, `audit`, `hstest`; datacenter `dc1` - see [Cassandra](#cassandra-profile-cassandra) | not on the Windows/WSL bench |
 | S3 | `http://<host>:9000` (no web console: the Bitnami legacy MinIO build has none) | access key `$S3_ACCESS_KEY` (`dev`) | `$S3_SECRET_KEY`, region `us-east-1`, path-style | buckets `hyperstack`, `backups` | **adobe/s3mock: it checks no credentials at all; any key and secret work** |
 | Qdrant | `http://<host>:6333` (gRPC `:6334`) | - | no API key | `articles`, `faces` | same |
-| SSH / SFTP | `<host>:2222` | `$SSH_USER` (`dev`) | `$SSH_PASSWORD` (sudo allowed) | - | same |
+| SSH / SFTP | `<host>:2222` | `$SSH_USER` (`dev`) | `$SSH_PASSWORD` (sudo allowed) | home `/config`, with the throwaway tree `hs-sftp/` | same |
 | WebDAV | `http://<host>:8086/` | `$WEBDAV_USER` (`dev`) | `$WEBDAV_PASSWORD` | served at `/` (not `/dav`) | same; a profile pointing at `/dav` gets 404 |
 | httpbin | `http://<host>:8088` | - | none | - | same (container stopped) |
 | RabbitMQ | AMQP `<host>:5672`, management `http://<host>:15672` | `$RABBITMQ_USER` (`dev`) | `$RABBITMQ_PASSWORD` | vhost `/` | same |
@@ -150,16 +160,21 @@ defaults; each is a variable in `.env` ([Host ports](#host-ports)).
 | Tableau mock (profile `bi`) | `http://<host>:8280` (`TABLEAU_MOCK_PORT`), REST API `3.23` | `$TABLEAU_MOCK_USER` (`dev`), or the token named `$TABLEAU_MOCK_PAT_NAME` | `$TABLEAU_MOCK_PASSWORD`; `$TABLEAU_MOCK_PAT_SECRET` | sites: the default and `$TABLEAU_MOCK_SITE` (`hs-demo`) - see [Tableau mock](#tableau-mock-profile-bi) | not on the Windows/WSL bench |
 | SAS Viya mock (profile `bi`) | `http://<host>:8380` (`SASVIYA_MOCK_PORT`) | `$SASVIYA_MOCK_USER` (`sasdemo`) via OAuth client `$SASVIYA_MOCK_CLIENT` (`sas.cli`, empty secret), or the access token `$SASVIYA_MOCK_TOKEN` | `$SASVIYA_MOCK_PASSWORD` | folders under SAS Content, 3 reports, CAS server `cas-shared-default` - see [SAS Viya mock](#sas-viya-mock-profile-bi) | not on the Windows/WSL bench |
 | Grafana (profile `bi`) | `http://<host>:3130` (`GRAFANA_PORT`) | admin `$GRAFANA_ADMIN_USER` (`admin`); service account `hyperstack` (Viewer), token in `.state/grafana-token` | `$GRAFANA_ADMIN_PASSWORD` | data sources TestData and Loki; dashboard `HyperStack Overview` (uid `hs-overview`) - see [Grafana and Loki](#grafana-and-loki-profile-bi) | not on the Windows/WSL bench |
+| Grafana Image Renderer (profile `bi`) | `http://<host>:3132` (`GRAFANA_RENDERER_PORT`) | - | no auth | renders a panel's PNG for Grafana, which reaches it at `http://grafana-renderer:8081`; nothing to sign in to | not on the Windows/WSL bench |
 | Loki (profile `bi`) | `http://<host>:3131` (`LOKI_PORT`) | - | no auth | 360 log lines, apps `orders`, `payments`, `shipping` | not on the Windows/WSL bench |
 | Apache Superset (profile `bi`) | `http://<host>:8188` (`SUPERSET_PORT`) | admin `$SUPERSET_ADMIN_USER` (`admin`) | `$SUPERSET_ADMIN_PASSWORD` | database `Bench Sales`, dashboard `HyperStack Overview` - see [Apache Superset](#apache-superset-profile-bi) | not on the Windows/WSL bench |
 | Power BI Report Server mock (profile `bi`) | `http://<host>:8480` (`POWERBIRS_MOCK_PORT`), REST API `/reports/api/v2.0` | `$POWERBIRS_MOCK_USER` (`dev`), HTTP Basic or NTLM | `$POWERBIRS_MOCK_PASSWORD` | folders Sales and Operations - see [Power BI Report Server mock](#power-bi-report-server-mock-profile-bi) | not on the Windows/WSL bench |
-| Elasticsearch (profile `elk`) | `http://<host>:9200` (`ELASTIC_PORT`), no TLS | `elastic`, or the API key in `.state/elastic-api-key` | `$ELASTIC_PASSWORD` | indices `hs-logs` 360, `hs-orders` 60, `hs-products` 24 - see [Elasticsearch and Kibana](#elasticsearch-and-kibana-profile-elk) | not on the Windows/WSL bench |
+| Elasticsearch (profile `elk`) | `http://<host>:9200` (`ELASTIC_PORT`), no TLS | `elastic`, or the API key in `.state/elastic-api-key` | `$ELASTIC_PASSWORD` | indices `hs-logs` 360, `hs-logs-live` 60 (dated in the hour before the seed ran), `hs-orders` 60, `hs-products` 24 - see [Elasticsearch and Kibana](#elasticsearch-and-kibana-profile-elk) | not on the Windows/WSL bench |
 | Kibana (profile `elk`) | `http://<host>:5601` (`KIBANA_PORT`) | `elastic` | `$ELASTIC_PASSWORD` | data view `HyperStack logs` | not on the Windows/WSL bench |
 | Apache Hop (profile `etl`) | no port: `docker exec` | - | - | Hop's sample projects, in `.state/hop-samples` - see [Apache Hop](#apache-hop-profile-etl) | not on the Windows/WSL bench |
+| Hop Server (profile `etl`) | `http://<host>:8182` (`HOP_SERVER_PORT`), web services under `/hop/` | `$HOP_SERVER_USER` (`hop`), HTTP Basic | `$HOP_SERVER_PASSWORD` | project `samples`; one finished pipeline, `add-constants` - see [Hop Server](#hop-server-profile-etl) | not on the Windows/WSL bench |
 | k3s (profile `k8s`) | `https://<host>:6443` | context `hs-bench` (client certificate) | `.state/k3s/kubeconfig.yaml`; cluster token `$K3S_TOKEN` | namespaces `shop`, `ops` | did not start (needs `--privileged`); the kit runs it privileged |
 
-The generated tokens (Forgejo, Jenkins, Redmine) differ per installation;
-`seed-all.sh` writes each to `.state/` and prints where.
+The generated tokens differ per installation; the seed that makes each
+writes it to `.state/` and prints where: `forgejo-token`, `jenkins-token`,
+`redmine-api-key`, `metabase-api-key`, `grafana-token` and
+`elastic-api-key` (and, not tokens but credentials all the same, the two
+kubeconfigs in `.state/k3s/`).
 
 `.env.example` names every key the bench uses. Two of them are read by
 nothing and are there to be looked up: `LDAP_BASE_DN` (the base a
@@ -181,6 +196,7 @@ one.
 | CouchDB | `notes` 3 docs, `orders` 2 docs |
 | Cassandra | `shop`: `products` 36, `orders_by_customer` 412 (260 of them customer 42's), `events` 42, `page_views` 6 (counters), `all_types` 4; `audit.changes` 24; `hstest.orders` (empty); logins `dev` and `reader` - see [Cassandra](#cassandra-profile-cassandra) |
 | S3 | `hyperstack`: `data.csv`, `docs/{api/b.txt,guides/a.txt,notes.md,readme.txt}`, `images/logo.png`, `src/{lib/c.txt,main.rs}`; `backups` empty |
+| SSH / SFTP | in the user's home (`/config`): `hs-sftp/` with `notes.txt`, `rename-me.txt`, `delete-me.txt`, `overwrite-me.txt` and `folder/inside.txt`, for the rename, delete, save-back and new-folder checks. A file is written only when it is missing or changed, so a re-run puts back what a check renamed, deleted or overwrote and touches nothing else |
 | Qdrant | `articles` (5 points, dim 4, cosine), `faces` (1 point, dim 3, euclid) |
 | WebDAV | `/documents/plan.md`, `/documents/2026/standup.txt`, `/photos/holiday.jpg`, `/hs-check/`, `/hello.txt` |
 | RabbitMQ | exchange `shop` (topic) bound to `orders.created` on `order.*`; queues `demo` (3 ready messages), `orders.created`, `emails.outbound` |
@@ -188,7 +204,7 @@ one.
 | Kafka SASL | SCRAM users; `orders` (3 partitions, 6 orders: 4 paid, 2 pending); group `billing` read 2 and lags 4 |
 | NATS | stream `ORDERS` (`orders.>`, 9 messages), durable pull consumer `shipper` with nothing delivered |
 | MQTT | retained `home/kitchen/temperature`, `home/kitchen/humidity`, `home/garage/door`, `factory/line1/status`, `factory/line2/status` (fault E42), `fleet/truck-7/gps` |
-| Forgejo | admin `dev`, repo `dev/demo` with `.forgejo/workflows/build.yml` (`workflow_dispatch` with a choice and a boolean input), branch `dev`, an issue; the runner registered as `hs-runner` (`docker:host`) |
+| Forgejo | admin `dev`, repo `dev/demo` with `.forgejo/workflows/build.yml` (`workflow_dispatch` with a choice and a boolean input), branch `dev`, an issue; labels `bug` and `enhancement`; the issue *Cart total is wrong after a coupon* wearing `bug`; branches `coupon-codes` and `search-filters` with one commit each; the open pull request *Add coupon codes* and the draft *WIP: Search filters*, both into `main` and labelled `enhancement`; two commit statuses on the head of `main`, `ci/build` (success) and `ci/lint` (failure), each with a target URL on this Forgejo (`BENCH_HOST`); the runner registered as `hs-runner` (`docker:host`) |
 | Jenkins | `unit-tests` built green, `deploy-staging` (parameters ENV, FAIL, STEPS) built red |
 | TeamCity | project `Bench`, build configuration `Hello Build` (`GREETING` parameter, a step that prints for five minutes), agent `hs-agent` authorised |
 | Redmine | default trackers, statuses and priorities; REST API on, CommonMark; project `demo` with 3 issues |
@@ -199,6 +215,13 @@ one.
 | k3s | `shop` and `ops` - see [Kubernetes](#kubernetes-profile-k8s) |
 | Keycloak | realms `hs-demo` (25 users, roles, groups, 3 clients, events) and `hs-other` (3 users) - see [Keycloak](#keycloak-profile-idm) |
 | OpenLDAP | `dc=hyperstack,dc=test`: 11 people, a service account, 6 groups - see [OpenLDAP](#openldap-profile-idm) |
+| Metabase | the first-run setup, an API key, collection `HyperStack Demo` with nine questions and the dashboard `HyperStack Overview` over the Sample Database - see [Metabase](#metabase-profile-bi) |
+| Grafana / Loki | the service account `hyperstack` (Viewer) and its token; 360 log lines in Loki over the hour before the run. The data sources and the dashboard are provisioned, not seeded - see [Grafana and Loki](#grafana-and-loki-profile-bi) |
+| Superset | database `Bench Sales` (table `sales`, 400 rows), a dataset, five charts, the dashboard `HyperStack Overview` - see [Apache Superset](#apache-superset-profile-bi) |
+| Tableau, SAS Viya and Power BI Report Server mocks | nothing: the data is in each `server.py`; the seed signs in and prints what the mock holds |
+| Elasticsearch / Kibana | `kibana_system`'s password, a read-only API key, `hs-logs` 360 (dated 2026-11-01 onward), `hs-logs-live` 60 (the hour before the run), `hs-orders` 60, `hs-products` 24, Kibana's data view `HyperStack logs` - see [Elasticsearch and Kibana](#elasticsearch-and-kibana-profile-elk) |
+| Hop / Hop Server | Hop's sample project copied to `.state/hop-samples` (354 pipelines, 78 workflows) and one pipeline run locally; on Hop Server the pipeline `add-constants` run once, so the status page lists it as Finished - see [Apache Hop](#apache-hop-profile-etl) |
+| Mail catchers | seven sample messages in each of the five - see [Mail catchers](#mail-catchers-profile-mail) |
 
 ### TeamCity's first start (by hand, once)
 
@@ -241,8 +264,8 @@ docker compose --profile cassandra up -d cassandra
   `dc1`, keyspace `shop`, username `$CASSANDRA_USER`, password
   `$CASSANDRA_PASSWORD`.
 - **The address the node gives drivers** is `127.0.0.1`
-  (`CASSANDRA_BROADCAST_RPC_ADDRESS`, a default in the compose file, not a
-  key in `.env`). A driver reads the node's address from the node itself
+  (`CASSANDRA_BROADCAST_RPC_ADDRESS`, a default in the compose file;
+  `.env.example` lists it commented out). A driver reads the node's address from the node itself
   after the first connect; left to the image it is the container's own
   address, which Windows cannot reach, so the connect failed. To use the
   bench from another machine, start the service with
@@ -662,15 +685,27 @@ docker compose --profile elk up -d elasticsearch kibana
 The seed (`seed/seed-elasticsearch.sh`, needs `python3`) gives Kibana's
 `kibana_system` account `$KIBANA_SYSTEM_PASSWORD` (so Kibana, which restarts
 until it can sign in, comes up), writes a **read-only API key** over `hs-*` to
-`.state/elastic-api-key` (Elasticsearch shows a key only once: a re-run makes a
-new one and invalidates the old), and loads three indices with fixed ids, so a
-re-run overwrites, never duplicates:
+`.state/elastic-api-key` (Elasticsearch shows a key only once: the saved key
+is kept while it still signs in, and only when it does not does the seed make
+a new one and invalidate the old), and loads four indices with fixed ids, so
+a re-run overwrites, never duplicates:
 
 | Index | Documents | Shape |
 |---|---|---|
 | `hs-logs` | 360 lines over 2026-11-01 onward | `@timestamp` date, `app` (orders / payments / shipping), `level` (DEBUG to ERROR), `message` text, `host`, `trace_id` |
+| `hs-logs-live` | 60 lines over the hour before the seed ran | the same mapping as `hs-logs` |
 | `hs-orders` | 60 | `order_id`, `customer`, nested `items` (`sku`, `qty`), `total`, `status`, `created` |
 | `hs-products` | 24 | `sku`, `name` text, `category`, `price`, `stock`, `tags` |
+
+**The 60 lines of `hs-logs-live` move with each run.** They have the ids
+`log-live-00` to `log-live-59` and are dated one a minute over the hour
+before the seed ran, so a source on the pattern `hs-logs*` is not empty on a
+default time range (the last hour, the last 24 hours) right after seeding; a
+re-run writes the same 60 ids with new times, and a day later they are old
+again until the next run. They are in an index of their own because the live
+tests pin `hs-logs` itself: 360 documents, the newest `log-0359`
+(`hs-core`'s and `tool-logs`' `elastic_live`). `hs-logs` alone still opens
+empty on the last 24 hours and is read with Load Older.
 
 With Kibana up it also creates the data view `HyperStack logs`. In
 HyperStack, an `elasticsearch` connection: `http://<host>:9200`, user `elastic`
@@ -701,7 +736,49 @@ image to `.state/hop-samples` (pipelines, workflows and metadata: the files
 the activity's phase 1 is exercised against; they carry the Apache licence
 headers, which must stay if they are committed as fixtures, with their
 provenance beside them) and runs one sample pipeline with `hop-run.sh` to show
-the runtime works. Phase 2's Hop Server is not part of the kit yet.
+the runtime works.
+
+## Hop Server (profile `etl`)
+
+For the ETL activity's phase 2 (FEAT-0142): a **Hop Server** on the same
+`apache/hop:2.20.0` image, started the image's own way - with no
+`HOP_FILE_PATH` its entrypoint writes a server config from `HOP_SERVER_*` and
+runs `hop-server.sh` - with HTTP Basic authentication and the image's own
+`samples` project enabled. About 0.45 GB (limit 0.9 GB), ten seconds to
+start.
+
+```bash
+docker compose --profile etl up -d hop-server
+./seed/seed-all.sh hop               # or just ./seed/seed-all.sh
+```
+
+- **Address:** `http://<host>:8182` (`HOP_SERVER_PORT`; the server listens
+  on 8080 inside the container, which is taken on the host). User
+  `$HOP_SERVER_USER` (`hop`), password `$HOP_SERVER_PASSWORD`. Without
+  them every call answers 401.
+- **Status:** `GET /hop/status/?xml=Y` (or `?json=Y`) lists the server's
+  pipelines and workflows with their state; `GET
+  /hop/pipelineStatus/?name=add-constants&json=Y` is one pipeline with its
+  log. These are the released `/hop/...` web services; this version
+  answers 404 on `/hop/api/v1/`.
+- **What the seed does:** it writes a server metadata object `hs-bench` and
+  a **remote pipeline run configuration** `hs-remote` into the container's
+  copy of the samples project, and runs `transforms/add-constants.hpl` with
+  `hop-run.sh --runconfig=hs-remote`, which registers, prepares and starts
+  the pipeline on the server through its own servlets
+  (`/hop/registerPipeline` and the prepare and start calls after it), and
+  polls it to the end. The status page
+  then lists `add-constants` as **Finished**. The user and the password
+  reach `hop-run` as system properties from the container's environment;
+  neither is written to a file. The run's output is in
+  `.state/hop-server-run.log`.
+- **Runs live in memory:** a restart empties the status page and the next
+  seed run fills it again; while `add-constants` is listed as Finished the
+  seed leaves the server alone, so a re-run adds nothing.
+- **Live test variable:**
+  `HS_HOP=http://$HOP_SERVER_USER:$HOP_SERVER_PASSWORD@<host>:8182`
+  (`http://<user>:<password>@127.0.0.1:<port>`). **No test reads it yet**;
+  it is FEAT-0142's.
 
 ## Mail catchers (profile `mail`)
 
@@ -716,6 +793,12 @@ running together, each on its own web (API) port and SMTP port:
 | smtp4dev | `rnwood/smtp4dev:v3` | `$SMTP4DEV_PORT` (5080) | `$SMTP4DEV_SMTP_PORT` (2525) | `HS_SMTP4DEV=http://<host>:5080` |
 | Inbucket | `inbucket/inbucket:latest` | `$INBUCKET_PORT` (9002) | `$INBUCKET_SMTP_PORT` (2500) | `HS_INBUCKET=http://<host>:9002` |
 
+Each test sends its own mail over SMTP to the port in the variable's `_SMTP`
+form (`HS_MAILPIT_SMTP`, `HS_MAILCATCHER_SMTP`, `HS_MAILHOG_SMTP`,
+`HS_SMTP4DEV_SMTP`, `HS_INBUCKET_SMTP`: a port number on the same host),
+which defaults to the port in the table, so it is set only when a port was
+changed in `.env`.
+
 ```bash
 docker compose --profile mail up -d
 ./seed/seed-all.sh mail
@@ -724,16 +807,19 @@ docker compose --profile mail up -d
 - **No authentication** on any of them as the bench runs them; the
   activity's credential kinds are tested against recorded answers.
 - **Mail lives in memory**: no volume, so a restart empties a catcher and
-  the next `seed-mail.sh` fills it again. The seed leaves a catcher that
-  already holds mail alone, so a re-run never doubles the set.
+  the next `seed-mail.sh` fills it again. The seed sends a catcher only the
+  samples it does not hold yet, told by subject, so a re-run never doubles
+  the set, mail sent to a catcher by hand stays, and a sample added to the
+  script later reaches a catcher that already holds the others.
 - **The sample set** (`seed/seed-mail.sh`, sent over SMTP from Python's
   `smtplib` on the machine that runs the kit, to `ada@bench.test`): a plain
   message; an HTML one with an inline PNG and a link; one with a CSV
   attachment; a subject outside ASCII (RFC 2047); one with Cc to
   `barbara@` and `dennis@` and a Bcc to `linus@`; a password reset with a
-  link (`token=demo-reset-token-0001`, a placeholder). Six messages per
+  link (`token=demo-reset-token-0001`, a placeholder); a Korean subject
+  (`한국어 제목 테스트`) with a short Korean body. Seven messages per
   catcher; Inbucket files them by recipient, so `ada`'s mailbox holds all
-  six and `barbara`, `dennis` and `linus` hold the meeting.
+  seven and `barbara`, `dennis` and `linus` hold the meeting.
 - Measured on 2026-12-04 after seeding: about 190 MB for all five
   (smtp4dev 113 MB of it).
 
@@ -782,6 +868,15 @@ export HS_MONGO=$H:$MONGO_PORT
 export HS_COUCH=http://$COUCHDB_USER:$COUCHDB_PASSWORD@$H:$COUCH_PORT
 export HS_CASSANDRA=$H:$CASSANDRA_PORT:$CASSANDRA_USER:$CASSANDRA_PASSWORD:shop
 export HS_S3_ENDPOINT=http://$H:$S3_PORT HS_S3_ACCESS_KEY=$S3_ACCESS_KEY HS_S3_SECRET_KEY=$S3_SECRET_KEY
+export HS_S3_REGION=$S3_REGION HS_S3_BUCKET=hyperstack   # both optional: us-east-1 and hyperstack are the tests' defaults
+# Only when the Postgres server has SSL on (a self-signed certificate); the bench's has not.
+# export HS_PG_TLS=1
+# The heavy profile's engines (tool-db --test engines), host:port:user:password:database.
+# Oracle takes the service name and needs Oracle's client; Db2 needs IBM's ODBC driver.
+export HS_MSSQL=$H:$MSSQL_PORT:sa:$MSSQL_SA_PASSWORD:master
+export HS_ORACLE=$H:$ORACLE_PORT:$ORACLE_APP_USER:$ORACLE_APP_PASSWORD:FREEPDB1
+export HS_DB2=$H:$DB2_PORT:db2inst1:$DB2INST1_PASSWORD:$DB2_DBNAME
+export HS_CLICKHOUSE=$H:$CLICKHOUSE_PORT:$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD:default
 export HS_RABBITMQ=$H:$RABBITMQ_MGMT_PORT:$RABBITMQ_USER:$RABBITMQ_PASSWORD
 export HS_KAFKA=$H:$KAFKA_PORT
 export HS_KAFKA_SASL=$H:$KAFKA_SASL_PORT:$KAFKA_SASL_USER:$KAFKA_SASL_PASSWORD
@@ -794,7 +889,10 @@ export HS_FORGEJO_ISSUES=$H:$FORGEJO_PORT:$FORGEJO_ADMIN_USER/demo:$(cat .state/
 export HS_REDMINE=$H:$REDMINE_PORT:$(cat .state/redmine-api-key)
 # An administrator's password: the driver reads the version from the admin page (CR-0101).
 export HS_REDMINE_ADMIN=$H:$REDMINE_PORT:admin:$REDMINE_ADMIN_PASSWORD
-export HS_KEYCLOAK=http://$H:$KEYCLOAK_PORT   # realm hs-demo, client hs-admin, secret $KEYCLOAK_HS_ADMIN_SECRET
+export HS_KEYCLOAK=http://$H:$KEYCLOAK_PORT   # realm hs-demo, client hs-admin
+export HS_KEYCLOAK_SECRET=$KEYCLOAK_HS_ADMIN_SECRET   # needed with HS_KEYCLOAK, or the test skips
+# Optional: the master admin, for the part that signs in with a password.
+export HS_KEYCLOAK_ADMIN=$KEYCLOAK_ADMIN_USER HS_KEYCLOAK_ADMIN_PASSWORD=$KEYCLOAK_ADMIN_PASSWORD
 export HS_LDAP=ldap://$H:$LDAP_PORT HS_LDAP_PASSWORD=$LDAP_ADMIN_PASSWORD   # bind cn=admin,dc=hyperstack,dc=test
 # The Analytics activity (profile bi). Metabase by API key and by session; Tableau by
 # password and by personal access token (the default site has an empty site name).
@@ -810,13 +908,28 @@ export HS_SUPERSET=http://$H:$SUPERSET_PORT\|db\|$SUPERSET_ADMIN_USER\|$SUPERSET
 # A Superset access token lasts about 15 minutes: fetch one just before the run.
 export HS_SUPERSET_TOKEN=http://$H:$SUPERSET_PORT\|$(curl -s -X POST http://$H:$SUPERSET_PORT/api/v1/security/login -H 'Content-Type: application/json' -d "{\"username\":\"$SUPERSET_ADMIN_USER\",\"password\":\"$SUPERSET_ADMIN_PASSWORD\",\"provider\":\"db\"}" | python3 -c 'import sys,json; print(json.load(sys.stdin)["access_token"])')
 export HS_POWERBIRS=http://$H:$POWERBIRS_MOCK_PORT\|$POWERBIRS_MOCK_USER\|$POWERBIRS_MOCK_PASSWORD
+# The same server by the NTLM handshake (the mock accepts any user with its password).
+export HS_POWERBIRS_NTLM=http://$H:$POWERBIRS_MOCK_PORT\|$POWERBIRS_MOCK_USER\|$POWERBIRS_MOCK_PASSWORD
 export HS_TABLEAU_PAT=http://$H:$TABLEAU_MOCK_PORT\|\|$TABLEAU_MOCK_PAT_NAME\|$TABLEAU_MOCK_PAT_SECRET
 export HS_GRAFANA=http://$H:${GRAFANA_PORT:-3130}\|$GRAFANA_ADMIN_USER\|$GRAFANA_ADMIN_PASSWORD
 # The service-account token the seed wrote (Grafana shows it once).
 export HS_GRAFANA_TOKEN=http://$H:${GRAFANA_PORT:-3130}\|$(cat .state/grafana-token)
+# The Email activity (profile mail): each catcher's HTTP address; its SMTP port goes
+# in the _SMTP form (a port number on the same host; these are the tests' defaults).
+export HS_MAILPIT=http://$H:$MAILPIT_PORT HS_MAILPIT_SMTP=$MAILPIT_SMTP_PORT
+export HS_MAILCATCHER=http://$H:$MAILCATCHER_PORT HS_MAILCATCHER_SMTP=$MAILCATCHER_SMTP_PORT
+export HS_MAILHOG=http://$H:$MAILHOG_PORT HS_MAILHOG_SMTP=$MAILHOG_SMTP_PORT
+export HS_SMTP4DEV=http://$H:$SMTP4DEV_PORT HS_SMTP4DEV_SMTP=$SMTP4DEV_SMTP_PORT
+export HS_INBUCKET=http://$H:$INBUCKET_PORT HS_INBUCKET_SMTP=$INBUCKET_SMTP_PORT
+# The ETL activity: a Hop project folder on the machine that runs the test (the
+# seed's copy of Hop's samples) and, optionally, one file of it, relative to the folder.
+export HS_HOP_PROJECT=$PWD/.state/hop-samples HS_HOP_FILE=transforms/add-constants.hpl
+# Hop Server. No test reads HS_HOP yet (FEAT-0142).
+export HS_HOP=http://$HOP_SERVER_USER:$HOP_SERVER_PASSWORD@$H:$HOP_SERVER_PORT
 ```
 
-The Analytics values hold `|`, so they are quoted or escaped as above. Run
+The block names the values by their `.env` keys, so no password is written
+here; typed by hand, each is its key's value (`<password>`). The Analytics values hold `|`, so they are quoted or escaped as above. Run
 them with `cargo test -p tool-analytics --test metabase_live` and
 `--test tableau_live`, `--test sasviya_live`, `--test superset_live`,
 `--test powerbi_live` and `--test grafana_live` (the last needs Grafana and
@@ -831,7 +944,7 @@ the bench's MySQL is on `3307` (`MYSQL_PORT`), not the usual `3306`.
 On **your Linux box** only:
 
 ```bash
-docker compose --profile core --profile queue --profile ci --profile k8s --profile idm --profile heavy --profile bi --profile elk --profile cassandra --profile etl down -v
+docker compose --profile core --profile queue --profile tools --profile ci --profile k8s --profile idm --profile heavy --profile bi --profile elk --profile cassandra --profile etl --profile mail down -v
 rm -rf .state
 ```
 

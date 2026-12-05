@@ -230,6 +230,43 @@ fn a_read_only_tab_refuses_every_write_before_the_provider_sees_it() {
     });
 }
 
+/// BUG-0108: a gate made before its environment was protected refuses
+/// every write from the moment the environment is, in the provider as in
+/// the tab; the same environment keeps Allow Writes and another takes it
+/// back.
+#[test]
+fn a_gate_made_before_its_environment_was_protected_refuses_too() {
+    rt().block_on(async {
+        let fake = Arc::new(Fake::default());
+        let gate = WriteGate::new(false, false, "");
+        let g = guarded(gate.clone(), fake.clone(), None);
+        let alice = ObjRef::new("u1", "alice");
+        assert!(g.delete_user("hs-demo", &alice).await.is_ok());
+        fake.hits.lock().clear();
+
+        gate.follow(true, "Production");
+        for (name, r) in &every_write(&g).await {
+            match r {
+                Err(IdmError::ReadOnly(why)) => assert!(why.contains("Production"), "{why}"),
+                other => panic!("{name} was not refused: {other:?}"),
+            }
+        }
+        assert!(fake.hits.lock().is_empty(), "{:?}", fake.hits.lock());
+        assert!(!g.capabilities().writes);
+
+        assert!(gate.can_unlock());
+        assert!(gate.unlock());
+        gate.follow(true, "Production");
+        assert!(gate.unlocked(), "the same environment keeps Allow Writes");
+        gate.follow(true, "Production Support");
+        assert!(!gate.unlocked(), "another environment locks it again");
+        assert!(g.delete_user("hs-demo", &alice).await.is_err());
+        gate.follow(false, "");
+        assert!(gate.refusal().is_none());
+        assert!(g.delete_user("hs-demo", &alice).await.is_ok());
+    });
+}
+
 #[test]
 fn a_read_only_profile_cannot_be_unlocked() {
     let gate = WriteGate::new(true, true, "Production");

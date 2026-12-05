@@ -107,8 +107,9 @@ pub const READS: &[&str] = &[
 #[derive(Debug)]
 pub struct WriteGate {
     profile_read_only: bool,
-    protected: bool,
-    env_name: String,
+    /// The environment's flag and name as they are now ([`Self::follow`]).
+    protected: AtomicBool,
+    env_name: parking_lot::RwLock<String>,
     unlocked: AtomicBool,
 }
 
@@ -116,8 +117,8 @@ impl WriteGate {
     pub fn new(profile_read_only: bool, protected: bool, env_name: &str) -> Arc<WriteGate> {
         Arc::new(WriteGate {
             profile_read_only,
-            protected,
-            env_name: env_name.to_string(),
+            protected: AtomicBool::new(protected),
+            env_name: parking_lot::RwLock::new(env_name.to_string()),
             unlocked: AtomicBool::new(false),
         })
     }
@@ -128,11 +129,11 @@ impl WriteGate {
     }
 
     pub fn protected(&self) -> bool {
-        self.protected
+        self.protected.load(Ordering::SeqCst)
     }
 
-    pub fn env_name(&self) -> &str {
-        &self.env_name
+    pub fn env_name(&self) -> String {
+        self.env_name.read().clone()
     }
 
     pub fn unlocked(&self) -> bool {
@@ -146,11 +147,12 @@ impl WriteGate {
                 "This connection is read-only: its profile says so. Change it in Settings → Identity."
                     .into(),
             )
-        } else if self.protected && !self.unlocked() {
-            let env = if self.env_name.is_empty() {
+        } else if self.protected() && !self.unlocked() {
+            let name = self.env_name.read();
+            let env = if name.is_empty() {
                 "This environment"
             } else {
-                &self.env_name
+                name.as_str()
             };
             Some(format!(
                 "{env} is read-only. Allow writes for this tab, or change it in Settings → Environments."
@@ -167,7 +169,7 @@ impl WriteGate {
     /// Whether the tab may offer Allow Writes: a protected environment,
     /// not a read-only profile, not unlocked yet.
     pub fn can_unlock(&self) -> bool {
-        self.protected && !self.profile_read_only && !self.unlocked()
+        self.protected() && !self.profile_read_only && !self.unlocked()
     }
 
     /// Allow writes for this tab's session, after the confirmation naming
@@ -178,6 +180,23 @@ impl WriteGate {
         }
         self.unlocked.store(true, Ordering::SeqCst);
         true
+    }
+
+    /// Take the environment as it is now (BUG-0108). The gate is made
+    /// when the tab connects, but the environment can become protected
+    /// afterwards: the active one is switched, it is ticked Protected in
+    /// Settings, or it is only known after a restored tab has connected.
+    /// The tab and its provider share the gate, so both refuse from here
+    /// on with no reconnect; a change locks it again - Allow Writes was
+    /// given for the environment it named.
+    pub fn follow(&self, protected: bool, env_name: &str) {
+        let mut name = self.env_name.write();
+        if self.protected() != protected || *name != env_name {
+            self.protected.store(protected, Ordering::SeqCst);
+            name.clear();
+            name.push_str(env_name);
+            self.lock();
+        }
     }
 
     /// Back to read-only (the tab reconnected, or the user locked it).

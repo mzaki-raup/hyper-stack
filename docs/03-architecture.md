@@ -388,7 +388,7 @@ internals:
 | Git diff → editor, "open file at line" | `OpenRequest::File(uri).with_line(n)` and `OpenRequest::Diff{left, right}` |
 | Project tree / SFTP / Git → "Open terminal here" | `OpenRequest::Terminal{cwd, host: Option<HostId>}` |
 | DB and API through SSH tunnel | profiles reference an `ssh_tunnel: Option<HostId>`; `Tunnels` service opens/reuses the forward |
-| Environment switch | `Event::EnvironmentSwitched`; each tool re-resolves variables and shows the banner |
+| Environment switch | `Event::EnvironmentSwitched`; each tool re-resolves variables and shows the banner. A protected-environment guard does not wait for an event (`EnvironmentSwitched`, `EnvironmentsChanged`, `ConnectionsChanged`): the tab reads its environment as it is now on every frame it is drawn (`Services::env_change`, docs/06 §3), and at start the shell sets the saved active environment before it restores the tabs (BUG-0108) |
 | Containers "exec" / "logs" | exec opens a terminal tab with a `Transport::Docker`/`Kubectl` in `hs-term`; logs open the log viewer with a `LogSource::Docker{container}` |
 | SSH / SFTP "Tail this file" | `OpenRequest::Log(LogSource::Ssh{host, path})` opens the log viewer |
 | Log line mentions a key like `user:123` | "Look up in Redis" sends `OpenRequest::RedisKey{connection, key}` |

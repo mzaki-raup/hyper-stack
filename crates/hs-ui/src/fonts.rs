@@ -122,9 +122,26 @@ static SCAN_STARTED: OnceLock<()> = OnceLock::new();
 /// `None` when the machine has none. Read once, on the scan thread, and
 /// kept for the life of the process: `definitions` runs again on every
 /// font change, and must not read 20 MB each time.
-static CJK: OnceLock<Option<&'static [u8]>> = OnceLock::new();
+static CJK: OnceLock<Fallbacks> = OnceLock::new();
 /// The family name the CJK fallback is registered under.
 const CJK_FALLBACK: &str = "hs-cjk-fallback";
+/// The family name the Hangul fallback is registered under (BUG-0107).
+const HANGUL_FALLBACK: &str = "hs-hangul-fallback";
+
+/// The installed faces every family falls back to last: the CJK one, and
+/// one for Hangul where the CJK face has none (Windows' `msyh.ttc` has
+/// Chinese and the Japanese kana and kanji, and no Korean).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Fallbacks {
+    pub cjk: Option<&'static [u8]>,
+    pub hangul: Option<&'static [u8]>,
+}
+
+impl Fallbacks {
+    pub fn is_some(&self) -> bool {
+        self.cjk.is_some() || self.hangul.is_some()
+    }
+}
 /// Who to tell when the fallback has been read ([`wake_when_fallback_read`]).
 static FALLBACK_WAKE: std::sync::Mutex<Option<Box<dyn Fn() + Send>>> = std::sync::Mutex::new(None);
 
@@ -149,6 +166,31 @@ pub const CJK_CANDIDATES: &[&str] = &[
     "NotoSansCJKjp-Regular.otf",
 ];
 
+/// The system fonts that hold Hangul, for a machine whose CJK face does
+/// not (BUG-0107): looked for only then, the first found winning.
+pub const HANGUL_CANDIDATES: &[&str] = &[
+    // Windows.
+    "malgun.ttf",
+    // macOS.
+    "AppleSDGothicNeo.ttc",
+    // Linux.
+    "NotoSansCJKkr-Regular.otf",
+    "NanumGothic.ttf",
+];
+
+/// Whether a font file's first face has a glyph for Hangul.
+pub fn has_hangul(bytes: &[u8]) -> bool {
+    ttf_parser::Face::parse(bytes, 0).is_ok_and(|f| f.glyph_index('\u{D55C}').is_some())
+}
+
+/// Read one font file whole and keep it for the life of the process.
+fn read_face(path: &Path) -> Option<&'static [u8]> {
+    let bytes = std::fs::read(path).ok()?;
+    // Parsed once to be sure it is a font egui can use.
+    ttf_parser::Face::parse(&bytes, 0).ok()?;
+    Some(&*Box::leak(bytes.into_boxed_slice()))
+}
+
 /// The first of `names` found in `dirs` (searched a few levels deep, as
 /// Linux keeps its fonts in sub-folders), in the order of `names`.
 pub fn find_cjk(dirs: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
@@ -164,15 +206,22 @@ pub fn find_cjk(dirs: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
     })
 }
 
-/// Read the CJK fallback once (idempotent). About 45 ms for Windows'
-/// 19.7 MB `msyh.ttc`; the scan thread does it, never the UI thread.
+/// Read the fallbacks once (idempotent). About 45 ms for Windows'
+/// 19.7 MB `msyh.ttc`, and as long again for the 13 MB `malgun.ttf` it
+/// needs beside it; the scan thread does it, never the UI thread.
 fn read_cjk() {
     let _ = CJK.get_or_init(|| {
-        let path = find_cjk(&font_dirs(), CJK_CANDIDATES)?;
-        let bytes = std::fs::read(&path).ok()?;
-        // Parsed once to be sure it is a font egui can use.
-        ttf_parser::Face::parse(&bytes, 0).ok()?;
-        Some(&*Box::leak(bytes.into_boxed_slice()))
+        let dirs = font_dirs();
+        let cjk = find_cjk(&dirs, CJK_CANDIDATES).and_then(|p| read_face(&p));
+        // A CJK face that holds Hangul (Noto CJK) needs no second file.
+        let hangul = if cjk.is_some_and(has_hangul) {
+            None
+        } else {
+            find_cjk(&dirs, HANGUL_CANDIDATES)
+                .and_then(|p| read_face(&p))
+                .filter(|b| has_hangul(b))
+        };
+        Fallbacks { cjk, hangul }
     });
     if let Some(wake) = FALLBACK_WAKE
         .lock()
@@ -185,7 +234,12 @@ fn read_cjk() {
 
 /// The CJK fallback's bytes, once read.
 pub fn cjk_font() -> Option<&'static [u8]> {
-    CJK.get().copied().flatten()
+    fallbacks().cjk
+}
+
+/// The fallback faces, once read; none before that.
+pub fn fallbacks() -> Fallbacks {
+    CJK.get().copied().unwrap_or_default()
 }
 
 /// Whether the scan thread has looked for the CJK fallback (found or
@@ -258,12 +312,12 @@ pub fn install(ctx: &egui::Context, choice: &FontChoice) {
 /// families and their fallback order can be asserted directly: a context
 /// has no fonts at all until its first frame has run.
 pub fn definitions(choice: &FontChoice) -> FontDefinitions {
-    definitions_with(choice, cjk_font())
+    definitions_with(choice, fallbacks())
 }
 
 /// [`definitions`] with the CJK fallback given, so a test can say what the
 /// machine has.
-pub fn definitions_with(choice: &FontChoice, cjk: Option<&'static [u8]>) -> FontDefinitions {
+pub fn definitions_with(choice: &FontChoice, fallbacks: Fallbacks) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Fill);
@@ -337,14 +391,18 @@ pub fn definitions_with(choice: &FontChoice, cjk: Option<&'static [u8]>) -> Font
     // (BUG-0105): it only answers for what nothing before it has, and the
     // terminal, editor and Scratchpad families inherit it through the
     // monospace fallbacks below.
-    if let Some(bytes) = cjk {
-        fonts.font_data.insert(
-            CJK_FALLBACK.to_string(),
-            Arc::new(FontData::from_static(bytes)),
-        );
+    // The Hangul face after it (BUG-0107), for a CJK face without Korean.
+    for (name, bytes) in [
+        (CJK_FALLBACK, fallbacks.cjk),
+        (HANGUL_FALLBACK, fallbacks.hangul),
+    ] {
+        let Some(bytes) = bytes else { continue };
+        fonts
+            .font_data
+            .insert(name.to_string(), Arc::new(FontData::from_static(bytes)));
         for family in [FontFamily::Proportional, FontFamily::Monospace] {
             if let Some(list) = fonts.families.get_mut(&family) {
-                list.push(CJK_FALLBACK.to_string());
+                list.push(name.to_string());
             }
         }
     }
@@ -618,17 +676,68 @@ mod tests {
         assert_eq!(find_cjk(&[], CJK_CANDIDATES), None);
     }
 
+    /// BUG-0107: a Hangul face is the very last of every family, after
+    /// the CJK one, and it is there without a CJK face too; a bundled
+    /// font, which has no Korean, is not taken for one.
+    #[test]
+    fn every_family_falls_back_to_the_hangul_face_after_the_cjk_one() {
+        let choice = FontChoice::default();
+        let stand_in: &'static [u8] = EMBEDDED[1].2;
+        assert!(!has_hangul(stand_in), "the bundled fonts have no Hangul");
+        let both = definitions_with(
+            &choice,
+            Fallbacks {
+                cjk: Some(stand_in),
+                hangul: Some(EMBEDDED[0].2),
+            },
+        );
+        let only = definitions_with(
+            &choice,
+            Fallbacks {
+                cjk: None,
+                hangul: Some(stand_in),
+            },
+        );
+        assert!(!only.font_data.contains_key(CJK_FALLBACK));
+        for family in [
+            FontFamily::Proportional,
+            FontFamily::Monospace,
+            terminal_family(),
+            editor_family(),
+            scratchpad_family(),
+        ] {
+            let list = &both.families[&family];
+            let n = list.len();
+            assert_eq!(
+                [list[n - 2].as_str(), list[n - 1].as_str()],
+                [CJK_FALLBACK, HANGUL_FALLBACK],
+                "{family:?}"
+            );
+            assert_eq!(
+                only.families[&family].last().map(String::as_str),
+                Some(HANGUL_FALLBACK),
+                "{family:?}"
+            );
+        }
+    }
+
     /// BUG-0105: with a CJK face, every family ends with it, after the
     /// bundled and emoji fonts; without one, nothing changes.
     #[test]
     fn every_family_falls_back_to_the_cjk_face_last() {
         let choice = FontChoice::default();
-        let without = definitions_with(&choice, None);
+        let without = definitions_with(&choice, Fallbacks::default());
         assert!(!without.font_data.contains_key(CJK_FALLBACK));
         // A bundled font stands in for the installed one: the lists are
         // what is asserted, not the glyphs.
         let stand_in: &'static [u8] = EMBEDDED[1].2;
-        let with = definitions_with(&choice, Some(stand_in));
+        let with = definitions_with(
+            &choice,
+            Fallbacks {
+                cjk: Some(stand_in),
+                hangul: None,
+            },
+        );
         assert!(with.font_data.contains_key(CJK_FALLBACK));
         for family in [
             FontFamily::Proportional,

@@ -676,6 +676,30 @@ pub fn toolbar(tool: &mut IdmTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     }
 }
 
+/// Before anything is offered or sent: follow the connection's
+/// environment as it is on this frame (BUG-0108). The provider shares the
+/// gate, so it refuses from here on without a reconnect.
+pub(super) fn follow_environment(tool: &mut IdmTool, s: &hs_core::Services) {
+    if tool.state.conn_id.is_none() {
+        return;
+    }
+    if let Some((name, protected)) = s.env_change(
+        tool.state.conn_id.as_deref(),
+        &tool.env_name,
+        tool.protected,
+    ) {
+        if let Some(x) = &tool.session {
+            x.gate().follow(protected, &name);
+        }
+        tool.protected = protected;
+        tool.env_name = name;
+        // An Allow Writes dialog names the environment it was asked for.
+        if matches!(tool.view.dialog, Some(Dialog::AllowWrites { .. })) {
+            tool.view.dialog = None;
+        }
+    }
+}
+
 /// The commands that act on the selected item, as the controls know them.
 const VERBS: &[&str] = &[
     "idm.user.enable",

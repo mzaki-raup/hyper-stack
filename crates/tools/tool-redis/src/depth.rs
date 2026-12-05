@@ -788,7 +788,12 @@ impl RedisTool {
         });
         ui.add_space(form::PANE_GAP);
         if self.read_only() {
-            form::hint(ui, theme, &s.t("redis-refused-protected"));
+            form::hint(
+                ui,
+                theme,
+                &s.i18n
+                    .t_args("redis-refused-protected", &[("env", &self.env_name)]),
+            );
         }
         let preview = self.shared.lock().bulk.clone();
         let Some(pv) = preview else {

@@ -94,6 +94,12 @@ resources, `drain` require confirmation naming the engine/context and
 namespace; `--force`/`--volumes` need an extra checkbox; secrets editing is
 read-only unless unlocked for the tab.
 
+A host's environment is the profile's own, else the **active** one - the
+one whose red frame is drawn round the tab - read each time a verb is
+offered or sent (`docker::guard`), so a Docker or Kubernetes host with no
+environment of its own is guarded under an active protected environment
+(BUG-0109).
+
 ## 7. Integration
 
 Logs → `tool-logs`; exec/attach → `hs-term`; YAML/compose/Dockerfile →

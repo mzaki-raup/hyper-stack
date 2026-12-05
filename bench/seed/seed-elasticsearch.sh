@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # Elasticsearch (and Kibana, when it runs): gives Kibana's service account its
 # password, writes an API key to .state/elastic-api-key (a read-only key over
-# hs-*; Elasticsearch shows a key only once, so a re-run makes a new one and
-# invalidates the old), and loads three indices with fixed ids, so a re-run
+# hs-*; Elasticsearch shows a key only once, so the saved one is kept while it
+# still signs in, and a new one is made - and the old invalidated - only when
+# it does not), and loads four indices with fixed ids, so a re-run
 # overwrites rather than duplicates:
 #   hs-logs      360 log lines, apps orders / payments / shipping, levels
 #                DEBUG..ERROR, a trace id and a host (mapping: @timestamp date,
-#                level and app keyword, message text)
+#                level and app keyword, message text), dated 2026-11-01 onward.
+#                The live tests pin this index (360 documents, the newest
+#                log-0359), so nothing else is written to it.
+#   hs-logs-live 60 lines of the same shape over the hour before the run (ids
+#                log-live-00..59: each run moves them, never adds to them), so
+#                the pattern hs-logs* is not empty on a default time range
 #   hs-orders    60 orders with a customer, items, total, status and a date
 #   hs-products  24 products with a category, price, stock and tags
 # Needs python3 beside curl.
@@ -56,16 +62,33 @@ else:
 call(es + "/_security/user/kibana_system/_password", "POST",
      {"password": os.environ["KIBANA_SYSTEM_PASSWORD"]})
 
-# The read-only API key.
-old = call(es + "/_security/api_key?name=hyperstack&active_only=true")["api_keys"]
-if old:
-    call(es + "/_security/api_key", "DELETE", {"ids": [k["id"] for k in old]})
-key = call(es + "/_security/api_key", "POST", {
-    "name": "hyperstack",
-    "role_descriptors": {"hs-read": {
-        "cluster": ["monitor"],
-        "indices": [{"names": ["hs-*"], "privileges": ["read", "view_index_metadata"]}]}}})
-open(os.environ["ES_KEY_FILE"], "w").write(key["encoded"])
+# The read-only API key: the saved one is kept while it still signs in.
+def saved_key_works():
+    try:
+        saved = open(os.environ["ES_KEY_FILE"]).read().strip()
+    except OSError:
+        return False
+    if not saved:
+        return False
+    req = urllib.request.Request(es + "/_security/_authenticate", headers={"Authorization": "ApiKey " + saved})
+    try:
+        with urllib.request.urlopen(req, timeout=30):
+            return True
+    except Exception:
+        return False
+
+
+new_key = not saved_key_works()
+if new_key:
+    old = call(es + "/_security/api_key?name=hyperstack&active_only=true")["api_keys"]
+    if old:
+        call(es + "/_security/api_key", "DELETE", {"ids": [k["id"] for k in old]})
+    key = call(es + "/_security/api_key", "POST", {
+        "name": "hyperstack",
+        "role_descriptors": {"hs-read": {
+            "cluster": ["monitor"],
+            "indices": [{"names": ["hs-*"], "privileges": ["read", "view_index_metadata"]}]}}})
+    open(os.environ["ES_KEY_FILE"], "w").write(key["encoded"])
 
 # The data: fixed seeds, so the same documents every time.
 rnd = random.Random(7)
@@ -90,6 +113,24 @@ for i in range(360):
         "@timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts)),
         "app": app, "level": level, "message": msg,
         "host": f"{app}-{1 + rnd.randrange(3)}", "trace_id": f"{rnd.getrandbits(64):016x}"}))
+
+# 60 more over the hour before this run, one a minute, in an index of their
+# own, so hs-logs* is not empty on a default time range. Their own generator
+# (the fixed documents stay the same) and their own ids: a re-run moves them,
+# never adds to them.
+live = random.Random(11)
+now = int(time.time())
+recent = []
+for i in range(60):
+    app = live.choice(list(apps))
+    level = live.choice(levels)
+    msg = live.choice(apps[app]).format(n=2000 + live.randrange(60))
+    if "declined" in msg or "timeout" in msg or "failed" in msg:
+        level = "ERROR" if level in ("DEBUG", "INFO") else level
+    recent.append((f"log-live-{i:02d}", {
+        "@timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - (59 - i) * 60 - live.randrange(30))),
+        "app": app, "level": level, "message": msg,
+        "host": f"{app}-{1 + live.randrange(3)}", "trace_id": f"{live.getrandbits(64):016x}"}))
 
 cats = ["Books", "Garden", "Kitchen", "Office", "Toys", "Sport"]
 products = []
@@ -116,7 +157,8 @@ mappings = {
                   "total": {"type": "double"}, "status": {"type": "keyword"}, "created": {"type": "date", "format": "yyyy-MM-dd"}},
     "hs-products": {"sku": {"type": "keyword"}, "name": {"type": "text"}, "category": {"type": "keyword"},
                     "price": {"type": "double"}, "stock": {"type": "integer"}, "tags": {"type": "keyword"}}}
-for index, docs in (("hs-logs", logs), ("hs-orders", orders), ("hs-products", products)):
+mappings["hs-logs-live"] = mappings["hs-logs"]
+for index, docs in (("hs-logs", logs), ("hs-logs-live", recent), ("hs-orders", orders), ("hs-products", products)):
     if call(f"{es}/{index}", "GET", ok404=True) is None:
         call(f"{es}/{index}", "PUT", {"settings": {"number_of_shards": 1, "number_of_replicas": 0},
                                       "mappings": {"properties": mappings[index]}})
@@ -127,7 +169,7 @@ for index, docs in (("hs-logs", logs), ("hs-orders", orders), ("hs-products", pr
         sys.exit(f"[elasticsearch] bulk into {index} reported errors")
     print(f"[elasticsearch] {index}: {len(docs)} documents")
 
-print(f"[elasticsearch] API key saved to {os.environ['ES_KEY_FILE']} (read-only over hs-*)")
+print(f"[elasticsearch] API key {'saved to' if new_key else 'kept in'} {os.environ['ES_KEY_FILE']} (read-only over hs-*)")
 
 # A Kibana data view over the logs, when Kibana is up (best effort).
 try:

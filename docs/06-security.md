@@ -85,8 +85,8 @@ existing workspace keeps exactly the protection it had.
 |---|---|
 | Database | connection opens read-only by default; toggling write asks for confirmation with the environment name; UPDATE/DELETE without WHERE, DROP, TRUNCATE, ALTER are blocked unless the user types the table name |
 | API client | non-GET requests show a confirm dialog naming environment and URL; collection runner refuses unless `--allow-protected` toggle set for the run |
-| SSH / SFTP | delete and overwrite confirmations name the host; `rm -rf` typed in the shell is not intercepted (shell is the shell) but a red banner stays visible |
-| S3 | delete of more than 10 objects or any prefix requires typing the bucket name; versioning status shown before delete |
+| SSH / SFTP | the file pane is read-only until **Allow Writes** for the tab: upload, paste, save back, rename, new folder, new file, permissions and delete are refused (CR-0105); after it, delete and overwrite confirmations name the host; `rm -rf` typed in the shell is not intercepted (shell is the shell) but a red banner stays visible |
+| S3 | read-only until **Allow Writes** for the tab: upload, new folder, save back, delete, tags, version restore and delete, and an uploading sync are refused (CR-0105); after it, delete of more than 10 objects or any prefix requires typing the bucket name; versioning status shown before delete |
 | Git | `push --force`, `branch -D`, `reset --hard` disabled on protected remotes (remote pattern configurable) |
 | Containers | stop/remove/prune require confirmation naming the context |
 | Identity | the tab opens read-only: every write control is drawn disabled with the reason, and the provider refuses a write that reaches it anyway (`Guarded`); **Allow Writes** asks, naming the environment, and lasts until the tab reconnects or closes; delete, regenerate a secret and log out all sessions still ask for the name to be typed (docs/tools/idm.md §6) |
@@ -94,6 +94,27 @@ existing workspace keeps exactly the protection it had.
 The whole main area gets a 2 px frame in the environment colour, and the title
 bar, the banner and Settings → Environments show the red shield in place of
 the tier's icon (docs/04 §5).
+
+**The guard follows the environment (BUG-0106, BUG-0108).** A tab's
+environment is its connection's own, else the active one, *as it is now* -
+not as it was when the tab connected. Every activity that keeps a protected
+flag for its tab (Database, Redis, NoSQL, Queue, Automation, Tracker,
+Identity, Email) reads it again on each frame the tab is drawn, before a
+verb is offered or sent (`Services::env_change`: two read locks and two
+comparisons). When the environment's name or its protected flag changes -
+the active environment is switched, Protected is ticked in Settings →
+Environments, the profile is bound to another environment - the tab locks
+at once and **Allow Writes is taken back**: it was given for the
+environment it named. It is given for one connection too, and does not
+carry to another one opened in the same tab. Where the session itself
+refuses on a flag it was opened with (Database, Queue, Automation, Tracker,
+a Cassandra session) it reconnects to match; Database never drops a running
+statement or an open transaction for that - it refuses writes at once and
+reconnects when the statement has ended and the transaction is closed.
+Identity's gate is shared with its provider and changes in place; Redis has
+no flag but the tab's. At start the shell sets the saved active environment
+**before** it restores the tabs, so a restored tab connects under it. No
+event is needed for any of this, so none can be missed.
 
 ## 4. Destructive SQL classifier
 

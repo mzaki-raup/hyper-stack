@@ -94,6 +94,8 @@ struct Tab<'s> {
     actions: Vec<Action>,
     /// A palette command to run on the next frame.
     command: Option<String>,
+    /// Draw the tool's toolbar above its pane, as the shell does.
+    toolbar: bool,
     fonts_ready: bool,
 }
 
@@ -145,6 +147,9 @@ fn harness_with_sql<'s>(
             if let Some(c) = st.command.take() {
                 st.tool.run_command(&c, &mut cx);
             }
+            if st.toolbar {
+                ui.horizontal_wrapped(|ui| st.tool.toolbar(ui, &mut cx));
+            }
             st.tool.ui(ui, &mut cx);
             st.actions = actions;
         },
@@ -153,6 +158,7 @@ fn harness_with_sql<'s>(
             services,
             actions,
             command: None,
+            toolbar: false,
             fonts_ready: false,
         },
     )
@@ -431,4 +437,181 @@ fn a_data_compare_reports_the_rows_that_differ() {
     for line in sql.lines().filter(|l| l.contains("DELETE")) {
         assert!(line.trim_start().starts_with("--"), "{line}");
     }
+}
+
+/// How many customers the SQLite file holds, read through its own session.
+fn customers(path: &std::path::Path) -> usize {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let cfg = tool_db::driver::ConnectConfig {
+            engine: tool_db::driver::Engine::Sqlite,
+            path: path.to_string_lossy().into(),
+            ..Default::default()
+        };
+        let mut s = tool_db::driver::connect(&cfg).await.expect("sqlite opens");
+        let mut c = tool_db::driver::Collect::default();
+        s.execute("SELECT id FROM customers", &mut c)
+            .await
+            .expect("the count reads");
+        c.rows.len()
+    })
+}
+
+/// A protected environment, saved; the caller makes it the active one.
+fn protected_env(s: &Services, name: &str) -> String {
+    let env = hs_core::environments::Environment {
+        name: name.into(),
+        protected: true,
+        ..Default::default()
+    };
+    let id = env.id.clone();
+    s.environments.write().upsert(env).unwrap();
+    id
+}
+
+fn offers(h: &Harness<'_, Tab<'_>>, label: &str) -> bool {
+    h.query_all_by_label_contains(label).next().is_some()
+}
+
+/// BUG-0108: a tab on a profile with no environment of its own, connected
+/// while nothing was protected, refuses its writes from the frame the
+/// active environment is a protected one - with no event to tell it - and
+/// runs them again once it is not.
+#[test]
+fn a_tab_open_before_its_environment_was_protected_refuses_its_writes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("shop.db");
+    make_db(&db, true);
+    let boot = boot(tmp.path());
+    let s = &boot.services;
+    let p = profile("shop", &db);
+    let id = p.id.clone();
+    s.connections.write().upsert(p).unwrap();
+
+    let mut h = harness_with_sql(s, id, "INSERT INTO customers (email) VALUES ('late@x')");
+    h.state_mut().toolbar = true;
+    pump(&mut h, "the connection", |h| {
+        h.state().tool.current_connection().is_some()
+    });
+    assert!(!offers(&h, "Allow Writes"), "nothing is protected yet");
+
+    let prod = protected_env(s, "PROD");
+    s.environments.write().active = Some(prod);
+    pump(&mut h, "the tab to lock", |h| offers(h, "Allow Writes"));
+    h.state_mut().command = Some("db.run_script".into());
+    for _ in 0..20 {
+        h.step();
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(
+        customers(&db),
+        0,
+        "the INSERT ran on a protected environment"
+    );
+
+    s.environments.write().active = None;
+    pump(&mut h, "the tab to open again", |h| {
+        !offers(h, "Allow Writes")
+    });
+    // The session reconnects writable; the statement is sent once it is up.
+    // A running statement draws a spinner, so frames are stepped one by one.
+    let mut ran = false;
+    for _ in 0..200 {
+        h.state_mut().command = Some("db.run_script".into());
+        h.step();
+        std::thread::sleep(Duration::from_millis(50));
+        if customers(&db) > 0 {
+            ran = true;
+            break;
+        }
+    }
+    assert!(ran, "the INSERT runs once the environment is not protected");
+}
+
+/// BUG-0108: Allow Writes is given for one connection. A saved query of
+/// another connection opened in the tab reconnects it there, locked.
+#[test]
+fn allow_writes_does_not_carry_to_another_connection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let one = tmp.path().join("one.db");
+    let two = tmp.path().join("two.db");
+    make_db(&one, true);
+    make_db(&two, true);
+    let boot = boot(tmp.path());
+    let s = &boot.services;
+    let first = profile("one", &one);
+    let first_id = first.id.clone();
+    let second = profile("two", &two);
+    let second_id = second.id.clone();
+    {
+        let mut c = s.connections.write();
+        c.upsert(first).unwrap();
+        c.upsert(second).unwrap();
+    }
+    let prod = protected_env(s, "PROD");
+    s.environments.write().active = Some(prod);
+
+    let mut h = harness(s, first_id);
+    h.state_mut().toolbar = true;
+    pump(&mut h, "the connection", |h| {
+        h.state().tool.current_connection().is_some() && offers(h, "Allow Writes")
+    });
+    let button = |h: &Harness<'_, Tab<'_>>| {
+        h.query_all_by(|n| {
+            n.role() == egui::accesskit::Role::Button
+                && n.label().is_some_and(|l| l.contains("Allow Writes"))
+        })
+        .last()
+        .expect("an Allow Writes button")
+        .click();
+    };
+    button(&h);
+    pump(&mut h, "the Allow Writes dialog", |h| {
+        offers(h, "Allow Writes?")
+    });
+    // The dialog's own button is drawn after the toolbar's.
+    button(&h);
+    pump(&mut h, "writes to be allowed", |h| {
+        offers(h, "Writes Allowed")
+    });
+
+    let saved = s.workspace.read().root().join("queries").join("two");
+    std::fs::create_dir_all(&saved).unwrap();
+    let file = saved.join("late.sql");
+    std::fs::write(
+        &file,
+        format!(
+            "-- hyperstack: {}\nSELECT 1",
+            serde_json::json!({ "id": "q1", "name": "late", "connection": second_id })
+        ),
+    )
+    .unwrap();
+    {
+        let st = h.state_mut();
+        let mut cx = ToolContext {
+            services: st.services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut st.actions,
+            is_home: false,
+        };
+        assert!(st.tool.open(
+            OpenRequest::File {
+                uri: file.to_string_lossy().into(),
+                line: None,
+            },
+            &mut cx,
+        ));
+    }
+    assert_eq!(
+        h.state().tool.current_connection(),
+        Some(second_id.as_str())
+    );
+    pump(&mut h, "the tab to lock for the other connection", |h| {
+        !offers(h, "Writes Allowed") && offers(h, "Allow Writes")
+    });
 }

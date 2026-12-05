@@ -72,6 +72,29 @@ pub enum VarPeek {
 }
 
 impl Services {
+    /// A saved connection's environment as it is **now**, for a tab that
+    /// keeps its name and protected flag (BUG-0108): the connection's own
+    /// environment, else the active one. `None` while what the tab keeps
+    /// still holds - two read locks and two comparisons, so a tab asks on
+    /// every frame it is drawn - else the new name and flag.
+    pub fn env_change(
+        &self,
+        conn_id: Option<&str>,
+        name: &str,
+        protected: bool,
+    ) -> Option<(String, bool)> {
+        let conns = self.connections.read();
+        let own = conn_id
+            .and_then(|id| conns.by_id(id))
+            .and_then(|c| c.environment.as_deref());
+        let envs = self.environments.read();
+        let env = envs.effective(own);
+        let now_name = env.map_or("", |e| e.name.as_str());
+        let now_protected = env.is_some_and(|e| e.protected);
+        (now_name != name || now_protected != protected)
+            .then(|| (now_name.to_string(), now_protected))
+    }
+
     /// Look a variable up through the active environment, its parents, the
     /// globals and the built-ins, resolving a `secret:` reference through
     /// the vault.

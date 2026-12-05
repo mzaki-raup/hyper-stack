@@ -296,8 +296,18 @@ enum DialogState {
     Policy,
 }
 
+/// What a native file dialog was asked for.
+enum S3Ask {
+    /// Files to upload into this bucket.
+    Upload(String),
+    /// Where this object of this bucket is downloaded to.
+    Download(String, Object),
+}
+
 pub struct S3Tool {
     state: State,
+    /// The file dialog asked for and what it was for (BUG-0098).
+    file_ask: hs_core::file_dialog::FileAsk<S3Ask>,
     shared: Arc<Mutex<Shared>>,
     /// Whatever store this profile opens: a bucket, a DAV share or a
     /// Nexus repository. The pane is the same browser for all three and
@@ -429,6 +439,7 @@ impl S3Tool {
     fn new(services: &Services, state: State) -> Self {
         let mut t = Self {
             state,
+            file_ask: Default::default(),
             shared: Arc::new(Mutex::new(Shared::default())),
             client: None,
             tab_mark: None,
@@ -933,13 +944,30 @@ impl S3Tool {
         });
     }
 
-    fn upload(&mut self, services: &Services) {
+    fn upload(&mut self) {
         let Some(bucket) = self.state.bucket.clone() else {
             return;
         };
-        let Some(files) = rfd::FileDialog::new().pick_files() else {
-            return;
-        };
+        self.file_ask.ask(S3Ask::Upload(bucket), || {
+            hs_core::file_dialog::Dialog::new().pick_files()
+        });
+    }
+
+    /// What a native file dialog answered, with what it was asked for
+    /// (BUG-0098): taken at the start of a frame.
+    fn take_file_answer(&mut self, services: &Services) {
+        match self.file_ask.take_many() {
+            Some((S3Ask::Upload(bucket), files)) => self.upload_files(services, bucket, files),
+            Some((S3Ask::Download(bucket, obj), paths)) => {
+                if let Some(dest) = paths.into_iter().next() {
+                    self.download_to(services, bucket, obj, dest);
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn upload_files(&mut self, services: &Services, bucket: String, files: Vec<PathBuf>) {
         for path in files {
             let name = path
                 .file_name()
@@ -974,14 +1002,20 @@ impl S3Tool {
         }
     }
 
-    fn download(&mut self, services: &Services, obj: Object) {
+    fn download(&mut self, obj: Object) {
         let Some(bucket) = self.state.bucket.clone() else {
             return;
         };
         let name = obj.key.rsplit('/').next().unwrap_or(&obj.key).to_string();
-        let Some(dest) = rfd::FileDialog::new().set_file_name(&name).save_file() else {
-            return;
-        };
+        self.file_ask.ask(S3Ask::Download(bucket, obj), || {
+            hs_core::file_dialog::Dialog::new()
+                .set_file_name(name)
+                .save_file()
+        });
+    }
+
+    fn download_to(&mut self, services: &Services, bucket: String, obj: Object, dest: PathBuf) {
+        let name = obj.key.rsplit('/').next().unwrap_or(&obj.key).to_string();
         let ok = services.i18n.t_args("s3-downloaded", &[("name", &name)]);
         self.job(
             services,
@@ -1944,10 +1978,13 @@ impl S3Tool {
                                 )
                                 .truncate(),
                             );
-                            if ui
+                            let browse = ui
                                 .button(format!("{} {}", ph::FOLDER_OPEN, s.t("s3-sync-browse")))
-                                .clicked()
-                                && let Some(p) = rfd::FileDialog::new().pick_folder()
+                                .clicked();
+                            if let Some(p) =
+                                hs_core::file_dialog::one("s3-sync-browse", browse, || {
+                                    hs_core::file_dialog::Dialog::new().pick_folder()
+                                })
                             {
                                 *folder = p;
                             }
@@ -2799,7 +2836,7 @@ impl Tool for S3Tool {
         }
         ui.separator();
         if btn(ui, in_bucket, ph::UPLOAD_SIMPLE, "s3-upload") {
-            self.upload(s);
+            self.upload();
         }
         if btn(
             ui,
@@ -2808,7 +2845,7 @@ impl Tool for S3Tool {
             "s3-download",
         ) && let Some(Row::Object(o)) = selected.clone()
         {
-            self.download(s, o);
+            self.download(o);
         }
         if btn(ui, in_bucket, ph::FOLDER_PLUS, "s3-new-folder") {
             self.dialog = Some(DialogState::NewFolder(String::new()));
@@ -3001,6 +3038,7 @@ impl Tool for S3Tool {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        self.take_file_answer(cx.services);
         // The activity's home tab lists what is open rather than being
         // one of them.
         if cx.is_home {
@@ -3209,7 +3247,7 @@ impl Tool for S3Tool {
                 self.load_objects(s, None);
             }
             "s3.up" => self.up(s),
-            "s3.upload" => self.upload(s),
+            "s3.upload" => self.upload(),
             "s3.new_folder" => self.dialog = Some(DialogState::NewFolder(String::new())),
             "s3.delete" => self.ask_delete(s),
             "s3.presign" => self.ask_presign(),

@@ -721,25 +721,28 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
         ui.add_space(form::ROW_GAP);
         let note_id = ui.id().with("dt-qr-note");
         util::button_row(ui, |ui| {
-            let mut saved: Option<Result<Option<std::path::PathBuf>, String>> = None;
+            let mut saved: Option<Result<std::path::PathBuf, String>> =
+                hs_core::download::saved("dt-qr-save");
             if form::button(ui, theme, ph::IMAGE, &s.t("dt-qr-save-png"))
                 .tip(s.t("dt-qr-save-png-tip"))
                 .clicked()
             {
-                saved = Some(
-                    matrix
-                        .png(st.scale, st.quiet)
-                        .and_then(|bytes| hs_core::download::save_bytes("qr-code.png", &bytes)),
-                );
+                match matrix.png(st.scale, st.quiet) {
+                    Ok(bytes) => {
+                        hs_core::download::save_bytes("dt-qr-save", "qr-code.png", bytes);
+                    }
+                    Err(e) => saved = Some(Err(e)),
+                }
             }
             if form::button(ui, theme, ph::FILE_SVG, &s.t("dt-qr-save-svg"))
                 .tip(s.t("dt-qr-save-svg-tip"))
                 .clicked()
             {
-                saved = Some(hs_core::download::save_bytes(
+                hs_core::download::save_bytes(
+                    "dt-qr-save",
                     "qr-code.svg",
-                    matrix.svg(st.scale, st.quiet).as_bytes(),
-                ));
+                    matrix.svg(st.scale, st.quiet).into_bytes(),
+                );
             }
             // The payload of a Wi-Fi code holds the password: copying it is
             // the user's own act, as copying the field would be.
@@ -751,7 +754,7 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
             }
             // Where it was saved, or why not, said for a few seconds.
             let note = match saved {
-                Some(Ok(Some(path))) => Some(
+                Some(Ok(path)) => Some(
                     s.i18n
                         .t_args("download-saved", &[("path", &path.display().to_string())]),
                 ),

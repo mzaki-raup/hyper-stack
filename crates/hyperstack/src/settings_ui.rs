@@ -790,17 +790,21 @@ fn workspace(
                             }
                         }
                         ui.add_space(8.0);
-                        if form::button(
-                            ui,
-                            theme,
-                            hs_ui::icons::ph::IMAGE,
-                            &s.t("workspace-logo-choose"),
-                        )
-                        .clicked()
-                            && let Some(p) = rfd::FileDialog::new()
-                                .add_filter("Image", hs_core::workspace::ICON_EXTS)
-                                .pick_file()
-                        {
+                        if let Some(p) = hs_core::file_dialog::one(
+                            "settings-workspace-logo",
+                            form::button(
+                                ui,
+                                theme,
+                                hs_ui::icons::ph::IMAGE,
+                                &s.t("workspace-logo-choose"),
+                            )
+                            .clicked(),
+                            || {
+                                hs_core::file_dialog::Dialog::new()
+                                    .add_filter("Image", hs_core::workspace::ICON_EXTS)
+                                    .pick_file()
+                            },
+                        ) {
                             match hs_core::workspace::set_workspace_icon(&root, &p) {
                                 Ok(_) => {
                                     effects.push(SettingsEffect::WorkspaceLogoChanged);
@@ -4965,9 +4969,11 @@ fn etl_detail(
                 {
                     draft.root = std::path::PathBuf::from(path);
                 }
-                if form::button(ui, theme, hs_ui::icons::ph::FOLDER_OPEN, &browse).clicked()
-                    && let Some(p) = rfd::FileDialog::new().pick_folder()
-                {
+                if let Some(p) = hs_core::file_dialog::one(
+                    "settings-etl-root",
+                    form::button(ui, theme, hs_ui::icons::ph::FOLDER_OPEN, &browse).clicked(),
+                    || hs_core::file_dialog::Dialog::new().pick_folder(),
+                ) {
                     draft.root = p;
                 }
             });
@@ -7732,9 +7738,12 @@ fn project_detail(
                 if form::text_field(ui, &mut root, "").changed() {
                     draft.entry.root = std::path::PathBuf::from(root);
                 }
-                if form::button(ui, theme, hs_ui::icons::ph::FOLDER_OPEN, &s.t("browse")).clicked()
-                    && let Some(p) = rfd::FileDialog::new().pick_folder()
-                {
+                if let Some(p) = hs_core::file_dialog::one(
+                    "settings-project-root",
+                    form::button(ui, theme, hs_ui::icons::ph::FOLDER_OPEN, &s.t("browse"))
+                        .clicked(),
+                    || hs_core::file_dialog::Dialog::new().pick_folder(),
+                ) {
                     draft.entry.root = p;
                     // A different folder is a different project: its
                     // language and its repository identity both have to
@@ -8115,9 +8124,12 @@ fn git_general(ui: &mut egui::Ui, theme: &Theme, s: &Services, effects: &mut Vec
             form::label(ui, &s.t("settings-git-clone-folder"));
             ui.horizontal(|ui| {
                 changed |= form::text_field(ui, &mut settings.git.clone_folder, "").changed();
-                if form::button(ui, theme, hs_ui::icons::ph::FOLDER_OPEN, &s.t("browse")).clicked()
-                    && let Some(p) = rfd::FileDialog::new().pick_folder()
-                {
+                if let Some(p) = hs_core::file_dialog::one(
+                    "settings-git-clone-folder",
+                    form::button(ui, theme, hs_ui::icons::ph::FOLDER_OPEN, &s.t("browse"))
+                        .clicked(),
+                    || hs_core::file_dialog::Dialog::new().pick_folder(),
+                ) {
                     settings.git.clone_folder = p.display().to_string();
                     changed = true;
                 }
@@ -8800,17 +8812,21 @@ fn repo_detail(
                         );
                     }
                 }
-                if form::button(
-                    ui,
-                    theme,
-                    hs_ui::icons::ph::UPLOAD_SIMPLE,
-                    &s.t("settings-git-repo-icon-upload"),
-                )
-                .clicked()
-                    && let Some(src) = rfd::FileDialog::new()
-                        .add_filter("Image", hs_core::workspace::ICON_EXTS)
-                        .pick_file()
-                {
+                if let Some(src) = hs_core::file_dialog::one(
+                    "settings-git-repo-icon",
+                    form::button(
+                        ui,
+                        theme,
+                        hs_ui::icons::ph::UPLOAD_SIMPLE,
+                        &s.t("settings-git-repo-icon-upload"),
+                    )
+                    .clicked(),
+                    || {
+                        hs_core::file_dialog::Dialog::new()
+                            .add_filter("Image", hs_core::workspace::ICON_EXTS)
+                            .pick_file()
+                    },
+                ) {
                     match s.git_repos.read().set_icon(&e.id, &src) {
                         Ok(_) => effects.push(SettingsEffect::Toast(
                             hs_core::tool::ToastLevel::Success,
@@ -9088,9 +9104,12 @@ fn repo_detail(
                 if form::text_field_width(ui, &mut path, "", w).changed() {
                     e.path = std::path::PathBuf::from(path);
                 }
-                if form::button(ui, theme, hs_ui::icons::ph::FOLDER_OPEN, &s.t("browse")).clicked()
-                    && let Some(p) = rfd::FileDialog::new().pick_folder()
-                {
+                if let Some(p) = hs_core::file_dialog::one(
+                    "settings-git-repo-path",
+                    form::button(ui, theme, hs_ui::icons::ph::FOLDER_OPEN, &s.t("browse"))
+                        .clicked(),
+                    || hs_core::file_dialog::Dialog::new().pick_folder(),
+                ) {
                     // A different folder is a different repository: its
                     // name and language are read again.
                     let fresh = hs_core::git_repos::RepoEntry::for_path(&p);
@@ -10166,15 +10185,17 @@ fn ssh_form(
                         changed |=
                             form::text_field_width(ui, &mut f.key_path, "~/.ssh/id_ed25519", 320.0)
                                 .changed();
-                        if form::button(
-                            ui,
-                            theme,
-                            hs_ui::icons::ph::FOLDER_OPEN,
-                            &s.t("conn-ssh-browse"),
-                        )
-                        .clicked()
-                            && let Some(p) = rfd::FileDialog::new().pick_file()
-                        {
+                        if let Some(p) = hs_core::file_dialog::one(
+                            "settings-ssh-key",
+                            form::button(
+                                ui,
+                                theme,
+                                hs_ui::icons::ph::FOLDER_OPEN,
+                                &s.t("conn-ssh-browse"),
+                            )
+                            .clicked(),
+                            || hs_core::file_dialog::Dialog::new().pick_file(),
+                        ) {
                             f.key_path = p.to_string_lossy().to_string();
                             changed = true;
                         }
@@ -10456,15 +10477,17 @@ fn container_form(
                 ui.horizontal(|ui| {
                     changed |=
                         form::text_field(ui, &mut f.kubeconfig_path, "~/.kube/config").changed();
-                    if form::button(
-                        ui,
-                        theme,
-                        hs_ui::icons::ph::FOLDER_OPEN,
-                        &s.t("settings-container-browse"),
-                    )
-                    .clicked()
-                        && let Some(p) = rfd::FileDialog::new().pick_file()
-                    {
+                    if let Some(p) = hs_core::file_dialog::one(
+                        "settings-kubeconfig",
+                        form::button(
+                            ui,
+                            theme,
+                            hs_ui::icons::ph::FOLDER_OPEN,
+                            &s.t("settings-container-browse"),
+                        )
+                        .clicked(),
+                        || hs_core::file_dialog::Dialog::new().pick_file(),
+                    ) {
                         f.kubeconfig_path = p.to_string_lossy().to_string();
                         changed = true;
                     }
@@ -10821,15 +10844,17 @@ fn db_form(
                                 .desired_width(form::FIELD_MIN_WIDTH - 70.0),
                         )
                         .changed();
-                    if form::button(
-                        ui,
-                        theme,
-                        hs_ui::icons::ph::FOLDER_OPEN,
-                        &s.t("conn-db-browse"),
-                    )
-                    .clicked()
-                        && let Some(p) = rfd::FileDialog::new().pick_file()
-                    {
+                    if let Some(p) = hs_core::file_dialog::one(
+                        "settings-db-file",
+                        form::button(
+                            ui,
+                            theme,
+                            hs_ui::icons::ph::FOLDER_OPEN,
+                            &s.t("conn-db-browse"),
+                        )
+                        .clicked(),
+                        || hs_core::file_dialog::Dialog::new().pick_file(),
+                    ) {
                         f.path = p.to_string_lossy().to_string();
                         changed = true;
                     }
@@ -12085,11 +12110,15 @@ fn email_form(
                     room.clamp(form::FIELD_MIN_WIDTH, form::FIELD_MAX_WIDTH),
                 )
                 .changed();
-                if form::button(ui, theme, hs_ui::icons::ph::FOLDER_OPEN, &browse).clicked()
-                    && let Some(p) = rfd::FileDialog::new()
-                        .add_filter("PEM", &["pem", "crt", "cer"])
-                        .pick_file()
-                {
+                if let Some(p) = hs_core::file_dialog::one(
+                    "settings-idm-ca",
+                    form::button(ui, theme, hs_ui::icons::ph::FOLDER_OPEN, &browse).clicked(),
+                    || {
+                        hs_core::file_dialog::Dialog::new()
+                            .add_filter("PEM", &["pem", "crt", "cer"])
+                            .pick_file()
+                    },
+                ) {
                     f.ca_file = p.to_string_lossy().to_string();
                     changed = true;
                 }
@@ -12301,17 +12330,21 @@ fn analytics_form(
                     form::FIELD_MIN_WIDTH,
                 )
                 .changed();
-                if form::button(
-                    ui,
-                    theme,
-                    hs_ui::icons::ph::FOLDER_OPEN,
-                    &s.t("conn-ssh-browse"),
-                )
-                .clicked()
-                    && let Some(p) = rfd::FileDialog::new()
-                        .add_filter("PEM", &["pem", "crt", "cer"])
-                        .pick_file()
-                {
+                if let Some(p) = hs_core::file_dialog::one(
+                    "settings-ldap-ca",
+                    form::button(
+                        ui,
+                        theme,
+                        hs_ui::icons::ph::FOLDER_OPEN,
+                        &s.t("conn-ssh-browse"),
+                    )
+                    .clicked(),
+                    || {
+                        hs_core::file_dialog::Dialog::new()
+                            .add_filter("PEM", &["pem", "crt", "cer"])
+                            .pick_file()
+                    },
+                ) {
                     f.ca_file = p.to_string_lossy().to_string();
                     changed = true;
                 }
@@ -12639,17 +12672,21 @@ fn tls_section(
                 changed |=
                     form::text_field_width(ui, ca_file, "company-ca.pem", form::FIELD_MIN_WIDTH)
                         .changed();
-                if form::button(
-                    ui,
-                    theme,
-                    hs_ui::icons::ph::FOLDER_OPEN,
-                    &s.t("conn-ssh-browse"),
-                )
-                .clicked()
-                    && let Some(p) = rfd::FileDialog::new()
-                        .add_filter("PEM", &["pem", "crt", "cer"])
-                        .pick_file()
-                {
+                if let Some(p) = hs_core::file_dialog::one(
+                    "settings-ca-file",
+                    form::button(
+                        ui,
+                        theme,
+                        hs_ui::icons::ph::FOLDER_OPEN,
+                        &s.t("conn-ssh-browse"),
+                    )
+                    .clicked(),
+                    || {
+                        hs_core::file_dialog::Dialog::new()
+                            .add_filter("PEM", &["pem", "crt", "cer"])
+                            .pick_file()
+                    },
+                ) {
                     *ca_file = p.to_string_lossy().to_string();
                     changed = true;
                 }

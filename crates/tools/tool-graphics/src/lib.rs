@@ -169,8 +169,24 @@ enum CropGrip {
     New,
 }
 
+/// What a native file dialog was asked for.
+enum GfxAsk {
+    /// Where the picture goes, as it was when Save As was pressed.
+    SaveAs {
+        img: DynamicImage,
+        format: Format,
+        quality: u8,
+    },
+    /// Where the icon file of these sizes goes.
+    Ico { img: DynamicImage, sizes: Vec<u32> },
+    /// A picture to open; `icon` when asked from the Icon function.
+    Open { icon: bool },
+}
+
 pub struct GraphicsTool {
     hub: SharedGraphics,
+    /// The file dialog asked for and what it was for (BUG-0098).
+    file_ask: hs_core::file_dialog::FileAsk<GfxAsk>,
     /// Whether the Image / Icon editor's Properties column is shown; its
     /// toggle is the first item of the toolbar (owner, 2026-11-06).
     show_settings: bool,
@@ -393,6 +409,7 @@ impl Default for GraphicsTool {
     fn default() -> Self {
         Self {
             hub: GraphicsHub::memory(),
+            file_ask: Default::default(),
             kind: Kind::Image,
             path: None,
             original: None,
@@ -1387,27 +1404,80 @@ impl GraphicsTool {
         }
     }
 
-    fn save_as(&mut self, cx: &mut ToolContext) {
+    fn save_as(&mut self) {
         self.commit_pending();
         let Some(img) = self.current_now() else {
             return;
         };
-        let img = &img;
-        let s = cx.services;
         let stem = self
             .path
             .as_ref()
             .and_then(|p| p.file_stem())
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| "image".into());
-        let Some(path) = rfd::FileDialog::new()
-            .set_file_name(format!("{stem}.{}", self.format.ext()))
-            .add_filter(self.format.label(), &[self.format.ext()])
-            .save_file()
-        else {
+        let (format, quality) = (self.format, self.quality);
+        // The picture as it is now goes with the question: what is saved
+        // is what was on screen when Save As was pressed.
+        self.file_ask.ask(
+            GfxAsk::SaveAs {
+                img,
+                format,
+                quality,
+            },
+            || {
+                hs_core::file_dialog::Dialog::new()
+                    .set_file_name(format!("{stem}.{}", format.ext()))
+                    .add_filter(format.label(), &[format.ext()])
+                    .save_file()
+            },
+        );
+    }
+
+    /// What a native file dialog answered, with what it was asked for
+    /// (BUG-0098): taken at the start of a frame.
+    fn take_file_answer(&mut self, cx: &mut ToolContext) {
+        let Some((ask, path)) = self.file_ask.take_one() else {
             return;
         };
-        let encoded = ops::encode(img, self.format, self.quality);
+        match ask {
+            GfxAsk::SaveAs {
+                img,
+                format,
+                quality,
+            } => self.save_as_to(cx, &img, format, quality, path),
+            GfxAsk::Ico { img, sizes } => self.save_ico_to(cx, &img, &sizes, path),
+            GfxAsk::Open { icon } => {
+                if icon {
+                    // A file opened from the Icon function is an icon even when it
+                    // is a PNG; the new tab is told so explicitly.
+                    let body = serde_json::json!({
+                        "open_icon": path.to_string_lossy().to_string()
+                    })
+                    .to_string();
+                    cx.open_new_tab(
+                        "graphics",
+                        Some(OpenRequest::Text {
+                            mime: GRAPHICS_MIME.into(),
+                            body,
+                        }),
+                    );
+                } else {
+                    open_image(cx, &path);
+                }
+            }
+        }
+    }
+
+    fn save_as_to(
+        &mut self,
+        cx: &mut ToolContext,
+        img: &DynamicImage,
+        format: Format,
+        quality: u8,
+        path: PathBuf,
+    ) {
+        let s = cx.services;
+        let encoded = ops::encode(img, format, quality);
         match encoded.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
             Ok(()) => {
                 let title = path
@@ -1433,7 +1503,6 @@ impl GraphicsTool {
         let Some(img) = self.current_now() else {
             return;
         };
-        let img = &img;
         let sizes: Vec<u32> = ICO_SIZES
             .iter()
             .zip(self.controls.ico_sizes.iter())
@@ -1444,14 +1513,22 @@ impl GraphicsTool {
             cx.toast(ToastLevel::Warning, cx.services.t("gfx-ico-pick-size"));
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
-            .set_file_name("icon.ico")
-            .add_filter("ICO", &["ico"])
-            .save_file()
-        else {
-            return;
-        };
-        match ops::multi_ico(img, &sizes)
+        self.file_ask.ask(GfxAsk::Ico { img, sizes }, || {
+            hs_core::file_dialog::Dialog::new()
+                .set_file_name("icon.ico")
+                .add_filter("ICO", &["ico"])
+                .save_file()
+        });
+    }
+
+    fn save_ico_to(
+        &mut self,
+        cx: &mut ToolContext,
+        img: &DynamicImage,
+        sizes: &[u32],
+        path: PathBuf,
+    ) {
+        match ops::multi_ico(img, sizes)
             .and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string()))
         {
             Ok(()) => {
@@ -2106,7 +2183,7 @@ impl GraphicsTool {
                 )
                 .clicked()
                 {
-                    self.save_as(cx);
+                    self.save_as();
                 }
             });
         });
@@ -2965,28 +3042,11 @@ impl GraphicsTool {
         }
         let icon = f == Function::Icon;
         let filter = if icon { "Icons" } else { "Images" };
-        if let Some(p) = rfd::FileDialog::new()
-            .add_filter(filter, IMAGE_EXTS)
-            .pick_file()
-        {
-            if icon {
-                // A file opened from the Icon function is an icon even when it
-                // is a PNG; the new tab is told so explicitly.
-                let body = serde_json::json!({
-                    "open_icon": p.to_string_lossy().to_string()
-                })
-                .to_string();
-                cx.open_new_tab(
-                    "graphics",
-                    Some(OpenRequest::Text {
-                        mime: GRAPHICS_MIME.into(),
-                        body,
-                    }),
-                );
-            } else {
-                open_image(cx, &p);
-            }
-        }
+        self.file_ask.ask(GfxAsk::Open { icon }, || {
+            hs_core::file_dialog::Dialog::new()
+                .add_filter(filter, IMAGE_EXTS)
+                .pick_file()
+        });
     }
 
     fn dashboard(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
@@ -3713,6 +3773,7 @@ impl Tool for GraphicsTool {
         let theme = Theme::from_settings(&s.settings.read().appearance);
         self.undo_limit = s.settings.read().general.undo_limit as usize;
         register_pictures(ui.ctx());
+        self.take_file_answer(cx);
         self.poll_generation(cx);
         self.new_image_dialog(ui.ctx(), cx, &theme);
         if matches!(self.kind, Kind::Image | Kind::Icon) && !ui.ctx().egui_wants_keyboard_input() {
@@ -4012,7 +4073,7 @@ impl Tool for GraphicsTool {
                 true
             }
             "graphics.save_as" | "file.save_as" => {
-                self.save_as(cx);
+                self.save_as();
                 true
             }
             "graphics.ai" => {

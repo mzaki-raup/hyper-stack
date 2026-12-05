@@ -70,6 +70,9 @@ pub struct HostView {
     /// The parent folder the last clone from this host went into, offered
     /// again next time (CR-0053).
     pub clone_parent: Option<PathBuf>,
+    /// The folder dialog of a clone, and the project it is for; `poll`
+    /// takes the answer (BUG-0098).
+    clone_ask: hs_core::file_dialog::FileAsk<Project>,
 }
 
 impl HostView {
@@ -86,6 +89,7 @@ impl HostView {
             tabs: Vec::new(),
             active: 0,
             clone_parent: None,
+            clone_ask: Default::default(),
         }
     }
 
@@ -163,6 +167,9 @@ impl HostView {
     /// Take what the runtime left: the listing, and a finished clone,
     /// which is recorded in the repository list and opened.
     pub fn poll(&mut self, cx: &mut ToolContext) {
+        if let Some((p, parent)) = self.clone_ask.take_one() {
+            self.clone_into(cx, &p, parent);
+        }
         if let Some(v) = self.version_slot.lock().take() {
             self.version = v;
         }
@@ -284,13 +291,19 @@ impl HostView {
             .clone()
             .or_else(|| dest.parent().map(Path::to_path_buf))
             .filter(|d| d.is_dir());
-        let mut dialog = rfd::FileDialog::new().set_title(s.t("git-host-clone-into"));
-        if let Some(d) = suggested {
-            dialog = dialog.set_directory(d);
-        }
-        let Some(parent) = dialog.pick_folder() else {
-            return;
-        };
+        let title = s.t("git-host-clone-into");
+        self.clone_ask.ask(p.clone(), || {
+            let mut dialog = hs_core::file_dialog::Dialog::new().set_title(title);
+            if let Some(d) = suggested {
+                dialog = dialog.set_directory(d);
+            }
+            dialog.pick_folder()
+        });
+    }
+
+    /// Clone `p` into the parent folder picked for it.
+    fn clone_into(&mut self, cx: &mut ToolContext, p: &Project, parent: PathBuf) {
+        let s = cx.services;
         self.clone_parent = Some(parent.clone());
         let dest = Self::clone_dest(&parent, &p.full_name);
         if dest.join(".git").exists() {

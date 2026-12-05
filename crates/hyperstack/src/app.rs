@@ -282,6 +282,24 @@ enum VaultDialog {
     ChangeMaster,
 }
 
+/// What the shell asked a native file dialog for; the answer meets it
+/// again in `take_file_answer` (BUG-0098).
+enum ShellAsk {
+    /// The folder of the project being added in Settings → Editor.
+    NewProject,
+    ImportEnvironment,
+    ExportEnvironment {
+        name: String,
+        rows: Vec<tool_api::env_export::Row>,
+        format: tool_api::env_export::Format,
+        omitted: usize,
+    },
+    ExportSettings,
+    ImportSettings,
+    /// Where to save the snip; a cancel leaves it on the clipboard.
+    Snip(egui::ColorImage),
+}
+
 /// Settings export/import waits for the master password first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PortableDialog {
@@ -333,6 +351,9 @@ pub struct HyperStackApp {
     /// frame start, because a toast may only be pushed from the UI
     /// thread (ADR-013).
     background_said: std::sync::Arc<parking_lot::Mutex<Vec<(ToastLevel, String)>>>,
+    /// The native file dialog the shell asked for and what it was for;
+    /// the answer is taken at the start of a frame (BUG-0098).
+    file_ask: hs_core::file_dialog::FileAsk<ShellAsk>,
     settings_ui: SharedSettings,
     dock: DockState,
     dock_open: bool,
@@ -451,6 +472,7 @@ impl HyperStackApp {
             }
         };
         let services = boot.services;
+        hs_core::file_dialog::install(services.runtime.clone());
         hs_ui::theme::sync_system(&cc.egui_ctx);
         let theme = Theme::from_settings(&services.settings.read().appearance);
         hs_ui::theme::install(&cc.egui_ctx, &services.settings.read().appearance);
@@ -521,6 +543,7 @@ impl HyperStackApp {
             palette_list: None,
             toasts: Toasts::default(),
             background_said: Default::default(),
+            file_ask: Default::default(),
             settings_ui: settings_hub,
             dock: DockState::default(),
             status: String::new(),
@@ -1667,12 +1690,13 @@ impl HyperStackApp {
             // folder" (owner's requirement, 2026-10-27).
             "settings:project:new" | "settings:project:new:pick" => {
                 self.open_settings(Some(settings_ui::Page::Editor));
-                let mut draft = settings_ui::ProjectDraft::blank();
-                if action.ends_with(":pick")
-                    && let Some(root) = rfd::FileDialog::new().pick_folder()
-                {
-                    draft.entry = hs_core::projects::ProjectEntry::for_root(root);
-                    draft.is_repo = draft.entry.root.join(".git").exists();
+                let draft = settings_ui::ProjectDraft::blank();
+                if action.ends_with(":pick") {
+                    // The folder lands in the draft on the frame it is
+                    // picked (`take_file_answer`).
+                    self.file_ask.ask(ShellAsk::NewProject, || {
+                        hs_core::file_dialog::Dialog::new().pick_folder()
+                    });
                 }
                 let mut ui = self.settings_ui.lock();
                 ui.state.project_selected = None;
@@ -2448,52 +2472,11 @@ impl HyperStackApp {
                 }
                 SettingsEffect::Toast(level, text) => self.toasts.push(level, text),
                 SettingsEffect::ImportEnvironment => {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Environment JSON", &["json"])
-                        .pick_file()
-                    {
-                        let result = std::fs::read_to_string(&path)
-                            .map_err(|error| error.to_string())
-                            .and_then(|text| tool_api::postman::import_environment_document(&text));
-                        match result {
-                            Ok((name, imported)) => {
-                                let count = imported.iter().filter(|row| row.enabled).count();
-                                let mut hub = self.settings_ui.lock();
-                                if let Some((draft, vars)) = &mut hub.state.env_draft {
-                                    if !name.trim().is_empty() {
-                                        draft.name = name;
-                                    }
-                                    for row in imported.into_iter().filter(|row| row.enabled) {
-                                        let secret = hs_core::secrets::SecretRef::parse(&row.value)
-                                            .is_some();
-                                        if let Some(existing) =
-                                            vars.iter_mut().find(|v| v.key == row.key)
-                                        {
-                                            existing.value = row.value;
-                                            existing.enabled = true;
-                                            existing.secret = secret;
-                                        } else {
-                                            vars.push(hs_ui::kv_editor::KvRow {
-                                                enabled: true,
-                                                key: row.key,
-                                                value: row.value,
-                                                secret,
-                                            });
-                                        }
-                                    }
-                                    vars.sort_by(|a, b| a.key.cmp(&b.key));
-                                    self.toasts.push(
-                                        ToastLevel::Success,
-                                        self.services.i18n.t_args(
-                                            "env-imported",
-                                            &[("name", &draft.name), ("count", &count.to_string())],
-                                        ),
-                                    );
-                                }
-                            }
-                            Err(error) => self.toasts.push(ToastLevel::Error, error),
-                        }
-                    }
+                    self.file_ask.ask(ShellAsk::ImportEnvironment, || {
+                        hs_core::file_dialog::Dialog::new()
+                            .add_filter("Environment JSON", &["json"])
+                            .pick_file()
+                    });
                 }
                 SettingsEffect::ExportEnvironment(format) => {
                     // Copy the draft's rows before the file dialog: the
@@ -2528,35 +2511,21 @@ impl HyperStackApp {
                             }
                         })
                         .collect::<String>();
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Environment JSON", &["json"])
-                        .set_file_name(format!("{stem}-{}.json", format.id()))
-                        .save_file()
-                    {
-                        let text = tool_api::env_export::render(&name, &rows, format);
-                        match std::fs::write(&path, text) {
-                            Ok(()) => {
-                                let count = rows.len().to_string();
-                                let msg = if omitted > 0 {
-                                    self.services.i18n.t_args(
-                                        "env-exported-secrets",
-                                        &[
-                                            ("name", &name),
-                                            ("count", &count),
-                                            ("omitted", &omitted.to_string()),
-                                        ],
-                                    )
-                                } else {
-                                    self.services.i18n.t_args(
-                                        "env-exported",
-                                        &[("name", &name), ("count", &count)],
-                                    )
-                                };
-                                self.toasts.push(ToastLevel::Success, msg);
-                            }
-                            Err(error) => self.toasts.push(ToastLevel::Error, error.to_string()),
-                        }
-                    }
+                    let file_name = format!("{stem}-{}.json", format.id());
+                    self.file_ask.ask(
+                        ShellAsk::ExportEnvironment {
+                            name,
+                            rows,
+                            format,
+                            omitted,
+                        },
+                        || {
+                            hs_core::file_dialog::Dialog::new()
+                                .add_filter("Environment JSON", &["json"])
+                                .set_file_name(file_name)
+                                .save_file()
+                        },
+                    );
                 }
                 SettingsEffect::ExportSettings => {
                     self.portable = PortableDialog::Export;
@@ -2804,16 +2773,19 @@ impl HyperStackApp {
                                 hs_ui::lettered::paint(ui.painter(), rect.shrink(2.0), name);
                             }
                             ui.add_space(6.0);
-                            if hs_ui::form::button(
+                            let choose = hs_ui::form::button(
                                 ui,
                                 &theme,
                                 hs_ui::icons::ph::IMAGE,
                                 &s.t("workspace-logo-choose"),
                             )
-                            .clicked()
-                                && let Some(p) = rfd::FileDialog::new()
-                                    .add_filter("Image", hs_core::workspace::ICON_EXTS)
-                                    .pick_file()
+                            .clicked();
+                            if let Some(p) =
+                                hs_core::file_dialog::one("workspace-dialog-logo", choose, || {
+                                    hs_core::file_dialog::Dialog::new()
+                                        .add_filter("Image", hs_core::workspace::ICON_EXTS)
+                                        .pick_file()
+                                })
                             {
                                 *icon = Some(p);
                             }
@@ -4156,7 +4128,7 @@ impl HyperStackApp {
                 if exporting {
                     self.export_settings();
                 } else {
-                    self.import_settings(ctx);
+                    self.import_settings();
                 }
                 return;
             }
@@ -4200,21 +4172,128 @@ impl HyperStackApp {
         }
     }
 
-    fn export_settings(&mut self) {
-        let s = self.services.clone();
-        let Some(path) = rfd::FileDialog::new()
-            .set_file_name("hyperstack-settings.toml")
-            .add_filter("HyperStack settings", &["toml"])
-            .save_file()
-        else {
+    /// The answer of the file dialog the shell asked for on an earlier
+    /// frame, with what it was asked for.
+    fn take_file_answer(&mut self, ctx: &egui::Context) {
+        let Some((ask, paths)) = self.file_ask.take() else {
             return;
         };
+        let Some(path) = paths.into_iter().next() else {
+            if matches!(ask, ShellAsk::Snip(_)) {
+                self.toasts
+                    .push(ToastLevel::Info, self.services.t("snip-copied"));
+            }
+            return;
+        };
+        match ask {
+            ShellAsk::NewProject => {
+                let mut ui = self.settings_ui.lock();
+                if let Some(draft) = &mut ui.state.project_draft {
+                    draft.entry = hs_core::projects::ProjectEntry::for_root(path);
+                    draft.is_repo = draft.entry.root.join(".git").exists();
+                }
+            }
+            ShellAsk::ImportEnvironment => {
+                let result = std::fs::read_to_string(&path)
+                    .map_err(|error| error.to_string())
+                    .and_then(|text| tool_api::postman::import_environment_document(&text));
+                match result {
+                    Ok((name, imported)) => {
+                        let count = imported.iter().filter(|row| row.enabled).count();
+                        let mut hub = self.settings_ui.lock();
+                        if let Some((draft, vars)) = &mut hub.state.env_draft {
+                            if !name.trim().is_empty() {
+                                draft.name = name;
+                            }
+                            for row in imported.into_iter().filter(|row| row.enabled) {
+                                let secret =
+                                    hs_core::secrets::SecretRef::parse(&row.value).is_some();
+                                if let Some(existing) = vars.iter_mut().find(|v| v.key == row.key) {
+                                    existing.value = row.value;
+                                    existing.enabled = true;
+                                    existing.secret = secret;
+                                } else {
+                                    vars.push(hs_ui::kv_editor::KvRow {
+                                        enabled: true,
+                                        key: row.key,
+                                        value: row.value,
+                                        secret,
+                                    });
+                                }
+                            }
+                            vars.sort_by(|a, b| a.key.cmp(&b.key));
+                            self.toasts.push(
+                                ToastLevel::Success,
+                                self.services.i18n.t_args(
+                                    "env-imported",
+                                    &[("name", &draft.name), ("count", &count.to_string())],
+                                ),
+                            );
+                        }
+                    }
+                    Err(error) => self.toasts.push(ToastLevel::Error, error),
+                }
+            }
+            ShellAsk::ExportEnvironment {
+                name,
+                rows,
+                format,
+                omitted,
+            } => {
+                let text = tool_api::env_export::render(&name, &rows, format);
+                match std::fs::write(&path, text) {
+                    Ok(()) => {
+                        let count = rows.len().to_string();
+                        let msg = if omitted > 0 {
+                            self.services.i18n.t_args(
+                                "env-exported-secrets",
+                                &[
+                                    ("name", &name),
+                                    ("count", &count),
+                                    ("omitted", &omitted.to_string()),
+                                ],
+                            )
+                        } else {
+                            self.services
+                                .i18n
+                                .t_args("env-exported", &[("name", &name), ("count", &count)])
+                        };
+                        self.toasts.push(ToastLevel::Success, msg);
+                    }
+                    Err(error) => self.toasts.push(ToastLevel::Error, error.to_string()),
+                }
+            }
+            ShellAsk::ExportSettings => self.export_settings_to(&path),
+            ShellAsk::ImportSettings => self.import_settings_from(&path, ctx),
+            ShellAsk::Snip(image) => match save_png(&image, &path) {
+                Ok(()) => self.toasts.push(
+                    ToastLevel::Success,
+                    self.services
+                        .i18n
+                        .t_args("snip-saved", &[("path", &path.display().to_string())]),
+                ),
+                Err(e) => self.toasts.push(ToastLevel::Error, e),
+            },
+        }
+    }
+
+    fn export_settings(&mut self) {
+        self.file_ask.ask(ShellAsk::ExportSettings, || {
+            hs_core::file_dialog::Dialog::new()
+                .set_file_name("hyperstack-settings.toml")
+                .add_filter("HyperStack settings", &["toml"])
+                .save_file()
+        });
+    }
+
+    fn export_settings_to(&mut self, path: &std::path::Path) {
+        let s = self.services.clone();
         let bundle = hs_core::portable::export(
             &s.settings.read(),
             &s.shortcuts.read(),
             &s.version.to_string(),
         );
-        match hs_core::portable::write(&path, &bundle) {
+        match hs_core::portable::write(path, &bundle) {
             Ok(()) => self.toasts.push(
                 ToastLevel::Success,
                 s.i18n.t_args(
@@ -4226,15 +4305,17 @@ impl HyperStackApp {
         }
     }
 
-    fn import_settings(&mut self, ctx: &egui::Context) {
+    fn import_settings(&mut self) {
+        self.file_ask.ask(ShellAsk::ImportSettings, || {
+            hs_core::file_dialog::Dialog::new()
+                .add_filter("HyperStack settings", &["toml"])
+                .pick_file()
+        });
+    }
+
+    fn import_settings_from(&mut self, path: &std::path::Path, ctx: &egui::Context) {
         let s = self.services.clone();
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("HyperStack settings", &["toml"])
-            .pick_file()
-        else {
-            return;
-        };
-        let bundle = match hs_core::portable::read(&path) {
+        let bundle = match hs_core::portable::read(path) {
             Ok(b) => b,
             Err(e) => {
                 self.toasts.push(ToastLevel::Error, e.to_string());
@@ -4423,20 +4504,16 @@ impl HyperStackApp {
                 .and_then(|a| self.tabs.tabs.iter().find(|t| t.id == a))
                 .map(|t| hs_core::storage::slug(&t.tool.title()))
                 .unwrap_or_else(|| "hyperstack".into());
-            let picked = rfd::FileDialog::new()
-                .set_file_name(format!("{title}-{stamp}.png"))
-                .add_filter("PNG image", &["png"])
-                .save_file();
-            match picked {
-                Some(path) => match save_png(&cropped, &path) {
-                    Ok(()) => self.toasts.push(
-                        ToastLevel::Success,
-                        s.i18n
-                            .t_args("snip-saved", &[("path", &path.display().to_string())]),
-                    ),
-                    Err(e) => self.toasts.push(ToastLevel::Error, e),
-                },
-                None => self.toasts.push(ToastLevel::Info, s.t("snip-copied")),
+            let file_name = format!("{title}-{stamp}.png");
+            let asked = self.file_ask.ask(ShellAsk::Snip(cropped), || {
+                hs_core::file_dialog::Dialog::new()
+                    .set_file_name(file_name)
+                    .add_filter("PNG image", &["png"])
+                    .save_file()
+            });
+            if !asked {
+                // Another dialog is up: the picture is on the clipboard.
+                self.toasts.push(ToastLevel::Info, s.t("snip-copied"));
             }
         } else if self.snip.is_some() && !got_shot {
             // Request once; eframe answers with Event::Screenshot next frame.
@@ -4729,6 +4806,15 @@ impl eframe::App for HyperStackApp {
         self.logging.flush();
     }
 
+    /// While a native file dialog is up the window paints and takes no
+    /// input, as when the dialog was waited for in the frame: the action
+    /// that asked cannot be changed under its answer (BUG-0098).
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if hs_core::file_dialog::is_open() {
+            raw_input.events.retain(dialog_lets_through);
+        }
+    }
+
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         // Reported when it goes out of scope, if the frame held the window.
         let _watch = crate::stall::Frame::start();
@@ -4738,6 +4824,7 @@ impl eframe::App for HyperStackApp {
         for (level, text) in std::mem::take(&mut *self.background_said.lock()) {
             self.toasts.push(level, text);
         }
+        self.take_file_answer(ctx);
         // A workspace picked on an earlier frame, now that the frame
         // saying so has been shown.
         if let Some((name, true)) = self.switching.clone() {
@@ -5567,6 +5654,23 @@ fn shows_new_tab(group: Option<&str>) -> bool {
                 // only open a second of the same thing (CR-0029).
                 | "settings"
         )
+    )
+}
+
+/// Whether an input event still reaches the window while a native file
+/// dialog is up: everything but clicks, the wheel and the keyboard.
+fn dialog_lets_through(event: &egui::Event) -> bool {
+    !matches!(
+        event,
+        egui::Event::Key { .. }
+            | egui::Event::Text(_)
+            | egui::Event::Paste(_)
+            | egui::Event::Copy
+            | egui::Event::Cut
+            | egui::Event::Ime(_)
+            | egui::Event::PointerButton { .. }
+            | egui::Event::MouseWheel { .. }
+            | egui::Event::Touch { .. }
     )
 }
 

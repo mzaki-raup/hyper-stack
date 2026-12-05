@@ -100,6 +100,18 @@ pub struct DiagramState {
     save_overwrite: bool,
     save_error: Option<String>,
     drawio_import: Option<(String, Vec<hs_diagram::import::DrawioPage>, usize)>,
+    /// The file dialog asked for and what it was for (BUG-0098).
+    file_ask: hs_core::file_dialog::FileAsk<DiagramAsk>,
+}
+
+/// What a native file dialog was asked for.
+enum DiagramAsk {
+    Open,
+    ImportDdl,
+    Import(ImportKind),
+    /// Where a diagram that has no file yet is saved.
+    Save,
+    Export(ExportKind),
 }
 
 impl DiagramState {
@@ -155,6 +167,7 @@ impl DiagramState {
             save_overwrite: false,
             save_error: None,
             drawio_import: None,
+            file_ask: Default::default(),
         };
         state.dirty = false;
         state
@@ -632,7 +645,7 @@ impl DiagramState {
             ))
             .clicked()
         {
-            self.open_dialog(cx);
+            self.open_dialog();
         }
         if ui
             .button(format!(
@@ -734,21 +747,21 @@ impl DiagramState {
                     .button(format!("{} PNG (2×)", hs_ui::icons::ph::FILE_PNG))
                     .clicked()
                 {
-                    self.export(cx, ExportKind::Png);
+                    self.export(ExportKind::Png);
                     ui.close();
                 }
                 if ui
                     .button(format!("{} SVG", hs_ui::icons::ph::FILE_SVG))
                     .clicked()
                 {
-                    self.export(cx, ExportKind::Svg);
+                    self.export(ExportKind::Svg);
                     ui.close();
                 }
                 if ui
                     .button(format!("{} PDF", hs_ui::icons::ph::FILE_PDF))
                     .clicked()
                 {
-                    self.export(cx, ExportKind::Pdf);
+                    self.export(ExportKind::Pdf);
                     ui.close();
                 }
             },
@@ -870,17 +883,12 @@ impl DiagramState {
                 ))
                 .tip(s.t("gfx-diagram-import-ddl-tip"))
                 .clicked()
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter("SQL", &["sql", "ddl", "txt"])
-                .pick_file()
         {
-            match std::fs::read_to_string(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|text| hs_diagram::ddl::import(&text))
-            {
-                Ok(doc) => self.replace(doc),
-                Err(e) => cx.toast(ToastLevel::Error, e),
-            }
+            self.file_ask.ask(DiagramAsk::ImportDdl, || {
+                hs_core::file_dialog::Dialog::new()
+                    .add_filter("SQL", &["sql", "ddl", "txt"])
+                    .pick_file()
+            });
         }
         if self.doc.kind == DiagramKind::Sequence
             && ui
@@ -1174,6 +1182,7 @@ impl DiagramState {
 
     pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {
         self.undo_limit = cx.services.settings.read().general.undo_limit as usize;
+        self.take_file_answer(cx);
         self.save_window(ui.ctx(), cx);
         self.drawio_window(ui.ctx(), cx);
         let props = egui::Panel::left("gfx-diagram-props")
@@ -2826,13 +2835,41 @@ impl DiagramState {
         self.pan = egui::Vec2::ZERO;
     }
 
-    fn open_dialog(&mut self, cx: &mut ToolContext) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("HyperStack diagram", &["hdiag", "diagram.json"])
-            .pick_file()
-        else {
+    fn open_dialog(&mut self) {
+        self.file_ask.ask(DiagramAsk::Open, || {
+            hs_core::file_dialog::Dialog::new()
+                .add_filter("HyperStack diagram", &["hdiag", "diagram.json"])
+                .pick_file()
+        });
+    }
+
+    /// What a native file dialog answered, with what it was asked for
+    /// (BUG-0098): taken at the start of a frame.
+    fn take_file_answer(&mut self, cx: &mut ToolContext) {
+        let Some((ask, path)) = self.file_ask.take_one() else {
             return;
         };
+        match ask {
+            DiagramAsk::Open => self.open_picked(cx, path),
+            DiagramAsk::ImportDdl => {
+                match std::fs::read_to_string(&path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|text| hs_diagram::ddl::import(&text))
+                {
+                    Ok(doc) => self.replace(doc),
+                    Err(e) => cx.toast(ToastLevel::Error, e),
+                }
+            }
+            DiagramAsk::Import(kind) => self.import_from(cx, kind, path),
+            DiagramAsk::Save => {
+                self.path = Some(path);
+                self.save(cx);
+            }
+            DiagramAsk::Export(kind) => self.export_to(cx, kind, path),
+        }
+    }
+
+    fn open_picked(&mut self, cx: &mut ToolContext, path: PathBuf) {
         match Self::open_path(&path) {
             Ok(mut state) => {
                 state.path = Some(path);
@@ -2849,12 +2886,14 @@ impl DiagramState {
             ImportKind::DrawIo => (cx.services.t("gfx-filter-drawio"), "drawio"),
             ImportKind::Mermaid => (cx.services.t("gfx-filter-mermaid"), "mmd"),
         };
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter(&title, &[filter])
-            .pick_file()
-        else {
-            return;
-        };
+        self.file_ask.ask(DiagramAsk::Import(kind), || {
+            hs_core::file_dialog::Dialog::new()
+                .add_filter(&title, &[filter])
+                .pick_file()
+        });
+    }
+
+    fn import_from(&mut self, cx: &mut ToolContext, kind: ImportKind, path: PathBuf) {
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) => {
@@ -2895,14 +2934,14 @@ impl DiagramState {
     fn save(&mut self, cx: &mut ToolContext) {
         if self.path.is_none() {
             let stem = sanitise(&self.doc.title);
-            let Some(path) = rfd::FileDialog::new()
-                .add_filter("HyperStack diagram", &["hdiag"])
-                .set_file_name(format!("{stem}.hdiag"))
-                .save_file()
-            else {
-                return;
-            };
-            self.path = Some(path);
+            // Asked again, with the path, when the dialog has answered.
+            self.file_ask.ask(DiagramAsk::Save, || {
+                hs_core::file_dialog::Dialog::new()
+                    .add_filter("HyperStack diagram", &["hdiag"])
+                    .set_file_name(format!("{stem}.hdiag"))
+                    .save_file()
+            });
+            return;
         }
         let Some(path) = self.path.clone() else {
             return;
@@ -2922,16 +2961,18 @@ impl DiagramState {
         }
     }
 
-    fn export(&mut self, cx: &mut ToolContext, kind: ExportKind) {
+    fn export(&mut self, kind: ExportKind) {
         let stem = sanitise(&self.doc.title);
         let (filter, ext) = kind.filter();
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter(filter, &[ext])
-            .set_file_name(format!("{stem}.{ext}"))
-            .save_file()
-        else {
-            return;
-        };
+        self.file_ask.ask(DiagramAsk::Export(kind), || {
+            hs_core::file_dialog::Dialog::new()
+                .add_filter(filter, &[ext])
+                .set_file_name(format!("{stem}.{ext}"))
+                .save_file()
+        });
+    }
+
+    fn export_to(&mut self, cx: &mut ToolContext, kind: ExportKind, path: PathBuf) {
         let scene = layout_approx(&self.doc);
         let bytes = match kind {
             ExportKind::Png => png(

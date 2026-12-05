@@ -242,19 +242,22 @@ impl ViewPage {
             self.saving = false;
             let name = format!("{}.{}", file_stem(&self.node.name), file.ext());
             match r {
-                Ok(bytes) => match hs_core::download::save_bytes(&name, &bytes) {
-                    Ok(Some(path)) => cx.toast(
-                        ToastLevel::Info,
-                        cx.services.i18n.t_args(
-                            "analytics-exported",
-                            &[("path", &path.display().to_string())],
-                        ),
-                    ),
-                    Ok(None) => {}
-                    Err(e) => cx.toast(ToastLevel::Error, e),
-                },
+                Ok(bytes) => {
+                    hs_core::download::save_bytes("analytics-view-save", &name, bytes);
+                }
                 Err(e) => cx.toast(ToastLevel::Error, e),
             }
+        }
+        match hs_core::download::saved("analytics-view-save") {
+            Some(Ok(path)) => cx.toast(
+                ToastLevel::Info,
+                cx.services.i18n.t_args(
+                    "analytics-exported",
+                    &[("path", &path.display().to_string())],
+                ),
+            ),
+            Some(Err(e)) => cx.toast(ToastLevel::Error, e),
+            None => {}
         }
     }
 }

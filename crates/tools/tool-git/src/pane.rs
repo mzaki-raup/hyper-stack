@@ -249,7 +249,7 @@ impl RepoPane {
             }
             "git.files.upload" => {
                 self.tree.view = View::Files;
-                self.files.upload(cx);
+                self.files.upload();
             }
             "git.branch" => self.verbs.panel = Panel::Branch,
             "git.merge" => self.verbs.panel = Panel::Merge,

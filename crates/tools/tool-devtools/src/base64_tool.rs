@@ -170,13 +170,15 @@ fn decode(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
                     ))
                     .color(theme.text_muted),
                 );
-                if form::button(ui, theme, hs_ui::icons::ph::FLOPPY_DISK, &s.t("dt-save-as"))
-                    .clicked()
-                    && let Some(path) = rfd::FileDialog::new()
+                let save =
+                    form::button(ui, theme, hs_ui::icons::ph::FLOPPY_DISK, &s.t("dt-save-as"))
+                        .clicked();
+                if let Some(path) = hs_core::file_dialog::one("dt-base64-save", save, || {
+                    hs_core::file_dialog::Dialog::new()
                         .set_file_name(format!("decoded.{}", sn.ext))
                         .add_filter(sn.label, &[sn.ext])
                         .save_file()
-                    && let Err(e) = std::fs::write(&path, bytes)
+                }) && let Err(e) = std::fs::write(&path, bytes)
                 {
                     tracing::warn!("save decoded: {e}");
                 }
@@ -250,15 +252,17 @@ fn encode(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
                     6,
                 );
                 ui.add_space(form::ROW_GAP);
-                if form::button(
-                    ui,
-                    theme,
-                    hs_ui::icons::ph::FOLDER_OPEN,
-                    &s.t("dt-base64-file"),
-                )
-                .clicked()
-                    && let Some(p) = rfd::FileDialog::new().pick_file()
-                {
+                if let Some(p) = hs_core::file_dialog::one(
+                    "dt-base64-file",
+                    form::button(
+                        ui,
+                        theme,
+                        hs_ui::icons::ph::FOLDER_OPEN,
+                        &s.t("dt-base64-file"),
+                    )
+                    .clicked(),
+                    || hs_core::file_dialog::Dialog::new().pick_file(),
+                ) {
                     match std::fs::read(&p) {
                         Ok(bytes) => {
                             st.file = Some((p, bytes));

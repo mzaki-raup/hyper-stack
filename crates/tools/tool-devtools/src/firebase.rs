@@ -260,17 +260,18 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
             5,
         );
         ui.add_space(form::ROW_GAP);
-        if form::button(
+        let load = form::button(
             ui,
             theme,
             hs_ui::icons::ph::FOLDER_OPEN,
             &s.t("dt-firebase-load"),
         )
-        .clicked()
-            && let Some(p) = rfd::FileDialog::new()
+        .clicked();
+        if let Some(p) = hs_core::file_dialog::one("dt-firebase-load", load, || {
+            hs_core::file_dialog::Dialog::new()
                 .add_filter("JSON", &["json"])
                 .pick_file()
-            && let Ok(text) = std::fs::read_to_string(p)
+        }) && let Ok(text) = std::fs::read_to_string(p)
         {
             st.service_json = text;
         }

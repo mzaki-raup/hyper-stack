@@ -255,6 +255,28 @@ sequenceDiagram
     the window's place, the settings) written one at a time, in the order
     asked, off the UI thread; `flush` waits for the queue where the files
     must be on disk first (closing, leaving a workspace, an update).
+  - **`hs_core::file_dialog`** (BUG-0098, 2026-12-05): the native file
+    dialogs. `rfd::FileDialog` waits for its answer where it is called,
+    and called from the frame it held the window for as long as the
+    dialog was up (`the UI thread was held 60326 ms by editor command`).
+    Nothing outside that module names `rfd` now - a test reads the
+    sources to keep it so. A dialog is asked for through
+    `rfd::AsyncFileDialog`, made on the UI thread (macOS makes its panel
+    there) and waited for on the runtime; the frame that asked returns
+    at once and the answer is taken on a later frame, so the stall watch
+    has nothing to count while a dialog is open. Code drawn every frame
+    (a Browse button) uses `file_dialog::one(key, clicked, || dialog)`,
+    which gives the path on the frame it arrives; code run once (a
+    command, a menu item) keeps a `FileAsk<C>` with what it was going to
+    do and takes both at the start of a frame.
+    `hs_core::download::save_bytes` / `save_copy` ask the same way,
+    write on the blocking pool, and `download::saved(key)` gives the
+    result. **One dialog at a time for the whole app:** a second ask is
+    refused while one is up, and the shell drops clicks, the wheel and
+    keys for the main window meanwhile (`raw_input_hook`), so the window
+    paints but what the dialog was asked for cannot change under its
+    answer - the modal behaviour the waiting call gave, without the
+    wait.
   Two rules come with them. **Two writes of one file never run
   together:** `storage::write_atomic` names its temporary file after the
   target, so whatever moves a write off the UI thread must also keep

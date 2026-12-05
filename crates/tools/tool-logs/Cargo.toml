@@ -29,7 +29,6 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 regex = { workspace = true }
 chrono = { workspace = true }
-rfd = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

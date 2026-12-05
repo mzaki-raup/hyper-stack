@@ -70,6 +70,8 @@ pub struct GeneratorState {
     /// The prompt pane is showing: a toolbar toggle hides it, as the
     /// Editor's project column (CR-0069).
     pub(crate) show_prompt: bool,
+    /// Export's file dialog, answered on a later frame (BUG-0098).
+    export_ask: hs_core::file_dialog::FileAsk<ExportKind>,
 }
 
 struct Running {
@@ -111,6 +113,7 @@ impl GeneratorState {
             zoom: 0.0,
             saved: None,
             show_prompt: true,
+            export_ask: Default::default(),
         }
     }
 
@@ -157,14 +160,14 @@ impl GeneratorState {
                         .button(format!("{} PNG", hs_ui::icons::ph::FILE_PNG))
                         .clicked()
                     {
-                        self.export(cx, ExportKind::Png);
+                        self.export(ExportKind::Png);
                         ui.close();
                     }
                     if ui
                         .button(format!("{} PDF", hs_ui::icons::ph::FILE_PDF))
                         .clicked()
                     {
-                        self.export(cx, ExportKind::Pdf);
+                        self.export(ExportKind::Pdf);
                         ui.close();
                     }
                 },
@@ -205,6 +208,9 @@ impl GeneratorState {
     pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {
         let s = cx.services.clone();
         self.poll(&s);
+        if let Some((kind, path)) = self.export_ask.take_one() {
+            self.export_to(cx, kind, path);
+        }
         let prompt = egui::Panel::left("gfx-generator-prompt")
             .default_size(370.0)
             .size_range(300.0..=520.0)
@@ -850,7 +856,7 @@ impl GeneratorState {
         );
     }
 
-    fn export(&mut self, cx: &mut ToolContext, kind: ExportKind) {
+    fn export(&mut self, kind: ExportKind) {
         let Some(doc) = &self.doc else {
             return;
         };
@@ -859,11 +865,17 @@ impl GeneratorState {
             ExportKind::Png => ("PNG image", "png"),
             ExportKind::Pdf => ("PDF document", "pdf"),
         };
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter(filter, &[ext])
-            .set_file_name(format!("{stem}.{ext}"))
-            .save_file()
-        else {
+        self.export_ask.ask(kind, || {
+            hs_core::file_dialog::Dialog::new()
+                .add_filter(filter, &[ext])
+                .set_file_name(format!("{stem}.{ext}"))
+                .save_file()
+        });
+    }
+
+    /// The export, once its place is picked (BUG-0098).
+    fn export_to(&mut self, cx: &mut ToolContext, kind: ExportKind, path: PathBuf) {
+        let Some(doc) = &self.doc else {
             return;
         };
         let scene = layout_approx(doc);

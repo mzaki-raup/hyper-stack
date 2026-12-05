@@ -377,6 +377,22 @@ const SNAPSHOT_CAP: usize = 300;
 /// The default row bound of a data compare.
 const DATA_COMPARE_LIMIT: usize = 1000;
 
+/// What a native file dialog was asked for.
+enum DbAsk {
+    /// Where to write a result's export.
+    Export {
+        format: Format,
+        sql: String,
+        cfg: std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<ConnectConfig, String>> + Send>,
+        >,
+    },
+    /// Where to write the ER diagram.
+    Erd { svg: String },
+    /// The CSV file to import into this table.
+    Import { schema: String, name: String },
+}
+
 /// The CSV import dialog's state.
 #[derive(Clone)]
 struct ImportState {
@@ -410,6 +426,8 @@ pub struct DbTool {
     /// The query tabs, in strip order.
     docs: Vec<QueryDoc>,
     shared: Arc<Mutex<Shared>>,
+    /// The file dialog asked for and what it was for (BUG-0098).
+    file_ask: hs_core::file_dialog::FileAsk<DbAsk>,
     cmd: Option<mpsc::Sender<Cmd>>,
     conn_error: Option<String>,
     waiting_for_vault: bool,
@@ -696,6 +714,7 @@ impl DbTool {
             active_designer: None,
             docs: vec![first],
             shared: Arc::new(Mutex::new(Shared::default())),
+            file_ask: Default::default(),
             cmd: None,
             conn_error: None,
             waiting_for_vault: false,
@@ -1390,14 +1409,45 @@ impl DbTool {
         let Some(cfg) = self.resolved_cfg(s) else {
             return;
         };
-        let Some(path) = rfd::FileDialog::new()
-            .set_file_name(format!("result.{}", format.extension()))
-            .save_file()
-        else {
+        let name = format!("result.{}", format.extension());
+        self.file_ask.ask(
+            DbAsk::Export {
+                format,
+                sql,
+                cfg: Box::pin(cfg),
+            },
+            || {
+                hs_core::file_dialog::Dialog::new()
+                    .set_file_name(name)
+                    .save_file()
+            },
+        );
+    }
+
+    /// What a native file dialog answered, with what it was asked for
+    /// (BUG-0098): taken at the start of a frame.
+    fn take_file_answer(&mut self, cx: &mut ToolContext) {
+        let Some((ask, path)) = self.file_ask.take_one() else {
             return;
         };
-        let table = export::source_table(&sql, self.engine).unwrap_or_else(|| "exported".into());
-        self.export_job(s, path, format, sql, table, cfg);
+        let s = cx.services;
+        match ask {
+            DbAsk::Export { format, sql, cfg } => {
+                let table =
+                    export::source_table(&sql, self.engine).unwrap_or_else(|| "exported".into());
+                self.export_job(s, path, format, sql, table, cfg);
+            }
+            DbAsk::Erd { svg } => {
+                let written = s
+                    .i18n
+                    .t_args("db-erd-exported", &[("path", &path.to_string_lossy())]);
+                match std::fs::write(&path, svg) {
+                    Ok(()) => cx.toast(ToastLevel::Success, written),
+                    Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
+                }
+            }
+            DbAsk::Import { schema, name } => self.import_from(&schema, &name, path, s),
+        }
     }
 
     fn export_job(
@@ -2465,14 +2515,18 @@ impl DbTool {
                             ui.ctx().copy_text(text.clone());
                         }
                         if let (Some(b), Some(sn)) = (bytes.as_ref(), sniffed.as_ref())
-                            && ui
-                                .button(format!("{} {}", ph::FLOPPY_DISK, s.t("db-cell-save")))
-                                .tip(s.t("db-cell-save-tip"))
-                                .clicked()
-                            && let Some(path) = rfd::FileDialog::new()
-                                .set_file_name(format!("cell.{}", sn.ext))
-                                .add_filter(sn.label, &[sn.ext])
-                                .save_file()
+                            && let Some(path) = hs_core::file_dialog::one(
+                                ("db-cell-save", self.id),
+                                ui.button(format!("{} {}", ph::FLOPPY_DISK, s.t("db-cell-save")))
+                                    .tip(s.t("db-cell-save-tip"))
+                                    .clicked(),
+                                || {
+                                    hs_core::file_dialog::Dialog::new()
+                                        .set_file_name(format!("cell.{}", sn.ext))
+                                        .add_filter(sn.label, &[sn.ext])
+                                        .save_file()
+                                },
+                            )
                         {
                             match std::fs::write(&path, b) {
                                 Ok(()) => cx.toast(
@@ -3673,28 +3727,19 @@ impl DbTool {
     /// Writes the ER diagram as an SVG the user names. The document is small
     /// and rendering it touches no server, so this is written here rather
     /// than as a Job.
-    fn export_erd(&self, snap: &crate::schema::Snapshot, cx: &mut ToolContext) {
+    fn export_erd(&mut self, snap: &crate::schema::Snapshot) {
         let name = if snap.schema.is_empty() {
             "schema".to_string()
         } else {
             snap.schema.clone()
         };
-        let Some(path) = rfd::FileDialog::new()
-            .set_file_name(format!("{name}.svg"))
-            .add_filter("SVG", &["svg"])
-            .save_file()
-        else {
-            return;
-        };
         let svg = erd::to_svg(snap);
-        let written = cx
-            .services
-            .i18n
-            .t_args("db-erd-exported", &[("path", &path.to_string_lossy())]);
-        match std::fs::write(&path, svg) {
-            Ok(()) => cx.toast(ToastLevel::Success, written),
-            Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
-        }
+        self.file_ask.ask(DbAsk::Erd { svg }, || {
+            hs_core::file_dialog::Dialog::new()
+                .set_file_name(format!("{name}.svg"))
+                .add_filter("SVG", &["svg"])
+                .save_file()
+        });
     }
 
     /// Resolves another saved connection for the target side of a compare.
@@ -3824,7 +3869,7 @@ impl DbTool {
                     if out.snap.tables.is_empty() {
                         cx.toast(ToastLevel::Info, s.t("db-erd-empty"));
                     } else {
-                        self.export_erd(&out.snap, cx);
+                        self.export_erd(&out.snap);
                     }
                 }
                 Some(SnapshotUse::Designer(uid)) => {
@@ -4198,12 +4243,21 @@ impl DbTool {
             self.shared.lock().messages.push((false, msg));
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("CSV", &["csv", "tsv", "txt"])
-            .pick_file()
-        else {
-            return;
-        };
+        self.file_ask.ask(
+            DbAsk::Import {
+                schema: schema.to_string(),
+                name: name.to_string(),
+            },
+            || {
+                hs_core::file_dialog::Dialog::new()
+                    .add_filter("CSV", &["csv", "tsv", "txt"])
+                    .pick_file()
+            },
+        );
+    }
+
+    /// Import CSV…, once the file is picked.
+    fn import_from(&mut self, schema: &str, name: &str, path: PathBuf, s: &Services) {
         let first = std::fs::File::open(&path)
             .ok()
             .and_then(|f| {
@@ -4784,6 +4838,7 @@ impl Tool for DbTool {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        self.take_file_answer(cx);
         // Keep the editor and the grid clear of the pane's focus border.
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(4, 2))

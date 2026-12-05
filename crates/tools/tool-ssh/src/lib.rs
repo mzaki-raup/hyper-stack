@@ -137,7 +137,23 @@ struct Shared {
     monitor_busy: bool,
 }
 
+/// What a native file dialog was asked for.
+enum SshAsk {
+    /// Files to upload into this remote folder.
+    Upload(String),
+    /// Where this remote file is downloaded to.
+    Download { remote: String, name: String },
+    /// Where the archive of this remote file or folder goes.
+    Zipped {
+        remote: String,
+        name: String,
+        format: hs_core::archive::Format,
+    },
+}
+
 pub struct SshTool {
+    /// The file dialog asked for and what it was for (BUG-0098).
+    file_ask: hs_core::file_dialog::FileAsk<SshAsk>,
     /// The host's OS id, for the tab's icon. `tab_icon` is asked every
     /// frame and is handed no `Services`, so it cannot look the profile
     /// up; this is taken when the tab opens and when a probe lands.
@@ -331,6 +347,7 @@ impl SshTool {
         drop(st);
         let known_hosts = Arc::new(KnownHosts::load(&services.paths.known_hosts_file()));
         let mut t = Self {
+            file_ask: Default::default(),
             os_id: String::new(),
             os_label: String::new(),
             session_label: String::new(),
@@ -1104,9 +1121,10 @@ impl SshTool {
             if form::icon_button(ui, theme, ph::UPLOAD_SIMPLE, 16.0, false)
                 .tip(s.t("ssh-upload"))
                 .clicked()
-                && let Some(files) = rfd::FileDialog::new().pick_files()
             {
-                self.upload_files(s, path.clone(), files);
+                self.file_ask.ask(SshAsk::Upload(path.clone()), || {
+                    hs_core::file_dialog::Dialog::new().pick_files()
+                });
             }
             // Paste whatever the file manager put on the clipboard into the
             // folder on screen.
@@ -1443,24 +1461,15 @@ impl SshTool {
                             .button(format!("{} {}", ph::DOWNLOAD_SIMPLE, s.t("ssh-download")))
                             .clicked()
                     {
-                        if let Some(local) =
-                            rfd::FileDialog::new().set_file_name(&e.name).save_file()
-                        {
-                            let done = self.after_job(
-                                s,
-                                s.i18n.t_args("ssh-downloaded", &[("name", &e.name)]),
-                            );
-                            let remote = target.clone();
-                            self.with_sftp(
-                                s,
-                                format!("Download {}", e.name),
-                                move |sftp, h| async move {
-                                    let r = download_file(&sftp, &remote, &local, &h).await;
-                                    done(r.clone());
-                                    r
-                                },
-                            );
-                        }
+                        let ask = SshAsk::Download {
+                            remote: target.clone(),
+                            name: e.name.clone(),
+                        };
+                        self.file_ask.ask(ask, || {
+                            hs_core::file_dialog::Dialog::new()
+                                .set_file_name(&e.name)
+                                .save_file()
+                        });
                         close = true;
                     }
                     // A folder, or a file someone wants compressed.
@@ -1476,7 +1485,7 @@ impl SshTool {
                                     ))
                                     .clicked()
                                 {
-                                    self.download_zipped(s, target.clone(), e.name.clone(), format);
+                                    self.download_zipped(target.clone(), e.name.clone(), format);
                                     ui.close();
                                     close = true;
                                 }
@@ -1570,19 +1579,59 @@ impl SshTool {
     /// Fetch a remote file or folder and pack it into one archive the user
     /// picks a place for. The fetch is a job like any other transfer; the
     /// packing happens on a worker so a large tree does not stall the UI.
-    fn download_zipped(
+    fn download_zipped(&mut self, remote: String, name: String, format: hs_core::archive::Format) {
+        let file_name = format.file_name(&name);
+        let ask = SshAsk::Zipped {
+            remote,
+            name,
+            format,
+        };
+        self.file_ask.ask(ask, || {
+            hs_core::file_dialog::Dialog::new()
+                .set_file_name(file_name)
+                .save_file()
+        });
+    }
+
+    /// What a native file dialog answered, with what it was asked for
+    /// (BUG-0098): taken at the start of a frame.
+    fn take_file_answer(&mut self, s: &Services) {
+        let Some((ask, paths)) = self.file_ask.take_many() else {
+            return;
+        };
+        match ask {
+            SshAsk::Upload(dir) => self.upload_files(s, dir, paths),
+            SshAsk::Download { remote, name } => {
+                let Some(local) = paths.into_iter().next() else {
+                    return;
+                };
+                let done = self.after_job(s, s.i18n.t_args("ssh-downloaded", &[("name", &name)]));
+                self.with_sftp(s, format!("Download {name}"), move |sftp, h| async move {
+                    let r = download_file(&sftp, &remote, &local, &h).await;
+                    done(r.clone());
+                    r
+                });
+            }
+            SshAsk::Zipped {
+                remote,
+                name,
+                format,
+            } => {
+                if let Some(target) = paths.into_iter().next() {
+                    self.download_zipped_to(s, remote, name, format, target);
+                }
+            }
+        }
+    }
+
+    fn download_zipped_to(
         &mut self,
         s: &Services,
         remote: String,
         name: String,
         format: hs_core::archive::Format,
+        target: PathBuf,
     ) {
-        let Some(target) = rfd::FileDialog::new()
-            .set_file_name(format.file_name(&name))
-            .save_file()
-        else {
-            return;
-        };
         let staging = s
             .paths
             .tmp()
@@ -2820,6 +2869,7 @@ impl Tool for SshTool {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        self.take_file_answer(cx.services);
         if cx.is_home {
             self.dashboard(ui, cx);
             return;

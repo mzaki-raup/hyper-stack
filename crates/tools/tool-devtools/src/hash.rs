@@ -201,15 +201,17 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
                 util::input(ui, s, theme, &mut st.input, &s.t("dt-hash-input-hint"), 5);
                 ui.add_space(form::ROW_GAP);
                 util::button_row(ui, |ui| {
-                    if form::button(
-                        ui,
-                        theme,
-                        hs_ui::icons::ph::FOLDER_OPEN,
-                        &s.t("dt-hash-file"),
-                    )
-                    .clicked()
-                        && let Some(p) = rfd::FileDialog::new().pick_file()
-                    {
+                    if let Some(p) = hs_core::file_dialog::one(
+                        "dt-hash-file",
+                        form::button(
+                            ui,
+                            theme,
+                            hs_ui::icons::ph::FOLDER_OPEN,
+                            &s.t("dt-hash-file"),
+                        )
+                        .clicked(),
+                        || hs_core::file_dialog::Dialog::new().pick_file(),
+                    ) {
                         match std::fs::read(&p) {
                             Ok(bytes) => st.file = Some((p, bytes)),
                             Err(e) => tracing::warn!("hash file: {e}"),

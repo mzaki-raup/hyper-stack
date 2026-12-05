@@ -90,6 +90,13 @@ pub(crate) type FetchSlot = Arc<Mutex<Option<Result<String, String>>>>;
 /// What an import read off the UI thread: a collection in any format the
 /// client reads, a Postman environment (its secret keys named so the vault
 /// takes them), or neither.
+pub(crate) enum ApiAsk {
+    /// Where to write this collection's Postman export.
+    Export(String),
+    /// A collection file to import.
+    Import,
+}
+
 pub(crate) enum ImportDone {
     Collection(Box<Collection>),
     Environment {
@@ -163,6 +170,9 @@ pub struct ApiTool {
     pub(crate) import_pending: Option<ImportSlot>,
     /// A Postman export being written off the UI thread.
     pub(crate) export_pending: Option<ExportSlot>,
+    /// The file dialog asked for and what it was for; `poll` takes the
+    /// answer (BUG-0098).
+    pub(crate) file_ask: hs_core::file_dialog::FileAsk<ApiAsk>,
     api_dir: PathBuf,
     pub(crate) filter: String,
     pub(crate) pending: Option<(Pending, tokio::task::AbortHandle)>,
@@ -272,6 +282,7 @@ impl ApiTool {
             library_fetch: None,
             import_pending: None,
             export_pending: None,
+            file_ask: Default::default(),
             api_dir,
             filter: String::new(),
             pending: None,
@@ -706,18 +717,26 @@ impl ApiTool {
 
     /// Ask where to put the export, then serialise and write it off the UI
     /// thread; `poll` reports the outcome.
-    pub(crate) fn export_postman(&mut self, collection: &str, cx: &mut ToolContext) {
+    pub(crate) fn export_postman(&mut self, collection: &str) {
         let Some(c) = self.collections.iter().find(|c| c.id == collection) else {
             return;
         };
-        let Some(path) = rfd::FileDialog::new()
-            .set_file_name(format!(
-                "{}.postman_collection.json",
-                hs_core::storage::slug(&c.name)
-            ))
-            .add_filter("Postman collection", &["json"])
-            .save_file()
-        else {
+        let name = format!(
+            "{}.postman_collection.json",
+            hs_core::storage::slug(&c.name)
+        );
+        self.file_ask
+            .ask(ApiAsk::Export(collection.to_string()), || {
+                hs_core::file_dialog::Dialog::new()
+                    .set_file_name(name)
+                    .add_filter("Postman collection", &["json"])
+                    .save_file()
+            });
+    }
+
+    /// The export, once its place is picked.
+    fn export_postman_to(&mut self, collection: &str, path: PathBuf, cx: &mut ToolContext) {
+        let Some(c) = self.collections.iter().find(|c| c.id == collection) else {
             return;
         };
         let c = c.clone();
@@ -1245,6 +1264,13 @@ impl ApiTool {
     }
 
     fn poll(&mut self, cx: &mut ToolContext) {
+        match self.file_ask.take_one() {
+            Some((ApiAsk::Export(collection), path)) => {
+                self.export_postman_to(&collection, path, cx)
+            }
+            Some((ApiAsk::Import, path)) => self.import_postman_file(&path, cx),
+            None => {}
+        }
         // An import finished reading and parsing: apply it here, where the
         // vault and the environments are.
         let imported = self.import_pending.as_ref().and_then(|s| s.lock().take());
@@ -1752,12 +1778,11 @@ impl Tool for ApiTool {
                 true
             }
             "api.import" => {
-                if let Some(p) = rfd::FileDialog::new()
-                    .add_filter("Postman JSON", &["json"])
-                    .pick_file()
-                {
-                    self.import_postman_file(&p, cx);
-                }
+                self.file_ask.ask(ApiAsk::Import, || {
+                    hs_core::file_dialog::Dialog::new()
+                        .add_filter("Postman JSON", &["json"])
+                        .pick_file()
+                });
                 true
             }
             "api.curl" => {

@@ -241,6 +241,13 @@ impl Environments {
         self.active.as_deref().and_then(|id| self.by_id(id))
     }
 
+    /// The environment something works in now: its `own`, else the active
+    /// one. A guard reads it where it is used, not once at connect
+    /// (BUG-0108).
+    pub fn effective(&self, own: Option<&str>) -> Option<&Environment> {
+        own.or(self.active.as_deref()).and_then(|id| self.by_id(id))
+    }
+
     pub fn upsert(&mut self, mut e: Environment) -> storage::Result<()> {
         e.schema = SCHEMA;
         if self.by_id(&e.id).is_none() {

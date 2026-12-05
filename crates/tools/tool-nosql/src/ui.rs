@@ -667,6 +667,45 @@ impl NoSqlTool {
         }
     }
 
+    /// Take the environment as it is now (BUG-0108). `protected` and
+    /// `env_name` are kept from the connect, but the environment can
+    /// become protected afterwards: the active one is switched, it is
+    /// ticked Protected in Settings, or it is only known after a restored
+    /// tab has connected. A change takes Allow Writes back - it was given
+    /// for the environment it named. `true` when the session's own
+    /// read-only flag, set when it opened, is now wrong.
+    fn follow(&mut self, env_name: String, protected: bool) -> bool {
+        let was = self.read_only();
+        self.env_name = env_name;
+        self.protected = protected;
+        self.writes_unlocked = false;
+        self.read_only() != was
+    }
+
+    /// Before anything is offered or sent: follow the connection's
+    /// environment as it is on this frame (BUG-0108). Not the Search
+    /// tab: it reads, and there is nothing for an environment to lock.
+    fn follow_environment(&mut self, s: &Services) {
+        if self.state.conn_id.is_none() || self.kind.is_none() {
+            return;
+        }
+        if let Some((name, protected)) = s.env_change(
+            self.state.conn_id.as_deref(),
+            &self.env_name,
+            self.protected,
+        ) && self.follow(name, protected)
+            && self.bakes_read_only()
+        {
+            self.connect(s);
+        }
+    }
+
+    /// Whether the open session refuses writes on a flag it was opened
+    /// with (Cassandra's does), so a change of the guard reconnects it.
+    fn bakes_read_only(&self) -> bool {
+        self.kind == Some(StoreKind::Cassandra) && self.cmd.is_some()
+    }
+
     fn connect(&mut self, s: &Services) {
         // A read the old session still has in flight is not waited for.
         if let Some(c) = self.cancel.take() {
@@ -1104,6 +1143,8 @@ impl Tool for NoSqlTool {
                         // Another cluster's index, body and views are not
                         // this one's.
                         self.state.search = SearchState::default();
+                        // Nor is its Allow Writes (BUG-0108).
+                        self.writes_unlocked = false;
                     }
                     self.state.conn_id = Some(id);
                     self.state.database = None;
@@ -1154,6 +1195,8 @@ impl Tool for NoSqlTool {
     }
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
+        // A shortcut or the palette sends a verb without a control.
+        self.follow_environment(cx.services);
         // The Search tab runs its own; the column, the assistant and
         // Reconnect below are the same for both shapes of tab.
         if let Some(tab) = &mut self.search {
@@ -1401,6 +1444,8 @@ impl Tool for NoSqlTool {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        // The toolbar is drawn before the pane, and offers verbs.
+        self.follow_environment(cx.services);
         let s = cx.services;
         let theme = hs_ui::theme::Theme::from_settings(&s.settings.read().appearance);
         if let Some(tab) = &mut self.search {
@@ -1458,6 +1503,11 @@ impl Tool for NoSqlTool {
             );
             if ui.button(label).tip(s.t("nosql-unlock-hint")).clicked() {
                 self.writes_unlocked = true;
+                if self.bakes_read_only() {
+                    // The session was opened read-only; writes need one
+                    // that is not.
+                    self.connect(s);
+                }
             }
         }
         hs_ui::toolbar::hard_right(ui, |ui| {
@@ -1473,6 +1523,7 @@ impl Tool for NoSqlTool {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        self.follow_environment(cx.services);
         // The assistant takes its column first, so the tool lays out in
         // what is left rather than into whatever happens to be spare.
         let (mut content, assistant_rect) =
@@ -3189,6 +3240,38 @@ mod tests {
         // Qdrant has neither a projection nor a sort.
         assert!(!StoreKind::Qdrant.has_projection_and_sort());
         assert!(StoreKind::Mongo.has_projection_and_sort());
+    }
+
+    /// BUG-0108: a tab that connected before its environment was
+    /// protected refuses its writes from the frame the environment is,
+    /// the CQL console's TRUNCATE and DROP with them, and Allow Writes
+    /// does not survive the change.
+    #[test]
+    fn a_tab_open_before_its_environment_was_protected_is_guarded_too() {
+        let mut t = NoSqlTool::new(State::default());
+        t.kind = Some(StoreKind::Cassandra);
+        let destroy = |t: &NoSqlTool| {
+            console_decision(
+                crate::cassandra::console::Class::Destroy,
+                t.read_only_profile,
+                t.protected,
+                t.writes_unlocked,
+            )
+        };
+        assert_eq!(t.write_refusal(), None, "not protected yet");
+        assert!(
+            t.follow("PROD".into(), true),
+            "the session was opened writable: it reconnects"
+        );
+        assert_eq!(t.write_refusal(), Some("nosql-refused-protected"));
+        assert_eq!(destroy(&t), Decision::Refuse("nosql-cql-destroy-protected"));
+        t.writes_unlocked = true;
+        assert!(t.follow("PROD-SUPPORT".into(), true));
+        assert!(!t.writes_unlocked, "Allow Writes named another environment");
+        assert_eq!(t.write_refusal(), Some("nosql-refused-protected"));
+        assert_eq!(t.env_name, "PROD-SUPPORT");
+        assert!(t.follow(String::new(), false));
+        assert_eq!(t.write_refusal(), None);
     }
 
     /// Writes are refused on a read-only profile always, and on a

@@ -388,6 +388,8 @@ impl Tool for IdmTool {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        // The toolbar is drawn before the pane, and offers verbs.
+        tab::follow_environment(self, cx.services);
         if !cx.is_home && self.state.conn_id.is_some() {
             tab::toolbar(self, ui, cx);
         }
@@ -415,6 +417,8 @@ impl Tool for IdmTool {
     }
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
+        // A shortcut or the palette sends a verb without a control.
+        tab::follow_environment(self, cx.services);
         tab::run_command(self, id, cx)
     }
 
@@ -490,6 +494,7 @@ impl Tool for IdmTool {
             dashboard::show(self, ui, cx);
             return;
         }
+        tab::follow_environment(self, cx.services);
         let (mut content, assistant_rect) =
             hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open);
         tab::body(self, &mut content, cx);

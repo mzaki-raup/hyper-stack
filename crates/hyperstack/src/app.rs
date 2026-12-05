@@ -738,20 +738,16 @@ impl HyperStackApp {
             layout.active = layout.tabs.first().map(|t| t.id);
         }
         let restore_tabs = self.services.settings.read().general.restore_tabs;
-        if restore_tabs {
-            let map: HashMap<String, &dyn ToolFactory> = self
-                .factories
-                .iter()
-                .map(|f| (f.descriptor().id.to_string(), f.as_ref()))
-                .collect();
-            self.tabs.restore(&layout, &map, &self.services);
-        }
+        restore_saved(
+            &mut self.tabs,
+            &layout,
+            &self.factories,
+            &self.services,
+            restore_tabs,
+        );
         let restored_active = self.tabs.active;
         self.sidebar_open = layout.sidebar_open || layout.tabs.is_empty();
         self.dock_open = layout.dock_open;
-        if let Some(env) = layout.active_environment {
-            self.services.environments.write().active = Some(env);
-        }
         self.ensure_mandatory_tabs(restored_active);
         self.group = self
             .active_factory()
@@ -6079,12 +6075,104 @@ fn rail_item(
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// Put a saved layout's active environment and tabs back, in that order
+/// (BUG-0108): a restored tab's factory connects, and a profile with no
+/// environment of its own takes its guards and its `{{variables}}` from
+/// the active one. Restoring the tabs first connected them under the
+/// workspace's default environment, inside the saved one's red frame.
+fn restore_saved(
+    tabs: &mut TabSpace,
+    layout: &hs_core::workspace::Layout,
+    factories: &[Box<dyn ToolFactory>],
+    services: &Services,
+    restore_tabs: bool,
+) {
+    if let Some(env) = &layout.active_environment {
+        services.environments.write().active = Some(env.clone());
+    }
+    if restore_tabs {
+        let map: HashMap<String, &dyn ToolFactory> = factories
+            .iter()
+            .map(|f| (f.descriptor().id.to_string(), f.as_ref()))
+            .collect();
+        tabs.restore(layout, &map, services);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         loading_text, logo_bytes, next_on_rail, notification_popup_should_close, rail_order,
     };
     use std::time::{Duration, Instant};
+
+    /// BUG-0108: a restored tab's factory connects, so the saved active
+    /// environment is set before any factory runs.
+    #[test]
+    fn the_active_environment_is_known_before_a_restored_tab_is_made() {
+        use hs_core::tool::{Tool, ToolDescriptor, ToolFactory};
+        use std::sync::{Arc, Mutex};
+
+        /// Devtools' factory, noting the active environment it was run under.
+        struct Probe {
+            inner: tool_devtools::DevtoolsFactory,
+            seen: Arc<Mutex<Vec<Option<String>>>>,
+        }
+        impl ToolFactory for Probe {
+            fn descriptor(&self) -> &ToolDescriptor {
+                self.inner.descriptor()
+            }
+            fn create(
+                &self,
+                services: &hs_core::Services,
+                restore: Option<serde_json::Value>,
+            ) -> Box<dyn Tool> {
+                self.seen
+                    .lock()
+                    .unwrap()
+                    .push(services.environments.read().active.clone());
+                self.inner.create(services, restore)
+            }
+        }
+
+        let tmp = std::env::temp_dir().join(format!("hs-restore-{}", hs_core::new_id()));
+        let paths = hs_core::paths::DataDir::resolve(Some(&tmp)).unwrap();
+        let boot = crate::bootstrap::services(
+            paths,
+            Arc::new(hs_core::runtime::NoopWaker),
+            hs_core::secrets::KdfParams::FAST,
+        )
+        .unwrap();
+        let s = &boot.services;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let factories: Vec<Box<dyn ToolFactory>> = vec![Box::new(Probe {
+            inner: tool_devtools::DevtoolsFactory,
+            seen: seen.clone(),
+        })];
+        let layout = hs_core::workspace::Layout {
+            tabs: vec![hs_core::workspace::LayoutTab {
+                id: 7,
+                tool: "devtools".into(),
+                ..Default::default()
+            }],
+            active: Some(7),
+            active_environment: Some("env-prod".into()),
+            ..Default::default()
+        };
+        let mut tabs = crate::tabspace::TabSpace::new();
+        super::restore_saved(&mut tabs, &layout, &factories, s, true);
+        let seen = seen.lock().unwrap();
+        assert!(!seen.is_empty(), "the tab was restored");
+        for active in seen.iter() {
+            assert_eq!(active.as_deref(), Some("env-prod"));
+        }
+        // With Restore Tabs off the environment is still the saved one.
+        s.environments.write().active = None;
+        let mut none = crate::tabspace::TabSpace::new();
+        super::restore_saved(&mut none, &layout, &factories, s, false);
+        assert_eq!(s.environments.read().active.as_deref(), Some("env-prod"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn the_add_tab_button_is_hidden_only_where_a_tab_is_not_a_document() {

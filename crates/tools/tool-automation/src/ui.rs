@@ -256,6 +256,39 @@ impl AutomationTool {
         self.read_only_profile || (self.protected && !self.writes_unlocked)
     }
 
+    /// Take the environment as it is now (BUG-0108). `protected` and
+    /// `env_name` are kept from the connect, but the environment can
+    /// become protected afterwards: the active one is switched, it is
+    /// ticked Protected in Settings, or it is only known after a restored
+    /// tab has connected. A change takes Allow Writes back - it was given
+    /// for the environment it named. `true` when the session's own
+    /// read-only flag, set when it opened, is now wrong.
+    fn follow(&mut self, env_name: String, protected: bool) -> bool {
+        let was = self.read_only();
+        self.env_name = env_name;
+        self.protected = protected;
+        self.writes_unlocked = false;
+        self.read_only() != was
+    }
+
+    /// Before anything is offered or sent: follow the connection's
+    /// environment as it is on this frame (BUG-0108).
+    fn follow_environment(&mut self, s: &Services) {
+        if self.state.conn_id.is_none() {
+            return;
+        }
+        if let Some((name, protected)) = s.env_change(
+            self.state.conn_id.as_deref(),
+            &self.env_name,
+            self.protected,
+        ) && self.follow(name, protected)
+            && self.cmd.is_some()
+        {
+            // The driver refuses on the flag its session was opened with.
+            self.connect(s);
+        }
+    }
+
     fn connect(&mut self, s: &Services) {
         self.cmd = None;
         self.shared = Arc::new(Mutex::new(Shared::default()));
@@ -603,6 +636,8 @@ impl Tool for AutomationTool {
     }
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
+        // A shortcut or the palette sends a verb without a control.
+        self.follow_environment(cx.services);
         match id {
             "automation.refresh" | "run.alt" => {
                 self.refresh();
@@ -769,6 +804,8 @@ impl Tool for AutomationTool {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        // The toolbar is drawn before the pane, and offers verbs.
+        self.follow_environment(cx.services);
         let s = cx.services;
         let theme = hs_ui::theme::Theme::from_settings(&s.settings.read().appearance);
         if self.state.conn_id.is_some() && !cx.is_home {
@@ -902,6 +939,7 @@ impl Tool for AutomationTool {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        self.follow_environment(cx.services);
         let (mut content, assistant_rect) =
             hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open);
         self.body(&mut content, cx);
@@ -1846,6 +1884,31 @@ mod tests {
         assert_eq!(short_name(&jobs[0]), "staging");
         assert_eq!(short_name(&jobs[2]), "seed");
         assert_eq!(short_name(&jobs[3]), "Hello Build");
+    }
+
+    /// BUG-0108: a tab that connected before its environment was
+    /// protected refuses its writes from the frame the environment is,
+    /// and Allow Writes does not survive the change.
+    #[test]
+    fn a_tab_open_before_its_environment_was_protected_is_guarded_too() {
+        let mut t = AutomationTool::new(State::default());
+        assert!(!t.read_only(), "not protected yet");
+        assert!(
+            t.follow("PROD".into(), true),
+            "the session was opened writable: it reconnects"
+        );
+        assert!(t.read_only());
+        t.writes_unlocked = true;
+        assert!(t.follow("PROD-SUPPORT".into(), true));
+        assert!(!t.writes_unlocked, "Allow Writes named another environment");
+        assert!(t.read_only());
+        assert_eq!(t.env_name, "PROD-SUPPORT");
+        assert!(t.follow(String::new(), false));
+        assert!(!t.read_only());
+        // A read-only profile's session stays as it is.
+        t.read_only_profile = true;
+        assert!(!t.follow("PROD".into(), true));
+        assert!(t.protected);
     }
 
     #[test]

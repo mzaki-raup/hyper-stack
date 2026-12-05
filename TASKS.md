@@ -450,14 +450,15 @@ Change Request : CR-0104
 > checking FEAT-0161 and is filed here with the other open Logs item.
 
 ### BUG-0097 · Graphics: the diagram editor hashes, validates and serialises its document on every frame
-- **State:** Pending · **Spec:** docs/tools/graphics.md
+- **State:** In-Progress · **Spec:** docs/tools/graphics.md
 - **Source:** the audit of 2026-12-01, first listed under BUG-0086; split off 2026-12-02 when that item's review showed the caching tried there saved nothing
 - **Scope:** `fingerprint` serialises the whole document into a hasher on every frame for the scene cache; the properties panel validates it and the Source view serialises it to a string each frame; the draft is written in the frame, at most once a second while the diagram is dirty. A revision counter moved by every edit would let all three be made once per change - the document is changed in many places, which is why a hash was used
 - [ ] Seen in the stall log with a large diagram and Source shown
-- [ ] Test: a frame with no edit hashes, validates and serialises nothing
+- [x] Test: a frame with no edit hashes, validates and serialises nothing — 2026-12-05: `a_frame_with_no_edit_hashes_validates_and_serialises_nothing` counts how often the scene, the error count and the Source text are made: once, not again over frames with no edit, and once more after `edit`, a control's copy that came back different (not one that came back the same), Add Node and Undo. It failed first with the revision not kept (`(2, 2, 2)` for `(1, 1, 1)`: everything made again on the next frame). Nothing is hashed: `fingerprint` is deleted
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a diagram of a few hundred nodes edited with the properties panel and with Source shown
-- [ ] Docs: docs/tools/graphics.md · CHANGELOG · GOTCHAS
+- [x] Docs: docs/tools/graphics.md · CHANGELOG · GOTCHAS — 2026-12-05
+- **Notes:** **What was chosen:** the document is a `Revised` - the `DiagramDoc` and a revision - read through `Deref` with no `DerefMut`, so the only ways to change it are `edit()`, `replace()` and `settle()`, and each moves the revision; a mutation site that forgets does not compile (the compiler listed the 40-odd there were: 26 places now call `edit()`, three `replace()` - Undo, Redo and a document put in place - and four `settle()`). The properties pane was the hard part: its controls take `&mut` every frame, so its five blocks (title fields, node, edge, frame, fragments) draw from copies, written back only when they differ - the node, edge, frame and fragments through `settle()`. Scene, error count and Source text are kept per revision (`PerRevision`), the draft is written per revision, and revisions come from one counter for the whole app. **Not changed:** the draft is still written in the frame (at most once a second while dirty); egui's text widget still hashes the Source text for its own layout cache each frame; the assistant's context is still formatted each frame while its column is open; a drag moves the revision on every frame of the drag, held still or not, where the hash only changed when the pointer moved. **Ran 2026-12-05:** fmt, clippy `-D warnings` on tool-graphics, the tests of tool-graphics (49) and hyperstack (118); not the workspace gate, not the app, and the first box (seen in the stall log) is not made.
 
 ### BUG-0098 · Shell: a native file dialog holds the window for as long as it is open
 - **State:** In-Progress · **Spec:** docs/03-architecture.md (the UI thread)

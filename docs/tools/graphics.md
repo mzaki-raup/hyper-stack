@@ -353,10 +353,8 @@ Recent has **Clear Recent** and a per-entry remove, each confirmed; the stored l
 - **What leaves the tab is the picture as it is now.** Save As, Make ICO
   and Convert to Icon render in place when a render is due or running,
   so a file is never saved one step behind the sliders.
-- Not changed: the diagram editor still hashes, validates and (in the
-  Source view) serialises its document on every frame, and writes its
-  draft in the frame at most once a second while the diagram is dirty
-  (BUG-0097).
+- Not changed here: the diagram editor's per-frame hashing, validation
+  and serialisation - see the addendum of 2026-12-05 (BUG-0097).
 
 ## Addendum (2026-12-05): saving leaves the UI thread (BUG-0099)
 
@@ -375,3 +373,30 @@ Recent has **Clear Recent** and a per-entry remove, each confirmed; the stored l
 - Not changed: Convert to Icon renders in place (it opens a tab, it
   writes no file), and a diagram's own `.hdiag` save writes its small
   JSON in the frame.
+
+## Addendum (2026-12-05): the diagram's document has a revision (BUG-0097)
+
+- **The editor's document is a `Revised`**: the `DiagramDoc` and a
+  number that moves with every change. It is read as before (`Deref`);
+  there is no `DerefMut`, so it can be changed only through `edit()`
+  (an action: add, delete, drag, align), `replace()` (Undo, Redo, Open,
+  Import) and `settle()` - and each moves the number. A change that
+  forgot to say so does not compile. The numbers come from one counter
+  for the whole app, so a document put in another's place never repeats
+  one.
+- **The properties pane edits copies.** Its controls are drawn every
+  frame and take `&mut` to what they show whether or not anything is
+  typed, so each block - the title fields, the selected node, edge or
+  frame, the fragments - is given a copy, and `settle()` writes the copy
+  back only when it came back different.
+- **Made once per change, by revision:** the laid-out scene, the count
+  of validation errors under Status, the JSON of the Source view, and
+  the draft file (still at most once a second while the diagram is
+  dirty, still written in the frame). A frame with no edit compares one
+  number for each; the fingerprint that streamed the whole document
+  into a hasher on every frame is gone.
+- Not changed: the Source view hands its text to egui's text widget on
+  every frame, which hashes it for its own layout cache; the assistant's
+  context is formatted every frame while its column is open; a drag
+  moves the revision on every frame of the drag, as it changed the
+  document on every frame before.

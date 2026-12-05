@@ -243,7 +243,8 @@ pub struct GraphicsTool {
     /// The stable draft file this tab has been autosaving into.
     draft_path: Option<PathBuf>,
     draft_at: Option<std::time::Instant>,
-    draft_hash: u64,
+    /// The revision of the document the draft file holds.
+    draft_rev: u64,
     /// An active drag: the grip, the rectangle when it started and the
     /// press position in image pixels.
     crop_drag: Option<(CropGrip, [u32; 4], egui::Pos2)>,
@@ -459,7 +460,7 @@ impl Default for GraphicsTool {
             drafts: None,
             draft_path: None,
             draft_at: None,
-            draft_hash: 0,
+            draft_rev: 0,
             crop_drag: None,
             render_version: 0,
             attach_sent: None,
@@ -2862,6 +2863,7 @@ impl GraphicsTool {
             group.id = prefix(&group.id);
             group.nodes = group.nodes.iter().map(|id| prefix(id)).collect();
         }
+        let target = state.doc.edit();
         for (i, mut node) in doc.nodes.into_iter().enumerate() {
             node.id = prefix(&node.id);
             if node.x <= 0.0 && node.y <= 0.0 {
@@ -2871,16 +2873,16 @@ impl GraphicsTool {
                 node.h = node.h.max(60.0);
             }
             max_x = max_x.max(node.x + node.w);
-            state.doc.nodes.push(node);
+            target.nodes.push(node);
         }
         for mut edge in doc.edges {
             edge.id = prefix(&edge.id);
             edge.from = prefix(&edge.from);
             edge.to = prefix(&edge.to);
-            state.doc.edges.push(edge);
+            target.edges.push(edge);
         }
-        state.doc.groups.extend(groups);
-        state.doc.auto_layout = false;
+        target.groups.extend(groups);
+        target.auto_layout = false;
         state.dirty = true;
         state.status = Some("Appended from the assistant.".into());
         self.dirty = true;
@@ -3262,11 +3264,10 @@ impl GraphicsTool {
         if !state.dirty || state.doc.nodes.is_empty() {
             return;
         }
-        // The change check used to serialise the whole document to a JSON
-        // string every frame just to hash it; the fingerprint streams the
-        // same bytes into the hasher without building the string.
-        let hash = diagram::fingerprint(&state.doc);
-        if hash == self.draft_hash {
+        // The document's revision moves with every edit, so a frame with
+        // no edit asks one number and hashes nothing (BUG-0097).
+        let rev = state.doc.rev();
+        if rev == self.draft_rev {
             return;
         }
         let now = std::time::Instant::now();
@@ -3299,7 +3300,7 @@ impl GraphicsTool {
         }
         let first = self.draft_path.is_none();
         self.draft_path = Some(path.clone());
-        self.draft_hash = hash;
+        self.draft_rev = rev;
         self.draft_at = Some(now);
         if first {
             self.hub.lock().touch(
@@ -4237,7 +4238,7 @@ impl Tool for GraphicsTool {
             "ops": self.ops,
         });
         if let Some(state) = &self.diagram {
-            value["doc"] = serde_json::to_value(&state.doc).unwrap_or(serde_json::Value::Null);
+            value["doc"] = serde_json::to_value(&*state.doc).unwrap_or(serde_json::Value::Null);
         }
         if let Some(state) = &self.generator {
             value["prompt"] = serde_json::Value::String(state.prompt.clone());

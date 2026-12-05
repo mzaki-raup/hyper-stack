@@ -60,8 +60,113 @@ pub enum ToolMode {
     Edge,
 }
 
+/// The diagram's document, and a revision that moves with every change
+/// to it (BUG-0097).
+///
+/// The editor used to find out whether the document had changed by
+/// hashing all of it, on every frame, because the document is changed in
+/// some forty places and a counter would have been forgotten in one.
+/// Here it cannot be: the document is read through `Deref` and there is
+/// no `DerefMut`, so the only ways to change it are [`edit`](Self::edit),
+/// [`replace`](Self::replace) and [`settle`](Self::settle), and each moves the
+/// revision. What is made from the document - the laid-out scene, the
+/// count of its errors, its source text, the draft on disk - is kept by
+/// revision and made once per change.
+pub struct Revised {
+    doc: DiagramDoc,
+    rev: u64,
+}
+
+/// One counter for every diagram in the app, so a document put in
+/// another's place (Open, a restored tab) never repeats a revision.
+fn next_rev() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Revised {
+    pub fn new(doc: DiagramDoc) -> Self {
+        Self {
+            doc,
+            rev: next_rev(),
+        }
+    }
+
+    /// A number that is different after every change to the document.
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// The document, to change it. The revision moves now, whether or
+    /// not the caller goes on to change anything: ask only when it will.
+    pub fn edit(&mut self) -> &mut DiagramDoc {
+        self.rev = next_rev();
+        &mut self.doc
+    }
+
+    /// Put another document in this one's place; the old one comes back
+    /// (for the undo list).
+    pub fn replace(&mut self, doc: DiagramDoc) -> DiagramDoc {
+        self.rev = next_rev();
+        std::mem::replace(&mut self.doc, doc)
+    }
+
+    /// The second half of how a control drawn on every frame edits the
+    /// document. Such a control takes `&mut` to what it shows whether or
+    /// not the user touches it, so it is given a copy of one part - a
+    /// node, an edge, the fragments - and the copy comes here: it is
+    /// written back, and the revision moved, only when it is different.
+    pub fn settle<T: PartialEq>(
+        &mut self,
+        part: impl FnOnce(&mut DiagramDoc) -> Option<&mut T>,
+        copy: T,
+    ) {
+        if let Some(slot) = part(&mut self.doc)
+            && *slot != copy
+        {
+            *slot = copy;
+            self.rev = next_rev();
+        }
+    }
+}
+
+impl std::ops::Deref for Revised {
+    type Target = DiagramDoc;
+
+    fn deref(&self) -> &DiagramDoc {
+        &self.doc
+    }
+}
+
+/// Something made from the document, kept until the document's revision
+/// moves. `made` counts the times it was made: a frame with no edit must
+/// not add to it.
+struct PerRevision<T> {
+    kept: Option<(u64, T)>,
+    made: u32,
+}
+
+impl<T> Default for PerRevision<T> {
+    fn default() -> Self {
+        Self {
+            kept: None,
+            made: 0,
+        }
+    }
+}
+
+impl<T> PerRevision<T> {
+    fn get(&mut self, rev: u64, make: impl FnOnce() -> T) -> &T {
+        if self.kept.as_ref().is_none_or(|(at, _)| *at != rev) {
+            self.made += 1;
+            self.kept = None;
+        }
+        &self.kept.get_or_insert_with(|| (rev, make())).1
+    }
+}
+
 pub struct DiagramState {
-    pub doc: DiagramDoc,
+    pub doc: Revised,
     pub path: Option<PathBuf>,
     pub dirty: bool,
     undo: Vec<DiagramDoc>,
@@ -87,7 +192,11 @@ pub struct DiagramState {
     drag_frame_resize: Option<FrameResize>,
     drag_pan: Option<(egui::Vec2, egui::Pos2)>,
     last_center: Point,
-    scene_cache: Option<(u64, std::sync::Arc<Scene>)>,
+    scene_cache: PerRevision<std::sync::Arc<Scene>>,
+    /// How many errors the document has, for the properties pane.
+    errors_cache: PerRevision<usize>,
+    /// The document as JSON, for the Source view.
+    source_cache: PerRevision<std::sync::Arc<str>>,
     saved: Option<PathBuf>,
     pub(crate) status: Option<String>,
     save_open: bool,
@@ -134,7 +243,7 @@ impl DiagramState {
     pub fn from_doc(doc: DiagramDoc) -> Self {
         let selected = doc.nodes.first().map(|n| n.id.clone());
         let mut state = Self {
-            doc,
+            doc: Revised::new(doc),
             path: None,
             dirty: false,
             undo: Vec::new(),
@@ -158,7 +267,9 @@ impl DiagramState {
             drag_frame_resize: None,
             drag_pan: None,
             last_center: Point { x: 0.0, y: 0.0 },
-            scene_cache: None,
+            scene_cache: PerRevision::default(),
+            errors_cache: PerRevision::default(),
+            source_cache: PerRevision::default(),
             saved: None,
             status: None,
             save_open: false,
@@ -220,13 +331,13 @@ impl DiagramState {
         if rects.len() != self.doc.nodes.len() {
             return false;
         }
-        for (node, r) in self.doc.nodes.iter_mut().zip(rects) {
+        for (node, r) in self.doc.edit().nodes.iter_mut().zip(rects) {
             node.x = r.x;
             node.y = r.y;
             node.w = r.w;
             node.h = r.h;
         }
-        self.doc.auto_layout = false;
+        self.doc.edit().auto_layout = false;
         true
     }
 
@@ -260,7 +371,7 @@ impl DiagramState {
                     })
             });
         self.push_undo();
-        if let Some(edge) = self.doc.edges.iter_mut().find(|e| e.id == id) {
+        if let Some(edge) = self.doc.edit().edges.iter_mut().find(|e| e.id == id) {
             edge.via.push(mid);
         }
         self.dirty = true;
@@ -285,15 +396,30 @@ impl DiagramState {
     /// The laid-out scene for the current document, recomputed only when
     /// the document changed: idle repaints (hover, pan) reuse it.
     fn scene_cached(&mut self) -> std::sync::Arc<Scene> {
-        let key = fingerprint(&self.doc);
-        if let Some((k, scene)) = &self.scene_cache
-            && *k == key
-        {
-            return scene.clone();
-        }
-        let scene = std::sync::Arc::new(layout_approx(&self.doc));
-        self.scene_cache = Some((key, scene.clone()));
-        scene
+        let doc = &self.doc;
+        self.scene_cache
+            .get(doc.rev(), || std::sync::Arc::new(layout_approx(doc)))
+            .clone()
+    }
+
+    /// How many validation errors the document has, counted once per
+    /// change.
+    fn error_count(&mut self) -> usize {
+        let doc = &self.doc;
+        *self.errors_cache.get(doc.rev(), || {
+            validate::validate(doc)
+                .iter()
+                .filter(|i| i.severity == hs_diagram::Severity::Error)
+                .count()
+        })
+    }
+
+    /// The document as JSON, written once per change.
+    fn source_text(&mut self) -> std::sync::Arc<str> {
+        let doc = &self.doc;
+        self.source_cache
+            .get(doc.rev(), || hs_diagram::io::to_json(doc).into())
+            .clone()
     }
 
     fn push_undo(&mut self) {
@@ -341,7 +467,7 @@ impl DiagramState {
 
     fn undo(&mut self) {
         if let Some(doc) = self.undo.pop() {
-            self.redo.push(std::mem::replace(&mut self.doc, doc));
+            self.redo.push(self.doc.replace(doc));
             self.dirty = true;
             self.clear_selection();
         }
@@ -349,7 +475,7 @@ impl DiagramState {
 
     fn redo(&mut self) {
         if let Some(doc) = self.redo.pop() {
-            self.undo.push(std::mem::replace(&mut self.doc, doc));
+            self.undo.push(self.doc.replace(doc));
             self.dirty = true;
             self.clear_selection();
         }
@@ -395,9 +521,9 @@ impl DiagramState {
         };
         self.selected = Some(node.id.clone());
         let id = node.id.clone();
-        self.doc.nodes.push(node);
+        self.doc.edit().nodes.push(node);
         if let Some(gid) = &self.selected_group
-            && let Some(group) = self.doc.groups.iter_mut().find(|g| &g.id == gid)
+            && let Some(group) = self.doc.edit().groups.iter_mut().find(|g| &g.id == gid)
         {
             group.nodes.push(id);
         }
@@ -428,7 +554,7 @@ impl DiagramState {
             n += 1;
         }
         let id = format!("frame{n}");
-        self.doc.groups.push(Group {
+        self.doc.edit().groups.push(Group {
             id: id.clone(),
             label: format!("Frame {n}"),
             nodes: ids,
@@ -446,7 +572,7 @@ impl DiagramState {
     fn delete_selected(&mut self) {
         if let Some(id) = self.selected_edge.take() {
             self.push_undo();
-            self.doc.edges.retain(|e| e.id != id);
+            self.doc.edit().edges.retain(|e| e.id != id);
             self.dirty = true;
             return;
         }
@@ -459,13 +585,14 @@ impl DiagramState {
         }
         self.push_undo();
         self.freeze();
-        self.doc.nodes.retain(|n| !ids.contains(&n.id));
+        self.doc.edit().nodes.retain(|n| !ids.contains(&n.id));
         self.doc
+            .edit()
             .edges
             .retain(|e| !ids.contains(&e.from) && !ids.contains(&e.to));
         // A frame that still lists a deleted node fails validation, which
         // then refuses to reopen the saved file.
-        for group in &mut self.doc.groups {
+        for group in &mut self.doc.edit().groups {
             group.nodes.retain(|n| !ids.contains(n));
         }
         self.selected = None;
@@ -490,7 +617,7 @@ impl DiagramState {
             n += 1;
         }
         let edge_id = format!("e{n}");
-        self.doc.edges.push(Edge {
+        self.doc.edit().edges.push(Edge {
             id: edge_id.clone(),
             from,
             to: id,
@@ -566,7 +693,7 @@ impl DiagramState {
         let cx = (min_x + max_x) / 2.0;
         for (id, (_, _, w, h)) in boxes {
             let id = &id;
-            let Some(n) = self.doc.node_mut(id) else {
+            let Some(n) = self.doc.edit().node_mut(id) else {
                 continue;
             };
             match mode {
@@ -605,7 +732,7 @@ impl DiagramState {
             let step = (last - first) / (order.len() - 1) as f32;
             for (i, id) in order.iter().enumerate() {
                 let target = first + step * i as f32;
-                if let Some(n) = self.doc.node_mut(id) {
+                if let Some(n) = self.doc.edit().node_mut(id) {
                     if mode == AlignMode::DistributeX {
                         n.x = target - n.w / 2.0;
                     } else {
@@ -1224,7 +1351,7 @@ impl DiagramState {
     }
 
     fn source_view(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
-        let text = hs_diagram::io::to_json(&self.doc);
+        let text = self.source_text();
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(s.t("gfx-source-json")).strong());
             if ui
@@ -1235,7 +1362,7 @@ impl DiagramState {
                 ))
                 .clicked()
             {
-                ui.ctx().copy_text(text.clone());
+                ui.ctx().copy_text(text.to_string());
             }
         });
         ui.separator();
@@ -1246,7 +1373,7 @@ impl DiagramState {
             ))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let mut read_only = text;
+                let mut read_only: &str = &text;
                 ui.add(
                     egui::TextEdit::multiline(&mut read_only)
                         .code_editor()
@@ -1271,11 +1398,16 @@ impl DiagramState {
                 ui.add_space(6.0);
                 section_title(ui, theme, &s.t("gfx-diagram-properties"));
                 let mut doc_changed = false;
+                // Copies for the controls; written back below if changed.
+                let mut title = self.doc.title.clone();
+                let mut show_title = self.doc.show_title;
+                let mut title_placement = self.doc.title_placement;
+                let mut title_align = self.doc.title_align;
                 props_grid(ui, "gfx-props-doc", |ui| {
                     props_label(ui, &s.t("gfx-diagram-title"));
                     doc_changed |= ui
                         .add(
-                            hs_ui::form::line_edit(&mut self.doc.title)
+                            hs_ui::form::line_edit(&mut title)
                                 .hint_text(s.t("gfx-diagram-title"))
                                 .desired_width(f32::INFINITY),
                         )
@@ -1283,24 +1415,35 @@ impl DiagramState {
                     ui.end_row();
                     props_label(ui, &s.t("gfx-diagram-frame"));
                     doc_changed |= ui
-                        .checkbox(&mut self.doc.show_title, s.t("gfx-diagram-show-title"))
+                        .checkbox(&mut show_title, s.t("gfx-diagram-show-title"))
                         .changed();
                     ui.end_row();
-                    ui.add_enabled_ui(self.doc.show_title, |ui| {
+                    ui.add_enabled_ui(show_title, |ui| {
                         props_label(ui, &s.t("gfx-prop-position"));
                     });
-                    ui.add_enabled_ui(self.doc.show_title, |ui| {
-                        doc_changed |= placement_picker(ui, s, &mut self.doc.title_placement);
+                    ui.add_enabled_ui(show_title, |ui| {
+                        doc_changed |= placement_picker(ui, s, &mut title_placement);
                     });
                     ui.end_row();
-                    ui.add_enabled_ui(self.doc.show_title, |ui| {
+                    ui.add_enabled_ui(show_title, |ui| {
                         props_label(ui, &s.t("gfx-prop-text-align"));
                     });
-                    ui.add_enabled_ui(self.doc.show_title, |ui| {
-                        doc_changed |= align_picker(ui, s, &mut self.doc.title_align);
+                    ui.add_enabled_ui(show_title, |ui| {
+                        doc_changed |= align_picker(ui, s, &mut title_align);
                     });
                     ui.end_row();
                 });
+                if title != self.doc.title
+                    || show_title != self.doc.show_title
+                    || title_placement != self.doc.title_placement
+                    || title_align != self.doc.title_align
+                {
+                    let doc = self.doc.edit();
+                    doc.title = title;
+                    doc.show_title = show_title;
+                    doc.title_placement = title_placement;
+                    doc.title_align = title_align;
+                }
                 if doc_changed {
                     self.dirty = true;
                 }
@@ -1369,7 +1512,8 @@ impl DiagramState {
                 if let Some(id) = self.selected.clone() {
                     let mut changed = false;
                     let mut remove = false;
-                    if let Some(node) = self.doc.node_mut(&id) {
+                    if let Some(mut copy) = self.doc.node(&id).cloned() {
+                        let node = &mut copy;
                         section_title(ui, theme, &s.t("gfx-diagram-node"));
                         props_grid(ui, "gfx-props-node", |ui| {
                             props_label(ui, &s.t("gfx-diagram-label"));
@@ -1574,6 +1718,7 @@ impl DiagramState {
                         if changed {
                             self.dirty = true;
                         }
+                        self.doc.settle(|doc| doc.node_mut(&id), copy);
                     }
                     if remove {
                         self.delete_selected();
@@ -1586,7 +1731,8 @@ impl DiagramState {
                     let mut remove = false;
                     let mut add = false;
                     let mut clear = false;
-                    if let Some(edge) = self.doc.edges.iter_mut().find(|e| e.id == eid) {
+                    if let Some(mut copy) = self.doc.edges.iter().find(|e| e.id == eid).cloned() {
+                        let edge = &mut copy;
                         section_title(ui, theme, &s.t("gfx-prop-edge"));
                         ui.label(
                             egui::RichText::new(format!("{} → {}", edge.from, edge.to))
@@ -1758,13 +1904,15 @@ impl DiagramState {
                                 remove = true;
                             }
                         });
+                        self.doc
+                            .settle(|doc| doc.edges.iter_mut().find(|e| e.id == eid), copy);
                     }
                     if add {
                         self.add_edge_waypoint(&eid);
                     }
                     if clear && self.doc.edges.iter().any(|e| e.id == eid) {
                         self.push_undo();
-                        if let Some(edge) = self.doc.edges.iter_mut().find(|e| e.id == eid) {
+                        if let Some(edge) = self.doc.edit().edges.iter_mut().find(|e| e.id == eid) {
                             edge.via.clear();
                         }
                         self.dirty = true;
@@ -1791,7 +1939,8 @@ impl DiagramState {
                     ui.add_space(4.0);
                     section_title(ui, theme, &s.t("gfx-diagram-frame"));
                     let mut frame_changed = false;
-                    if let Some(group) = self.doc.groups.iter_mut().find(|g| g.id == gid) {
+                    if let Some(mut copy) = self.doc.groups.iter().find(|g| g.id == gid).cloned() {
+                        let group = &mut copy;
                         props_grid(ui, ("gfx-props-frame", &group.id), |ui| {
                             props_label(ui, &s.t("gfx-prop-text"));
                             frame_changed |= ui
@@ -1817,6 +1966,8 @@ impl DiagramState {
                             frame_changed |= align_picker(ui, s, &mut group.label_align);
                             ui.end_row();
                         });
+                        self.doc
+                            .settle(|doc| doc.groups.iter_mut().find(|g| g.id == gid), copy);
                     }
                     if frame_changed {
                         self.dirty = true;
@@ -1830,11 +1981,12 @@ impl DiagramState {
                     let mut fragment_changed = false;
                     let mut remove = None;
                     let last = self.doc.edges.len().saturating_sub(1);
+                    let mut fragments = self.doc.fragments.clone();
                     egui::Grid::new("gfx-fragments")
                         .num_columns(5)
                         .spacing([6.0, 4.0])
                         .show(ui, |ui| {
-                            for (i, fragment) in self.doc.fragments.iter_mut().enumerate() {
+                            for (i, fragment) in fragments.iter_mut().enumerate() {
                                 hs_ui::form::match_field_height(ui);
                                 egui::ComboBox::from_id_salt(("fragment-kind", i))
                                     .width(64.0)
@@ -1894,8 +2046,9 @@ impl DiagramState {
                                 ui.end_row();
                             }
                         });
+                    self.doc.settle(|doc| Some(&mut doc.fragments), fragments);
                     if let Some(i) = remove {
-                        self.doc.fragments.remove(i);
+                        self.doc.edit().fragments.remove(i);
                         fragment_changed = true;
                     }
                     ui.add_space(2.0);
@@ -1910,7 +2063,7 @@ impl DiagramState {
                                 .button(format!("{} {label}", hs_ui::icons::ph::PLUS))
                                 .clicked()
                             {
-                                self.doc.fragments.push(hs_diagram::model::Fragment {
+                                self.doc.edit().fragments.push(hs_diagram::model::Fragment {
                                     kind,
                                     label: String::new(),
                                     from: 0,
@@ -1976,11 +2129,7 @@ impl DiagramState {
                 ui.separator();
                 ui.add_space(4.0);
                 section_title(ui, theme, &s.t("gfx-prop-status"));
-                let issues = validate::validate(&self.doc);
-                let errors = issues
-                    .iter()
-                    .filter(|i| i.severity == hs_diagram::Severity::Error)
-                    .count();
+                let errors = self.error_count();
                 if errors > 0 {
                     ui.colored_label(
                         theme.error,
@@ -2216,7 +2365,7 @@ impl DiagramState {
             } else if let (Some((id, idx, start, from)), Some(pos)) = (&self.drag_via, pointer) {
                 let dx = (pos.x - from.x) / z;
                 let dy = (pos.y - from.y) / z;
-                if let Some(edge) = self.doc.edges.iter_mut().find(|e| &e.id == id)
+                if let Some(edge) = self.doc.edit().edges.iter_mut().find(|e| &e.id == id)
                     && let Some(via) = edge.via.get_mut(*idx)
                 {
                     via.x = start.x + dx;
@@ -2233,7 +2382,7 @@ impl DiagramState {
                 let sy =
                     ((start.height() + (pos.y - from.y)) / start.height().max(1.0)).clamp(0.2, 5.0);
                 for (id, x, y, w, h) in nodes {
-                    if let Some(node) = self.doc.nodes.iter_mut().find(|n| &n.id == id) {
+                    if let Some(node) = self.doc.edit().nodes.iter_mut().find(|n| &n.id == id) {
                         node.x = left + (x - left) * sx;
                         node.y = top + (y - top) * sy;
                         node.w = (w * sx).max(40.0);
@@ -2245,7 +2394,7 @@ impl DiagramState {
                 let dx = (pos.x - from.x) / z;
                 let dy = (pos.y - from.y) / z;
                 for (id, start) in nodes {
-                    if let Some(node) = self.doc.nodes.iter_mut().find(|n| &n.id == id) {
+                    if let Some(node) = self.doc.edit().nodes.iter_mut().find(|n| &n.id == id) {
                         node.x = start.x + dx;
                         node.y = start.y + dy;
                     }
@@ -2254,7 +2403,7 @@ impl DiagramState {
             } else if let (Some((id, sw, sh, from)), Some(pos)) = (&self.drag_resize, pointer) {
                 let dx = (pos.x - from.x) / z;
                 let dy = (pos.y - from.y) / z;
-                if let Some(node) = self.doc.node_mut(id) {
+                if let Some(node) = self.doc.edit().node_mut(id) {
                     node.w = (sw + dx).max(40.0);
                     node.h = (sh + dy).max(36.0);
                 }
@@ -2262,7 +2411,7 @@ impl DiagramState {
             } else if let (Some((id, start, from)), Some(pos)) = (&self.drag_node, pointer) {
                 let dx = (pos.x - from.x) / z;
                 let dy = (pos.y - from.y) / z;
-                if let Some(node) = self.doc.node_mut(id) {
+                if let Some(node) = self.doc.edit().node_mut(id) {
                     node.x = start.x + dx;
                     node.y = start.y + dy;
                 }
@@ -2308,10 +2457,10 @@ impl DiagramState {
                     _ => None,
                 });
                 if let Some(gid) = target {
-                    for group in &mut self.doc.groups {
+                    for group in &mut self.doc.edit().groups {
                         group.nodes.retain(|n| n != &id);
                     }
-                    if let Some(group) = self.doc.groups.iter_mut().find(|g| g.id == gid) {
+                    if let Some(group) = self.doc.edit().groups.iter_mut().find(|g| g.id == gid) {
                         group.nodes.push(id);
                     }
                     self.dirty = true;
@@ -2524,7 +2673,7 @@ impl DiagramState {
                             x: (p.x - origin.x) / z,
                             y: (p.y - origin.y) / z,
                         };
-                        if let Some(edge) = self.doc.edges.get_mut(pos) {
+                        if let Some(edge) = self.doc.edit().edges.get_mut(pos) {
                             edge.label_at = Some(at);
                         }
                         self.dirty = true;
@@ -2832,7 +2981,7 @@ impl DiagramState {
 
     pub(crate) fn replace(&mut self, doc: DiagramDoc) {
         self.push_undo();
-        self.doc = doc;
+        self.doc.replace(doc);
         self.selected = self.doc.nodes.first().map(|n| n.id.clone());
         self.selected_edge = None;
         self.selected_group = None;
@@ -3055,28 +3204,6 @@ pub(crate) fn sanitise(title: &str) -> String {
     } else {
         out
     }
-}
-
-/// A cheap, complete change detector for a document: its serialisation
-/// streamed straight into a hasher (no string is built). Used to skip the
-/// layout and the draft autosave on frames where nothing changed.
-pub(crate) fn fingerprint(doc: &DiagramDoc) -> u64 {
-    use std::hash::Hasher;
-    struct HashWriter(std::collections::hash_map::DefaultHasher);
-    impl std::io::Write for HashWriter {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.write(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut w = HashWriter(std::collections::hash_map::DefaultHasher::new());
-    // The document always serialises; a failure here would mean a bug in
-    // the model, and hashing whatever was written is still deterministic.
-    let _ = serde_json::to_writer(&mut w, doc);
-    w.0.finish()
 }
 
 /// Section heading inside the properties pane: one weight and one spacing
@@ -3480,6 +3607,70 @@ mod tests {
         assert_eq!(sanitise("A  B"), "A-B");
     }
 
+    /// BUG-0097. A frame asks for three things made from the document:
+    /// the laid-out scene for the canvas, the error count for the
+    /// properties pane and the text for the Source view. Each is made
+    /// once, not again on frames with no edit, and once more after every
+    /// way the document can change - `edit`, a control's copy that came
+    /// back different (one that came back the same is no change), the
+    /// editor's own verbs and Undo. Nothing is hashed to find that out:
+    /// there is no fingerprint left to call, only the revision.
+    #[test]
+    fn a_frame_with_no_edit_hashes_validates_and_serialises_nothing() {
+        fn frame(state: &mut DiagramState) -> (u32, u32, u32) {
+            state.scene_cached();
+            state.error_count();
+            state.source_text();
+            (
+                state.scene_cache.made,
+                state.errors_cache.made,
+                state.source_cache.made,
+            )
+        }
+        let mut state = DiagramState::new(DiagramKind::Flow);
+        assert_eq!(frame(&mut state), (1, 1, 1));
+        let rev = state.doc.rev();
+        for _ in 0..3 {
+            assert_eq!(
+                frame(&mut state),
+                (1, 1, 1),
+                "a frame with no edit made something again"
+            );
+        }
+        assert_eq!(state.doc.rev(), rev, "reading the document moved it");
+
+        state.doc.edit().title.push_str(" edited");
+        assert_ne!(state.doc.rev(), rev);
+        assert_eq!(frame(&mut state), (2, 2, 2));
+        assert!(state.source_text().contains(" edited"));
+        assert_eq!(frame(&mut state), (2, 2, 2));
+
+        // A control's copy: the same, then moved.
+        let node = state.doc.nodes[0].clone();
+        let id = node.id.clone();
+        state.doc.settle(|doc| doc.node_mut(&id), node.clone());
+        assert_eq!(
+            frame(&mut state),
+            (2, 2, 2),
+            "a copy that came back the same"
+        );
+        let mut moved = node.clone();
+        moved.label.push('!');
+        state.doc.settle(|doc| doc.node_mut(&id), moved);
+        assert_eq!(state.doc.nodes[0].label, format!("{}!", node.label));
+        assert_eq!(frame(&mut state), (3, 3, 3));
+
+        // The editor's own verbs go through the same door.
+        let before = state.doc.nodes.len();
+        state.add_node_at(NodeKind::Frontend, Point { x: 10.0, y: 10.0 });
+        assert_eq!(state.doc.nodes.len(), before + 1);
+        assert_eq!(frame(&mut state), (4, 4, 4));
+        state.undo();
+        assert_eq!(state.doc.nodes.len(), before);
+        assert_eq!(frame(&mut state), (5, 5, 5));
+        assert_eq!(frame(&mut state), (5, 5, 5));
+    }
+
     #[test]
     fn open_path_reads_a_saved_document() {
         let dir = std::env::temp_dir().join(format!("hs-gfx-diagram-{}", std::process::id()));
@@ -3495,7 +3686,7 @@ mod tests {
     #[test]
     fn adding_a_waypoint_keeps_the_edge_and_adds_a_point() {
         let mut state = DiagramState::from_doc(hs_diagram::template::flow());
-        state.doc.auto_layout = false;
+        state.doc.edit().auto_layout = false;
         let id = state.doc.edges[0].id.clone();
         let before = state.doc.edges[0].via.len();
         state.add_edge_waypoint(&id);
@@ -3508,10 +3699,10 @@ mod tests {
     #[test]
     fn align_left_moves_the_selected_nodes() {
         let mut state = DiagramState::from_doc(hs_diagram::template::flow());
-        state.doc.auto_layout = false;
+        state.doc.edit().auto_layout = false;
         assert!(state.doc.nodes.len() >= 2);
-        state.doc.nodes[0].x = 100.0;
-        state.doc.nodes[1].x = 300.0;
+        state.doc.edit().nodes[0].x = 100.0;
+        state.doc.edit().nodes[1].x = 300.0;
         let a = state.doc.nodes[0].id.clone();
         let b = state.doc.nodes[1].id.clone();
         state.selected = Some(a.clone());
@@ -3530,7 +3721,7 @@ mod tests {
         let ids: Vec<String> = state.doc.nodes.iter().map(|n| n.id.clone()).collect();
         assert!(ids.len() >= 3);
         for (gid, members) in [("g1", &ids[0..1]), ("g2", &ids[1..2])] {
-            state.doc.groups.push(Group {
+            state.doc.edit().groups.push(Group {
                 id: gid.into(),
                 label: gid.into(),
                 nodes: members.to_vec(),
@@ -3603,16 +3794,16 @@ mod tests {
     #[test]
     fn align_right_top_bottom_and_centre_use_the_far_bound() {
         let mut state = DiagramState::from_doc(hs_diagram::template::flow());
-        state.doc.auto_layout = false;
+        state.doc.edit().auto_layout = false;
         assert!(state.doc.nodes.len() >= 2);
-        state.doc.nodes[0].x = 100.0;
-        state.doc.nodes[0].w = 40.0;
-        state.doc.nodes[0].y = 50.0;
-        state.doc.nodes[0].h = 20.0;
-        state.doc.nodes[1].x = 300.0;
-        state.doc.nodes[1].w = 60.0;
-        state.doc.nodes[1].y = 150.0;
-        state.doc.nodes[1].h = 30.0;
+        state.doc.edit().nodes[0].x = 100.0;
+        state.doc.edit().nodes[0].w = 40.0;
+        state.doc.edit().nodes[0].y = 50.0;
+        state.doc.edit().nodes[0].h = 20.0;
+        state.doc.edit().nodes[1].x = 300.0;
+        state.doc.edit().nodes[1].w = 60.0;
+        state.doc.edit().nodes[1].y = 150.0;
+        state.doc.edit().nodes[1].h = 30.0;
         let a = state.doc.nodes[0].id.clone();
         let b = state.doc.nodes[1].id.clone();
         state.selected = Some(a.clone());
@@ -3655,14 +3846,14 @@ mod tests {
     #[test]
     fn distribute_x_spaces_nodes_evenly_between_the_extremes() {
         let mut state = DiagramState::from_doc(hs_diagram::template::flow());
-        state.doc.auto_layout = false;
+        state.doc.edit().auto_layout = false;
         assert!(state.doc.nodes.len() >= 3);
-        state.doc.nodes[0].x = 0.0;
-        state.doc.nodes[0].w = 20.0;
-        state.doc.nodes[1].x = 500.0;
-        state.doc.nodes[1].w = 20.0;
-        state.doc.nodes[2].x = 90.0;
-        state.doc.nodes[2].w = 20.0;
+        state.doc.edit().nodes[0].x = 0.0;
+        state.doc.edit().nodes[0].w = 20.0;
+        state.doc.edit().nodes[1].x = 500.0;
+        state.doc.edit().nodes[1].w = 20.0;
+        state.doc.edit().nodes[2].x = 90.0;
+        state.doc.edit().nodes[2].w = 20.0;
         let a = state.doc.nodes[0].id.clone();
         let b = state.doc.nodes[1].id.clone();
         let c = state.doc.nodes[2].id.clone();

@@ -4,6 +4,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Git, Merges and Releases
 
+- **`git add -A` commits whatever else is in the working tree.** While a fix was being made, somebody else's edit of `bench/docker-compose.yml` appeared in the checkout, and `git add -A` put it into the fix's commit (0ff7554; taken back out by cf82fd3, the edit left in the tree). Run `git status --short` first and add the paths of the change by name (BUG-0109).
 - **`origin` has no fetch refspec, so `git fetch origin` refreshes nothing.** `remote.origin.fetch` is unset in this checkout: `origin/main` only moves when *you* push to it, never when the release workflow commits on `main`. A branch cut from `origin/main` after a release was based on the previous release's commit and built without the work merged in between (the phase-2 Git branch, 2026-11-05). Before branching or merging, fetch with the refspec spelled out - `git fetch origin +refs/heads/main:refs/remotes/origin/main` - or compare against the forge's `branches/main` API.
 - **A merge resolution and its commit must be one `&&` chain, and the
   marker count a hard gate inside it.** On 2026-10-30 the resolver
@@ -567,6 +568,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **SSH Follow Shell Folder** reads the xterm title (`user@host: dir`). A remote prompt that doesn't set it leaves the file pane where it is.
 
 ## Tool-Specific: S3 (tool-s3)
+- **"Protected" that only makes a delete harder is not read-only.** S3 asked for the bucket's name before a delete and SFTP asked before an overwrite, and both read the environment live - but neither had an Allow Writes at all, so Upload, New Folder, Rename, Permissions and the editor's save back ran on a protected environment unasked. The rule is "read-only until Allow Writes, in every tool; a new action is not covered by an old one": a tab with no session flag asks `Environments::write_lock` where a write is offered and again where it is sent. In SFTP every write job goes through `with_sftp_write`, and a test reads the source to keep it so (CR-0105).
 
 - **A lazily listed tree must always ask for its root.** `FolderTree::wanted` listed only the *expanded* prefixes it did not know; after Refresh (which forgets every listing) the pane's own listing re-learned the prefix it was in, but nothing listed the bucket's root and the column stayed empty. The root is wanted whenever it is unknown, whatever is open (FEAT-0097, 2026-11-05).
 - **moto keeps buckets in memory.** A restarted `moto_server` has no buckets, so the S3 tool shows `NoSuchBucket`. Re-run `seed_s3.py`.

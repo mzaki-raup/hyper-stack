@@ -85,8 +85,8 @@ existing workspace keeps exactly the protection it had.
 |---|---|
 | Database | connection opens read-only by default; toggling write asks for confirmation with the environment name; UPDATE/DELETE without WHERE, DROP, TRUNCATE, ALTER are blocked unless the user types the table name |
 | API client | non-GET requests show a confirm dialog naming environment and URL; collection runner refuses unless `--allow-protected` toggle set for the run |
-| SSH / SFTP | delete and overwrite confirmations name the host; `rm -rf` typed in the shell is not intercepted (shell is the shell) but a red banner stays visible |
-| S3 | delete of more than 10 objects or any prefix requires typing the bucket name; versioning status shown before delete |
+| SSH / SFTP | the file pane is read-only until **Allow Writes** for the tab: upload, paste, save back, rename, new folder, new file, permissions and delete are refused (CR-0105); after it, delete and overwrite confirmations name the host; `rm -rf` typed in the shell is not intercepted (shell is the shell) but a red banner stays visible |
+| S3 | read-only until **Allow Writes** for the tab: upload, new folder, save back, delete, tags, version restore and delete, and an uploading sync are refused (CR-0105); after it, delete of more than 10 objects or any prefix requires typing the bucket name; versioning status shown before delete |
 | Git | `push --force`, `branch -D`, `reset --hard` disabled on protected remotes (remote pattern configurable) |
 | Containers | stop/remove/prune require confirmation naming the context |
 | Identity | the tab opens read-only: every write control is drawn disabled with the reason, and the provider refuses a write that reaches it anyway (`Guarded`); **Allow Writes** asks, naming the environment, and lasts until the tab reconnects or closes; delete, regenerate a secret and log out all sessions still ask for the name to be typed (docs/tools/idm.md §6) |

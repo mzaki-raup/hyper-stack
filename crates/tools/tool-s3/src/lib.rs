@@ -319,6 +319,9 @@ pub struct S3Tool {
     /// The object list as last built ([`Listing`]).
     listing: ListingKept,
     dialog: Option<DialogState>,
+    /// Allow Writes: the protected environment it was given for, by name
+    /// (CR-0105). Another environment, or a new name, locks again.
+    writes_unlocked_for: Option<String>,
     /// The profile's environment (drives the banner and the delete guard).
     env_id: Option<String>,
     assistant: hs_ui::ai_assistant::AssistantPanel,
@@ -448,6 +451,7 @@ impl S3Tool {
             table: TableState::default(),
             listing: ListingKept::default(),
             dialog: None,
+            writes_unlocked_for: None,
             env_id: None,
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
             s3_client: None,
@@ -853,6 +857,55 @@ impl S3Tool {
             .unwrap_or(false)
     }
 
+    /// The protected environment that refuses writes now, or `None`: the
+    /// profile's (else the active) one, read where a write is offered or
+    /// sent, until Allow Writes for it (docs/tools/s3.md §9, CR-0105).
+    fn write_lock(&self, services: &Services) -> Option<String> {
+        let own = self.environment_of(services);
+        services
+            .environments
+            .read()
+            .write_lock(own.as_deref(), self.writes_unlocked_for.as_deref())
+            .map(str::to_string)
+    }
+
+    /// Refuse a write on a protected environment, with the reason as a
+    /// toast; `true` when it was refused.
+    fn refuse_write(&self, services: &Services) -> bool {
+        let Some(env) = self.write_lock(services) else {
+            return false;
+        };
+        self.shared.lock().toasts.push((
+            ToastLevel::Error,
+            services
+                .i18n
+                .t_args("s3-refused-protected", &[("env", &env)]),
+        ));
+        true
+    }
+
+    /// Allow Writes was given for one environment: take it back when the
+    /// tab's environment is another one, or is renamed, or is no longer
+    /// protected - asked where the tab is drawn or a command reaches it.
+    fn follow_environment(&mut self, services: &Services) {
+        let Some(given) = self.writes_unlocked_for.as_deref() else {
+            return;
+        };
+        let own = self.environment_of(services);
+        let envs = services.environments.read();
+        let now = envs.effective(own.as_deref()).filter(|e| e.protected);
+        if now.map(|e| e.name.as_str()) != Some(given) {
+            self.writes_unlocked_for = None;
+        }
+    }
+
+    /// Allow Writes for this tab, on the environment that locks it now.
+    fn allow_writes(&mut self, services: &Services) {
+        if let Some(env) = self.write_lock(services) {
+            self.writes_unlocked_for = Some(env);
+        }
+    }
+
     /// Take the profile's name for the tab label, and notice a rename.
     fn refresh_conn_name(&mut self, services: &Services) {
         let name = self
@@ -944,7 +997,10 @@ impl S3Tool {
         });
     }
 
-    fn upload(&mut self) {
+    fn upload(&mut self, services: &Services) {
+        if self.refuse_write(services) {
+            return;
+        }
         let Some(bucket) = self.state.bucket.clone() else {
             return;
         };
@@ -968,6 +1024,10 @@ impl S3Tool {
     }
 
     fn upload_files(&mut self, services: &Services, bucket: String, files: Vec<PathBuf>) {
+        // Asked again: the environment may have changed under the dialog.
+        if self.refuse_write(services) {
+            return;
+        }
         for path in files {
             let name = path
                 .file_name()
@@ -1085,6 +1145,9 @@ impl S3Tool {
     }
 
     fn put_back(&mut self, services: &Services, local: PathBuf, bucket: String, key: String) {
+        if self.refuse_write(services) {
+            return;
+        }
         let ok = services.i18n.t_args("s3-saved", &[("name", &key)]);
         self.job(
             services,
@@ -1101,7 +1164,16 @@ impl S3Tool {
         );
     }
 
+    fn ask_new_folder(&mut self, services: &Services) {
+        if !self.refuse_write(services) {
+            self.dialog = Some(DialogState::NewFolder(String::new()));
+        }
+    }
+
     fn create_folder(&mut self, services: &Services, name: &str) {
+        if self.refuse_write(services) {
+            return;
+        }
         let Some(bucket) = self.state.bucket.clone() else {
             return;
         };
@@ -1125,6 +1197,10 @@ impl S3Tool {
     }
 
     fn delete(&mut self, services: &Services, target: Row) {
+        // The typed confirmation is on top of the lock, not instead of it.
+        if self.refuse_write(services) {
+            return;
+        }
         let Some(bucket) = self.state.bucket.clone() else {
             return;
         };
@@ -1171,6 +1247,9 @@ impl S3Tool {
     }
 
     fn ask_delete(&mut self, services: &Services) {
+        if self.refuse_write(services) {
+            return;
+        }
         let Some(target) = self.selected_row() else {
             return;
         };
@@ -1326,6 +1405,9 @@ impl S3Tool {
 
     /// Write the tag draft back (docs/tools/s3.md §7).
     fn save_tags(&mut self, s: &Services, key: String, tags: Vec<(String, String)>) {
+        if self.refuse_write(s) {
+            return;
+        }
         let Some(client) = self.s3() else { return };
         let Some(bucket) = self.state.bucket.clone() else {
             return;
@@ -1347,6 +1429,9 @@ impl S3Tool {
 
     /// Restore an old version over the key, or delete one for good.
     fn version_action(&mut self, s: &Services, key: String, version: String, restore: bool) {
+        if self.refuse_write(s) {
+            return;
+        }
         let Some(client) = self.s3() else { return };
         let Some(bucket) = self.state.bucket.clone() else {
             return;
@@ -1478,6 +1563,11 @@ impl S3Tool {
         diffs: Vec<sync::Diff>,
         _local: Vec<sync::LocalFile>,
     ) {
+        // A sync that uploads writes to the store; one that downloads
+        // writes only here.
+        if direction == sync::Direction::Up && self.refuse_write(s) {
+            return;
+        }
         let Some(client) = self.client.clone() else {
             return;
         };
@@ -2782,6 +2872,7 @@ impl Tool for S3Tool {
 
     fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
         let s = cx.services;
+        self.follow_environment(s);
         let theme = hs_ui::theme::Theme::from_settings(&s.settings.read().appearance);
         let in_bucket = self.state.bucket.is_some() && self.client.is_some();
         let selected = self.selected_row();
@@ -2836,7 +2927,7 @@ impl Tool for S3Tool {
         }
         ui.separator();
         if btn(ui, in_bucket, ph::UPLOAD_SIMPLE, "s3-upload") {
-            self.upload();
+            self.upload(s);
         }
         if btn(
             ui,
@@ -2848,7 +2939,7 @@ impl Tool for S3Tool {
             self.download(o);
         }
         if btn(ui, in_bucket, ph::FOLDER_PLUS, "s3-new-folder") {
-            self.dialog = Some(DialogState::NewFolder(String::new()));
+            self.ask_new_folder(s);
         }
         if btn(ui, in_bucket && is_object, ph::PENCIL_SIMPLE, "s3-edit")
             && let Some(Row::Object(o)) = selected.clone()
@@ -2885,6 +2976,16 @@ impl Tool for S3Tool {
             if btn(ui, in_bucket, ph::SHIELD_CHECK, "s3-policy") {
                 self.dialog = Some(DialogState::Policy);
                 self.load_policy(s);
+            }
+        }
+        if let Some(env) = self.write_lock(s) {
+            ui.separator();
+            if ui
+                .button(format!("{} {}", ph::LOCK, s.t("s3-protected")))
+                .tip(s.i18n.t_args("s3-unlock-hint", &[("env", &env)]))
+                .clicked()
+            {
+                self.writes_unlocked_for = Some(env);
             }
         }
         hs_ui::toolbar::hard_right(ui, |ui| {
@@ -3038,6 +3139,7 @@ impl Tool for S3Tool {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        self.follow_environment(cx.services);
         self.take_file_answer(cx.services);
         // The activity's home tab lists what is open rather than being
         // one of them.
@@ -3218,6 +3320,7 @@ impl Tool for S3Tool {
             c("s3.upload", "S3: Upload Files"),
             c("s3.new_folder", "S3: New Folder"),
             c("s3.delete", "S3: Delete"),
+            c("s3.allow_writes", "S3: Allow Writes"),
             c("s3.presign", "S3: Presigned URL"),
             c("s3.import_aws", "S3: Import AWS Profiles"),
         ]
@@ -3225,6 +3328,7 @@ impl Tool for S3Tool {
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
         let s = cx.services;
+        self.follow_environment(s);
         match id {
             "s3.buckets" => self.show_buckets = !self.show_buckets,
             "s3.preview" => self.preview_open = !self.preview_open,
@@ -3247,8 +3351,9 @@ impl Tool for S3Tool {
                 self.load_objects(s, None);
             }
             "s3.up" => self.up(s),
-            "s3.upload" => self.upload(),
-            "s3.new_folder" => self.dialog = Some(DialogState::NewFolder(String::new())),
+            "s3.upload" => self.upload(s),
+            "s3.new_folder" => self.ask_new_folder(s),
+            "s3.allow_writes" => self.allow_writes(s),
             "s3.delete" => self.ask_delete(s),
             "s3.presign" => self.ask_presign(),
             "s3.import_aws" => {

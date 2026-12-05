@@ -79,6 +79,15 @@ with backoff when follow-type consumers exist (logs, tunnels); shells show a
   `Tool::environment()`; an upload that would replace a file already in the
   listing asks first on a protected host - the profile's environment, else
   the active one; delete always asks and names the host.)
+- **A protected host's file pane is read-only until Allow Writes**
+  (CR-0105, owner 2026-12-05), as in every other activity: Upload, Paste,
+  the editor's save back, Rename, New Folder, New File, Permissions and
+  Delete are refused with a toast naming the environment, until the
+  toolbar's **Protected** button (palette: *SSH: Allow Writes*) allows
+  writes for this tab and this environment; a change of environment
+  locks it again, and closes a write dialog that was open. Listing, download, copy and the shell are
+  not touched - the shell is the shell. The overwrite and delete
+  confirmations above stay, on top of the lock.
 
 ## 6. Shell
 

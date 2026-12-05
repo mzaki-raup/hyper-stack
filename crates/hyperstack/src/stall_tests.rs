@@ -154,6 +154,78 @@ fn every_activity_opens_without_holding_the_window() {
     }
 }
 
+/// BUG-0100: `the UI thread was held 223 ms by logs open` was seen once,
+/// for a saved command source opened from the sidebar. `Tool::open` is
+/// timed here for the sources that need no server - a command, a file,
+/// and a tab opened again while it follows, which also ends the first
+/// command - and each is printed (`-- --nocapture`). On 2026-12-05 every
+/// one took under a millisecond: the parse of the saved source, the
+/// tab's set-up, the start of the follower and the search registry
+/// together. The process and the file are opened on the blocking pool,
+/// so the hold that was seen is not in this call's own work; the limit
+/// is the harness's, far above a frame, and fails only for a process
+/// waited for or a file read inside the call.
+#[test]
+fn opening_a_saved_logs_source_does_not_hold_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let services = &boot.services;
+    let file = dir.path().join("app.log");
+    let lines: String = (0..20_000)
+        .map(|n| {
+            format!(
+                "2026-12-05 10:00:00 INFO line {n}
+"
+            )
+        })
+        .collect();
+    std::fs::write(&file, lines).unwrap();
+    // A command that goes on for a while, so the tab opened again has a
+    // running child to end.
+    let command = if cfg!(windows) {
+        "ping -n 30 127.0.0.1"
+    } else {
+        "sleep 30"
+    };
+    let saved = |spec: serde_json::Value| hs_core::tool::OpenRequest::Text {
+        mime: tool_logs::SPEC_MIME.into(),
+        body: serde_json::json!({ "name": "saved", "spec": spec }).to_string(),
+    };
+    let mut tool = tool_logs::LogsFactory.create(services, None);
+    tool.set_home_tab(false, services);
+    for (what, spec) in [
+        (
+            "a command",
+            serde_json::json!({ "kind": "command", "command": command }),
+        ),
+        (
+            "the same tab again, while it follows",
+            serde_json::json!({ "kind": "command", "command": command }),
+        ),
+        (
+            "a file",
+            serde_json::json!({ "kind": "local_file", "path": file.to_string_lossy() }),
+        ),
+    ] {
+        let mut actions: Vec<Action> = Vec::new();
+        let mut cx = ToolContext {
+            services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut actions,
+            is_home: false,
+        };
+        let started = Instant::now();
+        let opened = tool.open(saved(spec), &mut cx);
+        let took = started.elapsed();
+        eprintln!("logs open, {what}: {} µs", took.as_micros());
+        assert!(opened, "{what}: the saved source was not taken");
+        assert!(took < LIMIT, "{what}: opening it took {took:?}");
+        // Long enough for the follower to have its child or its file.
+        std::thread::sleep(Duration::from_millis(400));
+    }
+}
+
 /// BUG-0083: a shell tab's first frame started the shell - a
 /// pseudo-terminal and a process - before it drew anything, and the window
 /// stood still for 0.5 to 1.2 s (measured here before the fix). The shell

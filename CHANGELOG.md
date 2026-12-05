@@ -11,9 +11,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Graphics: the diagram editor lays out, validates and (in the Source view) serialises its document once per change instead of hashing all of it on every frame to find out whether it changed; the document carries a revision that every edit moves, and the draft is written by that revision too (BUG-0097)
-- Graphics: Save As, Make ICO and the diagram and generator exports (PNG, SVG, PDF) render, encode and write their file on the blocking pool, with the status bar saying Saving and then where it went; a 12-megapixel PNG no longer holds the window for the seconds it takes to encode (BUG-0099)
-- A native file dialog (Open, Save As, Choose Folder, in the Editor and every other activity) no longer holds the window while it is up: it is asked for through one shared helper, the frame returns at once and the answer is taken on a later frame, so jobs, toasts and the rest of the window go on painting behind it; the window takes no clicks or keys until the dialog is answered, and one dialog is up at a time. Downloads (`hs_core::download`) write their file off the UI thread too (BUG-0098)
+- (nothing yet)
+
+## 0.165.1 — 2026-12-05
+
+### Fixed
+
+- Take input again once a file dialog has closed (62b43589)
+- Give the diagram's document a revision (cc6f28e6)
+- Render, encode and write a save on the blocking pool (c07ef74d)
+- Ask for native file dialogs without holding the frame (4998008e)
 
 ## 0.165.0 — 2026-12-04
 

@@ -140,7 +140,7 @@ pub struct RedisTool {
     protected: bool,
     writes_unlocked: bool,
     env_id: Option<String>,
-    env_name: String,
+    pub(crate) env_name: String,
     fields: RedisFields,
     /// Expanded group paths in the key tree.
     open_groups: std::collections::HashSet<String>,
@@ -375,7 +375,10 @@ impl RedisTool {
             } else {
                 "redis-refused-protected"
             };
-            cx.toast(ToastLevel::Error, cx.services.t(key));
+            cx.toast(
+                ToastLevel::Error,
+                cx.services.i18n.t_args(key, &[("env", &self.env_name)]),
+            );
             return;
         }
         self.send(Cmd::Run(w));
@@ -1887,7 +1890,10 @@ impl RedisTool {
             } else {
                 "redis-refused-protected"
             };
-            cx.toast(ToastLevel::Error, cx.services.t(key));
+            cx.toast(
+                ToastLevel::Error,
+                cx.services.i18n.t_args(key, &[("env", &self.env_name)]),
+            );
             return;
         }
         match class {
@@ -1962,6 +1968,7 @@ impl RedisTool {
 
     fn dialogs(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
         let s = cx.services;
+        let env_name = self.env_name.clone();
         let theme = Theme::from_settings(&s.settings.read().appearance);
         let Some(popup) = self.popup.take() else {
             return;
@@ -2042,7 +2049,11 @@ impl RedisTool {
                     let keys = std::mem::take(keys);
                     self.shared.lock().prefix_count = None;
                     if self.read_only() {
-                        cx.toast(ToastLevel::Error, s.t("redis-refused-protected"));
+                        cx.toast(
+                            ToastLevel::Error,
+                            s.i18n
+                                .t_args("redis-refused-protected", &[("env", &env_name)]),
+                        );
                     } else {
                         self.send(Cmd::Delete { keys });
                     }
@@ -2118,7 +2129,11 @@ impl RedisTool {
                 });
                 if go {
                     if self.read_only() {
-                        cx.toast(ToastLevel::Error, s.t("redis-refused-protected"));
+                        cx.toast(
+                            ToastLevel::Error,
+                            s.i18n
+                                .t_args("redis-refused-protected", &[("env", &env_name)]),
+                        );
                     } else {
                         self.send(Cmd::Bulk {
                             action: *action,
@@ -2156,7 +2171,11 @@ impl RedisTool {
                 });
                 if go {
                     if self.read_only() {
-                        cx.toast(ToastLevel::Error, s.t("redis-refused-protected"));
+                        cx.toast(
+                            ToastLevel::Error,
+                            s.i18n
+                                .t_args("redis-refused-protected", &[("env", &env_name)]),
+                        );
                     } else {
                         self.send(Cmd::KillClient { id: id.clone() });
                     }
@@ -2499,7 +2518,11 @@ impl RedisTool {
                     // Asked again: the environment may have changed while
                     // the dialog was open (BUG-0108).
                     if self.read_only() {
-                        cx.toast(ToastLevel::Error, s.t("redis-refused-protected"));
+                        cx.toast(
+                            ToastLevel::Error,
+                            s.i18n
+                                .t_args("redis-refused-protected", &[("env", &env_name)]),
+                        );
                     } else {
                         self.send(Cmd::Console {
                             line: line.clone(),
@@ -2538,6 +2561,16 @@ mod tests {
         assert_eq!(t.env_name, "PROD-SUPPORT");
         t.follow(String::new(), false);
         assert!(!t.read_only());
+    }
+
+    /// The refusal's message takes the environment's name: sent through a
+    /// bare `t()`, the toast showed the placeholder itself (BUG-0111).
+    #[test]
+    fn the_protected_refusal_is_always_given_its_environment() {
+        for src in [include_str!("ui.rs"), include_str!("depth.rs")] {
+            assert!(!src.contains(concat!("t(\"redis-refused-", "protected\")")));
+            assert!(!src.contains(concat!("services.t(", "key)")));
+        }
     }
 
     #[test]

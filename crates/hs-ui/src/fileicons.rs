@@ -585,6 +585,10 @@ pub static ICONS: &[(&str, ImageSource<'static>)] = &[
         egui::include_image!("../../../assets/icons/material/table.svg"),
     ),
     (
+        "tabs",
+        egui::include_image!("../../../assets/icons/material/tabs.svg"),
+    ),
+    (
         "tag",
         egui::include_image!("../../../assets/icons/material/tag.svg"),
     ),

@@ -471,6 +471,7 @@ impl GitTool {
             // The sidebar row's Remove From List, on the card too.
             entry_menu: Some(&remove_label),
         };
+        let material = s.settings.read().appearance.material_icons("git");
         let pick = hs_ui::dashboard::saved_dashboard(
             ui,
             &theme,
@@ -480,26 +481,31 @@ impl GitTool {
                     icon: ph::GIT_BRANCH,
                     value: &repos.len().to_string(),
                     label: &s.t("git-dash-repos"),
+                    picture: hs_ui::dashboard::picture(material, "source-control"),
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::PENCIL_SIMPLE,
                     value: &dirty.to_string(),
                     label: &s.t("git-dash-dirty"),
+                    picture: hs_ui::dashboard::picture(material, "diff"),
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::ARROWS_DOWN_UP,
                     value: &format!("\u{2191}{ahead} \u{2193}{behind}"),
                     label: &s.t("git-dash-ahead-behind"),
+                    picture: hs_ui::dashboard::picture(material, "remote"),
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::KEY,
                     value: &credentials.to_string(),
                     label: &s.t("git-dash-credentials"),
+                    picture: hs_ui::dashboard::picture(material, "key"),
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::COLUMNS,
                     value: &tabs.len().to_string(),
                     label: &s.t("dash-open-tabs"),
+                    picture: hs_ui::dashboard::picture(material, "tabs"),
                 },
             ],
             &[

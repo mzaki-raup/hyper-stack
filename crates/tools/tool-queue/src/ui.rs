@@ -1176,6 +1176,7 @@ impl QueueTool {
             extra: None,
             entry_menu: None,
         };
+        let material = s.settings.read().appearance.material_icons("queue");
         let pick = hs_ui::dashboard::saved_dashboard(
             ui,
             &theme,
@@ -1185,21 +1186,25 @@ impl QueueTool {
                     icon: ph::PLUGS_CONNECTED,
                     value: &saved.len().to_string(),
                     label: &s.t("queue-stat-brokers"),
+                    picture: hs_ui::dashboard::picture(material, "node"),
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::QUEUE,
                     value: &destinations.to_string(),
                     label: &s.t("queue-stat-destinations"),
+                    picture: hs_ui::dashboard::picture(material, "queue"),
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::ENVELOPE_SIMPLE,
                     value: &ready.to_string(),
                     label: &s.t("queue-stat-ready"),
+                    picture: None,
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::COLUMNS,
                     value: &tabs.len().to_string(),
                     label: &s.t("dash-open-tabs"),
+                    picture: hs_ui::dashboard::picture(material, "tabs"),
                 },
             ],
             &[format!("{} {}", ph::PLUS, s.t("queue-add-broker"))],

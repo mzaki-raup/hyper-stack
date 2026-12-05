@@ -3132,11 +3132,13 @@ impl GraphicsTool {
                             icon: ph::CLOCK_COUNTER_CLOCKWISE,
                             value: &recents.len().to_string(),
                             label: &s.t("gfx-stat-recent"),
+                            picture: None,
                         },
                         hs_ui::dashboard::Stat {
                             icon: ph::COLUMNS,
                             value: &tabs.len().to_string(),
                             label: &s.t("gfx-stat-open"),
+                            picture: None,
                         },
                     ],
                 );

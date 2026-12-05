@@ -1594,6 +1594,7 @@ impl NoSqlTool {
                 s.t("nosql-health-refresh")
             ));
         }
+        let material = s.settings.read().appearance.material_icons("nosql");
         let pick = hs_ui::dashboard::saved_dashboard_with_status(
             ui,
             &theme,
@@ -1603,11 +1604,13 @@ impl NoSqlTool {
                     icon: hs_ui::icons::ph::PLUGS_CONNECTED,
                     value: &saved.len().to_string(),
                     label: &s.t("dash-connections"),
+                    picture: hs_ui::dashboard::picture(material, "database"),
                 },
                 hs_ui::dashboard::Stat {
                     icon: hs_ui::icons::ph::COLUMNS,
                     value: &tabs.len().to_string(),
                     label: &s.t("dash-open-tabs"),
+                    picture: hs_ui::dashboard::picture(material, "tabs"),
                 },
             ],
             &buttons,

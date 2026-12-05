@@ -1345,21 +1345,25 @@ pub fn home(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
                 icon: ph::FOLDER,
                 value: &t.collections.len().to_string(),
                 label: &s.t("dash-collections"),
+                picture: None,
             },
             hs_ui::dashboard::Stat {
                 icon: ph::FOLDERS,
                 value: &folders.to_string(),
                 label: &s.t("api-folders"),
+                picture: None,
             },
             hs_ui::dashboard::Stat {
                 icon: ph::PAPER_PLANE_TILT,
                 value: &requests.to_string(),
                 label: &s.t("dash-requests"),
+                picture: None,
             },
             hs_ui::dashboard::Stat {
                 icon: ph::COLUMNS,
                 value: &tabs.len().to_string(),
                 label: &s.t("dash-open-tabs"),
+                picture: None,
             },
         ],
         &[

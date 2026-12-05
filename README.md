@@ -175,7 +175,9 @@ activity, with its icon, and it cannot be closed, pinned or duplicated.
 Since 2026-10-27 that tab is a **dashboard laid out the same way in every
 activity** (Editor, Git, Terminal, SSH, Containers, Database, NoSQL,
 Redis, S3, API client, Graphics, Devtools, Logs, Scratchpad): a header
-band, equal-width summary boxes, **Start Here** buttons that open the
+band, equal-width summary boxes whose icons are each a colour of their
+own (the kind's Material picture where Material icons are on, else a
+colour from a rotating palette), **Start Here** buttons that open the
 right Settings form with the kind already chosen, a grid of the saved
 things (shells, hosts, databases, collections, repositories, notes…) and
 **Open Here**, the activity's open tabs each carrying the last picture

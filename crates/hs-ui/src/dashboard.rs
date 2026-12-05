@@ -116,6 +116,18 @@ pub struct Stat<'a> {
     pub icon: &'a str,
     pub value: &'a str,
     pub label: &'a str,
+    /// The Material picture drawn in place of the glyph ([`picture`]);
+    /// `None` keeps the glyph, in the palette colour of its place in the
+    /// row (CR-0106).
+    pub picture: Option<egui::ImageSource<'static>>,
+}
+
+/// The bundled Material picture called `name` for a figure, when the
+/// activity's Material icons are `on`
+/// (`settings.appearance.material_icons(<tool id>)`); `None` otherwise,
+/// and for a name that is not bundled, so the figure keeps its glyph.
+pub fn picture(on: bool, name: &str) -> Option<egui::ImageSource<'static>> {
+    on.then(|| crate::fileicons::by_name(name)).flatten()
 }
 
 /// The summary row: each figure in its own rounded box, every box the
@@ -125,20 +137,12 @@ pub struct Stat<'a> {
 /// value, so the boxes line up as a row of equals rather than hugging
 /// their own text - a count of 7 beside a count of 1204 looked like two
 /// unrelated controls (owner's requirement, 2026-10-27).
+///
+/// Every figure wears a multi-colour mark: its [`Stat::picture`] when it
+/// has one, else its glyph in the rotating palette colour of its place in
+/// the row, so two neighbours never share a colour (owner, 2026-12-06,
+/// CR-0106).
 pub fn stats(ui: &mut egui::Ui, theme: &Theme, stats: &[Stat<'_>]) {
-    stats_pictured(ui, theme, stats, &[]);
-}
-
-/// [`stats`] where a figure may wear a Material picture in place of its
-/// glyph: `pictures[i]` for `stats[i]`, `None` (or a short slice) keeping
-/// the glyph (Containers' images and volumes, Scratchpad's folders).
-pub fn stats_pictured(
-    ui: &mut egui::Ui,
-    theme: &Theme,
-    stats: &[Stat<'_>],
-    pictures: &[Option<egui::ImageSource<'static>>],
-) {
-    let picture = |i: usize| pictures.get(i).cloned().flatten();
     if stats.is_empty() {
         return;
     }
@@ -161,13 +165,12 @@ pub fn stats_pictured(
         let icon_font = egui::FontId::proportional(ICON);
         stats
             .iter()
-            .enumerate()
-            .map(|(i, s)| {
+            .map(|s| {
                 let value = f
                     .layout_no_wrap(s.value.to_string(), value_font.clone(), theme.text)
                     .size()
                     .x;
-                let icon = if picture(i).is_some() {
+                let icon = if s.picture.is_some() {
                     ICON
                 } else {
                     f.layout_no_wrap(s.icon.to_string(), icon_font.clone(), theme.text)
@@ -178,7 +181,7 @@ pub fn stats_pictured(
                     .layout_no_wrap(s.label.to_string(), label_font.clone(), theme.text)
                     .size()
                     .x;
-                let row = if s.icon.is_empty() && picture(i).is_none() {
+                let row = if s.icon.is_empty() && s.picture.is_none() {
                     label
                 } else {
                     icon + gap + label
@@ -228,14 +231,16 @@ pub fn stats_pictured(
                             egui::vec2(*row_width, row_height),
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
-                                if let Some(src) = picture(i) {
+                                if let Some(src) = &s.picture {
                                     ui.add(
-                                        egui::Image::new(src)
+                                        egui::Image::new(src.clone())
                                             .fit_to_exact_size(egui::Vec2::splat(ICON)),
                                     );
                                 } else if !s.icon.is_empty() {
                                     ui.label(
-                                        egui::RichText::new(s.icon).size(ICON).color(theme.accent),
+                                        egui::RichText::new(s.icon)
+                                            .size(ICON)
+                                            .color(crate::palette8::by_index(i)),
                                     );
                                 }
                                 ui.label(
@@ -1233,5 +1238,132 @@ mod tests {
         );
         assert!((at(&plain, "E").center().y - rects[0].center().y).abs() < 1.0);
         assert!(!plain.iter().any(|(x, _, _)| x.contains("unassigned")));
+    }
+
+    /// What a figures row drew: each text with its rect and the colour it
+    /// was laid out in, and the rounded boxes in order.
+    #[allow(clippy::type_complexity)] // a test's own view of one frame
+    fn figures_row(
+        theme: &Theme,
+        figures: &[Stat<'_>],
+    ) -> (Vec<(String, egui::Rect, egui::Color32)>, Vec<egui::Rect>) {
+        fn walk(
+            shape: &egui::Shape,
+            border: egui::Color32,
+            texts: &mut Vec<(String, egui::Rect, egui::Color32)>,
+            boxes: &mut Vec<egui::Rect>,
+        ) {
+            match shape {
+                egui::Shape::Text(t) => texts.push((
+                    t.galley.text().to_string(),
+                    egui::Rect::from_min_size(t.pos, t.galley.size()),
+                    t.galley.job.sections[0].format.color,
+                )),
+                egui::Shape::Rect(r)
+                    if r.stroke.color == border
+                        && r.corner_radius == egui::CornerRadius::same(10) =>
+                {
+                    boxes.push(r.rect)
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, border, texts, boxes)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        crate::icons::install_image_loaders(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let out = ctx.run_ui(input, |ui| stats(ui, theme, figures));
+        let (mut texts, mut boxes) = (Vec::new(), Vec::new());
+        out.shapes
+            .iter()
+            .for_each(|c| walk(&c.shape, theme.border, &mut texts, &mut boxes));
+        (texts, boxes)
+    }
+
+    /// A figure without a picture wears its glyph in the palette colour of
+    /// its place in the row, not the one accent, so the row is
+    /// multi-coloured and two neighbours never match (CR-0106).
+    #[test]
+    fn a_figure_without_a_picture_wears_its_positions_palette_colour() {
+        let theme = Theme::dark();
+        let figure = |icon, label| Stat {
+            icon,
+            value: "7",
+            label,
+            picture: None,
+        };
+        let (texts, boxes) = figures_row(
+            &theme,
+            &[
+                figure("A", "Servers"),
+                figure("B", "Running"),
+                figure("C", "Open Tabs"),
+            ],
+        );
+        assert_eq!(boxes.len(), 3);
+        let colour = |s: &str| texts.iter().find(|(x, _, _)| x == s).expect(s).2;
+        for (i, glyph) in ["A", "B", "C"].into_iter().enumerate() {
+            assert_eq!(colour(glyph), crate::palette8::by_index(i), "{glyph}");
+            assert_ne!(colour(glyph), theme.accent, "{glyph} is not the accent");
+        }
+        assert_ne!(colour("A"), colour("B"));
+        assert_ne!(colour("B"), colour("C"));
+        // The label keeps the muted text colour: only the mark is coloured.
+        assert_eq!(colour("Servers"), theme.text_muted);
+    }
+
+    /// With pictures the boxes stay equals and each label stays inside its
+    /// own box - the measured width is the drawn one - and a glyph between
+    /// two pictures still takes the colour of its place in the row (CR-0106).
+    #[test]
+    fn a_pictured_row_keeps_its_boxes_equal() {
+        let theme = Theme::dark();
+        let note = picture(true, "note");
+        assert!(note.is_some(), "note is bundled");
+        assert!(picture(false, "note").is_none(), "Material off: the glyph");
+        assert!(picture(true, "no-such-picture").is_none());
+        let figure = |icon, value, label, picture| Stat {
+            icon,
+            value,
+            label,
+            picture,
+        };
+        let (texts, boxes) = figures_row(
+            &theme,
+            &[
+                figure("A", "3", "Folders", picture(true, "folder-base")),
+                figure("B", "1204", "Notes Waiting To Be Read", None),
+                figure("C", "7", "Open Tabs", note),
+            ],
+        );
+        assert_eq!(boxes.len(), 3);
+        for b in &boxes[1..] {
+            assert!(
+                (b.width() - boxes[0].width()).abs() < 0.5,
+                "{} vs {}",
+                b.width(),
+                boxes[0].width()
+            );
+        }
+        let find = |s: &str| texts.iter().find(|(x, _, _)| x == s).cloned();
+        // A picture is drawn in place of its glyph.
+        assert!(find("A").is_none() && find("C").is_none());
+        assert_eq!(find("B").expect("B").2, crate::palette8::by_index(1));
+        for (label, b) in ["Folders", "Notes Waiting To Be Read", "Open Tabs"]
+            .into_iter()
+            .zip(&boxes)
+        {
+            let rect = find(label).expect(label).1;
+            assert!(
+                rect.left() >= b.left() + 16.0 - 0.5 && rect.right() <= b.right() - 16.0 + 0.5,
+                "{label}: {rect:?} in {b:?}"
+            );
+        }
     }
 }

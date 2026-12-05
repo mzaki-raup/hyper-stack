@@ -961,6 +961,7 @@ impl RedisTool {
             extra: None,
             entry_menu: None,
         };
+        let material = s.settings.read().appearance.material_icons("redis");
         let pick = hs_ui::dashboard::saved_dashboard(
             ui,
             &theme,
@@ -970,11 +971,13 @@ impl RedisTool {
                     icon: hs_ui::icons::ph::PLUGS_CONNECTED,
                     value: &saved.len().to_string(),
                     label: &s.t("dash-connections"),
+                    picture: hs_ui::dashboard::picture(material, "database"),
                 },
                 hs_ui::dashboard::Stat {
                     icon: hs_ui::icons::ph::COLUMNS,
                     value: &tabs.len().to_string(),
                     label: &s.t("dash-open-tabs"),
+                    picture: hs_ui::dashboard::picture(material, "tabs"),
                 },
             ],
             &[format!("{} {}", hs_ui::icons::ph::PLUS, s.t("redis-add"))],

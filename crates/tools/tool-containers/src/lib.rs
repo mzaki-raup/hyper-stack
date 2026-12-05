@@ -966,6 +966,7 @@ impl ContainersTool {
                 );
                 hs_ui::dashboard::rule(ui, &theme);
 
+                let material = s.settings.read().appearance.material_icons("containers");
                 hs_ui::dashboard::stats(
                     ui,
                     &theme,
@@ -974,21 +975,25 @@ impl ContainersTool {
                             icon: ph::SHIPPING_CONTAINER,
                             value: &engines.to_string(),
                             label: &s.t("container-dash-engines"),
+                            picture: hs_ui::dashboard::picture(material, "container"),
                         },
                         hs_ui::dashboard::Stat {
                             icon: ph::TREE_STRUCTURE,
                             value: &clusters.to_string(),
                             label: &s.t("container-dash-clusters"),
+                            picture: hs_ui::dashboard::picture(material, "node"),
                         },
                         hs_ui::dashboard::Stat {
                             icon: ph::FILE_TEXT,
                             value: &self.configs.len().to_string(),
                             label: &s.t("container-dash-configs"),
+                            picture: hs_ui::dashboard::picture(material, "settings"),
                         },
                         hs_ui::dashboard::Stat {
                             icon: ph::COLUMNS,
                             value: &tabs.len().to_string(),
                             label: &s.t("dash-open-tabs"),
+                            picture: hs_ui::dashboard::picture(material, "tabs"),
                         },
                     ],
                 );
@@ -1207,23 +1212,22 @@ impl ContainersTool {
                 // (CR-0034).
                 let figures = docker_summary_stats(&summary, inv);
                 let labels: Vec<String> = figures.iter().map(|f| s.t(f.2)).collect();
-                let stats: Vec<hs_ui::dashboard::Stat<'_>> = figures
-                    .iter()
-                    .zip(labels.iter())
-                    .map(|((icon, value, _), label)| hs_ui::dashboard::Stat { icon, value, label })
-                    .collect();
                 // Material icons on: the kinds of thing wear their pictures;
                 // the running / stopped states keep their glyphs.
                 let material = s.settings.read().appearance.material_icons("containers");
-                let pictures: Vec<Option<egui::ImageSource<'static>>> = figures
+                let stats: Vec<hs_ui::dashboard::Stat<'_>> = figures
                     .iter()
-                    .map(|f| {
-                        docker_stat_kind(f.2)
+                    .zip(labels.iter())
+                    .map(|((icon, value, key), label)| hs_ui::dashboard::Stat {
+                        icon,
+                        value,
+                        label,
+                        picture: docker_stat_kind(key)
                             .filter(|_| material)
-                            .and_then(hs_ui::fileicons::for_kind)
+                            .and_then(hs_ui::fileicons::for_kind),
                     })
                     .collect();
-                hs_ui::dashboard::stats_pictured(ui, &theme, &stats, &pictures);
+                hs_ui::dashboard::stats(ui, &theme, &stats);
                 ui.add_space(form::PANE_GAP);
                 let inv = inv.clone();
                 self.inventory(ui, &theme, &s, cx.actions, &profile, &inv);

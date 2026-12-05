@@ -202,6 +202,16 @@ look for it in `crates/hs-ui/src/` first.
   eliding it (`Tool::tab_title_whole`). Other activities' tabs keep the
   shared width and elide long user data as before - owner's choice,
   2026-11-07: "Only Devtools, because the label name is fixed."
+- **A dashboard's summary figure wears a multi-colour mark:** every
+  figure of a dashboard's summary row (`dashboard::stats`, and the same
+  row in a work pane) wears its kind's Material picture when that
+  activity's Material icons are on (`Stat::picture`, through
+  `dashboard::picture`) - the picture the kind wears in the sidebar and
+  tabs, and never one picture for two figures of a row - else its glyph
+  in the rotating palette colour of its position in the row
+  (`palette8::by_index`), so two neighbours never share a colour; never
+  the one accent for the whole row. In every activity (owner,
+  2026-12-06) (CR-0106).
 - **An Open Here card wears its tab's mark:** every card in a dashboard's
   Open Here section leads its title and subtitle with the same coloured
   icon its tab wears in the strip (a logo, a tool's picture, a Material

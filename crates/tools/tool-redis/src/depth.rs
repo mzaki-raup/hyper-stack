@@ -209,6 +209,7 @@ impl RedisTool {
             "–".into()
         };
         let keys: u64 = self.shared.lock().keyspace.iter().map(|(_, n)| n).sum();
+        let material = s.settings.read().appearance.material_icons("redis");
         hs_ui::dashboard::stats(
             ui,
             &theme,
@@ -217,31 +218,37 @@ impl RedisTool {
                     icon: ph::MEMORY,
                     value: &human_bytes(cur.used_memory),
                     label: &s.t("redis-dash-memory"),
+                    picture: None,
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::USERS,
                     value: &cur.clients.to_string(),
                     label: &s.t("redis-dash-clients"),
+                    picture: None,
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::LIGHTNING,
                     value: &cur.ops.to_string(),
                     label: &s.t("redis-dash-ops"),
+                    picture: None,
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::TARGET,
                     value: &hit_rate,
                     label: &s.t("redis-dash-hit-rate"),
+                    picture: None,
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::KEY,
                     value: &keys.to_string(),
                     label: &s.t("redis-dash-keys"),
+                    picture: hs_ui::dashboard::picture(material, "key"),
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::CLOCK,
                     value: &human_secs(cur.uptime),
                     label: &s.t("redis-dash-uptime"),
+                    picture: None,
                 },
             ],
         );
@@ -1041,16 +1048,19 @@ impl RedisTool {
                     icon: ph::LIST_NUMBERS,
                     value: &v.length.to_string(),
                     label: &s.t("redis-streams-length"),
+                    picture: None,
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::USERS_THREE,
                     value: &v.groups.len().to_string(),
                     label: &s.t("redis-streams-groups"),
+                    picture: None,
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::CLOCK,
                     value: &v.last_id,
                     label: &s.t("redis-streams-last-id"),
+                    picture: None,
                 },
             ],
         );

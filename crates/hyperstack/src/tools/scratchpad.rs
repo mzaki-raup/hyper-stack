@@ -1028,24 +1028,25 @@ impl Scratchpad {
                 let figures = dashboard_figures(self.folders.len(), notes.len(), tabs.len());
                 let values: Vec<String> = figures.iter().map(|f| f.1.to_string()).collect();
                 let stat_labels: Vec<String> = figures.iter().map(|f| s.t(f.2)).collect();
+                // Material icons on: folders and notes wear the pictures
+                // their sidebar rows do, the open tabs a window's (CR-0106).
+                let pictures = [
+                    material.then(|| hs_ui::fileicons::for_folder("")),
+                    hs_ui::dashboard::picture(material, "note"),
+                    hs_ui::dashboard::picture(material, "tabs"),
+                ];
                 let stats: Vec<hs_ui::dashboard::Stat> = figures
                     .iter()
                     .zip(values.iter().zip(&stat_labels))
-                    .map(|(f, (value, label))| hs_ui::dashboard::Stat {
+                    .zip(pictures)
+                    .map(|((f, (value, label)), picture)| hs_ui::dashboard::Stat {
                         icon: f.0,
                         value,
                         label,
+                        picture,
                     })
                     .collect();
-                // Material icons on: folders and notes wear the pictures
-                // their sidebar rows do; the open-tabs figure keeps its glyph.
-                let pictures = [
-                    material.then(|| hs_ui::fileicons::for_folder("")),
-                    material
-                        .then(|| hs_ui::fileicons::for_kind("note"))
-                        .flatten(),
-                ];
-                hs_ui::dashboard::stats_pictured(ui, &theme, &stats, &pictures);
+                hs_ui::dashboard::stats(ui, &theme, &stats);
                 hs_ui::dashboard::rule(ui, &theme);
 
                 hs_ui::dashboard::section(ui, &theme, &s.t("dash-start-here"));

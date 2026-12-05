@@ -2146,8 +2146,17 @@ impl GraphicsTool {
                         });
                     });
                     ui.add_space(4.0);
+                    // One file on its way to disk at a time: the button
+                    // says so by being disabled, not by doing nothing.
                     if ui
-                        .button(format!("{} {}", ph::FLOPPY_DISK, s.t("gfx-save-ico")))
+                        .add_enabled(
+                            self.saving.is_none(),
+                            egui::Button::new(format!(
+                                "{} {}",
+                                ph::FLOPPY_DISK,
+                                s.t("gfx-save-ico")
+                            )),
+                        )
                         .clicked()
                     {
                         self.save_ico(cx);
@@ -2188,13 +2197,17 @@ impl GraphicsTool {
                     );
                 }
                 ui.add_space(4.0);
-                if form::primary_button(
-                    ui,
-                    theme,
-                    &format!("{} {}", ph::FLOPPY_DISK, s.t("gfx-save-as")),
-                )
-                .clicked()
-                {
+                let free = self.saving.is_none();
+                let save = ui
+                    .add_enabled_ui(free, |ui| {
+                        form::primary_button(
+                            ui,
+                            theme,
+                            &format!("{} {}", ph::FLOPPY_DISK, s.t("gfx-save-as")),
+                        )
+                    })
+                    .inner;
+                if free && save.clicked() {
                     self.save_as();
                 }
             });

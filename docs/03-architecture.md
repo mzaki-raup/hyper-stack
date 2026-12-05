@@ -276,7 +276,10 @@ sequenceDiagram
     keys for the main window meanwhile (`raw_input_hook`), so the window
     paints but what the dialog was asked for cannot change under its
     answer - the modal behaviour the waiting call gave, without the
-    wait.
+    wait. Input is dropped only while the dialog itself is on screen:
+    a write that follows the pick (a download's copy) runs with the
+    window taking input again, though a second ask is still refused
+    until that write is done.
   Two rules come with them. **Two writes of one file never run
   together:** `storage::write_atomic` names its temporary file after the
   target, so whatever moves a write off the UI thread must also keep

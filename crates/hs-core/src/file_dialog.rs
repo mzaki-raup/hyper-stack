@@ -27,7 +27,7 @@ use std::future::Future;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use parking_lot::Mutex;
@@ -138,6 +138,10 @@ pub struct Outcome {
 
 struct Open {
     key: u64,
+    /// The dialog itself is on screen. It is gone before the work that
+    /// follows a pick starts, so a long write does not keep the window
+    /// deaf; the answer is not there until that work is done.
+    up: Arc<AtomicBool>,
     slot: Arc<Mutex<Option<Outcome>>>,
 }
 
@@ -160,12 +164,14 @@ impl Desk {
         }
     }
 
-    /// Whether a dialog is up: asked for and not answered yet.
+    /// Whether a dialog is up: asked for and not closed yet. Work that
+    /// follows the pick (a download's write) is not the dialog: the
+    /// window takes input again while it runs.
     pub fn is_open(&self) -> bool {
         self.open
             .lock()
             .as_ref()
-            .is_some_and(|o| o.slot.lock().is_none())
+            .is_some_and(|o| o.up.load(Ordering::Acquire))
     }
 
     /// Put a dialog up for `key` and return at once. `false`, with
@@ -189,8 +195,10 @@ impl Desk {
             return false;
         }
         let slot = Arc::new(Mutex::new(None));
+        let up = Arc::new(AtomicBool::new(true));
         *open = Some(Open {
             key,
+            up: up.clone(),
             slot: slot.clone(),
         });
         let picking = build();
@@ -200,6 +208,8 @@ impl Desk {
             let paths = picking.await;
             let done = match then {
                 Some(then) if !paths.is_empty() => {
+                    // The dialog is closed; only its work is left.
+                    up.store(false, Ordering::Release);
                     let picked = paths.clone();
                     pool.spawn_blocking(move || then(&picked))
                         .await
@@ -207,7 +217,10 @@ impl Desk {
                 }
                 _ => Ok(()),
             };
+            // The answer first, so "no dialog up" never comes before it
+            // when there was no work to wait for.
             *slot.lock() = Some(Outcome { paths, done });
+            up.store(false, Ordering::Release);
         });
         true
     }
@@ -436,6 +449,42 @@ mod tests {
         assert_eq!(desk.take(2), None, "the answer nobody took was dropped");
         let got = wait_for(&desk, 3);
         assert_eq!(got.done, Ok(()), "a cancel ran no work, and this had none");
+    }
+
+    /// The window is deaf only while the dialog is on screen. A write
+    /// that follows the pick (held here by the test) does not keep it so,
+    /// though the answer waits for the write and a second ask is refused
+    /// until then.
+    #[test]
+    fn the_window_takes_input_again_while_the_work_after_a_pick_runs() {
+        let rt = AppRuntime::new(Arc::new(NoopWaker)).expect("runtime");
+        let desk = Desk::new();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let then: Then = Box::new(move |_| {
+            let _ = wait.recv();
+            Ok(())
+        });
+        assert!(desk.ask(
+            &rt,
+            1,
+            || async { vec![PathBuf::from("big.bin")] },
+            Some(then)
+        ));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while desk.is_open() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the dialog is closed and only the write is left, yet input is still dropped"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(desk.take(1), None, "the write is not done");
+        assert!(
+            !desk.ask(&rt, 2, || async { Vec::new() }, None),
+            "one ask at a time until the write is done"
+        );
+        go.send(()).expect("the write is waiting");
+        assert_eq!(wait_for(&desk, 1).done, Ok(()));
     }
 
     /// Nothing outside this module names `rfd`: a call anywhere else is a

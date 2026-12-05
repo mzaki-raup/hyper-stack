@@ -102,6 +102,8 @@ pub struct DiagramState {
     drawio_import: Option<(String, Vec<hs_diagram::import::DrawioPage>, usize)>,
     /// The file dialog asked for and what it was for (BUG-0098).
     file_ask: hs_core::file_dialog::FileAsk<DiagramAsk>,
+    /// An export being drawn and written off the UI thread (BUG-0099).
+    exporting: Option<crate::Saving>,
 }
 
 /// What a native file dialog was asked for.
@@ -168,6 +170,7 @@ impl DiagramState {
             save_error: None,
             drawio_import: None,
             file_ask: Default::default(),
+            exporting: None,
         };
         state.dirty = false;
         state
@@ -1183,6 +1186,10 @@ impl DiagramState {
     pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {
         self.undo_limit = cx.services.settings.read().general.undo_limit as usize;
         self.take_file_answer(cx);
+        if let Some(done) = self.exporting.as_ref().and_then(|work| work.take()) {
+            self.exporting = None;
+            crate::say_saved(cx, done);
+        }
         self.save_window(ui.ctx(), cx);
         self.drawio_window(ui.ctx(), cx);
         let props = egui::Panel::left("gfx-diagram-props")
@@ -2962,6 +2969,10 @@ impl DiagramState {
     }
 
     fn export(&mut self, kind: ExportKind) {
+        if self.exporting.is_some() {
+            // One file on its way to disk at a time.
+            return;
+        }
         let stem = sanitise(&self.doc.title);
         let (filter, ext) = kind.filter();
         self.file_ask.ask(DiagramAsk::Export(kind), || {
@@ -2973,27 +2984,27 @@ impl DiagramState {
     }
 
     fn export_to(&mut self, cx: &mut ToolContext, kind: ExportKind, path: PathBuf) {
-        let scene = layout_approx(&self.doc);
-        let bytes = match kind {
-            ExportKind::Png => png(
-                &scene,
-                &PngOptions {
-                    scale: 2.0,
-                    background: Some("#ffffff".into()),
-                },
-            ),
-            ExportKind::Svg => Ok(svg(&scene, Some("#ffffff")).into_bytes()),
-            ExportKind::Pdf => pdf(&scene, Some("#ffffff")),
-        };
-        match bytes.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
-            Ok(()) => cx.toast(
-                ToastLevel::Success,
-                cx.services
-                    .i18n
-                    .t_args("gfx-saved", &[("path", &path.display().to_string())]),
-            ),
-            Err(e) => cx.toast(ToastLevel::Error, e),
-        }
+        let doc = self.doc.clone();
+        // Laid out, drawn and written on the blocking pool (BUG-0099).
+        crate::say_saving(cx, &path);
+        self.exporting = Some(crate::write_off_thread(
+            &cx.services.runtime,
+            path,
+            move || {
+                let scene = layout_approx(&doc);
+                match kind {
+                    ExportKind::Png => png(
+                        &scene,
+                        &PngOptions {
+                            scale: 2.0,
+                            background: Some("#ffffff".into()),
+                        },
+                    ),
+                    ExportKind::Svg => Ok(svg(&scene, Some("#ffffff")).into_bytes()),
+                    ExportKind::Pdf => pdf(&scene, Some("#ffffff")),
+                }
+            },
+        ));
     }
 }
 

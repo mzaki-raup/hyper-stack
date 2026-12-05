@@ -357,3 +357,21 @@ Recent has **Clear Recent** and a per-entry remove, each confirmed; the stored l
   Source view) serialises its document on every frame, and writes its
   draft in the frame at most once a second while the diagram is dirty
   (BUG-0097).
+
+## Addendum (2026-12-05): saving leaves the UI thread (BUG-0099)
+
+- **Save As and Make ICO** take what the picture is made of when the
+  button is pressed (the last render, or the original with the
+  operations and the sliders when a render is due or running), ask
+  where it goes, and then render, encode and write on the blocking
+  pool. The status bar says **Saving <name>…** and, when the file is
+  on disk, where it went; the toast, the tab's path and the Recent
+  entry follow then, not before. What is saved is still the picture as
+  it was when the button was pressed.
+- **The diagram's and the generator's exports** (PNG, SVG, PDF) copy
+  the document and lay it out, draw it and write it the same way.
+- **One file at a time per tab:** Save As, Make ICO or an export
+  pressed while one is on its way to disk does nothing.
+- Not changed: Convert to Icon renders in place (it opens a tab, it
+  writes no file), and a diagram's own `.hdiag` save writes its small
+  JSON in the frame.

@@ -169,16 +169,20 @@ enum CropGrip {
     New,
 }
 
+/// A picture as work still to do: called where the render may take its
+/// time.
+type Picture = Box<dyn FnOnce() -> DynamicImage + Send>;
+
 /// What a native file dialog was asked for.
 enum GfxAsk {
     /// Where the picture goes, as it was when Save As was pressed.
     SaveAs {
-        img: DynamicImage,
+        make: Picture,
         format: Format,
         quality: u8,
     },
     /// Where the icon file of these sizes goes.
-    Ico { img: DynamicImage, sizes: Vec<u32> },
+    Ico { make: Picture, sizes: Vec<u32> },
     /// A picture to open; `icon` when asked from the Icon function.
     Open { icon: bool },
 }
@@ -187,6 +191,9 @@ pub struct GraphicsTool {
     hub: SharedGraphics,
     /// The file dialog asked for and what it was for (BUG-0098).
     file_ask: hs_core::file_dialog::FileAsk<GfxAsk>,
+    /// A picture or an icon being encoded and written off the UI thread,
+    /// and the kind it is saved as; the status bar says Saving (BUG-0099).
+    saving: Option<(Kind, Saving)>,
     /// Whether the Image / Icon editor's Properties column is shown; its
     /// toggle is the first item of the toolbar (owner, 2026-11-06).
     show_settings: bool,
@@ -410,6 +417,7 @@ impl Default for GraphicsTool {
         Self {
             hub: GraphicsHub::memory(),
             file_ask: Default::default(),
+            saving: None,
             kind: Kind::Image,
             path: None,
             original: None,
@@ -805,12 +813,24 @@ impl GraphicsTool {
     /// running this makes the picture here instead, so nothing is ever
     /// saved one step behind the screen.
     fn current_now(&self) -> Option<DynamicImage> {
+        self.current_later().map(|make| make())
+    }
+
+    /// [`current_now`](Self::current_now) as work to do elsewhere: what
+    /// the picture is made of is taken now, and the render - where one is
+    /// due or running - happens where the answer is called for. A save
+    /// calls it on the blocking pool (BUG-0099).
+    fn current_later(&self) -> Option<Picture> {
         if !(self.dirty || self.preview_dirty || self.rendering.is_some()) {
-            return self.current.clone();
+            let img = self.current.clone()?;
+            return Some(Box::new(move || img));
         }
-        let original = self.original.as_ref()?;
-        let base = ops::apply_all(original, &self.ops);
-        Some(ops::apply_all(&base, &self.pending_ops()))
+        let original = self.original.clone()?;
+        let (ops, pending) = (self.ops.clone(), self.pending_ops());
+        Some(Box::new(move || {
+            let base = ops::apply_all(&original, &ops);
+            ops::apply_all(&base, &pending)
+        }))
     }
 
     /// The shown picture as a PNG for the assistant, at most 1024 px on a
@@ -1405,8 +1425,12 @@ impl GraphicsTool {
     }
 
     fn save_as(&mut self) {
+        if self.saving.is_some() {
+            // One file on its way to disk at a time.
+            return;
+        }
         self.commit_pending();
-        let Some(img) = self.current_now() else {
+        let Some(make) = self.current_later() else {
             return;
         };
         let stem = self
@@ -1420,7 +1444,7 @@ impl GraphicsTool {
         // is what was on screen when Save As was pressed.
         self.file_ask.ask(
             GfxAsk::SaveAs {
-                img,
+                make,
                 format,
                 quality,
             },
@@ -1441,11 +1465,20 @@ impl GraphicsTool {
         };
         match ask {
             GfxAsk::SaveAs {
-                img,
+                make,
                 format,
                 quality,
-            } => self.save_as_to(cx, &img, format, quality, path),
-            GfxAsk::Ico { img, sizes } => self.save_ico_to(cx, &img, &sizes, path),
+            } => {
+                let kind = self.kind;
+                self.start_save(cx, kind, path, move || {
+                    ops::encode(&make(), format, quality)
+                });
+            }
+            GfxAsk::Ico { make, sizes } => {
+                self.start_save(cx, Kind::Icon, path, move || {
+                    ops::multi_ico(&make(), &sizes)
+                });
+            }
             GfxAsk::Open { icon } => {
                 if icon {
                     // A file opened from the Icon function is an icon even when it
@@ -1468,39 +1501,47 @@ impl GraphicsTool {
         }
     }
 
-    fn save_as_to(
+    /// Encode and write on the blocking pool, the status bar saying
+    /// Saving; `poll_saving` says how it ended (BUG-0099).
+    fn start_save(
         &mut self,
         cx: &mut ToolContext,
-        img: &DynamicImage,
-        format: Format,
-        quality: u8,
+        kind: Kind,
         path: PathBuf,
+        encode: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
     ) {
-        let s = cx.services;
-        let encoded = ops::encode(img, format, quality);
-        match encoded.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
-            Ok(()) => {
-                let title = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "image".into());
-                self.path = Some(path.clone());
-                self.hub
-                    .lock()
-                    .touch(self.kind, &title, Some(path.to_string_lossy().to_string()));
-                cx.toast(
-                    ToastLevel::Success,
-                    s.i18n
-                        .t_args("gfx-saved", &[("path", &path.display().to_string())]),
-                );
-            }
-            Err(e) => cx.toast(ToastLevel::Error, e),
+        say_saving(cx, &path);
+        self.saving = Some((kind, write_off_thread(&cx.services.runtime, path, encode)));
+    }
+
+    /// The file a save was writing is on disk, or could not be written.
+    fn poll_saving(&mut self, cx: &mut ToolContext) {
+        let Some((kind, work)) = &self.saving else {
+            return;
+        };
+        let Some(done) = work.take() else {
+            return;
+        };
+        let kind = *kind;
+        self.saving = None;
+        if let Some(path) = say_saved(cx, done) {
+            let title = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "image".into());
+            self.hub
+                .lock()
+                .touch(kind, &title, Some(path.to_string_lossy().to_string()));
+            self.path = Some(path);
         }
     }
 
     fn save_ico(&mut self, cx: &mut ToolContext) {
+        if self.saving.is_some() {
+            return;
+        }
         self.commit_pending();
-        let Some(img) = self.current_now() else {
+        let Some(make) = self.current_later() else {
             return;
         };
         let sizes: Vec<u32> = ICO_SIZES
@@ -1513,42 +1554,12 @@ impl GraphicsTool {
             cx.toast(ToastLevel::Warning, cx.services.t("gfx-ico-pick-size"));
             return;
         }
-        self.file_ask.ask(GfxAsk::Ico { img, sizes }, || {
+        self.file_ask.ask(GfxAsk::Ico { make, sizes }, || {
             hs_core::file_dialog::Dialog::new()
                 .set_file_name("icon.ico")
                 .add_filter("ICO", &["ico"])
                 .save_file()
         });
-    }
-
-    fn save_ico_to(
-        &mut self,
-        cx: &mut ToolContext,
-        img: &DynamicImage,
-        sizes: &[u32],
-        path: PathBuf,
-    ) {
-        match ops::multi_ico(img, sizes)
-            .and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string()))
-        {
-            Ok(()) => {
-                let title = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "icon.ico".into());
-                self.path = Some(path.clone());
-                self.hub
-                    .lock()
-                    .touch(Kind::Icon, &title, Some(path.to_string_lossy().to_string()));
-                cx.toast(
-                    ToastLevel::Success,
-                    cx.services
-                        .i18n
-                        .t_args("gfx-saved", &[("path", &path.display().to_string())]),
-                );
-            }
-            Err(e) => cx.toast(ToastLevel::Error, e),
-        }
     }
 
     /// Render the current picture and open it in a new Icon tab.
@@ -3774,6 +3785,7 @@ impl Tool for GraphicsTool {
         self.undo_limit = s.settings.read().general.undo_limit as usize;
         register_pictures(ui.ctx());
         self.take_file_answer(cx);
+        self.poll_saving(cx);
         self.poll_generation(cx);
         self.new_image_dialog(ui.ctx(), cx, &theme);
         if matches!(self.kind, Kind::Image | Kind::Icon) && !ui.ctx().egui_wants_keyboard_input() {
@@ -4358,6 +4370,56 @@ fn paint_picture(ui: &mut egui::Ui, f: Function, slot: f32, size: f32) {
     }
 }
 
+/// A file being encoded and written off the UI thread: the path it
+/// went to, or why it did not.
+pub(crate) type Saving = hs_core::runtime::Offload<Result<PathBuf, String>>;
+
+/// Make a file's bytes and write them, both on the blocking pool
+/// (BUG-0099): a 12-megapixel PNG takes seconds to encode, and the frame
+/// that asked for it must not be the one that waits. `encode` is the
+/// whole of the work - the render, where one is due, and the encoding.
+pub(crate) fn write_off_thread(
+    rt: &hs_core::runtime::AppRuntime,
+    path: PathBuf,
+    encode: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+) -> Saving {
+    rt.offload(move || {
+        let bytes = encode()?;
+        std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        Ok(path)
+    })
+}
+
+/// The status bar's line while a file is on its way to disk.
+pub(crate) fn say_saving(cx: &mut ToolContext, path: &Path) {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    cx.status(cx.services.i18n.t_args("gfx-saving", &[("name", &name)]));
+}
+
+/// Say how a save ended - the toast it always had, and the status bar's
+/// line replaced - and give the path it went to.
+pub(crate) fn say_saved(cx: &mut ToolContext, done: Result<PathBuf, String>) -> Option<PathBuf> {
+    match done {
+        Ok(path) => {
+            let said = cx
+                .services
+                .i18n
+                .t_args("gfx-saved", &[("path", &path.display().to_string())]);
+            cx.status(said.clone());
+            cx.toast(ToastLevel::Success, said);
+            Some(path)
+        }
+        Err(e) => {
+            cx.status(e.clone());
+            cx.toast(ToastLevel::Error, e);
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod picture_tests {
     use super::*;
@@ -4505,6 +4567,54 @@ mod close_tests {
         let flipped = ops::apply_all(&original, &[Op::FlipH]);
         assert_eq!(now.to_rgba8(), flipped.to_rgba8());
         assert_ne!(now.to_rgba8(), original.to_rgba8());
+    }
+
+    /// BUG-0099. The encode here waits for the test, so "not written
+    /// yet" is certain and not a matter of timing: the call that saves
+    /// returns with no file on disk and no answer, and the file is there,
+    /// whole, once the work has been let go. (An encode run inside the
+    /// call gives up waiting after a few seconds and fails the test
+    /// rather than hanging it.)
+    #[test]
+    fn the_frame_that_saves_returns_before_the_file_is_written() {
+        let rt = hs_core::runtime::AppRuntime::new(Arc::new(hs_core::runtime::NoopWaker))
+            .expect("runtime");
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("saved.png");
+        let png = ops::encode(&stripes(), Format::Png, 100).expect("a png");
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let bytes = png.clone();
+        let work = write_off_thread(&rt, file.clone(), move || {
+            let _ = wait.recv_timeout(std::time::Duration::from_secs(3));
+            Ok(bytes)
+        });
+        assert!(
+            !file.exists(),
+            "the file was written in the call that saved"
+        );
+        assert!(work.take().is_none(), "nothing is saved yet");
+        go.send(()).expect("the encode is waiting");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let saved = loop {
+            if let Some(r) = work.take() {
+                break r;
+            }
+            assert!(std::time::Instant::now() < deadline, "no answer");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!(saved, Ok(file.clone()));
+        assert_eq!(std::fs::read(&file).unwrap(), png);
+        // A file that cannot be written is an answer too, not a panic.
+        let nowhere = dir.path().join("no-such-folder").join("x.png");
+        let work = write_off_thread(&rt, nowhere, || Ok(vec![1]));
+        let failed = loop {
+            if let Some(r) = work.take() {
+                break r;
+            }
+            assert!(std::time::Instant::now() < deadline, "no answer");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert!(failed.is_err());
     }
 
     /// What the blocking pool runs to open a picture: the file's bytes,

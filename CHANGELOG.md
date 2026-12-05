@@ -11,6 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Graphics: Save As, Make ICO and the diagram and generator exports (PNG, SVG, PDF) render, encode and write their file on the blocking pool, with the status bar saying Saving and then where it went; a 12-megapixel PNG no longer holds the window for the seconds it takes to encode (BUG-0099)
 - A native file dialog (Open, Save As, Choose Folder, in the Editor and every other activity) no longer holds the window while it is up: it is asked for through one shared helper, the frame returns at once and the answer is taken on a later frame, so jobs, toasts and the rest of the window go on painting behind it; the window takes no clicks or keys until the dialog is answered, and one dialog is up at a time. Downloads (`hs_core::download`) write their file off the UI thread too (BUG-0098)
 
 ## 0.165.0 — 2026-12-04

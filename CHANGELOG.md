@@ -11,7 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Korean text draws as glyphs, not boxes: where the installed CJK fallback font has no Hangul (Windows' Microsoft YaHei has none), a second installed font follows it as the last fallback of every family - Malgun Gothic on Windows, Apple SD Gothic Neo on macOS, Noto Sans CJK KR or NanumGothic on Linux - read once on the font-scan thread (BUG-0107)
+- Email: the Attachments table fits the message column - Type, Size and Disposition keep their widths and Name takes the rest, where before the four columns were wider than the column and Disposition was cut off at its edge (FEAT-0148)
 
 ## 0.165.2 — 2026-12-05
 

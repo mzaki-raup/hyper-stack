@@ -545,12 +545,10 @@ impl MessageView {
             return None;
         }
         let mut ask = None;
-        let columns = [
-            ColumnSpec::new(i18n.t("email-col-name"), 220.0),
-            ColumnSpec::new(i18n.t("email-col-type"), 160.0),
-            ColumnSpec::new(i18n.t("email-col-size"), 80.0).numeric(),
-            ColumnSpec::new(i18n.t("email-col-disposition"), 90.0),
-        ];
+        // The table fits its pane (ui.md): the three short columns keep
+        // their width and the name takes what the message column has left,
+        // so Disposition is not cut off at the pane's edge.
+        let columns = attachment_columns(i18n, ui.available_width());
         let copy = i18n.t("email-copy-row");
         let height = (hs_ui::table::ROW_HEIGHT * (self.attach_rows.len() as f32 + 1.0)
             + hs_ui::table::HEADER_HEIGHT
@@ -691,12 +689,55 @@ fn spinner(ui: &mut egui::Ui, i18n: &I18n) {
     });
 }
 
+/// The Attachments table's columns for a message column `available`
+/// wide: Type, Size and Disposition at their own widths, Name with the
+/// rest (never under [`ATTACH_NAME_MIN`], where the table scrolls
+/// sideways instead).
+fn attachment_columns(i18n: &I18n, available: f32) -> [ColumnSpec; 4] {
+    let name = (available - ATTACH_FIXED - ATTACH_SLACK).clamp(ATTACH_NAME_MIN, 320.0);
+    [
+        ColumnSpec::new(i18n.t("email-col-name"), name),
+        ColumnSpec::new(i18n.t("email-col-type"), ATTACH_TYPE),
+        ColumnSpec::new(i18n.t("email-col-size"), ATTACH_SIZE).numeric(),
+        ColumnSpec::new(i18n.t("email-col-disposition"), ATTACH_DISPOSITION),
+    ]
+}
+
+const ATTACH_TYPE: f32 = 130.0;
+const ATTACH_SIZE: f32 = 76.0;
+const ATTACH_DISPOSITION: f32 = 104.0;
+const ATTACH_FIXED: f32 = ATTACH_TYPE + ATTACH_SIZE + ATTACH_DISPOSITION;
+/// The gaps between four columns and the scroll bar's room.
+const ATTACH_SLACK: f32 = 44.0;
+const ATTACH_NAME_MIN: f32 = 120.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::provider::{Address, Attachment};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
+
+    /// ui.md, "a table fits its pane": at the message column's usual
+    /// width (about 524 px at the default window) the four columns and
+    /// their gaps stay inside it - 220 + 160 + 80 + 90 did not, and cut
+    /// Disposition off - and a narrower column keeps a readable Name.
+    #[test]
+    fn the_attachments_table_fits_the_message_column() {
+        let i = I18n::load("en");
+        for available in [524.0_f32, 620.0, 900.0] {
+            let width: f32 = attachment_columns(&i, available)
+                .iter()
+                .map(|c| c.width)
+                .sum();
+            assert!(
+                width + ATTACH_SLACK <= available,
+                "{width} + gaps in {available}"
+            );
+        }
+        let narrow = attachment_columns(&i, 300.0);
+        assert_eq!(narrow[0].width, ATTACH_NAME_MIN);
+    }
 
     fn read() -> Read {
         (

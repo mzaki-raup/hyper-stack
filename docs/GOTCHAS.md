@@ -121,6 +121,8 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Fonts
 
+- **"A CJK font" is not all three scripts.** Windows' `msyh.ttc` (Microsoft YaHei), the first CJK candidate found there, has Chinese and the Japanese kana and kanji and no Hangul: after BUG-0105 a Korean value still drew as boxes. The check was made with a Japanese subject only. Whether a face covers a script is asked of the face (`has_hangul`, a glyph for one syllable), and a second fallback follows the first where it does not (BUG-0107).
+
 - **No bundled font covers CJK, and egui draws what no font has as a box.** A mail subject in Japanese drew three boxes (BUG-0105). The fallback is an installed CJK font at the end of every family; a `.ttc` cannot be cut to one face without subsetting, so the whole file (Windows' `msyh.ttc`: 19.7 MB) is read once on the scan thread and leaked into a `'static` slice - `fonts::definitions` runs again on every font change, and a `FontData::from_owned` would copy 20 MB each time. The fonts installed at start-up predate the read: the app installs them again once it has been looked for (`fonts::fallback_read`, woken through `wake_when_fallback_read`).
 
 ## Clippy and Lints

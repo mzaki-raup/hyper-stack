@@ -771,7 +771,11 @@ Every family ends with an installed CJK font where the machine has one
 Hiragino; Linux Noto Sans CJK - the first found), after the bundled and
 emoji fonts, so Chinese, Japanese and Korean text draws as glyphs rather
 than boxes; it is read once on the font-scan thread, and nothing is
-bundled or copied (BUG-0105, 2026-12-04).
+bundled or copied (BUG-0105, 2026-12-04). Where that font has no Hangul
+(Microsoft YaHei has none) a second one follows it, last of all - Windows
+Malgun Gothic, macOS Apple SD Gothic Neo, Linux Noto Sans CJK KR or
+NanumGothic - read the same way; a CJK font that holds Hangul (Noto Sans
+CJK) needs no second file (BUG-0107, 2026-12-05).
 
 The **Security** page's credentials grid ends with an **Action** column,
 right-most: **Reveal Secret** (eye) and **Edit Secret** (pencil), icons only,

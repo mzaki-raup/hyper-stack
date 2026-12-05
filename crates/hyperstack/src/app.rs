@@ -4835,7 +4835,7 @@ impl eframe::App for HyperStackApp {
         // fonts installed at start-up did not have it yet (BUG-0105).
         if !self.fallback_fonts_installed && hs_ui::fonts::fallback_read() {
             self.fallback_fonts_installed = true;
-            if hs_ui::fonts::cjk_font().is_some() {
+            if hs_ui::fonts::fallbacks().is_some() {
                 hs_ui::fonts::install(ctx, &font_choice(&self.services));
             }
         }

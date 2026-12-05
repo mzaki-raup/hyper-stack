@@ -150,13 +150,53 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.20.0
+Version : v0.21.0
 Features : FEAT-0175
-Bugs : BUG-0107
-Change Request : CR-0104
+Bugs : BUG-0109
+Change Request : CR-0105
 ```
 
 ---
+
+## v0.21.0 — Planned
+
+> **The protected guard everywhere**, from the audit of 2026-12-05 that
+> BUG-0106 (Email) called for: the same guard made once at connect was
+> found in seven more activities, one more reads only the profile's own
+> environment, and two have write verbs no guard covers.
+
+### BUG-0108 · A tab that connected before its environment was protected stays writable (Database, Redis, NoSQL, Queue, Automation, Tracker, Identity)
+- **State:** Pending · **Spec:** docs/06-security.md (protected environments), docs/03-architecture.md
+- **Source:** the read-only audit of 2026-12-05 after BUG-0106; confirmed by reading each path, not yet seen on screen
+- **Scope:** each of the seven works out "protected" once, when the tab connects (`env_id.or(envs.active)`, kept in `self.protected` / `env_name`; Identity bakes it into its `WriteGate`), and nothing updates it. Three things are never picked up. **Start-up:** the shell restores the tabs, whose factories connect, *before* it sets `environments.active`, so a restart with a protected environment active leaves every restored tab on an unbound profile writable inside the red frame. **A switch of the active environment:** only Database listens, and it drops the event while a statement runs or a transaction is open and never tries again. **Protected ticked on an environment in Settings** (`EnvironmentsChanged`): no tool listens, and profiles bound to that environment are hit too. With them: Allow Writes is never taken back in Redis and NoSQL, and in Database it carries from one connection to another when a saved query of another connection is opened in the tab; Redis checks its typed confirmation against the stale environment name; editing a profile's environment reaches an open Redis or NoSQL tab only as a new name. The fix: the shell sets the active environment before the tabs are restored, and every tab follows the environment where it is used - as Email's `Guard::follow` does - locking again when it changes, with the driver's own read-only flag following
+- [ ] Seen on screen: a restored Redis (or Database) tab under an active protected environment is writable
+- [ ] Test, per activity: a tab made unprotected refuses its writes once its environment is protected, and Allow Writes does not survive the change
+- [ ] Test: the shell knows the active environment before a restored tab connects
+- [ ] Fix: the shell's order; the seven activities; Database's dropped switch and its carried unlock; Redis's typed confirmation
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — restored under a protected environment, across a switch to one and back, and after ticking Protected in Settings, in at least Database, Redis and one of the others
+- [ ] Docs: docs/06 · docs/03 · CHANGELOG · GOTCHAS
+- **Notes:** where each is made: `tool-db/src/lib.rs` (~852, the switch handler ~5021, the reconnect ~1026), `tool-redis/src/ui.rs` (~248, the confirmation ~2444), `tool-nosql/src/ui.rs` (~735; the CQL console's TRUNCATE/DROP refusal ~193 reads it), `tool-queue/src/ui.rs` (~250), `tool-automation/src/ui.rs` (~290), `tool-tracker/src/ui.rs` (~423), `tool-idm/src/ui/mod.rs` (~210); the shell's order in `hyperstack/src/app.rs` (~741 to 754). Found fine by the same audit: Email (after BUG-0106), S3 and SSH (read live, with the active environment), API Client, Analytics, ETL, the NoSQL Search tab (read-only by design); Git guards on branch patterns and the Terminal has no guard, both by design
+
+### BUG-0109 · Containers: the guard ignores the active environment
+- **State:** Pending · **Spec:** docs/tools/containers.md
+- **Source:** the audit of 2026-12-05 (BUG-0108)
+- **Scope:** `docker.rs` `guard()` is read live but takes only the profile's own environment. On a Docker or Kubernetes host with no environment of its own, under an active protected environment, the shell draws the Protected frame and Delete still works - BUG-0106's symptom. The guard falls back to the active environment, as S3's and SSH's do
+- [ ] Test: an unbound host under an active protected environment is guarded
+- [ ] Fix
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a container's Delete on an unbound host under a protected environment
+- [ ] Docs: docs/tools/containers.md · CHANGELOG · GOTCHAS
+- **Notes:** `tool-containers/src/docker.rs` ~156. The Logs activity's warning for an SSH command source reads the connection's own environment only as well (`tool-logs/src/ui.rs` ~6816); it is a note, not a guard, and can take the same fallback here
+
+### CR-0105 · S3 and SFTP: the write verbs a protected environment does not cover
+- **State:** Pending · **Spec:** docs/tools/s3.md §9, docs/tools/ssh.md
+- **Source:** the audit of 2026-12-05 (BUG-0108); the specs and the project rule disagree, so this is the owner's to decide
+- **Scope:** the rule is "protected environments default to read-only in every tool; a new action is not covered by an old one". S3's spec asks only for a typed delete, and Upload, Put Back and Create Folder have no check; SFTP checks only an upload that overwrites, and Rename, Save Back, New Folder and Delete (beyond its usual confirmation) have none. Either the specs say these are allowed on a protected environment and why, or they are refused until Allow Writes like everywhere else
+- [ ] Decision: which verbs a protected environment refuses in S3 and SFTP
+- [ ] Spec: docs/tools/s3.md · docs/tools/ssh.md
+- [ ] Test · Fix · Gate · App · Docs, as decided
+- **Notes:** `tool-s3/src/lib.rs` `upload_files` ~970, `put_back` ~1087, `create_folder` ~1104; `tool-ssh/src/lib.rs` rename ~829, `upload_saved` ~729, delete ~1016. Also seen: S3's `ask_delete` takes the guard when the dialog opens and keeps it through the confirmation (low risk)
 
 ## v0.20.0 — Planned
 
@@ -887,7 +927,7 @@ Change Request : CR-0104
 - [x] Bench: `mail` profile, Mailpit, the seed script; `HS_MAILPIT`; bench/README — 2026-12-04: the mail profile, seed-mail.sh, HS_MAILPIT and bench/README - ab6bb27
 - [x] Test: Mailpit's recorded answers into the shared types; the capability table; a saved password greps clean from the data folder; `egui_kittest` over the list's states; a live test gated on `HS_MAILPIT`
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-05: fmt, clippy -D warnings, test --workspace -j 4 (2350 passed), cargo deny and --self-test passed at a0070c4; tool-email live against all five bench servers (86 passed), each still holding its six
-- [ ] App: `--data-dir ./tmp-data` — the bench Mailpit: add the server, list, search, page; the *Checking a screen* list — seen on screen 2026-12-05 (coordinator, debug build of 24e4bfc, the bench `mail` profile, 1736 x 900): the dashboard with Servers 5, Messages 6, Unread 6 and Open Tabs, each server with its own coloured mark in the sidebar and the Saved Servers cards; MailCatcher - the header "MailCatcher · Server 127.0.0.1:1080 · Messages 6", six rows newest first, no unread column, Mark Read and Mark Unread disabled, "日本語" drawn, `invoice` → "1 of 6 messages match · searched here", the message decoded (Text body, Attachments (1)); MailHog - the paperclip on the invoice row, `to:barbara@bench.test` → "1 of 6 messages match", "Team meeting on Friday" with its Cc in the facts; smtp4dev - the header "smtp4dev 3.16.1", the Mailbox picker reading Default, unread dots and paperclips (no message opened: smtp4dev cannot unread one; the live test covers the read); Inbucket - the header "Inbucket 3.2.0", Mailbox ada with the six, `barbara` typed → "Team meeting on Friday", "1 message", the header's "Messages : 1"; Mailpit again - the weekly report's HTML preview in blocks, Links, Attachments (1). Not seen on screen: multi-select with Ctrl and Shift, a protected environment and Allow Writes, Headers, Raw, Save .eml, Save Attachment, the image preview, Copy Message ID, the AI toggle's effect, Open in Browser for MailCatcher and Inbucket, a narrow window. Paging was not seen (six messages are under a page) nor a narrow window, so the box stays open. — again 2026-12-05 (the dev build of the batch after v0.165.1, the bench Mailpit, 1736 x 900): 60 more messages sent to Mailpit gave "1–50 of 66" with Next, then "51–66 of 66" with Previous; Ctrl-click picked two rows and Shift-click a range from the last one clicked. Still not seen: a narrow window (the driver could not shrink the window). Seen and not right: the Attachments table's Disposition column is cut off at the message pane's edge at the default size, so the box stays open
+- [ ] App: `--data-dir ./tmp-data` — the bench Mailpit: add the server, list, search, page; the *Checking a screen* list — seen on screen 2026-12-05 (coordinator, debug build of 24e4bfc, the bench `mail` profile, 1736 x 900): the dashboard with Servers 5, Messages 6, Unread 6 and Open Tabs, each server with its own coloured mark in the sidebar and the Saved Servers cards; MailCatcher - the header "MailCatcher · Server 127.0.0.1:1080 · Messages 6", six rows newest first, no unread column, Mark Read and Mark Unread disabled, "日本語" drawn, `invoice` → "1 of 6 messages match · searched here", the message decoded (Text body, Attachments (1)); MailHog - the paperclip on the invoice row, `to:barbara@bench.test` → "1 of 6 messages match", "Team meeting on Friday" with its Cc in the facts; smtp4dev - the header "smtp4dev 3.16.1", the Mailbox picker reading Default, unread dots and paperclips (no message opened: smtp4dev cannot unread one; the live test covers the read); Inbucket - the header "Inbucket 3.2.0", Mailbox ada with the six, `barbara` typed → "Team meeting on Friday", "1 message", the header's "Messages : 1"; Mailpit again - the weekly report's HTML preview in blocks, Links, Attachments (1). Not seen on screen: multi-select with Ctrl and Shift, a protected environment and Allow Writes, Headers, Raw, Save .eml, Save Attachment, the image preview, Copy Message ID, the AI toggle's effect, Open in Browser for MailCatcher and Inbucket, a narrow window. Paging was not seen (six messages are under a page) nor a narrow window, so the box stays open. — again 2026-12-05 (the dev build of the batch after v0.165.1, the bench Mailpit, 1736 x 900): 60 more messages sent to Mailpit gave "1–50 of 66" with Next, then "51–66 of 66" with Previous; Ctrl-click picked two rows and Shift-click a range from the last one clicked. Still not seen: a narrow window (the driver could not shrink the window). Seen and not right: the Attachments table's Disposition column is cut off at the message pane's edge at the default size, so the box stays open. Fixed the same day (`attachment_columns`, with `the_attachments_table_fits_the_message_column`) and seen: Name, Type, Size and Disposition all inside the column. The narrow window is what is left
 - [x] Docs: spec · README (with a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS · bench/README — 2026-12-05 (README with its Email section and three screenshots, docs/screenshots/README.md, CHECKLIST phase S, docs/10 and docs/02)
 - **Screen check 2026-12-04** (coordinator, debug build of 2a09d91, bench Mailpit 1.34.1 with the six samples, 1736 x 900), App box left open for the re-check: seen and good - Email after Queue in Home's bar; the dashboard and its empty states; Settings → Email laid out like Settings → Queue; Test Connection "Connected. Mailpit 1.34.1"; Save and Connect opened the tab with its header band, List / Refresh / AI Assistant, six rows newest first with the unread dot, "6 messages · 6 unread", "1–6 of 6"; the table scrolls sideways in its column; a picked message's From, To, Cc, Bcc, Date and Size; `subject:reset` to one row; Mailpit stopped → the error state with Retry and the search kept. Found and fixed: **E1** the invoice's attachment mark was past the column's right edge (both marks now lead the row, test at the list's least width); **E2** a failure showed reqwest's text with the request URL and its search (now `MailError`, worded from Fluent with the server and the cause, for the tab and Test Connection; tests over the kinds, a refused, a dropped and a silent server); **E3** CJK text drew as boxes (BUG-0105).
 - **Notes:** 2026-12-04, built on `feat/depth-s-email`. Ran: `cargo fmt --all --check`; `cargo clippy -p tool-email -p hs-core -p hs-ui -p hyperstack --all-targets --locked -- -D warnings`; `cargo test --locked -j 4` for `tool-email` (27 unit, 7 over recorded answers, the live test), `hs-core`, `hs-ui` and `hyperstack` (115, three of them Settings → Email's: the form's fields per credential kind, a saved password in the vault and nowhere in the data folder, Test Connection from the form); `cargo deny check`; `cargo build -p hyperstack`. The live test ran against the bench's Mailpit 1.34.1 (`HS_MAILPIT=http://127.0.0.1:8025`, the six seeded messages): Test Connection, newest first, a second page, `subject:reset`, `has:attachment`, Cc and Bcc parsed. The recorded answers are shaped from Mailpit's OpenAPI document (read 2026-12-04), not captured. **Not yet run:** the workspace-wide test and the exe's `--self-test` (Gate box); the running app (App box); README with a screenshot and CHECKLIST (Docs box; spec, CHANGELOG and GOTCHAS done, bench/README came with ab6bb27). **Scope as built:** the trait has `info` and `list`; FEAT-0149 and FEAT-0150 add the message, raw, attachment, delete and mark methods; the full capability table of all five products is in now. The message column shows the picked row's facts until FEAT-0149 reads the message. `hs_ui::table::paging` is the shared paging row (Identity's own was left alone). No product logo is vendored: the envelope glyph in Mailpit's green. `hs-editor` arrives with FEAT-0149, its first user. `email.search` is Ctrl+Alt+Shift+E. Messages per Page reaches an open tab on its next first-page read (Search, Enter on an empty field); Next and Previous keep the page size they started with. The dashboard's Unread is the mailbox's, never a search's.
@@ -978,16 +1018,16 @@ Change Request : CR-0104
 - **Notes:** the other activities were not audited for the same pattern; a quick look shows most read the environment through a function of `Services` when they draw (S3, SSH, Logs, Analytics, ETL), which follows a switch by construction. Worth a pass of its own
 
 ### BUG-0107 · Korean text draws as empty boxes
-- **State:** Pending · **Spec:** docs/04-ui-design.md (Settings, fonts)
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md (Settings, fonts)
 - **Source:** seen on screen 2026-12-05 while closing BUG-0105's App box: a Database grid drew "日本語のメモ" and "中文标题" but "한국어 제목" as boxes
 - **Scope:** BUG-0105 installs one CJK face, the first of `CJK_CANDIDATES` found - on Windows `msyh.ttc` (Microsoft YaHei), which has Chinese and the Japanese kana and kanji but no Hangul. A second fallback after it for Hangul (Windows `malgun.ttf`, macOS `AppleSDGothicNeo.ttc`; the Linux Noto CJK files already hold it), read on the scan thread like the first, with its cost to memory and start-up measured
 - [x] Seen on screen (above)
-- [ ] Test: with a Hangul candidate present every family falls back to it after the CJK face
-- [ ] Fix
+- [x] Test: with a Hangul candidate present every family falls back to it after the CJK face — 2026-12-05: `every_family_falls_back_to_the_hangul_face_after_the_cjk_one` (hs-ui): the last two of every family are the CJK and the Hangul face, the Hangul one is there without a CJK face too, and a bundled font is not taken for one with Hangul. Written with the fix (the type and the functions it calls are new)
+- [x] Fix: `hs_ui::fonts` - `Fallbacks`, `HANGUL_CANDIDATES`, `has_hangul`; the second file is looked for only when the CJK face has no Hangul — 2026-12-05
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — a Korean value in a Database grid and a Korean mail subject drawn
-- [ ] Docs: docs/04 · CHANGELOG · GOTCHAS
-- **Notes:** `malgun.ttf` is about 13 MB; whether to read it always or only when a Hangul character is first asked for is the design question
+- [x] App: `--data-dir ./tmp-data` — a Korean value in a Database grid and a Korean mail subject drawn — 2026-12-05: "한국어 제목" and "안녕하세요" drawn in the SQLite grid beside the Japanese and Chinese rows, and "한국어 제목 – 안녕하세요" in the bench Mailpit's list
+- [x] Docs: docs/04 · CHANGELOG · GOTCHAS — 2026-12-05
+- **Notes:** `malgun.ttf` is 13.5 MB here. It is read always, on the scan thread after the CJK face, and kept for the process like the first: egui has no hook for "a glyph was missing", so reading it on first use would mean scanning every string drawn. The cost is that memory and about as long again as the first read, off the UI thread; the start-up time was not measured
 
 ## v0.11.0 — Done 2026-11-30
 

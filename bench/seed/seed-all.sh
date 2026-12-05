@@ -8,7 +8,7 @@
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-order=(postgres mysql mongo redis couch cassandra s3 qdrant webdav rabbitmq kafka nats mqtt mail
+order=(postgres mysql mongo redis couch cassandra s3 ssh qdrant webdav rabbitmq kafka nats mqtt mail
   forgejo jenkins teamcity redmine puppetdb k8s keycloak ldap metabase tableau sasviya powerbirs grafana superset elasticsearch hop heavy)
 [ $# -gt 0 ] && order=("$@")
 

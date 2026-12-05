@@ -466,6 +466,10 @@ impl Tool for EmailTool {
             dashboard::show(ui, cx);
             return;
         }
+        // Before anything is offered or sent: the environment may have
+        // become protected since the tab connected (BUG-0106).
+        self.guard
+            .follow(protected_env(cx.services, self.env_id.as_deref()));
         self.drain(cx, ui.ctx());
         writes::drain(self, cx);
         writes::live(self, ui.ctx(), cx.services);

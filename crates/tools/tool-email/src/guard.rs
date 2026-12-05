@@ -68,6 +68,18 @@ impl Guard {
         }
     }
 
+    /// Take the protected environment as it is now (BUG-0106). The guard
+    /// is made when the tab connects, but the environment can become
+    /// protected afterwards: the active one is switched, or it is only
+    /// known after a restored tab has connected. A change locks the tab
+    /// again - Allow Writes was given for the environment it named.
+    pub fn follow(&mut self, protected: Option<String>) {
+        if self.protected != protected {
+            self.protected = protected;
+            self.unlocked = false;
+        }
+    }
+
     /// Whether the toolbar offers Allow Writes.
     pub fn can_unlock(&self) -> bool {
         self.protected.is_some() && !self.profile_read_only && !self.unlocked
@@ -103,6 +115,34 @@ mod tests {
         Verb::MarkRead,
         Verb::MarkUnread,
     ];
+
+    /// BUG-0106: a tab that connected before its environment was
+    /// protected (the active one switched, or a tab restored at start) is
+    /// guarded from the frame the environment is; Allow Writes given for
+    /// one environment does not carry to another, and an unchanged
+    /// environment keeps it.
+    #[test]
+    fn a_tab_open_before_its_environment_was_protected_is_guarded_too() {
+        let caps = Product::Mailpit.caps();
+        let mut g = Guard::default();
+        assert_eq!(g.why_not(Verb::Delete, caps, 1), None, "not protected yet");
+        g.follow(Some("PROD".into()));
+        assert!(g.can_unlock());
+        for v in WRITES {
+            assert_eq!(
+                g.why_not(v, caps, 1),
+                Some(Why::Protected("PROD".into())),
+                "{v:?}"
+            );
+        }
+        g.unlocked = true;
+        g.follow(Some("PROD".into()));
+        assert!(g.unlocked, "the same environment keeps Allow Writes");
+        g.follow(Some("PROD-SUPPORT".into()));
+        assert!(!g.unlocked, "another protected environment locks it again");
+        g.follow(None);
+        assert_eq!(g.why_not(Verb::Delete, caps, 1), None);
+    }
 
     /// §6: every write is refused on a protected server until Allow Writes,
     /// with the environment named; a read-only profile stays refused.

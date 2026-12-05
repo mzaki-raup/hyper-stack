@@ -274,7 +274,13 @@ provider's item. The form, in Settings → Email:
   and the mark verbs are refused before that, with the reason. Reading a
   message in Mailpit marks it read on the server by Mailpit's own
   design; the tab says so once on a protected server rather than
-  pretending the read is free of effect.
+  pretending the read is free of effect. The guard follows the
+  environment, it is not fixed when the tab connects: a tab that was
+  open before the active environment was switched to a protected one,
+  or that was restored at start, is read-only from the frame the
+  environment is; and Allow Writes is given for the environment it
+  named, so a switch to another protected one locks the tab again
+  (BUG-0106).
 - **It never sends mail.** No release, no relay, no compose, no reply:
   a catcher exists so that test mail goes nowhere, and one wrong click
   on Release delivers it to real people.

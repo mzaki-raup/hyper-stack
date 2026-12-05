@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Email: a mail server tab that was open before its environment was protected is now read-only too. The tab's write guard was made once, when the tab connected, so switching the active environment to a protected one - or restarting with one active, where a restored tab connects first - drew the Protected banner and frame around a tab that still deleted and marked; the guard now follows the environment on every frame, and Allow Writes given for one environment does not carry to another (BUG-0106)
 
 ## 0.165.1 — 2026-12-05
 

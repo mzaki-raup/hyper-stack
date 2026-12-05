@@ -596,36 +596,10 @@ services:
       retries: 20
       start_period: 60s
 
-  # OpenLDAP for the IDM activity's LDAP provider (FEAT-0117). The base DN
-  # comes from LDAP_DOMAIN (hyperstack.test -> dc=hyperstack,dc=test); the
-  # admin is cn=admin under it. 636 serves LDAPS with the image's own
-  # self-signed certificate. seed/seed-ldap.sh loads the OU tree, users and
-  # groups of seed/data/ldap/seed.ldif.
-  openldap:
-    <<: *defaults
-    image: osixia/openldap:1.5.0
-    profiles: [idm]
-    environment:
-      LDAP_ORGANISATION: HyperStack Bench
-      LDAP_DOMAIN: hyperstack.test
-      LDAP_ADMIN_PASSWORD: ${LDAP_ADMIN_PASSWORD}
-      LDAP_CONFIG_PASSWORD: ${LDAP_ADMIN_PASSWORD}
-    ports: ["${LDAP_PORT:-1389}:389", "${LDAPS_PORT:-1636}:636"]
-    volumes: [ldap-data:/var/lib/ldap, ldap-config:/etc/ldap/slapd.d]
-    mem_limit: 256m
-    healthcheck:
-      test: ["CMD-SHELL", "ldapsearch -x -H ldap://localhost -b '' -s base namingContexts >/dev/null"]
-      interval: 10s
-      timeout: 5s
-      retries: 20
-      start_period: 15s
-
-  # ============================================================== bi
   # Metabase for the Analytics activity (FEAT-0126). Its application database
   # is the embedded H2 in the volume: fine for a bench. The first start shows
-  # the setup wizard; seed/seed-metabase.sh finishes it (the admin of .env),
-  # writes an API key to .state/metabase-api-key and loads the collection
-  # HyperStack Demo over the Sample Database.
+  # the setup wizard; the seed (admin, API key, sample questions) is a later
+  # step of the ledger item.
   metabase:
     <<: *defaults
     image: metabase/metabase:v0.52.4
@@ -767,6 +741,30 @@ services:
     volumes: ["./mock/powerbirs:/app:ro"]
     mem_limit: 64m
 
+  # OpenLDAP for the IDM activity's LDAP provider (FEAT-0117). The base DN
+  # comes from LDAP_DOMAIN (hyperstack.test -> dc=hyperstack,dc=test); the
+  # admin is cn=admin under it. 636 serves LDAPS with the image's own
+  # self-signed certificate. seed/seed-ldap.sh loads the OU tree, users and
+  # groups of seed/data/ldap/seed.ldif.
+  openldap:
+    <<: *defaults
+    image: osixia/openldap:1.5.0
+    profiles: [idm]
+    environment:
+      LDAP_ORGANISATION: HyperStack Bench
+      LDAP_DOMAIN: hyperstack.test
+      LDAP_ADMIN_PASSWORD: ${LDAP_ADMIN_PASSWORD}
+      LDAP_CONFIG_PASSWORD: ${LDAP_ADMIN_PASSWORD}
+    ports: ["${LDAP_PORT:-1389}:389", "${LDAPS_PORT:-1636}:636"]
+    volumes: [ldap-data:/var/lib/ldap, ldap-config:/etc/ldap/slapd.d]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "ldapsearch -x -H ldap://localhost -b '' -s base namingContexts >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
   # ============================================================== elk
   # Elasticsearch 8 and Kibana for the ELK phase (docs/10-depth-programme.md,
   # phase M): one node, HTTP without TLS, basic auth as `elastic` (and an API
@@ -865,27 +863,6 @@ services:
     entrypoint: ["sleep", "infinity"]
     environment:
       JAVA_OPTS: -Xmx512m
-    mem_limit: 900m
-
-  # Hop Server for the ETL activity's phase 2 (FEAT-0142): the same image,
-  # started the image's own way (no HOP_FILE_PATH, so run.sh writes a server
-  # config from HOP_SERVER_* and runs hop-server.sh), with basic auth and the
-  # image's own samples project. It listens on 8080 inside; HOP_SERVER_PORT in
-  # .env is the host port. It keeps runs in memory: a restart empties its
-  # status page, and seed/seed-hop.sh runs a sample pipeline on it again.
-  hop-server:
-    <<: *defaults
-    image: apache/hop:2.20.0
-    profiles: [etl]
-    environment:
-      HOP_SERVER_USER: ${HOP_SERVER_USER:-hop}
-      HOP_SERVER_PASS: ${HOP_SERVER_PASSWORD}
-      HOP_SERVER_PORT: "8080"
-      HOP_SERVER_HOSTNAME: 0.0.0.0
-      HOP_PROJECT_NAME: samples
-      HOP_PROJECT_FOLDER: /opt/hop/config/projects/samples
-      HOP_OPTIONS: -Xmx512m
-    ports: ["${HOP_SERVER_PORT:-8182}:8080"]
     mem_limit: 900m
 
   # ============================================================== mail

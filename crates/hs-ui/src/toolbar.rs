@@ -330,30 +330,74 @@ pub fn status(
     text: &str,
 ) -> egui::Response {
     let h = ui.spacing().interact_size.y;
-    egui::Frame::new()
-        .fill(theme.surface)
-        .stroke(egui::Stroke::new(1.0, theme.border))
-        .corner_radius(egui::CornerRadius::same(6))
-        .inner_margin(egui::Margin {
-            left: BUTTON_PADDING.x as i8,
-            right: BUTTON_PADDING.x as i8,
-            top: 0,
-            bottom: 0,
-        })
-        .show(ui, |ui| {
-            ui.set_min_height(h);
-            ui.spacing_mut().item_spacing.x = 6.0;
-            if !mark.is_empty() {
-                ui.colored_label(colour, mark);
-            }
-            ui.label(text);
-        })
-        .response
+    // The chip is measured first and allocated whole, so a wrapping toolbar
+    // moves it to the next row instead of folding its label into the sliver
+    // left on this one (BUG-0110).
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let width_of = |t: &str| {
+        ui.painter()
+            .layout_no_wrap(t.to_owned(), font.clone(), colour)
+            .size()
+            .x
+    };
+    let gap = 6.0;
+    let mut inner = width_of(text);
+    if !mark.is_empty() {
+        inner += width_of(mark) + gap;
+    }
+    let size = egui::vec2(inner + 2.0 * BUTTON_PADDING.x + 2.0, h);
+    ui.allocate_ui(size, |ui| {
+        egui::Frame::new()
+            .fill(theme.surface)
+            .stroke(egui::Stroke::new(1.0, theme.border))
+            .corner_radius(egui::CornerRadius::same(6))
+            .inner_margin(egui::Margin {
+                left: BUTTON_PADDING.x as i8,
+                right: BUTTON_PADDING.x as i8,
+                top: 0,
+                bottom: 0,
+            })
+            .show(ui, |ui| {
+                ui.set_min_height(h);
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                ui.horizontal(|ui| {
+                    if !mark.is_empty() {
+                        ui.colored_label(colour, mark);
+                    }
+                    ui.label(text);
+                });
+            })
+            .response
+    })
+    .inner
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_status_chip_moves_to_the_next_row_whole() {
+        let theme = crate::theme::Theme::dark();
+        let ctx = egui::Context::default();
+        let mut chip = Rect::NOTHING;
+        let mut row = 0.0;
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_max_width(260.0);
+            ui.horizontal_wrapped(|ui| {
+                strip_style(ui);
+                row = ui.spacing().interact_size.y;
+                let _ = ui.button("A Button Taking Most Of The Row");
+                chip = status(ui, &theme, theme.accent, "", "Writes Allowed").rect;
+            });
+        });
+        assert!(
+            chip.height() < row * 1.5,
+            "the chip is one line tall, not {} px",
+            chip.height()
+        );
+    }
 
     #[test]
     fn a_main_toolbar_button_is_taller_than_a_sub_toolbar_one() {

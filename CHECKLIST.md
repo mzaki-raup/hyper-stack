@@ -712,7 +712,7 @@ and ADR-025.
 
 | Item | State | Notes |
 |---|---|---|
-| Logs: an HTTP Server source - a web server's folders in a browse column, the log file it serves beside it, tail by byte range, Follow, Load Older; the JSON trailer for every source (FEAT-0161) | In-Progress | Built 2026-12-03 and seen on screen against two local servers (one with byte ranges, one without). Open: the owner's own server, the column's edge dragged, and the owner's word on the line limits |
+| Logs: an HTTP Server source - a web server's folders in a browse column, the log file it serves beside it, tail by byte range, Follow, Load Older; the JSON trailer for every source (FEAT-0161) | Completed | Closed by the owner 2026-12-05 with its App box open (the owner's own server, dragging the column's edge and a narrow window never checked); the line limits and one file per tab confirmed the same day. Built 2026-12-03 and seen on screen against two local servers (one with byte ranges, one without). Open: the owner's own server, the column's edge dragged, and the owner's word on the line limits |
 | Logs: a source added from the dashboard opens in a tab (BUG-0101) | Completed | Found and fixed 2026-12-03 while checking FEAT-0161; seen on screen with three sources; the gate green |
 | Text outside the bundled fonts draws as empty boxes: an installed CJK font as every family's last fallback (BUG-0105) | In-Progress | Found 2026-12-04 by the Email screen check (a Japanese subject drew as boxes) and fixed the same day (`hs_ui::fonts`); "日本語" seen drawn 2026-12-05 in the list and the message header on all five mail servers. Open: a Japanese file name in the Editor and a Database value, the start-up time with and without the fallback, and the gate |
 

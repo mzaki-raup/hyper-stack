@@ -1185,6 +1185,7 @@ additions:
 - **Not checked on the owner's server**: built and checked against a
   local Apache-style listing with byte ranges and Python's `http.server`
   without them, both serving a generated Spring Boot log with trailers.
-  The line limits (2,000 by default, up to 100,000, 32 MiB) are still
-  the suggestion the owner asked for, to be confirmed.
+  The line limits (2,000 by default, up to 100,000, 32 MiB, Load Older
+  beyond) and one file per tab were the suggestion the owner asked for;
+  the owner confirmed them as built on 2026-12-05.
 

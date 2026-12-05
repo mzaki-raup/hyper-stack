@@ -70,6 +70,10 @@ pub struct GeneratorState {
     /// The prompt pane is showing: a toolbar toggle hides it, as the
     /// Editor's project column (CR-0069).
     pub(crate) show_prompt: bool,
+    /// An export being drawn and written off the UI thread (BUG-0099).
+    exporting: Option<crate::Saving>,
+    /// Export's file dialog, answered on a later frame (BUG-0098).
+    export_ask: hs_core::file_dialog::FileAsk<ExportKind>,
 }
 
 struct Running {
@@ -111,6 +115,8 @@ impl GeneratorState {
             zoom: 0.0,
             saved: None,
             show_prompt: true,
+            exporting: None,
+            export_ask: Default::default(),
         }
     }
 
@@ -157,14 +163,14 @@ impl GeneratorState {
                         .button(format!("{} PNG", hs_ui::icons::ph::FILE_PNG))
                         .clicked()
                     {
-                        self.export(cx, ExportKind::Png);
+                        self.export(ExportKind::Png);
                         ui.close();
                     }
                     if ui
                         .button(format!("{} PDF", hs_ui::icons::ph::FILE_PDF))
                         .clicked()
                     {
-                        self.export(cx, ExportKind::Pdf);
+                        self.export(ExportKind::Pdf);
                         ui.close();
                     }
                 },
@@ -205,6 +211,13 @@ impl GeneratorState {
     pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {
         let s = cx.services.clone();
         self.poll(&s);
+        if let Some((kind, path)) = self.export_ask.take_one() {
+            self.export_to(cx, kind, path);
+        }
+        if let Some(done) = self.exporting.as_ref().and_then(|work| work.take()) {
+            self.exporting = None;
+            crate::say_saved(cx, done);
+        }
         let prompt = egui::Panel::left("gfx-generator-prompt")
             .default_size(370.0)
             .size_range(300.0..=520.0)
@@ -850,7 +863,11 @@ impl GeneratorState {
         );
     }
 
-    fn export(&mut self, cx: &mut ToolContext, kind: ExportKind) {
+    fn export(&mut self, kind: ExportKind) {
+        if self.exporting.is_some() {
+            // One file on its way to disk at a time.
+            return;
+        }
         let Some(doc) = &self.doc else {
             return;
         };
@@ -859,33 +876,38 @@ impl GeneratorState {
             ExportKind::Png => ("PNG image", "png"),
             ExportKind::Pdf => ("PDF document", "pdf"),
         };
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter(filter, &[ext])
-            .set_file_name(format!("{stem}.{ext}"))
-            .save_file()
-        else {
+        self.export_ask.ask(kind, || {
+            hs_core::file_dialog::Dialog::new()
+                .add_filter(filter, &[ext])
+                .set_file_name(format!("{stem}.{ext}"))
+                .save_file()
+        });
+    }
+
+    /// The export, once its place is picked (BUG-0098).
+    fn export_to(&mut self, cx: &mut ToolContext, kind: ExportKind, path: PathBuf) {
+        let Some(doc) = self.doc.clone() else {
             return;
         };
-        let scene = layout_approx(doc);
-        let bytes = match kind {
-            ExportKind::Png => png(
-                &scene,
-                &PngOptions {
-                    scale: 2.0,
-                    background: Some("#ffffff".into()),
-                },
-            ),
-            ExportKind::Pdf => pdf(&scene, Some("#ffffff")),
-        };
-        match bytes.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
-            Ok(()) => cx.toast(
-                ToastLevel::Success,
-                cx.services
-                    .i18n
-                    .t_args("gfx-saved", &[("path", &path.display().to_string())]),
-            ),
-            Err(e) => cx.toast(ToastLevel::Error, e),
-        }
+        // Laid out, drawn and written on the blocking pool (BUG-0099).
+        crate::say_saving(cx, &path);
+        self.exporting = Some(crate::write_off_thread(
+            &cx.services.runtime,
+            path,
+            move || {
+                let scene = layout_approx(&doc);
+                match kind {
+                    ExportKind::Png => png(
+                        &scene,
+                        &PngOptions {
+                            scale: 2.0,
+                            background: Some("#ffffff".into()),
+                        },
+                    ),
+                    ExportKind::Pdf => pdf(&scene, Some("#ffffff")),
+                }
+            },
+        ));
     }
 }
 

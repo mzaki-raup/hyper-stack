@@ -200,13 +200,15 @@ impl ResponseView {
                 {
                     ui.ctx().copy_text(self.pretty.clone());
                 }
-                if ui
+                let save = ui
                     .small_button(format!("{} {}", ph::FLOPPY_DISK, s.t("api-save-body")))
-                    .clicked()
-                    && let Some(sn) = &self.sniffed
-                    && let Some(p) = rfd::FileDialog::new()
-                        .set_file_name(format!("response.{}", sn.ext))
-                        .save_file()
+                    .clicked();
+                if let Some(sn) = &self.sniffed
+                    && let Some(p) = hs_core::file_dialog::one("api-save-body", save, || {
+                        hs_core::file_dialog::Dialog::new()
+                            .set_file_name(format!("response.{}", sn.ext))
+                            .save_file()
+                    })
                 {
                     let _ = std::fs::write(p, &self.raw);
                 }
@@ -860,14 +862,13 @@ pub(crate) fn apply_side_actions(t: &mut ApiTool, actions: Vec<SideAction>, cx: 
                     t.save_collection(&id, cx);
                 }
             }
-            SideAction::Export(c) => t.export_postman(&c, cx),
+            SideAction::Export(c) => t.export_postman(&c),
             SideAction::Import => {
-                if let Some(p) = rfd::FileDialog::new()
-                    .add_filter("Collections", &["json", "yaml", "yml", "bru"])
-                    .pick_file()
-                {
-                    t.import_postman_file(&p, cx);
-                }
+                t.file_ask.ask(crate::ApiAsk::Import, || {
+                    hs_core::file_dialog::Dialog::new()
+                        .add_filter("Collections", &["json", "yaml", "yml", "bru"])
+                        .pick_file()
+                });
             }
             SideAction::NewCollection => t.new_collection = Some(String::new()),
             SideAction::LoadHistory(i) => {
@@ -1671,17 +1672,18 @@ fn body_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
             };
             let name = format!("{}.{ext}", hs_core::download::safe_name(&t.request.name));
             let text = t.body_view.text();
-            match hs_core::download::save_bytes(&name, text.as_bytes()) {
-                Ok(Some(p)) => {
-                    t.copy_pending_toast = Some((
-                        ToastLevel::Success,
-                        s.i18n
-                            .t_args("download-saved", &[("path", &p.display().to_string())]),
-                    ))
-                }
-                Ok(None) => {}
-                Err(e) => t.copy_pending_toast = Some((ToastLevel::Error, e)),
+            hs_core::download::save_bytes("api-body-download", &name, text.into_bytes());
+        }
+        match hs_core::download::saved("api-body-download") {
+            Some(Ok(p)) => {
+                t.copy_pending_toast = Some((
+                    ToastLevel::Success,
+                    s.i18n
+                        .t_args("download-saved", &[("path", &p.display().to_string())]),
+                ))
             }
+            Some(Err(e)) => t.copy_pending_toast = Some((ToastLevel::Error, e)),
+            None => {}
         }
         if matches!(t.request.body.kind, BodyKind::Json | BodyKind::Xml)
             && ui
@@ -1720,11 +1722,12 @@ fn body_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
         BodyKind::Form => kv_table(ui, theme, s, &mut t.request.body.form, "form"),
         BodyKind::Multipart => {
             kv_table(ui, theme, s, &mut t.request.body.form, "multipart");
-            if ui
+            let add = ui
                 .button(format!("{} {}", ph::FOLDER_OPEN, s.t("api-add-file-part")))
-                .clicked()
-                && let Some(p) = rfd::FileDialog::new().pick_file()
-            {
+                .clicked();
+            if let Some(p) = hs_core::file_dialog::one("api-add-file-part", add, || {
+                hs_core::file_dialog::Dialog::new().pick_file()
+            }) {
                 t.request.body.form.push(Kv {
                     key: "file".into(),
                     value: p.display().to_string(),
@@ -1737,11 +1740,12 @@ fn body_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
         BodyKind::Binary => {
             ui.horizontal(|ui| {
                 ui.label(&t.request.body.file);
-                if ui
+                let choose = ui
                     .button(format!("{} {}", ph::FOLDER_OPEN, s.t("api-choose-file")))
-                    .clicked()
-                    && let Some(p) = rfd::FileDialog::new().pick_file()
-                {
+                    .clicked();
+                if let Some(p) = hs_core::file_dialog::one("api-choose-file", choose, || {
+                    hs_core::file_dialog::Dialog::new().pick_file()
+                }) {
                     t.request.body.file = p.display().to_string();
                 }
             });
@@ -2933,11 +2937,11 @@ pub(crate) fn library_tab(
                 }
             });
         });
-    if import_file
-        && let Some(p) = rfd::FileDialog::new()
+    if let Some(p) = hs_core::file_dialog::one(("api-library-import", index), import_file, || {
+        hs_core::file_dialog::Dialog::new()
             .add_filter("JavaScript", &["js", "mjs", "txt"])
             .pick_file()
-    {
+    }) {
         match std::fs::read_to_string(&p) {
             Ok(text) => {
                 let lib = &mut t.libraries[index];

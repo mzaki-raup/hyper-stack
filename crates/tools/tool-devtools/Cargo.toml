@@ -29,7 +29,6 @@ serde_norway = { workspace = true }
 csv = { workspace = true }
 image = { workspace = true }
 qrcode = { workspace = true }
-rfd = { workspace = true }
 reqwest = { workspace = true }
 tokio = { workspace = true }
 hickory-resolver = { workspace = true }

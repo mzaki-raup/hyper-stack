@@ -20,7 +20,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 parking_lot = { workspace = true }
 secrecy = { workspace = true }
-rfd = { workspace = true }
 image = { workspace = true }
 toml = { workspace = true }
 tokio = { workspace = true }

@@ -2058,15 +2058,20 @@ impl Tool for Scratchpad {
                     &title_of(&self.state.text).unwrap_or_else(|| "note".into())
                 )
             );
-            match hs_core::download::save_bytes(&name, self.state.text.as_bytes()) {
-                Ok(Some(p)) => cx.toast(
-                    ToastLevel::Success,
-                    s.i18n
-                        .t_args("download-saved", &[("path", &p.display().to_string())]),
-                ),
-                Ok(None) => {}
-                Err(e) => cx.toast(ToastLevel::Error, e),
-            }
+            hs_core::download::save_bytes(
+                "scratchpad-download",
+                &name,
+                self.state.text.as_bytes().to_vec(),
+            );
+        }
+        match hs_core::download::saved("scratchpad-download") {
+            Some(Ok(p)) => cx.toast(
+                ToastLevel::Success,
+                s.i18n
+                    .t_args("download-saved", &[("path", &p.display().to_string())]),
+            ),
+            Some(Err(e)) => cx.toast(ToastLevel::Error, e),
+            None => {}
         }
         hs_ui::toolbar::hard_right(ui, |ui| {
             // The assistant is the same control in every tool, so it sits in

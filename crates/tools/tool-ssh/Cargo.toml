@@ -22,5 +22,4 @@ tracing = { workspace = true }
 parking_lot = { workspace = true }
 secrecy = { workspace = true }
 tokio = { workspace = true }
-rfd = { workspace = true }
 chrono = { workspace = true }

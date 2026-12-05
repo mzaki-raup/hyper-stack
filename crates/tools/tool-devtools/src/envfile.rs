@@ -195,11 +195,15 @@ pub fn ui(state: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
         form::hint(ui, theme, &s.t("dt-env-hint"));
         ui.add_space(form::ROW_GAP);
         crate::util::button_row(ui, |ui| {
-            if form::button(ui, theme, ph::FOLDER_OPEN, &s.t("dt-env-open")).clicked()
-                && let Some(p) = rfd::FileDialog::new()
-                    .add_filter("env", &["env", "txt"])
-                    .pick_file()
-            {
+            if let Some(p) = hs_core::file_dialog::one(
+                "dt-env-open",
+                form::button(ui, theme, ph::FOLDER_OPEN, &s.t("dt-env-open")).clicked(),
+                || {
+                    hs_core::file_dialog::Dialog::new()
+                        .add_filter("env", &["env", "txt"])
+                        .pick_file()
+                },
+            ) {
                 open(state, p);
             }
             if let Some(p) = &state.path {

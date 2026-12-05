@@ -98,12 +98,16 @@ impl ExportView {
                 return;
             };
             ui.horizontal_wrapped(|ui| {
-                if form::button(ui, theme, ph::FLOPPY_DISK, &cx.t("idm-save-as")).clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .set_file_name(format!("{}-realm.json", self.realm))
-                        .add_filter("JSON", &["json"])
-                        .save_file()
-                {
+                if let Some(path) = hs_core::file_dialog::one(
+                    "idm-export-save",
+                    form::button(ui, theme, ph::FLOPPY_DISK, &cx.t("idm-save-as")).clicked(),
+                    || {
+                        hs_core::file_dialog::Dialog::new()
+                            .set_file_name(format!("{}-realm.json", self.realm))
+                            .add_filter("JSON", &["json"])
+                            .save_file()
+                    },
+                ) {
                     let body = json.clone();
                     let waker = cx.s.runtime.waker();
                     // Written off the UI thread.

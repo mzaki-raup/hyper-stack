@@ -826,6 +826,8 @@ impl ThreadSummary {
 
 pub struct LogsTool {
     state: State,
+    /// The file dialog asked for and what it was for (BUG-0098).
+    file_ask: hs_core::file_dialog::FileAsk<LogsAsk>,
     shared: Arc<Mutex<Shared>>,
     runner: Option<Runner>,
     filter: Filter,
@@ -1100,15 +1102,52 @@ struct AlertScan {
     toasts: Vec<String>,
 }
 
+/// What a native file dialog was asked for.
+enum LogsAsk {
+    /// A file to open, read as this format.
+    Open(Format),
+    /// Where the filtered lines go.
+    SaveFiltered,
+}
+
 impl LogsTool {
     /// Choose a file and open it, in this tab when it is empty and in a
     /// new one otherwise. `format` is what the source is read as:
     /// **Auto** for a log, a named format when the user said which.
-    fn pick_and_open(&mut self, cx: &mut ToolContext, format: Format) {
-        let picked = rfd::FileDialog::new()
-            .add_filter("Log or thread dump", &["log", "txt", "out", "err", "tdump"])
-            .pick_file();
-        let Some(p) = picked else { return };
+    fn pick_and_open(&mut self, format: Format) {
+        self.file_ask.ask(LogsAsk::Open(format), || {
+            hs_core::file_dialog::Dialog::new()
+                .add_filter("Log or thread dump", &["log", "txt", "out", "err", "tdump"])
+                .pick_file()
+        });
+    }
+
+    /// What a native file dialog answered, with what it was asked for
+    /// (BUG-0098): taken at the start of a frame.
+    fn take_file_answer(&mut self, cx: &mut ToolContext) {
+        let Some((ask, paths)) = self.file_ask.take() else {
+            return;
+        };
+        match (ask, paths.into_iter().next()) {
+            (LogsAsk::Open(format), Some(p)) => self.open_picked(cx, p, format),
+            (LogsAsk::Open(_), None) => {}
+            (LogsAsk::SaveFiltered, Some(path)) => match self.save_filtered_to(&path) {
+                Ok(()) => cx.toast(
+                    ToastLevel::Success,
+                    cx.services
+                        .i18n
+                        .t_args("logs-saved", &[("path", &path.display().to_string())]),
+                ),
+                Err(e) => cx.toast(ToastLevel::Info, e),
+            },
+            (LogsAsk::SaveFiltered, None) => {
+                cx.toast(ToastLevel::Info, cx.services.t("logs-save-cancelled"))
+            }
+        }
+    }
+
+    /// Open the file picked by `pick_and_open`.
+    fn open_picked(&mut self, cx: &mut ToolContext, p: PathBuf, format: Format) {
         let spec = SourceSpec::LocalFile {
             path: p.to_string_lossy().to_string(),
         };
@@ -1136,6 +1175,7 @@ impl LogsTool {
         let highlights = Highlights::compile(&state.highlights);
         let mut t = Self {
             state,
+            file_ask: Default::default(),
             shared: Arc::new(Mutex::new(Shared::default())),
             runner: None,
             filter,
@@ -1918,22 +1958,23 @@ impl LogsTool {
         Ok(())
     }
 
-    fn save_filtered(&self, services: &Services) -> Result<PathBuf, String> {
-        let Some(path) = rfd::FileDialog::new()
-            .set_file_name("filtered.log")
-            .add_filter("Log", &["log", "txt"])
-            .save_file()
-        else {
-            return Err(services.t("logs-save-cancelled"));
-        };
+    fn save_filtered(&mut self) {
+        self.file_ask.ask(LogsAsk::SaveFiltered, || {
+            hs_core::file_dialog::Dialog::new()
+                .set_file_name("filtered.log")
+                .add_filter("Log", &["log", "txt"])
+                .save_file()
+        });
+    }
+
+    fn save_filtered_to(&self, path: &Path) -> Result<(), String> {
         let sh = self.shared.lock();
         let mut out = String::new();
         for &i in &self.filtered {
             out.push_str(&self.leaving(&sh.records[i].raw));
             out.push('\n');
         }
-        std::fs::write(&path, out).map_err(|e| e.to_string())?;
-        Ok(path)
+        std::fs::write(path, out).map_err(|e| e.to_string())
     }
 
     /// Text on its way out of the tab: the clipboard, a file, a provider.
@@ -2473,14 +2514,14 @@ impl Tool for LogsTool {
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
         match id {
             "logs.open_file" => {
-                self.pick_and_open(cx, Format::Auto);
+                self.pick_and_open(Format::Auto);
                 true
             }
             // A dump is read as a dump even when the file is called
             // `.txt` and detection would have to guess (owner's request,
             // 2026-10-24).
             "logs.open_dump" => {
-                self.pick_and_open(cx, Format::ThreadDump);
+                self.pick_and_open(Format::ThreadDump);
                 true
             }
             "logs.find_everywhere" => {
@@ -2584,15 +2625,7 @@ impl Tool for LogsTool {
                 true
             }
             "logs.save_filtered" => {
-                match self.save_filtered(cx.services) {
-                    Ok(p) => cx.toast(
-                        ToastLevel::Success,
-                        cx.services
-                            .i18n
-                            .t_args("logs-saved", &[("path", &p.display().to_string())]),
-                    ),
-                    Err(e) => cx.toast(ToastLevel::Info, e),
-                }
+                self.save_filtered();
                 true
             }
             "logs.clear_chips" => {
@@ -3272,6 +3305,7 @@ impl Tool for LogsTool {
         let s = cx.services.clone();
         let theme = Theme::from_settings(&s.settings.read().appearance);
         self.is_home = cx.is_home;
+        self.take_file_answer(cx);
         self.dialogs(ui, cx, &theme);
         self.drain_older(cx);
         if cx.is_home {
@@ -5755,10 +5789,13 @@ impl LogsTool {
                             form::label(ui, &s.t("logs-path"));
                             hs_ui::form::centred_row(ui, |ui| {
                                 form::text_field_width(ui, &mut a.path, "C:\\logs\\app.log", 300.0);
-                                if ui
+                                let browse = ui
                                     .button(format!("{} {}", ph::FOLDER_OPEN, s.t("logs-browse")))
-                                    .clicked()
-                                    && let Some(p) = rfd::FileDialog::new().pick_file()
+                                    .clicked();
+                                if let Some(p) =
+                                    hs_core::file_dialog::one("logs-add-browse", browse, || {
+                                        hs_core::file_dialog::Dialog::new().pick_file()
+                                    })
                                 {
                                     a.path = p.to_string_lossy().to_string();
                                 }

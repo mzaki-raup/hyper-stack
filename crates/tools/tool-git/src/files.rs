@@ -98,6 +98,8 @@ pub struct FilesView {
     file_slot: Slot<(String, Result<Loaded, String>)>,
     /// A write (save, create) on its way: (what, outcome).
     write_slot: Slot<(String, Result<(), String>)>,
+    /// Upload's file picker, answered on a later frame (BUG-0098).
+    upload_ask: hs_core::file_dialog::FileAsk<()>,
     prompt: Option<Prompt>,
     /// Material icons for the rows, read from Settings each frame the tree
     /// is drawn.
@@ -150,12 +152,18 @@ impl FilesView {
     /// Upload: the system's file picker, then each file copied into the
     /// picked folder on the pool. A name already there refuses the whole
     /// upload before anything is copied.
-    pub fn upload(&mut self, cx: &mut ToolContext) {
+    pub fn upload(&mut self) {
+        if self.root.is_none() {
+            return;
+        }
+        self.upload_ask
+            .ask((), || hs_core::file_dialog::Dialog::new().pick_files());
+    }
+
+    /// The upload, once its files are picked.
+    fn upload_files(&mut self, files: Vec<PathBuf>, cx: &mut ToolContext) {
         let s = cx.services;
         let Some(root) = self.root.clone() else {
-            return;
-        };
-        let Some(files) = rfd::FileDialog::new().pick_files() else {
             return;
         };
         let dir = self.target_dir();
@@ -259,6 +267,9 @@ impl FilesView {
     /// write. A write that landed means the status must be read again.
     pub fn poll(&mut self, cx: &mut ToolContext) -> Option<Event> {
         let s = cx.services;
+        if let Some(((), files)) = self.upload_ask.take_many() {
+            self.upload_files(files, cx);
+        }
         let done: Vec<_> = std::mem::take(&mut *self.dir_slot.lock());
         for (dir, r) in done {
             self.loading.remove(&dir);
@@ -389,7 +400,7 @@ impl FilesView {
                 .tip(s.t("git-files-upload-tip"))
                 .clicked()
             {
-                self.upload(cx);
+                self.upload();
             }
             let picked = self.tree.selected.is_some();
             if ui

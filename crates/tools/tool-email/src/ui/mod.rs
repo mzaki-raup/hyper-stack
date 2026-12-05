@@ -213,17 +213,27 @@ impl EmailTool {
     fn drain(&mut self, cx: &mut ToolContext, ctx: &egui::Context) {
         let s = cx.services;
         // A download read by its Job: now the save dialog.
-        let saved: Vec<_> = std::mem::take(&mut *self.saves.lock());
-        for (name, r) in saved {
-            match r.and_then(|bytes| hs_core::download::save_bytes(&name, &bytes)) {
-                Ok(Some(path)) => cx.toast(
-                    hs_core::tool::ToastLevel::Success,
-                    s.i18n
-                        .t_args("email-saved-to", &[("path", &path.display().to_string())]),
-                ),
-                Ok(None) => {}
-                Err(e) => cx.toast(hs_core::tool::ToastLevel::Error, e),
+        match hs_core::download::saved("email-save") {
+            Some(Ok(path)) => cx.toast(
+                hs_core::tool::ToastLevel::Success,
+                s.i18n
+                    .t_args("email-saved-to", &[("path", &path.display().to_string())]),
+            ),
+            Some(Err(e)) => cx.toast(hs_core::tool::ToastLevel::Error, e),
+            None => {}
+        }
+        // One dialog at a time: the next download asks when this one's
+        // has answered (BUG-0098).
+        let next = {
+            let mut saves = self.saves.lock();
+            (!saves.is_empty() && !hs_core::file_dialog::is_open()).then(|| saves.remove(0))
+        };
+        match next {
+            Some((name, Ok(bytes))) => {
+                hs_core::download::save_bytes("email-save", &name, bytes);
             }
+            Some((_, Err(e))) => cx.toast(hs_core::tool::ToastLevel::Error, e),
+            None => {}
         }
         let Some(session) = &self.session else {
             return;

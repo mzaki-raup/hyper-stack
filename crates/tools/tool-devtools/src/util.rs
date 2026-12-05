@@ -70,19 +70,24 @@ pub fn output(
                         _ => "txt",
                     };
                     let name = format!("{}.{ext}", hs_core::download::safe_name(label));
-                    let msg = match hs_core::download::save_bytes(&name, text.as_bytes()) {
-                        Ok(Some(p)) => Some(
-                            s.i18n
-                                .t_args("download-saved", &[("path", &p.display().to_string())]),
-                        ),
-                        Ok(None) => None,
-                        Err(e) => Some(e),
-                    };
-                    if let Some(m) = msg {
-                        let id = ui.id().with("dt-download-flash");
-                        let now = ui.input(|i| i.time);
-                        ui.data_mut(|d| d.insert_temp(id, (m, now)));
-                    }
+                    hs_core::download::save_bytes(
+                        ("dt-download", label),
+                        &name,
+                        text.as_bytes().to_vec(),
+                    );
+                }
+                let msg = match hs_core::download::saved(("dt-download", label)) {
+                    Some(Ok(p)) => Some(
+                        s.i18n
+                            .t_args("download-saved", &[("path", &p.display().to_string())]),
+                    ),
+                    Some(Err(e)) => Some(e),
+                    None => None,
+                };
+                if let Some(m) = msg {
+                    let id = ui.id().with("dt-download-flash");
+                    let now = ui.input(|i| i.time);
+                    ui.data_mut(|d| d.insert_temp(id, (m, now)));
                 }
             });
         });

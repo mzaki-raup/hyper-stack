@@ -176,14 +176,21 @@ fn export_svg(tool: &EtlTool, cx: &mut ToolContext) {
     let svg = super::export::svg(built, kind_colour);
     let name = crate::search::file_name(path);
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    match hs_core::download::save_bytes(&format!("{stem}.svg"), svg.as_bytes()) {
-        Ok(Some(saved)) => cx.toast(
+    // `exported` says where it went, on the frame the file is written.
+    hs_core::download::save_bytes("etl-export-svg", &format!("{stem}.svg"), svg.into_bytes());
+}
+
+/// Where Export SVG wrote its file, or why not, once it is known.
+fn exported(cx: &mut ToolContext) {
+    match hs_core::download::saved("etl-export-svg") {
+        Some(Ok(saved)) => cx.toast(
             ToastLevel::Info,
-            s.i18n
+            cx.services
+                .i18n
                 .t_args("etl-exported", &[("path", &saved.display().to_string())]),
         ),
-        Ok(None) => {}
-        Err(e) => cx.toast(ToastLevel::Error, e),
+        Some(Err(e)) => cx.toast(ToastLevel::Error, e),
+        None => {}
     }
 }
 
@@ -194,6 +201,7 @@ fn counted(s: &hs_core::Services, key: &str, n: usize) -> String {
 
 /// The tab's body: the browse column when shown, and the page.
 pub fn body(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
+    exported(cx);
     let s = cx.services;
     let theme = Theme::from_settings(&s.settings.read().appearance);
     tool.drain(s);

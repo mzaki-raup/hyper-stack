@@ -943,6 +943,18 @@ impl Doc {
 
 // ---- one project -------------------------------------------------------------
 
+/// What a native file dialog was asked for.
+enum EditorAsk {
+    /// Where the document with this id goes, and what waits for it.
+    SaveAs { doc: u64, then: Option<UnsavedFor> },
+    /// A file or a folder to open.
+    Open,
+    /// Where the archive of this folder goes.
+    Zip(PathBuf),
+    /// A folder to add as a project.
+    AddProject,
+}
+
 /// What the user asked for when the unsaved-files prompt went up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UnsavedFor {
@@ -1137,6 +1149,11 @@ pub struct EditorTool {
     /// Run or Debug asked for while files are unsaved: which one, so the
     /// answer can go on to the right action.
     confirm_unsaved: Option<UnsavedFor>,
+    /// Run or Debug, while it saves the dirty documents: a Save As asked
+    /// for on the way remembers it, and goes on with it once answered.
+    saving_for: Option<UnsavedFor>,
+    /// The file dialog asked for and what it was for (BUG-0098).
+    file_ask: hs_core::file_dialog::FileAsk<EditorAsk>,
     id: egui::Id,
     tab_id: u64,
     /// Whether this activity draws the Material file icons, refreshed at
@@ -1200,6 +1217,8 @@ impl EditorTool {
             deleting: Vec::new(),
             confirm_close: None,
             confirm_unsaved: None,
+            saving_for: None,
+            file_ask: Default::default(),
             show_column: true,
             is_home: false,
             proj_name: String::new(),
@@ -1423,6 +1442,7 @@ impl EditorTool {
     /// file read, a large buffer written, a file or folder deleted
     /// (BUG-0085).
     fn poll_files(&mut self, cx: &mut ToolContext) {
+        self.take_file_answer(cx);
         let s = cx.services;
         let mut closed: Vec<(usize, usize)> = Vec::new();
         let mut written: Vec<PathBuf> = Vec::new();
@@ -1810,7 +1830,7 @@ impl EditorTool {
     /// small one is written here, as `save` does.
     fn save_soon(&mut self, cx: &mut ToolContext) {
         let Some(path) = self.doc().path.clone() else {
-            self.save_as(cx);
+            self.save_as();
             return;
         };
         let d = self.doc();
@@ -1852,7 +1872,7 @@ impl EditorTool {
     /// is on disk.
     fn save(&mut self, cx: &mut ToolContext) -> bool {
         let Some(path) = self.doc().path.clone() else {
-            return self.save_as(cx);
+            return self.save_as();
         };
         if self.doc().loading.is_some() {
             // Its text is not its file's yet: writing it would empty the file.
@@ -1902,30 +1922,67 @@ impl EditorTool {
         saved
     }
 
-    fn save_as(&mut self, cx: &mut ToolContext) -> bool {
+    /// Ask where the active document goes. The dialog is answered on a
+    /// later frame (`take_file_answer` saves it then), so this says
+    /// `false`: nothing is on disk yet. What was waiting for the save -
+    /// Run or Debug - goes on from there.
+    fn save_as(&mut self) -> bool {
         if self.doc().loading.is_some() {
             // Its text is not here yet: there is nothing of it to save,
             // and naming it now would let the read land on the new name.
             return false;
         }
-        let mut dlg = rfd::FileDialog::new();
         let root = self.projects[self.active].root.clone();
-        if let Some(dir) = self
+        let dir = self
             .doc()
             .path
             .as_ref()
             .and_then(|p| p.parent())
             .or(root.as_deref())
-        {
-            dlg = dlg.set_directory(dir);
-        }
+            .map(Path::to_path_buf);
         let name = self.doc().file_name();
-        if !name.is_empty() {
-            dlg = dlg.set_file_name(name);
-        }
-        let Some(path) = dlg.save_file() else {
+        let ask = EditorAsk::SaveAs {
+            doc: self.doc().uid,
+            then: self.saving_for,
+        };
+        self.file_ask.ask(ask, || {
+            let mut dlg = hs_core::file_dialog::Dialog::new();
+            if let Some(dir) = dir {
+                dlg = dlg.set_directory(dir);
+            }
+            if !name.is_empty() {
+                dlg = dlg.set_file_name(name);
+            }
+            dlg.save_file()
+        });
+        false
+    }
+
+    /// Save As, once the place is picked: the document takes the path and
+    /// is written. It is found by its id, because the one in front may be
+    /// another by now (Run saves every dirty document in turn).
+    fn save_as_to(&mut self, doc: u64, path: PathBuf, cx: &mut ToolContext) -> bool {
+        let Some((pi, di)) = self
+            .projects
+            .iter()
+            .enumerate()
+            .find_map(|(pi, p)| p.docs.iter().position(|d| d.uid == doc).map(|di| (pi, di)))
+        else {
             return false;
         };
+        let (was_project, was_doc) = (self.active, self.projects[self.active].active);
+        self.active = pi;
+        self.projects[pi].active = di;
+        let ok = self.save_active_as(path, cx);
+        // The save may have been of a document behind the one in front.
+        if was_project < self.projects.len() && was_doc < self.projects[was_project].docs.len() {
+            self.active = was_project;
+            self.projects[was_project].active = was_doc;
+        }
+        ok
+    }
+
+    fn save_active_as(&mut self, path: PathBuf, cx: &mut ToolContext) -> bool {
         let d = self.doc_mut();
         d.path = Some(path.clone());
         d.view
@@ -1942,23 +1999,69 @@ impl EditorTool {
         ok
     }
 
-    fn open_file_dialog(&mut self, cx: &mut ToolContext) {
-        let mut dlg = rfd::FileDialog::new();
-        if let Some(dir) = self.projects[self.active].root.as_deref() {
-            dlg = dlg.set_directory(dir);
+    fn open_file_dialog(&mut self) {
+        let root = self.projects[self.active].root.clone();
+        self.file_ask.ask(EditorAsk::Open, || {
+            let mut dlg = hs_core::file_dialog::Dialog::new();
+            if let Some(dir) = root {
+                dlg = dlg.set_directory(dir);
+            }
+            dlg.pick_file()
+        });
+    }
+
+    fn open_folder_dialog(&mut self) {
+        let root = self.projects[self.active].root.clone();
+        self.file_ask.ask(EditorAsk::Open, || {
+            let mut dlg = hs_core::file_dialog::Dialog::new();
+            if let Some(dir) = root {
+                dlg = dlg.set_directory(dir);
+            }
+            dlg.pick_folder()
+        });
+    }
+
+    /// What a native file dialog answered, with what it was asked for
+    /// (BUG-0098): taken at the start of a frame.
+    fn take_file_answer(&mut self, cx: &mut ToolContext) {
+        match hs_core::download::saved(("editor-download", self.id)) {
+            Some(Ok(to)) => cx.toast(
+                ToastLevel::Success,
+                cx.services
+                    .i18n
+                    .t_args("download-saved", &[("path", &to.display().to_string())]),
+            ),
+            Some(Err(e)) => cx.toast(ToastLevel::Error, e),
+            None => {}
         }
-        if let Some(path) = dlg.pick_file() {
-            self.open_path(path, None, cx);
+        let Some((ask, path)) = self.file_ask.take_one() else {
+            return;
+        };
+        match ask {
+            EditorAsk::SaveAs { doc, then } => {
+                if self.save_as_to(doc, path, cx)
+                    && let Some(what) = then
+                {
+                    // Run or Debug was waiting for this file: the other
+                    // dirty documents, then what was asked for.
+                    self.save_all_then(what, cx);
+                }
+            }
+            EditorAsk::Open => self.open_path(path, None, cx),
+            EditorAsk::Zip(dir) => self.zip_to(&dir, path, cx),
+            EditorAsk::AddProject => self.add_project_folder(&path, cx),
         }
     }
 
-    fn open_folder_dialog(&mut self, cx: &mut ToolContext) {
-        let mut dlg = rfd::FileDialog::new();
-        if let Some(dir) = self.projects[self.active].root.as_deref() {
-            dlg = dlg.set_directory(dir);
-        }
-        if let Some(dir) = dlg.pick_folder() {
-            self.open_path(dir, None, cx);
+    /// Save every dirty document and, once all are on disk, do what was
+    /// waiting for them. A document with no path asks where it goes and
+    /// this is called again when it has been answered.
+    fn save_all_then(&mut self, what: UnsavedFor, cx: &mut ToolContext) {
+        self.saving_for = Some(what);
+        let saved = self.save_all_dirty(cx);
+        self.saving_for = None;
+        if saved {
+            self.after_unsaved(what, cx);
         }
     }
 
@@ -2491,9 +2594,7 @@ impl EditorTool {
         match decision {
             hs_ui::dialog::ThreeWay::Primary => {
                 self.confirm_unsaved = None;
-                if self.save_all_dirty(cx) {
-                    self.after_unsaved(what, cx);
-                }
+                self.save_all_then(what, cx);
             }
             hs_ui::dialog::ThreeWay::Secondary => {
                 self.confirm_unsaved = None;
@@ -2513,18 +2614,25 @@ impl EditorTool {
 
     /// Zip a folder to a place the user picks. The archive is written on a
     /// worker; the toast arrives through `zip_result` when it is done.
-    fn download_zip(&mut self, dir: &Path, cx: &mut ToolContext) {
+    fn download_zip(&mut self, dir: &Path) {
         let name = dir
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| "folder".into());
-        let Some(target) = rfd::FileDialog::new()
-            .set_file_name(format!("{name}.zip"))
-            .add_filter("ZIP", &["zip"])
-            .save_file()
-        else {
-            return;
-        };
+        self.file_ask.ask(EditorAsk::Zip(dir.to_path_buf()), || {
+            hs_core::file_dialog::Dialog::new()
+                .set_file_name(format!("{name}.zip"))
+                .add_filter("ZIP", &["zip"])
+                .save_file()
+        });
+    }
+
+    /// The archive of `dir`, once its place is picked.
+    fn zip_to(&mut self, dir: &Path, target: PathBuf, cx: &mut ToolContext) {
+        let name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "folder".into());
         let slot = std::sync::Arc::new(parking_lot::Mutex::new(None));
         self.zip_result = Some(slot.clone());
         let src = dir.to_path_buf();
@@ -2636,21 +2744,12 @@ impl EditorTool {
                     ui.separator();
                     if is_dir {
                         if item(ui, ph::FILE_ZIP, s.t("editor-download-zip")) {
-                            self.download_zip(&path, cx);
+                            self.download_zip(&path);
                             close = true;
                         }
                     } else if item(ui, ph::DOWNLOAD_SIMPLE, s.t("editor-download")) {
-                        match hs_core::download::save_copy(&path) {
-                            Ok(Some(to)) => cx.toast(
-                                ToastLevel::Success,
-                                s.i18n.t_args(
-                                    "download-saved",
-                                    &[("path", &to.display().to_string())],
-                                ),
-                            ),
-                            Ok(None) => {}
-                            Err(e) => cx.toast(ToastLevel::Error, e),
-                        }
+                        // `take_file_answer` says where it went.
+                        hs_core::download::save_copy(("editor-download", self.id), &path);
                         close = true;
                     }
                     if item(ui, ph::COPY, s.t("editor-copy-path")) {
@@ -3337,10 +3436,10 @@ impl EditorTool {
         if let Some(tab_id) = focus {
             cx.actions.push(hs_core::tool::Action::FocusTab { tab_id });
         }
-        // Last, because the dialog blocks and anything after it would be
-        // drawing into a frame the user has been away from.
-        if add && let Some(root) = rfd::FileDialog::new().pick_folder() {
-            self.add_project_folder(&root, cx);
+        if add {
+            self.file_ask.ask(EditorAsk::AddProject, || {
+                hs_core::file_dialog::Dialog::new().pick_folder()
+            });
         }
     }
 
@@ -3787,7 +3886,7 @@ impl Tool for EditorTool {
             }
         });
         if hs_ui::toolbar::btn(ui, &theme, ph::FLOPPY_DISK_BACK, &s.t("editor-save-as")).clicked() {
-            self.save_as(cx);
+            self.save_as();
         }
         ui.separator();
         if hs_ui::toolbar::btn(ui, &theme, ph::MAGNIFYING_GLASS, &s.t("editor-find")).clicked() {
@@ -4424,12 +4523,12 @@ impl Tool for EditorTool {
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
         let s = cx.services;
         match id {
-            "file.open" => self.open_file_dialog(cx),
-            "file.open_folder" => self.open_folder_dialog(cx),
+            "file.open" => self.open_file_dialog(),
+            "file.open_folder" => self.open_folder_dialog(),
             "file.new" => self.new_file(s),
             "file.save" => self.save_soon(cx),
             "file.save_as" => {
-                self.save_as(cx);
+                self.save_as();
             }
             "editor.close_file" => {
                 let t = CloseTarget::File(self.active, self.projects[self.active].active);

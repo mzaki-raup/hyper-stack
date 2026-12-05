@@ -4155,6 +4155,7 @@ gfx-diagram-align-tip = Align and distribute the selected nodes.
 gfx-drawio-choose-page = Choose a draw.io page.
 gfx-source-json = Source (JSON)
 gfx-loading = Loading { $name }…
+gfx-saving = Saving { $name }…
 gfx-source-copy = Copy
 gfx-diagram-source-hint = The source follows every edit in the properties pane.
 gfx-gen-source-empty = Generate a diagram to see its source.

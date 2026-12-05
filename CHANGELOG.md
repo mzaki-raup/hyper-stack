@@ -11,14 +11,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- A toolbar's status chip (Writes Allowed, Connected) moves to the next row whole when it does not fit, where before its label was folded into a letter-wide column and the toolbar grew to several rows' height (BUG-0110).
-- Redis: a write refused on a protected environment names the environment, where before the toast showed the placeholder `{$env}` (BUG-0111).
-- Bench kit: a Hop Server in the `etl` profile (port 8182, HTTP Basic, the keys `HOP_SERVER_PORT`, `HOP_SERVER_USER` and `HOP_SERVER_PASSWORD`) with one sample pipeline run on it by the seed; the Forgejo seed adds labels, a labelled issue, an open and a draft pull request and a passing and a failing commit status to `demo`; the mail seed adds a Korean-subject message and sends only the samples a server lacks; a new `seed-ssh.sh` puts an `hs-sftp/` tree on the SSH server; the Elasticsearch seed writes sixty documents dated in the last hour to `hs-logs-live` and keeps its API key while it still signs in. bench/README.md counts fifty services in twelve profiles, lists every seed's data and every live-test variable, and its reset command covers every profile; the rule files give the bench's ports.
-- S3 and SFTP: a protected environment is read-only until Allow Writes, as in every other activity. S3's Upload, New Folder, the editor's save back, Delete, saving tags, restoring or deleting a version and an uploading Sync, and SFTP's Upload, Paste, save back, Rename, New Folder, New File, Permissions and Delete, are refused with a toast naming the environment until the toolbar's new Allow Writes button (palette: S3: Allow Writes, SSH: Allow Writes) allows writes for the tab; a change of environment locks it again. S3's typed delete and SFTP's overwrite and delete confirmations stay on top (CR-0105)
-- Containers: a Docker or Kubernetes host with no environment of its own is guarded by the active one - under an active protected environment its destructive verbs are refused, where before the Protected frame was drawn and Delete still worked; the Logs warning for an SSH command source on a protected host takes the active environment the same way (BUG-0109)
-- A tab that connected before its environment was protected is read-only from the frame the environment is, in Database, Redis, NoSQL, Queue, Automation, Tracker and Identity: each reads its connection's environment (its own, else the active one) every time the tab is drawn, locks again and takes Allow Writes back when the environment's name or its Protected flag changes - a switch of the active environment, Protected ticked in Settings, a profile bound to another environment - and reconnects a session that refuses on its own read-only flag, Database only once no statement runs and no transaction is open. At start the saved active environment is set before the tabs are restored, so a restored tab connects under it. Allow Writes no longer carries to another connection opened in the same Database, Redis or NoSQL tab; Redis's typed confirmation asks for the environment's name as it is now; a Cassandra session opened read-only reconnects on Allow Writes (BUG-0108)
-- Korean text draws as glyphs, not boxes: where the installed CJK fallback font has no Hangul (Windows' Microsoft YaHei has none), a second installed font follows it as the last fallback of every family - Malgun Gothic on Windows, Apple SD Gothic Neo on macOS, Noto Sans CJK KR or NanumGothic on Linux - read once on the font-scan thread (BUG-0107)
-- Email: the Attachments table fits the message column - Type, Size and Disposition keep their widths and Name takes the rest, where before the four columns were wider than the column and Disposition was cut off at its edge (FEAT-0148)
+- (nothing yet)
+
+## 0.166.0 — 2026-12-05
+
+### Added
+
+- Refuse writes on a protected environment until Allow Writes (6c23d281)
+
+### Fixed
+
+- Call the unlock button Allow Writes (16f599aa)
+- Name the environment in the protected refusal (6d4311f4)
+- Keep a toolbar's status chip whole when the row wraps (00409651)
+- Guard an unbound host by the active environment (0ff7554d)
+- Follow a tab's environment where it is used, not at connect (20fb0a68)
+- Draw Korean text with a second fallback font (d4639dbe)
 
 ## 0.165.2 — 2026-12-05
 

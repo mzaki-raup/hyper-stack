@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Bench: a Samba Active Directory domain controller in the `idm` profile (`samba-ad`, LDAP 2389, LDAPS 2636), seeded with OUs, 12 users, nested groups of every scope and a disabled, a locked-out, a must-change and an expiring account, for FEAT-0118. The app's Active Directory mode is not built yet.
 
 ## 0.166.0 — 2026-12-05
 

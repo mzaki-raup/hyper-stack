@@ -17,7 +17,7 @@ HyperStack profile works against either by changing only the host.
 
 | Path | What |
 |---|---|
-| `docker-compose.yml` | 50 services in twelve profiles, named volumes, healthchecks, memory limits |
+| `docker-compose.yml` | 51 services in twelve profiles, named volumes, healthchecks, memory limits |
 | `.env.example` | Every variable, host ports included; passwords are `change-me`. Copy to `.env` (gitignored) and fill them in |
 | `config/` | Files mounted into containers: the Kafka SASL JAAS template, Jenkins' init script and job definitions, the PuppetDB fake's nginx config and recorded answers, Grafana's provisioning and dashboard (`config/grafana/`), Superset's bench-only settings (`config/superset/`) |
 | `mock/` | The stand-ins for licensed products, one `server.py` each: `tableau/`, `sasviya/`, `powerbirs/` |
@@ -91,7 +91,7 @@ The limits are ceilings (`mem_limit`); idle use is much lower.
 | `ci` | forgejo, forgejo-runner, jenkins, teamcity, teamcity-agent, redmine, puppetdb-fake | 5.8 GB | 3-4 GB |
 | `k8s` | k3s (single-node Kubernetes) with the demo workloads | 2 GB | about 0.8-1 GB |
 | `heavy` | mssql (2 GB), oracle (2.5 GB), db2 (4 GB), clickhouse (1.5 GB), nexus (2.5 GB) | 12.5 GB | each at its limit once warm |
-| `idm` | keycloak (dev mode, embedded H2), openldap | 1.25 GB | about 0.65 GB |
+| `idm` | keycloak (dev mode, embedded H2), openldap, samba-ad (an Active Directory domain controller) | 2 GB | about 0.9 GB |
 | `bi` | metabase (v0.52.4, embedded H2), grafana, grafana-renderer, loki, superset (the real products), tableau-mock, sasviya-mock and powerbirs-mock (stand-ins, see below) | 4.4 GB | about 2.6 GB |
 | `elk` | elasticsearch 8.15 (512 MB heap), kibana | 2.6 GB | about 1.6 GB |
 | `cassandra` | cassandra (Apache Cassandra 5.0, one node, 512 MB heap) | 1.5 GB | about 0.8 GB |
@@ -156,6 +156,7 @@ defaults; each is a variable in `.env` ([Host ports](#host-ports)).
 | Nexus | `http://<host>:8081` | `admin` | `$NEXUS_ADMIN_PASSWORD` | repository `hs-raw` | same (stopped) |
 | Keycloak (profile `idm`) | `http://<host>:8180` (`KEYCLOAK_PORT`) | admin `$KEYCLOAK_ADMIN_USER` (`admin`, realm `master`); service account client `hs-admin`; demo users | `$KEYCLOAK_ADMIN_PASSWORD`; `$KEYCLOAK_HS_ADMIN_SECRET`; `$KEYCLOAK_DEMO_PASSWORD` | realms `hs-demo`, `hs-other` - see [Keycloak](#keycloak-profile-idm) | `hs-keycloak`, same image, port and values |
 | OpenLDAP (profile `idm`) | `ldap://<host>:1389` (`LDAP_PORT`), LDAPS `1636` (`LDAPS_PORT`, the image's self-signed certificate) | `cn=admin,dc=hyperstack,dc=test`; demo users `uid=<name>,ou=<team>,ou=people,…` | `$LDAP_ADMIN_PASSWORD`; `$LDAP_DEMO_PASSWORD` | `dc=hyperstack,dc=test` - see [OpenLDAP](#openldap-profile-idm) | `hs-openldap`, same image, ports and values |
+| Samba Active Directory (profile `idm`) | `ldap://<host>:2389` (`AD_LDAP_PORT`), LDAPS `2636` (`AD_LDAPS_PORT`, Samba's self-signed certificate) | `Administrator@ad.hyperstack.test` (or `AD\Administrator`); demo users `<name>@ad.hyperstack.test` | `$AD_ADMIN_PASSWORD`; `$AD_DEMO_PASSWORD` | `dc=ad,dc=hyperstack,dc=test` - see [Samba Active Directory](#samba-active-directory-profile-idm) | `hs-bench-samba-ad-1` (the compose service itself) |
 | Metabase (profile `bi`) | `http://<host>:3030` (`METABASE_PORT`) | admin `$METABASE_ADMIN_EMAIL` | `$METABASE_ADMIN_PASSWORD`; an API key in `.state/metabase-api-key` | Sample Database; collection `HyperStack Demo` - see [Metabase](#metabase-profile-bi) | not on the Windows/WSL bench |
 | Tableau mock (profile `bi`) | `http://<host>:8280` (`TABLEAU_MOCK_PORT`), REST API `3.23` | `$TABLEAU_MOCK_USER` (`dev`), or the token named `$TABLEAU_MOCK_PAT_NAME` | `$TABLEAU_MOCK_PASSWORD`; `$TABLEAU_MOCK_PAT_SECRET` | sites: the default and `$TABLEAU_MOCK_SITE` (`hs-demo`) - see [Tableau mock](#tableau-mock-profile-bi) | not on the Windows/WSL bench |
 | SAS Viya mock (profile `bi`) | `http://<host>:8380` (`SASVIYA_MOCK_PORT`) | `$SASVIYA_MOCK_USER` (`sasdemo`) via OAuth client `$SASVIYA_MOCK_CLIENT` (`sas.cli`, empty secret), or the access token `$SASVIYA_MOCK_TOKEN` | `$SASVIYA_MOCK_PASSWORD` | folders under SAS Content, 3 reports, CAS server `cas-shared-default` - see [SAS Viya mock](#sas-viya-mock-profile-bi) | not on the Windows/WSL bench |
@@ -176,10 +177,10 @@ writes it to `.state/` and prints where: `forgejo-token`, `jenkins-token`,
 `elastic-api-key` (and, not tokens but credentials all the same, the two
 kubeconfigs in `.state/k3s/`).
 
-`.env.example` names every key the bench uses. Two of them are read by
-nothing and are there to be looked up: `LDAP_BASE_DN` (the base a
-connection in the app takes; it follows from `LDAP_DOMAIN` in the compose
-file) and, at the end, three empty keys - `ELASTIC_API_KEY`,
+`.env.example` names every key the bench uses. Some of them are read by
+nothing and are there to be looked up: `LDAP_BASE_DN` and `AD_BASE_DN`
+(the base a connection in the app takes; each follows from the domain in
+the compose file) and, at the end, three empty keys - `ELASTIC_API_KEY`,
 `GRAFANA_TOKEN`, `METABASE_API_KEY` - for keeping a copy of the tokens the
 seeds generate beside the passwords. `.state/` stays the place the `HS_*`
 variables below read them from, because a re-run of a seed may make a new
@@ -215,6 +216,7 @@ one.
 | k3s | `shop` and `ops` - see [Kubernetes](#kubernetes-profile-k8s) |
 | Keycloak | realms `hs-demo` (25 users, roles, groups, 3 clients, events) and `hs-other` (3 users) - see [Keycloak](#keycloak-profile-idm) |
 | OpenLDAP | `dc=hyperstack,dc=test`: 11 people, a service account, 6 groups - see [OpenLDAP](#openldap-profile-idm) |
+| Samba Active Directory | `dc=ad,dc=hyperstack,dc=test`: 11 people, a service account, 6 groups of every scope, nested; disabled, locked-out, must-change and expiring accounts - see [Samba Active Directory](#samba-active-directory-profile-idm) |
 | Metabase | the first-run setup, an API key, collection `HyperStack Demo` with nine questions and the dashboard `HyperStack Overview` over the Sample Database - see [Metabase](#metabase-profile-bi) |
 | Grafana / Loki | the service account `hyperstack` (Viewer) and its token; 360 log lines in Loki over the hour before the run. The data sources and the dashboard are provisioned, not seeded - see [Grafana and Loki](#grafana-and-loki-profile-bi) |
 | Superset | database `Bench Sales` (table `sales`, 400 rows), a dataset, five charts, the dashboard `HyperStack Overview` - see [Apache Superset](#apache-superset-profile-bi) |
@@ -465,6 +467,51 @@ inside the container, `{SSHA}`, before it is loaded):
 | `ou=people` | `ou=engineering` (ada, alan, grace, linus, margaret, ken, dennis), `ou=support` (barbara, edsger, frances), and tim directly under `ou=people`; `inetOrgPerson` with mail, given name, surname and some titles |
 | `ou=service` | `ci-bot`, outside the users base on purpose |
 | `ou=groups` | `backend` and `frontend` (`groupOfNames`); `engineering` nesting both plus grace; `support`; `admins` (`groupOfUniqueNames`: grace, barbara); `developers` (`posixGroup`, `memberUid` ada and linus) |
+
+## Samba Active Directory (profile `idm`)
+
+Samba 4.15 as an Active Directory domain controller
+(`nowsci/samba-domain:20261201025201`) for the IDM activity's Active
+Directory mode (FEAT-0118). The domain is `AD.HYPERSTACK.TEST` (NetBIOS
+`AD`), the base `dc=ad,dc=hyperstack,dc=test`, the admin `Administrator`.
+636 serves LDAPS with Samba's own self-signed certificate; plain 389 takes
+a simple bind too (`INSECURELDAP`), so the app's refusal to reset a
+password without TLS can be seen. Only the two LDAP ports are published:
+no Kerberos, DNS or SMB on the host. The container runs with `SYS_ADMIN`
+(the sysvol's extended attributes), not privileged. About 230 MB once
+warm (limit 768 MB); the first start provisions the domain in about a
+minute.
+
+```bash
+docker compose --profile idm up -d
+./seed/seed-all.sh ad       # or just ./seed/seed-all.sh
+```
+
+- **How HyperStack connects:** URL `ldaps://<host>:2636` with Verify TLS
+  off (or `ldap://<host>:2389`), bind `Administrator@ad.hyperstack.test`,
+  password `$AD_ADMIN_PASSWORD`, base `dc=ad,dc=hyperstack,dc=test`.
+- **Live test variables:** FEAT-0118's test is to be gated on `HS_AD`; the
+  app side is not built yet, so nothing reads it today.
+- **The admin password** is set when the domain is first provisioned.
+  Changing `AD_ADMIN_PASSWORD` afterwards does nothing; remove the two
+  `samba-ad-*` volumes to provision again. It needs upper and lower case
+  and a digit, and no spaces or shell characters.
+- **Lockout:** five wrong passwords lock an account for 30 minutes (the
+  seed sets this). A test that tries a wrong password five times locks
+  its user.
+- **`memberOf` is maintained**, and the in-chain filter
+  (`memberOf:1.2.840.113556.1.4.1941:=<group DN>`) answers nested
+  membership: `All Staff` gives 11 users and 4 groups.
+
+What the seed loads (`seed/seed-ad.sh`, through `samba-tool` on the
+server's own database; the demo password goes to its prompt over stdin):
+
+| Where | Contents |
+|---|---|
+| `OU=People` | `OU=Engineering` (ada, alan, grace, linus, margaret, ken, dennis), `OU=Support` (barbara, edsger, frances), and tim directly under `OU=People`; each with `sAMAccountName`, `userPrincipalName`, mail, given name, surname and some titles |
+| `OU=Service` | `ci-bot`, password never expires |
+| Account states | dennis disabled; edsger locked out (locked again by a re-run once the 30 minutes pass); tim must change the password at next logon; frances' account expires 90 days after seeding |
+| `OU=Groups` | `Backend` and `Frontend` (global security); `Engineering` (universal security) nesting both plus grace; `Support` (global security); `HS Admins` (domain local security: grace, barbara); `All Staff` (universal distribution) nesting `Engineering`, `Support` and tim |
 
 ## Metabase (profile `bi`)
 

@@ -1736,13 +1736,13 @@ Change Request : CR-0105
 - **Notes:** the Groups list is flat: a directory's nesting shows as a group's children, not as a tree in the list (the provider leaves `sub_group_count` unset). The realm field elides a long base DN (`dc=hyperstack,dc=te…`); it scrolls, and the browse column can be widened.
 
 ### FEAT-0118 · Identity: Active Directory mode on the LDAP provider
-- **State:** Pending · **Spec:** docs/tools/idm.md §4.12 · **Phase:** P
+- **State:** In-Progress · **Spec:** docs/tools/idm.md §4.12 · **Phase:** P
 - **Source:** owner, 2026-11-08 (as FEAT-0117)
 - **Scope:** connection kind `active-directory` on the LDAP provider: UPN bind, the domain's naming context, `sAMAccountName` / `userPrincipalName`; enable / disable (`userAccountControl`), unlock (`lockoutTime`), must change password at next logon, account expiry; password reset through `unicodePwd`, refused in words without LDAPS or StartTLS; security and distribution groups with scope, nested groups and effective `memberOf`; the Active Directory mark everywhere the server is drawn; a Samba AD domain controller in the bench kit's `idm` profile, seeded
 - **Depends on:** FEAT-0117
 - [ ] AD mode: account flags, password reset over TLS, groups with scope and nesting
 - [ ] Mark: the Active Directory logo vendored and registered
-- [ ] Bench: a Samba AD DC in the `idm` profile, seeded with OUs, users and nested groups
+- [x] Bench: a Samba AD DC in the `idm` profile, seeded with OUs, users and nested groups — 2026-12-06: `samba-ad` (`nowsci/samba-domain`, Samba 4.15) on LDAP 2389 and LDAPS 2636; `seed/seed-ad.sh` run twice (11 then 0 users added); on the server: 12 users, 6 groups, `Engineering` holding `Backend`, `Frontend` and grace, dennis `userAccountControl` 514, edsger with a `lockoutTime`, tim `pwdLastSet` 0, frances with an `accountExpires`; a demo user binds over LDAPS and the in-chain filter on `All Staff` answers 15 entries
 - [ ] Test: unit (`userAccountControl` flags, `unicodePwd` encoding, the in-chain membership filter); live round trip gated on `HS_AD`; the data-folder grep after it
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the Samba AD server: disable, enable and unlock a user, reset a password, nested group membership; the *Checking a screen* list

@@ -1015,7 +1015,7 @@ connections.
 ### Test bench
 
 The live tests and the on-screen checks run against the servers of
-[`bench/`](bench/), a Docker Compose kit of fifty services in twelve
+[`bench/`](bench/), a Docker Compose kit of fifty-one services in twelve
 profiles - databases, brokers, forges, CI servers, identity, analytics,
 ELK, Cassandra, Apache Hop with a Hop Server, the five mail catchers and a
 small Kubernetes - started a profile at a time. Each service has a seed

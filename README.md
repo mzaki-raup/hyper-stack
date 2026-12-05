@@ -378,6 +378,8 @@ shell's tab and the keyboard goes straight to the shell.
 | **Host key check** — new keys are shown by fingerprint before trusting | **Dual pane** — remote files (SFTP) on the left, the shell on the right |
 | ![File pane follows the shell](docs/screenshots/ssh-follow-shell-folder.png) | ![Remote file in the editor](docs/screenshots/ssh-remote-edit.png) |
 | **Follow Shell Folder** — `cd` in the shell moves the file pane | **Edit remote files** — double-click downloads into the editor; saving uploads |
+| ![SFTP on a protected environment](docs/screenshots/ssh-allow-writes.png) | |
+| **Protected environment** — the file pane is read-only until Allow Writes; a refused change names the environment | |
 | ![SSH tunnels](docs/screenshots/ssh-tunnels.png) | ![Monitor strip and broadcast](docs/screenshots/ssh-monitor.png) |
 | **Tunnels** — local port forwards (`ssh -L`); New Tunnel form in the sidebar; a Tunnels pane above the shell with forwards **kept on the host** that start on connect | **Monitor and Broadcast** — CPU, load, memory, disk, uptime and top processes read every five seconds over the exec channel; Broadcast sends what is typed to every other open shell of the host |
 | | |
@@ -409,8 +411,8 @@ overwrite and delete confirmations stay on top.
 | **Import** profiles from `~/.aws/credentials` and `~/.aws/config` | **Presigned URLs** — GET or PUT, 15 minutes to 7 days |
 | ![Guarded delete](docs/screenshots/s3-delete-guard.png) | ![Edit an object](docs/screenshots/s3-edit.png) |
 | **Guarded delete** — prefixes and protected environments need the bucket name typed; shows versioning | **Edit objects** — double-click opens it in the editor; saving puts it back |
-| ![S3 preview column](docs/screenshots/s3-preview.png) | |
-| **Preview** - the clicked object in a column of its own: a Preview heading, the file with its kind's icon, and its content | |
+| ![S3 preview column](docs/screenshots/s3-preview.png) | ![S3 on a protected environment](docs/screenshots/s3-allow-writes.png) |
+| **Preview** - the clicked object in a column of its own: a Preview heading, the file with its kind's icon, and its content | **Protected environment** - writes are refused with the environment's name until Allow Writes |
 
 Stores wear their provider's logo (AWS, MinIO…) in the sidebar, the tab
 and the dashboard. Click an object and a **preview** column beside its

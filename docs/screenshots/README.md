@@ -37,6 +37,19 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-06: Allow Writes in S3 and SFTP (CR-0105)
+
+Taken by the coordinator from the debug build of
+`fix/email-attachments-and-hangul` (released as v0.166.0) on a scratch
+`--data-dir` at 1736x900, with a PrintWindow capture, quantised with
+`magick -colors 256 -depth 8`. The active environment is a protected one
+named PROD.
+
+- `s3-allow-writes.png` - the bench's S3 mock (port 9000), a scratch bucket:
+  the Allow Writes button in the toolbar and New Folder's refusal toast.
+- `ssh-allow-writes.png` - the bench's SSH server (port 2222): the same in
+  the SFTP pane.
+
 ## 2026-12-05: the Email activity (FEAT-0148 to FEAT-0152)
 
 Taken by the coordinator from the debug build of `feat/depth-s-email` on a

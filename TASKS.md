@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.21.0
 Features : FEAT-0175
-Bugs : BUG-0111
+Bugs : BUG-0113
 Change Request : CR-0106
 ```
 
@@ -240,6 +240,28 @@ Change Request : CR-0106
 - [x] App: `--data-dir ./tmp-data` — each activity's dashboard with Material icons on and off (Settings → Appearance), at the default size and a narrow window: every figure's icon coloured, no two neighbours alike, the boxes one width — 2026-12-06: seen on the debug build at 1736x900 on a scratch data folder, Material on where the activity has the switch: Editor, Git, Terminal, SSH, S3, Containers, Automation, Tracker, Identity, Database, Analytics, ETL, Redis and NoSQL, each figure's icon coloured and the boxes of a row one width. The grey `workspace` picture first given to Open Tabs read as uncoloured and was replaced by a violet `tabs` picture drawn for it, seen in the same dashboards. With the window made 1500 tall for the whole rail: Logs, Queue, Email, API Client, Graphics, Devtools and Scratchpad too, the same. Seen later the same day, during the README retake against the bench: Redis' Info pane (six figures, pictures and coloured glyphs) and its Streams pane (Entries, Groups, Last ID), a Docker host's summary (Running, Stopped, Images, Volumes, Networks, Projects), and with Material icons switched off for Git and Containers (`material_icons_off`) the Git row, the Containers row and the Docker host's row as glyphs in the palette colours of their places, no two neighbours alike. A narrower window does not exist: 1736 is 16 px over the 1720 minimum, so that is the narrow case
 - [x] Docs: ui.md · docs/04 · docs/tools/scratchpad.md · README text · CHANGELOG — the text 2026-12-06; the README's 18 screenshots that show a summary row retaken the same day and the two GIFs that hold them rebuilt (`docs/screenshots/README.md`, *2026-12-06: the dashboards' summary rows*)
 - **Notes:** pictures chosen (Material on): Open Tabs `tabs` (drawn for this, violet) in every activity with the switch; Scratchpad `folder-base`, `note`; Editor `project`; Git `source-control`, `diff`, `remote`, `key`; SSH `console`; Containers `container`, `node`, `settings` (a Docker host's summary as before: `image`, `volume`, `network`, `project`, Running and Stopped glyphs); Database, NoSQL and Redis `database`; Redis Info `key` for Keys; S3 `bucket`; Queue `node`, `queue` (Ready keeps its glyph); Analytics `node`, `view`, `saved-query`; ETL `project`, `network`, `github-actions-workflow`. No asset was added. A picture's own colour can sit beside a palette glyph of a like hue in a mixed row (Redis Info, Queue) - to be judged on screen
+
+### BUG-0112 · Analytics: the dashboard's Dashboards and Questions figures always show a dash
+- **State:** Pending · **Spec:** docs/tools/analytics.md (dashboard)
+- **Source:** seen on screen 2026-12-06 during the README retake (CR-0106): with Metabase, Grafana, Superset and the Tableau mock saved and their tabs open, both figures stayed "—"
+- **Scope:** `FIGURES` in `tool-analytics/src/ui/dashboard.rs` is read by the summary row and written nowhere. A tab that has listed its server's dashboards and questions records its counts there, and the row sums them; a dash only while no tab has listed anything
+- [ ] Test: a tab's listed counts reach the dashboard's figures — written first, failing
+- [ ] Fix
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the bench's Metabase tab open, then the dashboard's two figures
+- [ ] Docs: docs/tools/analytics.md · CHANGELOG · GOTCHAS
+- **Notes:** `docs/screenshots/analytics.png` shows the dashes and is retaken with the fix. The spec decides what a figure counts when a server has no "questions" (Grafana)
+
+### BUG-0113 · API Client: a saved package library leaves the sidebar's list until a restart
+- **State:** Pending · **Spec:** docs/tools/api-client.md (package libraries)
+- **Source:** seen on screen 2026-12-06 during the README retake (CR-0106): a new library renamed to "Bench Helpers" and saved with Save Library; the sidebar's Package Libraries section then said there were none, and listed it again after the app was restarted
+- **Scope:** the sidebar's list after Save Library, at least when the save carries a new name. The cause is not found yet: the file on disk was right, so it is the list's reload or its key after the rename
+- [ ] Test: saving a library under a new name leaves it in the list — written first, failing
+- [ ] Fix
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir ./tmp-data` — New Library, rename, Save Library: the sidebar lists it without a restart
+- [ ] Docs: CHANGELOG · GOTCHAS
+- **Notes:** seen once; a save without a rename was not tried. In the same session New Request saved a request and opened no tab, against ui.md's *What opens a tab shows it* - not filed, to be confirmed with this one
 
 ## v0.20.0 — Done 2026-12-04
 

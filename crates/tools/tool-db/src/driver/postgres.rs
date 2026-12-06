@@ -349,6 +349,15 @@ impl DbSession for PgSession {
             badges,
         };
         Ok(match scope {
+            // The server's databases, the connected one first (FEAT-0104).
+            Scope::Databases => self
+                .rows_of(
+                    "SELECT datname FROM pg_database WHERE NOT datistemplate                      ORDER BY datname = current_database() DESC, datname",
+                )
+                .await?
+                .iter()
+                .map(|r| o(ObjectKind::Schema, cell(r, 0), String::new(), vec![]))
+                .collect(),
             Scope::Schemas => self
                 .rows_of(
                     "SELECT nspname FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%' \

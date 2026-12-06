@@ -87,7 +87,7 @@ suggestion.
 | Destructive statement guard (UPDATE/DELETE without WHERE, DROP, TRUNCATE) naming the environment | P0 | S |
 | SSH tunnel for any connection (reuses SSH tool) | P0 | M |
 | ER diagram, DDL generation, schema compare, data compare — done 2026-10-31 (depth phase H) | P2 | L |
-| Table designer: Design Table… / New Table… open a tab with columns, indexes and foreign keys as a form, the ALTER or CREATE script per engine underneath, what the engine cannot do in place refused in the script, Apply through the guarded run path; schema- and database-level DDL is FEAT-0104 — done 2026-11-06 (FEAT-0103, app v0.127.0) | P1 | M |
+| Table designer: Design Table… / New Table… open a tab with columns, indexes and foreign keys as a form, the ALTER or CREATE script per engine underneath, what the engine cannot do in place refused in the script, Apply through the guarded run path — done 2026-11-06 (FEAT-0103, app v0.127.0). Schema- and database-level DDL from the tree: create, rename and drop a schema or a database per engine, a Databases group on PostgreSQL and SQL Server, the statement shown before it runs — done 2026-12-06 (FEAT-0104) | P1 | M |
 
 ## 3b. Redis cache viewer (requested) — [spec](tools/redis.md)
 

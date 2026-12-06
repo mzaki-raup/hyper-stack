@@ -733,4 +733,58 @@ opening it again brings the tab back.
   hold each spelling.
 - *Out of the first cut:* partitioning, triggers, check constraints,
   column comments, table options (engine, charset, collation); schema-
-  and database-level DDL is FEAT-0104.
+  and database-level DDL is the addendum below (FEAT-0104).
+
+## Addendum (2026-12-06): schemas and databases (FEAT-0104)
+
+The schema tree creates, renames and drops what holds the tables. Scope and
+shape were the owner's choices of 2026-12-06: whole databases as well as
+the tree's top level, a dialog that shows the statement, and CASCADE as an
+option that starts off.
+
+- *Where:* right-click a top-level node of the tree: **New Schema…**,
+  **Rename Schema…**, **Drop Schema…** (worded **Database** on MySQL /
+  MariaDB and ClickHouse, where the top level is the database). On
+  PostgreSQL and SQL Server the tree ends with a **Databases** group that
+  lists the server's databases (the connected one first, badged
+  Connected; SQL Server's own four are left out): **New Database…** on
+  the group, **Rename Database…** and **Drop Database…** on a database.
+  The palette has *Database: New Schema* and *Database: New Database*.
+  An action the engine cannot make is drawn disabled with the reason on
+  hover, never left out.
+- *Dialog:* the name (or the new name), the generated statement shown
+  read-only (`ddlgen::container_ddl`), **Apply**, **Copy SQL** and
+  **Cancel**. A drop asks for the name to be typed before Apply turns
+  on. What the engine cannot do is a refusal written above the
+  statement, and Apply stays off while one exists.
+- *Apply:* the statement goes into a query tab of its own and runs
+  through the connection's run path, as the designer's Apply does: a
+  protected environment or a read-only profile keeps Apply off, the run
+  guard's own confirmation still follows a DROP, and the tree is read
+  again when the run ends.
+- *Dialects:*
+
+  | Engine | Top level | Create | Rename | Drop |
+  |---|---|---|---|---|
+  | PostgreSQL | schema | `CREATE SCHEMA` | `ALTER SCHEMA … RENAME TO` | `DROP SCHEMA` (`CASCADE` optional) |
+  | SQL Server | schema | `CREATE SCHEMA` | refused | `DROP SCHEMA` (the server refuses a non-empty one) |
+  | DuckDB | schema | `CREATE SCHEMA` | refused | `DROP SCHEMA` (`CASCADE` optional) |
+  | Db2 | schema | `CREATE SCHEMA` | refused | `DROP SCHEMA … RESTRICT` |
+  | MySQL / MariaDB | database | `CREATE DATABASE` | refused | `DROP DATABASE` (takes its contents) |
+  | ClickHouse | database | `CREATE DATABASE` | `RENAME DATABASE … TO` | `DROP DATABASE` (takes its contents) |
+  | Oracle, SQLite | - | refused: an Oracle schema is a user account, a SQLite database is a file | | |
+
+  Whole databases, PostgreSQL and SQL Server only: `CREATE DATABASE`,
+  `ALTER DATABASE … RENAME TO` (`MODIFY NAME =` on SQL Server),
+  `DROP DATABASE`. The connected database is neither renamed nor
+  dropped (connect to another first), and none of the three runs while
+  the tab is in Manual commit, because the server refuses them inside a
+  transaction: both are refusals in the dialog.
+- *Drop and contents:* the dialog's **Also Drop Everything Inside**
+  checkbox adds `CASCADE` where the engine has it and starts off; where
+  a drop always takes the contents the dialog says so, and where the
+  server refuses a non-empty schema it says that.
+- SQL Server's tree now lists a schema with nothing in it, so one just
+  created is there to be seen.
+- *Out of this cut:* owner, encoding, collation, template and tablespace
+  options on create; moving objects between schemas.

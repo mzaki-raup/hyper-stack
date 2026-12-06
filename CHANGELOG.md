@@ -11,7 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Database: the schema tree creates, renames and drops schemas (databases on MySQL and ClickHouse), and on PostgreSQL and SQL Server a Databases group lists the server's databases and does the same for them. A dialog shows the statement before it runs, a drop asks for the name to be typed, CASCADE is an option that starts off, and what an engine cannot do is disabled with the reason. Palette: Database: New Schema, Database: New Database (FEAT-0104).
+- Database: SQL Server's schema tree lists a schema that holds nothing yet (FEAT-0104).
 
 ## 0.167.1 — 2026-12-06
 

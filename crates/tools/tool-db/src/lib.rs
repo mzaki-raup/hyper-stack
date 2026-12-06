@@ -355,6 +355,70 @@ enum Dialog {
         diffs: Vec<compare::RowDiff>,
         migration: Option<String>,
     },
+    /// Create, rename or drop a schema or a database (FEAT-0104).
+    Container {
+        level: ddlgen::Level,
+        kind: ContainerKind,
+        /// The schema or database acted on; empty for Create.
+        target: String,
+        /// The name typed: the new one for Create and Rename, the
+        /// confirmation for Drop.
+        name: String,
+        cascade: bool,
+        /// Made again when the name or the option changes, not per frame.
+        script: ddlgen::Script,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ContainerKind {
+    Create,
+    Rename,
+    Drop,
+}
+
+/// The tree node that lists the server's databases (FEAT-0104).
+const DATABASES_NODE: &str = "dbs";
+
+/// The change a schema or database dialog describes.
+fn container_op(
+    kind: ContainerKind,
+    target: &str,
+    name: &str,
+    cascade: bool,
+) -> ddlgen::ContainerOp {
+    match kind {
+        ContainerKind::Create => ddlgen::ContainerOp::Create { name: name.into() },
+        ContainerKind::Rename => ddlgen::ContainerOp::Rename {
+            from: target.into(),
+            to: name.into(),
+        },
+        ContainerKind::Drop => ddlgen::ContainerOp::Drop {
+            name: target.into(),
+            cascade,
+        },
+    }
+}
+
+/// The Fluent key of a schema or database action's menu item and title.
+fn container_key(level: ddlgen::Level, kind: ContainerKind) -> &'static str {
+    use ddlgen::Level;
+    match (level, kind) {
+        (Level::Schema, ContainerKind::Create) => "db-new-schema",
+        (Level::Schema, ContainerKind::Rename) => "db-rename-schema",
+        (Level::Schema, ContainerKind::Drop) => "db-drop-schema",
+        (Level::Database, ContainerKind::Create) => "db-new-database",
+        (Level::Database, ContainerKind::Rename) => "db-rename-database",
+        (Level::Database, ContainerKind::Drop) => "db-drop-database",
+    }
+}
+
+fn container_glyph(kind: ContainerKind) -> &'static str {
+    match kind {
+        ContainerKind::Create => ph::PLUS,
+        ContainerKind::Rename => ph::PENCIL_SIMPLE,
+        ContainerKind::Drop => ph::TRASH,
+    }
 }
 
 /// What a pending [`Cmd::Snapshot`] was asked for.
@@ -2399,302 +2463,328 @@ impl DbTool {
         // inside the modal's closure.
         let current_conn = self.state.conn_id.clone();
         let data_engine = self.engine;
-        let modal = egui::Modal::new(egui::Id::new(("db-dialog", self.id))).show(ui.ctx(), |ui| {
-            ui.set_width(520.0);
-            match dialog {
-                Dialog::Confirm {
-                    stmts,
-                    dangerous,
-                    need,
-                    typed,
-                    limit,
-                } => {
-                    ui.heading(s.t("db-confirm-title"));
-                    ui.add_space(4.0);
-                    ui.label(
-                        s.i18n
-                            .t_args("db-confirm-body", &[("conn", &conn), ("env", &env)]),
-                    );
-                    if protected {
-                        ui.colored_label(
-                            theme.env_prod,
-                            format!(
-                                "{} {}",
-                                ph::WARNING,
-                                s.i18n.t_args("db-confirm-protected", &[("env", &env)])
-                            ),
-                        );
-                    }
-                    ui.add_space(6.0);
-                    for (sql, class, _) in dangerous.iter() {
-                        ui.horizontal(|ui| {
-                            ui.colored_label(theme.warning, s.t(class_key(*class)));
-                            ui.label(egui::RichText::new(sql.as_str()).monospace());
-                        });
-                    }
-                    if let Some(name) = need.as_ref() {
-                        ui.add_space(6.0);
-                        ui.label(s.i18n.t_args("db-type-name", &[("name", name)]));
-                        ui.add(
-                            hs_ui::form::line_edit(typed)
-                                .hint_text(name.as_str())
-                                .desired_width(f32::INFINITY),
-                        );
-                    }
-                    ui.add_space(10.0);
-                    let allowed = need.as_ref().is_none_or(|n| typed.trim() == n);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_enabled(
-                                allowed,
-                                egui::Button::new(
-                                    egui::RichText::new(format!(
-                                        "{} {}",
-                                        ph::PLAY,
-                                        s.t("db-run-anyway")
-                                    ))
-                                    .color(egui::Color32::WHITE),
-                                )
-                                .fill(theme.error),
-                            )
-                            .clicked()
-                        {
-                            let stmts = std::mem::take(stmts);
-                            let limit = *limit;
-                            then = Some(Box::new(move |t, s| t.start_run(stmts, limit, s)));
-                        }
-                        if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-                Dialog::AllowWrites => {
-                    ui.heading(s.t("db-allow-writes-title"));
-                    ui.add_space(4.0);
-                    ui.label(
-                        s.i18n
-                            .t_args("db-allow-writes-body", &[("conn", &conn), ("env", &env)]),
-                    );
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if form::danger_button(
-                            ui,
-                            theme,
-                            &format!("{} {}", ph::LOCK_OPEN, s.t("db-allow-writes")),
-                        )
-                        .clicked()
-                        {
-                            then = Some(Box::new(|t, s| {
-                                t.writes_unlocked = true;
-                                t.connect(s);
-                            }));
-                        }
-                        if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-                Dialog::Cell {
-                    title,
-                    text,
-                    bytes,
-                    sniffed,
-                    image_size,
-                } => {
-                    ui.heading(title.as_str());
-                    ui.add_space(4.0);
-                    if let (Some(b), Some(sn)) = (bytes.as_ref(), sniffed.as_ref()) {
-                        let size = match image_size {
-                            Some((w, h)) => format!(" · {w} × {h}"),
-                            None => String::new(),
-                        };
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{} · {}{size}",
-                                sn.label,
-                                human_bytes(b.len())
-                            ))
-                            .color(theme.text_muted),
-                        );
+        // For the schema and database dialog (FEAT-0104).
+        let connected_db = match &shared.lock().status {
+            Some(Status::Ready(info)) => info.database.clone(),
+            _ => String::new(),
+        };
+        let manual_tx = self.state.manual_tx;
+        let read_only = self.read_only_profile || (self.protected && !self.writes_unlocked);
+        // A modal keeps the size it had: the schema and database dialogs
+        // differ in height, so each kind is a modal of its own.
+        let salt: u8 = match dialog {
+            Dialog::Container { kind, .. } => 1 + *kind as u8,
+            _ => 0,
+        };
+        let modal =
+            egui::Modal::new(egui::Id::new(("db-dialog", self.id, salt))).show(ui.ctx(), |ui| {
+                ui.set_width(520.0);
+                match dialog {
+                    Dialog::Confirm {
+                        stmts,
+                        dangerous,
+                        need,
+                        typed,
+                        limit,
+                    } => {
+                        ui.heading(s.t("db-confirm-title"));
                         ui.add_space(4.0);
-                    }
-                    let picture = matches!(
-                        sniffed.as_ref().map(|sn| sn.kind),
-                        Some(hs_core::sniff::Kind::Image | hs_core::sniff::Kind::Svg)
-                    );
-                    egui::ScrollArea::vertical()
-                        .max_height(420.0)
-                        .show(ui, |ui| {
-                            if picture && let Some(b) = bytes.as_ref() {
-                                let ext = sniffed.as_ref().map(|sn| sn.ext).unwrap_or("bin");
-                                let digest = {
-                                    use std::hash::{Hash, Hasher};
-                                    let mut h = std::collections::hash_map::DefaultHasher::new();
-                                    b.hash(&mut h);
-                                    h.finish()
-                                };
-                                let uri = format!("bytes://db-cell-{digest:x}.{ext}");
-                                ui.add(
-                                    egui::Image::from_bytes(uri, b.clone())
-                                        .max_size(egui::vec2(620.0, 400.0))
-                                        .corner_radius(4.0),
-                                );
-                                ui.add_space(6.0);
-                                egui::CollapsingHeader::new(s.t("db-cell-hex"))
-                                    .default_open(false)
-                                    .show(ui, |ui| {
-                                        let mut shown = text.clone();
-                                        ui.add(
-                                            egui::TextEdit::multiline(&mut shown)
-                                                .font(egui::TextStyle::Monospace)
-                                                .desired_width(f32::INFINITY)
-                                                .desired_rows(8),
-                                        );
-                                    });
-                            } else {
-                                let mut shown = text.clone();
-                                ui.add(
-                                    egui::TextEdit::multiline(&mut shown)
-                                        .font(egui::TextStyle::Monospace)
-                                        .desired_width(f32::INFINITY)
-                                        .desired_rows(12),
-                                );
+                        ui.label(
+                            s.i18n
+                                .t_args("db-confirm-body", &[("conn", &conn), ("env", &env)]),
+                        );
+                        if protected {
+                            ui.colored_label(
+                                theme.env_prod,
+                                format!(
+                                    "{} {}",
+                                    ph::WARNING,
+                                    s.i18n.t_args("db-confirm-protected", &[("env", &env)])
+                                ),
+                            );
+                        }
+                        ui.add_space(6.0);
+                        for (sql, class, _) in dangerous.iter() {
+                            ui.horizontal(|ui| {
+                                ui.colored_label(theme.warning, s.t(class_key(*class)));
+                                ui.label(egui::RichText::new(sql.as_str()).monospace());
+                            });
+                        }
+                        if let Some(name) = need.as_ref() {
+                            ui.add_space(6.0);
+                            ui.label(s.i18n.t_args("db-type-name", &[("name", name)]));
+                            ui.add(
+                                hs_ui::form::line_edit(typed)
+                                    .hint_text(name.as_str())
+                                    .desired_width(f32::INFINITY),
+                            );
+                        }
+                        ui.add_space(10.0);
+                        let allowed = need.as_ref().is_none_or(|n| typed.trim() == n);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_enabled(
+                                    allowed,
+                                    egui::Button::new(
+                                        egui::RichText::new(format!(
+                                            "{} {}",
+                                            ph::PLAY,
+                                            s.t("db-run-anyway")
+                                        ))
+                                        .color(egui::Color32::WHITE),
+                                    )
+                                    .fill(theme.error),
+                                )
+                                .clicked()
+                            {
+                                let stmts = std::mem::take(stmts);
+                                let limit = *limit;
+                                then = Some(Box::new(move |t, s| t.start_run(stmts, limit, s)));
+                            }
+                            if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
+                                close = true;
                             }
                         });
-                    ui.add_space(6.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .button(format!("{} {}", ph::COPY, s.t("db-copy")))
-                            .clicked()
-                        {
-                            ui.ctx().copy_text(text.clone());
-                        }
-                        if let (Some(b), Some(sn)) = (bytes.as_ref(), sniffed.as_ref())
-                            && let Some(path) = hs_core::file_dialog::one(
-                                ("db-cell-save", self.id),
-                                ui.button(format!("{} {}", ph::FLOPPY_DISK, s.t("db-cell-save")))
-                                    .tip(s.t("db-cell-save-tip"))
-                                    .clicked(),
-                                || {
-                                    hs_core::file_dialog::Dialog::new()
-                                        .set_file_name(format!("cell.{}", sn.ext))
-                                        .add_filter(sn.label, &[sn.ext])
-                                        .save_file()
-                                },
-                            )
-                        {
-                            match std::fs::write(&path, b) {
-                                Ok(()) => cx.toast(
-                                    ToastLevel::Success,
-                                    s.i18n.t_args(
-                                        "db-cell-saved",
-                                        &[("path", &path.display().to_string())],
-                                    ),
-                                ),
-                                Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
-                            }
-                        }
-                        if ui.button(format!("{} {}", ph::X, s.t("close"))).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-                Dialog::Import(imp) => {
-                    ui.heading(s.i18n.t_args("db-import-title", &[("table", &imp.label)]));
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new(s.t("db-import-file")).color(theme.text_muted),
-                        );
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(imp.path.to_string_lossy()).monospace(),
-                            )
-                            .truncate(),
-                        );
-                    });
-                    // The table's columns arrive from the runner; the first
-                    // mapping is guessed from the header.
-                    if imp.columns.is_none()
-                        && let Some(load) = shared.lock().nodes.get(&imp.node).cloned()
-                    {
-                        match load {
-                            Load::Ready(cols) => {
-                                let names: Vec<String> = cols.into_iter().map(|c| c.name).collect();
-                                let headers = imp
-                                    .preview
-                                    .as_ref()
-                                    .map(|p| p.headers.clone())
-                                    .unwrap_or_default();
-                                imp.mapping =
-                                    import::guess_mapping(&names, &headers, imp.opts.header);
-                                imp.columns = Some(names);
-                            }
-                            Load::Failed(e) => {
-                                imp.columns = Some(Vec::new());
-                                imp.preview = Err(e);
-                            }
-                            _ => {}
-                        }
                     }
-                    let before = imp.opts.clone();
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut imp.opts.header, s.t("db-import-header"));
-                        ui.separator();
-                        ui.label(s.t("db-import-delimiter"));
-                        for (d, label) in [(b',', ","), (b';', ";"), (b'\t', "Tab"), (b'|', "|")] {
-                            if hs_ui::form::add_selectable(
+                    Dialog::AllowWrites => {
+                        ui.heading(s.t("db-allow-writes-title"));
+                        ui.add_space(4.0);
+                        ui.label(
+                            s.i18n
+                                .t_args("db-allow-writes-body", &[("conn", &conn), ("env", &env)]),
+                        );
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if form::danger_button(
                                 ui,
-                                egui::Button::selectable(imp.opts.delimiter == d, label),
+                                theme,
+                                &format!("{} {}", ph::LOCK_OPEN, s.t("db-allow-writes")),
                             )
                             .clicked()
                             {
-                                imp.opts.delimiter = d;
+                                then = Some(Box::new(|t, s| {
+                                    t.writes_unlocked = true;
+                                    t.connect(s);
+                                }));
+                            }
+                            if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                    Dialog::Cell {
+                        title,
+                        text,
+                        bytes,
+                        sniffed,
+                        image_size,
+                    } => {
+                        ui.heading(title.as_str());
+                        ui.add_space(4.0);
+                        if let (Some(b), Some(sn)) = (bytes.as_ref(), sniffed.as_ref()) {
+                            let size = match image_size {
+                                Some((w, h)) => format!(" · {w} × {h}"),
+                                None => String::new(),
+                            };
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} · {}{size}",
+                                    sn.label,
+                                    human_bytes(b.len())
+                                ))
+                                .color(theme.text_muted),
+                            );
+                            ui.add_space(4.0);
+                        }
+                        let picture = matches!(
+                            sniffed.as_ref().map(|sn| sn.kind),
+                            Some(hs_core::sniff::Kind::Image | hs_core::sniff::Kind::Svg)
+                        );
+                        egui::ScrollArea::vertical()
+                            .max_height(420.0)
+                            .show(ui, |ui| {
+                                if picture && let Some(b) = bytes.as_ref() {
+                                    let ext = sniffed.as_ref().map(|sn| sn.ext).unwrap_or("bin");
+                                    let digest = {
+                                        use std::hash::{Hash, Hasher};
+                                        let mut h =
+                                            std::collections::hash_map::DefaultHasher::new();
+                                        b.hash(&mut h);
+                                        h.finish()
+                                    };
+                                    let uri = format!("bytes://db-cell-{digest:x}.{ext}");
+                                    ui.add(
+                                        egui::Image::from_bytes(uri, b.clone())
+                                            .max_size(egui::vec2(620.0, 400.0))
+                                            .corner_radius(4.0),
+                                    );
+                                    ui.add_space(6.0);
+                                    egui::CollapsingHeader::new(s.t("db-cell-hex"))
+                                        .default_open(false)
+                                        .show(ui, |ui| {
+                                            let mut shown = text.clone();
+                                            ui.add(
+                                                egui::TextEdit::multiline(&mut shown)
+                                                    .font(egui::TextStyle::Monospace)
+                                                    .desired_width(f32::INFINITY)
+                                                    .desired_rows(8),
+                                            );
+                                        });
+                                } else {
+                                    let mut shown = text.clone();
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut shown)
+                                            .font(egui::TextStyle::Monospace)
+                                            .desired_width(f32::INFINITY)
+                                            .desired_rows(12),
+                                    );
+                                }
+                            });
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .button(format!("{} {}", ph::COPY, s.t("db-copy")))
+                                .clicked()
+                            {
+                                ui.ctx().copy_text(text.clone());
+                            }
+                            if let (Some(b), Some(sn)) = (bytes.as_ref(), sniffed.as_ref())
+                                && let Some(path) = hs_core::file_dialog::one(
+                                    ("db-cell-save", self.id),
+                                    ui.button(format!(
+                                        "{} {}",
+                                        ph::FLOPPY_DISK,
+                                        s.t("db-cell-save")
+                                    ))
+                                    .tip(s.t("db-cell-save-tip"))
+                                    .clicked(),
+                                    || {
+                                        hs_core::file_dialog::Dialog::new()
+                                            .set_file_name(format!("cell.{}", sn.ext))
+                                            .add_filter(sn.label, &[sn.ext])
+                                            .save_file()
+                                    },
+                                )
+                            {
+                                match std::fs::write(&path, b) {
+                                    Ok(()) => cx.toast(
+                                        ToastLevel::Success,
+                                        s.i18n.t_args(
+                                            "db-cell-saved",
+                                            &[("path", &path.display().to_string())],
+                                        ),
+                                    ),
+                                    Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
+                                }
+                            }
+                            if ui.button(format!("{} {}", ph::X, s.t("close"))).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                    Dialog::Import(imp) => {
+                        ui.heading(s.i18n.t_args("db-import-title", &[("table", &imp.label)]));
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(s.t("db-import-file")).color(theme.text_muted),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(imp.path.to_string_lossy()).monospace(),
+                                )
+                                .truncate(),
+                            );
+                        });
+                        // The table's columns arrive from the runner; the first
+                        // mapping is guessed from the header.
+                        if imp.columns.is_none()
+                            && let Some(load) = shared.lock().nodes.get(&imp.node).cloned()
+                        {
+                            match load {
+                                Load::Ready(cols) => {
+                                    let names: Vec<String> =
+                                        cols.into_iter().map(|c| c.name).collect();
+                                    let headers = imp
+                                        .preview
+                                        .as_ref()
+                                        .map(|p| p.headers.clone())
+                                        .unwrap_or_default();
+                                    imp.mapping =
+                                        import::guess_mapping(&names, &headers, imp.opts.header);
+                                    imp.columns = Some(names);
+                                }
+                                Load::Failed(e) => {
+                                    imp.columns = Some(Vec::new());
+                                    imp.preview = Err(e);
+                                }
+                                _ => {}
                             }
                         }
-                    });
-                    hs_ui::form::centred_row(ui, |ui| {
-                        ui.checkbox(&mut imp.opts.empty_as_null, s.t("db-import-empty-null"));
-                        ui.separator();
-                        ui.label(s.t("db-import-batch"));
-                        ui.add(egui::DragValue::new(&mut imp.opts.batch).range(1..=5000));
-                    });
-                    if imp.opts != before {
-                        imp.preview = import::preview(&imp.path, &imp.opts, 5);
-                        if let (Some(cols), Ok(p)) = (&imp.columns, &imp.preview)
-                            && imp.opts.header != before.header
-                        {
-                            imp.mapping = import::guess_mapping(cols, &p.headers, imp.opts.header);
+                        let before = imp.opts.clone();
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut imp.opts.header, s.t("db-import-header"));
+                            ui.separator();
+                            ui.label(s.t("db-import-delimiter"));
+                            for (d, label) in
+                                [(b',', ","), (b';', ";"), (b'\t', "Tab"), (b'|', "|")]
+                            {
+                                if hs_ui::form::add_selectable(
+                                    ui,
+                                    egui::Button::selectable(imp.opts.delimiter == d, label),
+                                )
+                                .clicked()
+                                {
+                                    imp.opts.delimiter = d;
+                                }
+                            }
+                        });
+                        hs_ui::form::centred_row(ui, |ui| {
+                            ui.checkbox(&mut imp.opts.empty_as_null, s.t("db-import-empty-null"));
+                            ui.separator();
+                            ui.label(s.t("db-import-batch"));
+                            ui.add(egui::DragValue::new(&mut imp.opts.batch).range(1..=5000));
+                        });
+                        if imp.opts != before {
+                            imp.preview = import::preview(&imp.path, &imp.opts, 5);
+                            if let (Some(cols), Ok(p)) = (&imp.columns, &imp.preview)
+                                && imp.opts.header != before.header
+                            {
+                                imp.mapping =
+                                    import::guess_mapping(cols, &p.headers, imp.opts.header);
+                            }
                         }
-                    }
-                    ui.add_space(6.0);
-                    match (&imp.columns, &imp.preview) {
-                        (None, _) => {
-                            hs_ui::form::centred_row(ui, |ui| {
-                                ui.spinner();
-                                ui.label(s.t("db-import-loading"));
-                            });
-                        }
-                        (_, Err(e)) => {
-                            ui.colored_label(theme.error, e);
-                        }
-                        (Some(cols), Ok(p)) => {
-                            ui.label(egui::RichText::new(s.t("db-import-mapping")).strong());
-                            egui::ScrollArea::vertical()
-                                .id_salt("db-import-mapping")
-                                .max_height(220.0)
-                                .show(ui, |ui| {
-                                    egui::Grid::new("db-import-map-grid")
-                                        .num_columns(2)
-                                        .spacing([12.0, 4.0])
-                                        .show(ui, |ui| {
-                                            for (ci, c) in cols.iter().enumerate() {
-                                                ui.label(egui::RichText::new(c).monospace());
-                                                let m = imp.mapping.get(ci).copied().flatten();
-                                                let shown = m
-                                                    .and_then(|fi| p.headers.get(fi).cloned())
-                                                    .unwrap_or_else(|| s.t("db-import-skip"));
-                                                egui::ComboBox::from_id_salt(("db-import-map", ci))
+                        ui.add_space(6.0);
+                        match (&imp.columns, &imp.preview) {
+                            (None, _) => {
+                                hs_ui::form::centred_row(ui, |ui| {
+                                    ui.spinner();
+                                    ui.label(s.t("db-import-loading"));
+                                });
+                            }
+                            (_, Err(e)) => {
+                                ui.colored_label(theme.error, e);
+                            }
+                            (Some(cols), Ok(p)) => {
+                                ui.label(egui::RichText::new(s.t("db-import-mapping")).strong());
+                                egui::ScrollArea::vertical()
+                                    .id_salt("db-import-mapping")
+                                    .max_height(220.0)
+                                    .show(ui, |ui| {
+                                        egui::Grid::new("db-import-map-grid")
+                                            .num_columns(2)
+                                            .spacing([12.0, 4.0])
+                                            .show(ui, |ui| {
+                                                for (ci, c) in cols.iter().enumerate() {
+                                                    ui.label(egui::RichText::new(c).monospace());
+                                                    let m = imp.mapping.get(ci).copied().flatten();
+                                                    let shown = m
+                                                        .and_then(|fi| p.headers.get(fi).cloned())
+                                                        .unwrap_or_else(|| s.t("db-import-skip"));
+                                                    egui::ComboBox::from_id_salt((
+                                                        "db-import-map",
+                                                        ci,
+                                                    ))
                                                     .selected_text(shown)
                                                     .width(220.0)
                                                     .show_ui(ui, |ui| {
@@ -2724,620 +2814,791 @@ impl DbTool {
                                                             }
                                                         }
                                                     });
-                                                ui.end_row();
-                                            }
-                                        });
-                                });
-                            ui.add_space(6.0);
-                            ui.label(egui::RichText::new(s.t("db-import-preview")).strong());
-                            egui::ScrollArea::horizontal()
-                                .id_salt("db-import-preview")
-                                .show(ui, |ui| {
-                                    egui::Grid::new("db-import-preview-grid")
-                                        .striped(true)
-                                        .spacing([12.0, 2.0])
-                                        .show(ui, |ui| {
-                                            for h in &p.headers {
-                                                ui.label(egui::RichText::new(h).strong().small());
-                                            }
-                                            ui.end_row();
-                                            for r in &p.rows {
-                                                for v in r {
+                                                    ui.end_row();
+                                                }
+                                            });
+                                    });
+                                ui.add_space(6.0);
+                                ui.label(egui::RichText::new(s.t("db-import-preview")).strong());
+                                egui::ScrollArea::horizontal()
+                                    .id_salt("db-import-preview")
+                                    .show(ui, |ui| {
+                                        egui::Grid::new("db-import-preview-grid")
+                                            .striped(true)
+                                            .spacing([12.0, 2.0])
+                                            .show(ui, |ui| {
+                                                for h in &p.headers {
                                                     ui.label(
-                                                        egui::RichText::new(v).small().monospace(),
+                                                        egui::RichText::new(h).strong().small(),
                                                     );
                                                 }
                                                 ui.end_row();
+                                                for r in &p.rows {
+                                                    for v in r {
+                                                        ui.label(
+                                                            egui::RichText::new(v)
+                                                                .small()
+                                                                .monospace(),
+                                                        );
+                                                    }
+                                                    ui.end_row();
+                                                }
+                                            });
+                                    });
+                            }
+                        }
+                        ui.add_space(12.0);
+                        let can = imp.columns.is_some()
+                            && imp.preview.is_ok()
+                            && imp.mapping.iter().any(Option::is_some);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_enabled(
+                                    can,
+                                    egui::Button::new(format!(
+                                        "{} {}",
+                                        ph::DOWNLOAD_SIMPLE,
+                                        s.t("db-import-run")
+                                    )),
+                                )
+                                .clicked()
+                            {
+                                let st = imp.clone();
+                                then = Some(Box::new(move |t: &mut DbTool, s: &Services| {
+                                    t.import_job(st, s);
+                                }));
+                            }
+                            if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
+                                close = true;
+                            }
+                            if imp.columns.is_some() && !can && imp.preview.is_ok() {
+                                ui.label(
+                                    egui::RichText::new(s.t("db-import-nothing"))
+                                        .color(theme.text_muted),
+                                );
+                            }
+                        });
+                    }
+                    Dialog::EditCell {
+                        result,
+                        row,
+                        col,
+                        text,
+                        null,
+                    } => {
+                        ui.heading(s.t("db-edit-title"));
+                        ui.add_space(6.0);
+                        ui.add_enabled(
+                            !*null,
+                            egui::TextEdit::multiline(text)
+                                .code_editor()
+                                .desired_rows(4)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.checkbox(null, s.t("db-edit-null"));
+                        ui.add_space(12.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if form::primary_button(
+                                ui,
+                                theme,
+                                &format!("{} {}", ph::FLOPPY_DISK, s.t("save")),
+                            )
+                            .clicked()
+                            {
+                                let (i, r, c, t, n) = (*result, *row, *col, text.clone(), *null);
+                                then = Some(Box::new(move |tool: &mut DbTool, _s: &Services| {
+                                    tool.apply_cell_edit(i, r, c, &t, n);
+                                }));
+                            }
+                            if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                    Dialog::Review { result, sql } => {
+                        ui.heading(s.t("db-edit-review-title"));
+                        ui.add_space(4.0);
+                        ui.label(
+                            s.i18n
+                                .t_args("db-edit-review-body", &[("conn", &conn), ("env", &env)]),
+                        );
+                        ui.add_space(4.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("db-edit-review")
+                            .max_height(260.0)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::TextEdit::multiline(sql)
+                                        .code_editor()
+                                        .desired_width(f32::INFINITY)
+                                        .interactive(false),
+                                );
+                            });
+                        ui.add_space(12.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if form::primary_button(
+                                ui,
+                                theme,
+                                &format!("{} {}", ph::CHECK, s.t("db-edit-apply")),
+                            )
+                            .clicked()
+                            {
+                                let (i, text) = (*result, sql.clone());
+                                then = Some(Box::new(move |tool: &mut DbTool, s: &Services| {
+                                    tool.apply_edits(i, &text, s);
+                                }));
+                            }
+                            if ui
+                                .button(format!("{} {}", ph::COPY, s.t("db-edit-copy-sql")))
+                                .clicked()
+                            {
+                                ui.ctx().copy_text(sql.clone());
+                            }
+                            if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                    Dialog::Container {
+                        level,
+                        kind,
+                        target,
+                        name,
+                        cascade,
+                        script,
+                    } => {
+                        let (level, kind) = (*level, *kind);
+                        ui.heading(s.t(container_key(level, kind)).trim_end_matches('…'));
+                        ui.add_space(4.0);
+                        ui.label(
+                            s.i18n
+                                .t_args("db-confirm-body", &[("conn", &conn), ("env", &env)]),
+                        );
+                        ui.add_space(form::ROW_GAP);
+                        let mut changed = false;
+                        form::field_grid(ui, "db-container", |ui| {
+                            if kind != ContainerKind::Create {
+                                form::label(ui, &s.t("db-container-name"));
+                                ui.label(egui::RichText::new(target.as_str()).strong());
+                                ui.end_row();
+                            }
+                            if kind != ContainerKind::Drop {
+                                form::label(
+                                    ui,
+                                    &s.t(if kind == ContainerKind::Create {
+                                        "db-container-name"
+                                    } else {
+                                        "db-container-new-name"
+                                    }),
+                                );
+                                let r = ui.add(
+                                    form::line_edit(name).desired_width(form::FIELD_MIN_WIDTH),
+                                );
+                                // The dialog opens ready to type in.
+                                if ui.memory(|m| m.focused().is_none()) {
+                                    r.request_focus();
+                                }
+                                changed |= r.changed();
+                                ui.end_row();
+                            }
+                        });
+                        if kind == ContainerKind::Drop {
+                            ui.add_space(form::ROW_GAP);
+                            if ddlgen::has_cascade(data_engine, level) {
+                                changed |=
+                                    ui.checkbox(cascade, s.t("db-container-cascade")).changed();
+                            } else if ddlgen::drop_takes_contents(data_engine, level) {
+                                ui.colored_label(
+                                    theme.warning,
+                                    format!(
+                                        "{} {}",
+                                        ph::WARNING,
+                                        s.i18n.t_args("db-container-contents", &[("name", target)])
+                                    ),
+                                );
+                            } else {
+                                ui.label(
+                                    egui::RichText::new(
+                                        s.i18n.t_args("db-container-restrict", &[("name", target)]),
+                                    )
+                                    .weak(),
+                                );
+                            }
+                        }
+                        if changed {
+                            *script = ddlgen::container_ddl(
+                                data_engine,
+                                level,
+                                &container_op(kind, target, name, *cascade),
+                                ddlgen::ContainerCx {
+                                    connected: &connected_db,
+                                    manual_tx,
+                                },
+                            );
+                        }
+                        ui.add_space(form::ROW_GAP);
+                        ui.label(egui::RichText::new(s.t("db-designer-script")).strong());
+                        ui.add_space(4.0);
+                        for r in &script.refused {
+                            ui.colored_label(theme.warning, format!("{} {r}", ph::WARNING));
+                            ui.add_space(4.0);
+                        }
+                        form::well(ui, theme, None, |ui| {
+                            if script.statements.is_empty() {
+                                ui.label(egui::RichText::new(s.t("db-container-empty")).weak());
+                            } else {
+                                ui.label(
+                                    egui::RichText::new(script.statements.join("\n")).monospace(),
+                                );
+                            }
+                        });
+                        if kind == ContainerKind::Drop {
+                            ui.add_space(form::ROW_GAP);
+                            ui.label(s.i18n.t_args("db-type-name", &[("name", target)]));
+                            ui.add_space(4.0);
+                            let r = ui.add(
+                                form::line_edit(name)
+                                    .hint_text(target.as_str())
+                                    .desired_width(f32::INFINITY),
+                            );
+                            if ui.memory(|m| m.focused().is_none()) {
+                                r.request_focus();
+                            }
+                        }
+                        if read_only {
+                            ui.add_space(form::ROW_GAP);
+                            ui.colored_label(theme.warning, s.t("db-designer-read-only"));
+                        }
+                        ui.add_space(12.0);
+                        let runnable = script.refused.is_empty() && !script.statements.is_empty();
+                        let ready = runnable
+                            && !read_only
+                            && (kind != ContainerKind::Drop || name.trim() == target.as_str());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let label = format!("{} {}", ph::CHECK, s.t("db-designer-apply"));
+                            let apply = ui
+                                .add_enabled_ui(ready, |ui| {
+                                    if kind == ContainerKind::Drop {
+                                        form::danger_button(ui, theme, &label)
+                                    } else {
+                                        form::primary_button(ui, theme, &label)
+                                    }
+                                })
+                                .inner;
+                            if apply.clicked() {
+                                // Through the query path: guarded, cancellable,
+                                // and the tree reads again when the run ends.
+                                let sql = script.statements.join("\n");
+                                then = Some(Box::new(move |tool: &mut DbTool, s: &Services| {
+                                    tool.run_in_new_tab(&sql, s);
+                                }));
+                            }
+                            ui.add_space(form::BUTTON_GAP);
+                            let copy = ui
+                                .add_enabled_ui(!script.statements.is_empty(), |ui| {
+                                    form::button(ui, theme, ph::COPY, &s.t("db-designer-copy"))
+                                })
+                                .inner;
+                            if copy.clicked() {
+                                ui.ctx().copy_text(script.statements.join("\n"));
+                            }
+                            ui.add_space(form::BUTTON_GAP);
+                            if form::button(ui, theme, ph::X, &s.t("cancel")).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                    Dialog::SaveQuery { name } => {
+                        ui.heading(s.t("db-save-query"));
+                        ui.add_space(6.0);
+                        let r = ui.add(
+                            hs_ui::form::line_edit(name)
+                                .hint_text(s.t("db-query-name"))
+                                .desired_width(f32::INFINITY),
+                        );
+                        if name.is_empty() && !r.has_focus() {
+                            r.request_focus();
+                        }
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        ui.add_space(10.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if (form::primary_button(
+                                ui,
+                                theme,
+                                &format!("{} {}", ph::FLOPPY_DISK, s.t("save")),
+                            )
+                            .clicked()
+                                || enter)
+                                && !name.trim().is_empty()
+                            {
+                                let n = name.trim().to_string();
+                                then = Some(Box::new(move |t, s| {
+                                    if let Err(e) = t.save_query(s, Some(n)) {
+                                        t.shared.lock().messages.push((false, e));
+                                    }
+                                }));
+                            }
+                            if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                    Dialog::Ddl {
+                        snap,
+                        dialect,
+                        opts,
+                        sql,
+                        skipped,
+                    } => {
+                        ui.set_width(700.0);
+                        ui.heading(s.t("db-ddl-title"));
+                        ui.add_space(4.0);
+                        ui.label(s.i18n.t_args("db-ddl-body", &[("schema", &snap.schema)]));
+                        if *skipped > 0 {
+                            ui.colored_label(
+                                theme.warning,
+                                s.i18n.t_args(
+                                    "db-snapshot-capped",
+                                    &[("count", &skipped.to_string())],
+                                ),
+                            );
+                        }
+                        ui.add_space(6.0);
+                        let before = (*dialect, *opts);
+                        hs_ui::form::centred_row(ui, |ui| {
+                            ui.label(s.t("db-ddl-dialect"));
+                            let mark = |e: Engine| {
+                                hs_ui::form::Mark::conn(
+                                    hs_ui::icons::conn_icon("db", e.id()),
+                                    theme,
+                                )
+                            };
+                            hs_ui::form::mark_combo(
+                                ui,
+                                egui::ComboBox::from_id_salt("db-ddl-dialect"),
+                                mark(*dialect),
+                                dialect.label(),
+                                |ui| {
+                                    for e in Engine::ALL {
+                                        hs_ui::form::mark_selectable_value(
+                                            ui,
+                                            dialect,
+                                            e,
+                                            mark(e),
+                                            e.label(),
+                                        );
+                                    }
+                                },
+                            );
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.checkbox(&mut opts.if_not_exists, s.t("db-ddl-if-not-exists"));
+                            ui.add_space(hs_ui::form::OPTION_GAP);
+                            ui.checkbox(&mut opts.drop_first, s.t("db-ddl-drop-first"));
+                            ui.add_space(hs_ui::form::OPTION_GAP);
+                            ui.checkbox(&mut opts.indexes, s.t("db-ddl-indexes"));
+                            ui.add_space(hs_ui::form::OPTION_GAP);
+                            ui.checkbox(&mut opts.foreign_keys, s.t("db-ddl-keys"));
+                        });
+                        // Only re-walk the schema when something actually changed.
+                        if before != (*dialect, *opts) {
+                            *sql = ddlgen::script(snap, *dialect, opts);
+                        }
+                        if *dialect != snap.engine {
+                            ui.add_space(4.0);
+                            ui.colored_label(theme.text_muted, s.t("db-ddl-types-kept"));
+                        }
+                        ui.add_space(6.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("db-ddl-sql")
+                            .max_height(320.0)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::TextEdit::multiline(sql)
+                                        .code_editor()
+                                        .desired_width(f32::INFINITY)
+                                        .interactive(false),
+                                );
+                            });
+                        ui.add_space(12.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if form::primary_button(
+                                ui,
+                                theme,
+                                &format!("{} {}", ph::ARROW_SQUARE_OUT, s.t("db-ddl-to-editor")),
+                            )
+                            .clicked()
+                            {
+                                let text = sql.clone();
+                                then = Some(Box::new(move |t: &mut DbTool, _s: &Services| {
+                                    t.insert_text(&text);
+                                }));
+                            }
+                            if ui.button(format!("{} {}", ph::COPY, s.t("copy"))).clicked() {
+                                ui.ctx().copy_text(sql.clone());
+                            }
+                            if ui.button(format!("{} {}", ph::X, s.t("close"))).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                    Dialog::ComparePick {
+                        table,
+                        schema,
+                        conn_id,
+                        other_schema,
+                        limit,
+                        error,
+                    } => {
+                        let data = table.is_some();
+                        ui.heading(s.t(if data {
+                            "db-cmp-data-title"
+                        } else {
+                            "db-cmp-schema-title"
+                        }));
+                        ui.add_space(4.0);
+                        ui.label(match table.as_deref() {
+                            Some(t) => s.i18n.t_args("db-cmp-data-body", &[("table", t)]),
+                            None => s.i18n.t_args("db-cmp-schema-body", &[("schema", schema)]),
+                        });
+                        ui.add_space(8.0);
+                        // Every other saved database profile is a candidate; the
+                        // tab's own connection is the source, so it is not one.
+                        let others: Vec<(String, String, hs_ui::icons::ConnIcon)> = {
+                            let conns = s.connections.read();
+                            conns
+                                .all()
+                                .iter()
+                                .filter(|c| c.kind == "db")
+                                .filter(|c| Some(c.id.as_str()) != current_conn.as_deref())
+                                .map(|c| {
+                                    let icon = hs_ui::icons::profile_conn_icon(c);
+                                    (c.id.clone(), c.name.clone(), icon)
+                                })
+                                .collect()
+                        };
+                        let selected = others.iter().find(|(id, ..)| id == conn_id);
+                        // No target yet: the database kind's own mark.
+                        let selected_mark = hs_ui::form::Mark::conn(
+                            selected.map_or(hs_ui::icons::conn_icon("db", ""), |(.., icon)| *icon),
+                            theme,
+                        );
+                        let selected = selected
+                            .map(|(_, n, _)| n.clone())
+                            .unwrap_or_else(|| s.t("db-cmp-pick-target"));
+                        form::field_grid(ui, "db-cmp-pick-grid", |ui| {
+                            ui.label(s.t("db-cmp-target"));
+                            hs_ui::form::mark_combo(
+                                ui,
+                                egui::ComboBox::from_id_salt("db-cmp-target").width(260.0),
+                                selected_mark,
+                                selected,
+                                |ui| {
+                                    for (id, name, icon) in &others {
+                                        hs_ui::form::mark_selectable_value(
+                                            ui,
+                                            conn_id,
+                                            id.clone(),
+                                            hs_ui::form::Mark::conn(*icon, theme),
+                                            name,
+                                        );
+                                    }
+                                },
+                            );
+                            ui.end_row();
+                            ui.label(s.t("db-cmp-target-schema"));
+                            ui.add(
+                                hs_ui::form::line_edit(other_schema)
+                                    .hint_text(schema.as_str())
+                                    .desired_width(260.0),
+                            );
+                            ui.end_row();
+                            if data {
+                                ui.label(s.t("db-cmp-limit"));
+                                ui.add(hs_ui::form::line_edit(limit).desired_width(100.0));
+                                ui.end_row();
+                            }
+                        });
+                        if others.is_empty() {
+                            ui.add_space(6.0);
+                            ui.colored_label(theme.text_muted, s.t("db-cmp-no-others"));
+                        }
+                        if let Some(e) = error.as_ref() {
+                            ui.add_space(6.0);
+                            ui.colored_label(theme.error, e);
+                        }
+                        ui.add_space(12.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let ready = !conn_id.is_empty();
+                            // The form button: its accessible name is the
+                            // label alone, without the glyph.
+                            if ui
+                                .add_enabled_ui(ready, |ui| {
+                                    form::button(ui, theme, ph::PLAY, &s.t("db-cmp-run"))
+                                })
+                                .inner
+                                .clicked()
+                            {
+                                let (t, sc, id) = (table.clone(), schema.clone(), conn_id.clone());
+                                let osc = if other_schema.trim().is_empty() {
+                                    schema.clone()
+                                } else {
+                                    other_schema.clone()
+                                };
+                                let n = limit.trim().parse().unwrap_or(DATA_COMPARE_LIMIT);
+                                then = Some(Box::new(move |tool: &mut DbTool, s: &Services| {
+                                    if let Err(e) = tool.start_compare(t, &sc, &id, &osc, n, s) {
+                                        tool.shared.lock().messages.push((false, e));
+                                    }
+                                }));
+                            }
+                            if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                    Dialog::Compare {
+                        out,
+                        diffs,
+                        migration,
+                    } => {
+                        ui.set_width(760.0);
+                        ui.heading(s.t("db-cmp-schema-title"));
+                        ui.add_space(4.0);
+                        ui.label(s.i18n.t_args(
+                            "db-cmp-sides",
+                            &[("source", &conn), ("target", &out.target_label)],
+                        ));
+                        ui.add_space(6.0);
+                        if diffs.is_empty() {
+                            ui.colored_label(theme.success, s.t("db-cmp-same"));
+                        } else {
+                            ui.label(
+                                s.i18n
+                                    .t_args("db-cmp-count", &[("count", &diffs.len().to_string())]),
+                            );
+                            ui.add_space(4.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt("db-cmp-list")
+                                .max_height(300.0)
+                                .show(ui, |ui| {
+                                    egui::Grid::new("db-cmp-grid")
+                                        .striped(true)
+                                        .num_columns(5)
+                                        .spacing([12.0, 3.0])
+                                        .show(ui, |ui| {
+                                            for h in [
+                                                "db-cmp-h-side",
+                                                "db-cmp-h-kind",
+                                                "db-cmp-h-name",
+                                                "db-cmp-h-source",
+                                                "db-cmp-h-target",
+                                            ] {
+                                                ui.label(
+                                                    egui::RichText::new(s.t(h)).strong().small(),
+                                                );
+                                            }
+                                            ui.end_row();
+                                            for d in diffs.iter() {
+                                                ui.colored_label(
+                                                    side_colour(d.side, theme),
+                                                    s.t(d.side.label_key()),
+                                                );
+                                                ui.label(s.t(d.kind.label_key()));
+                                                let name = if d.item.is_empty() {
+                                                    d.table.clone()
+                                                } else {
+                                                    format!("{}.{}", d.table, d.item)
+                                                };
+                                                ui.label(
+                                                    egui::RichText::new(name).monospace().small(),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(&d.source)
+                                                        .monospace()
+                                                        .small(),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(&d.target)
+                                                        .monospace()
+                                                        .small(),
+                                                );
+                                                ui.end_row();
                                             }
                                         });
                                 });
                         }
-                    }
-                    ui.add_space(12.0);
-                    let can = imp.columns.is_some()
-                        && imp.preview.is_ok()
-                        && imp.mapping.iter().any(Option::is_some);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_enabled(
-                                can,
-                                egui::Button::new(format!(
-                                    "{} {}",
-                                    ph::DOWNLOAD_SIMPLE,
-                                    s.t("db-import-run")
-                                )),
-                            )
-                            .clicked()
-                        {
-                            let st = imp.clone();
-                            then = Some(Box::new(move |t: &mut DbTool, s: &Services| {
-                                t.import_job(st, s);
-                            }));
-                        }
-                        if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
-                            close = true;
-                        }
-                        if imp.columns.is_some() && !can && imp.preview.is_ok() {
-                            ui.label(
-                                egui::RichText::new(s.t("db-import-nothing"))
-                                    .color(theme.text_muted),
-                            );
-                        }
-                    });
-                }
-                Dialog::EditCell {
-                    result,
-                    row,
-                    col,
-                    text,
-                    null,
-                } => {
-                    ui.heading(s.t("db-edit-title"));
-                    ui.add_space(6.0);
-                    ui.add_enabled(
-                        !*null,
-                        egui::TextEdit::multiline(text)
-                            .code_editor()
-                            .desired_rows(4)
-                            .desired_width(f32::INFINITY),
-                    );
-                    ui.checkbox(null, s.t("db-edit-null"));
-                    ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if form::primary_button(
-                            ui,
-                            theme,
-                            &format!("{} {}", ph::FLOPPY_DISK, s.t("save")),
-                        )
-                        .clicked()
-                        {
-                            let (i, r, c, t, n) = (*result, *row, *col, text.clone(), *null);
-                            then = Some(Box::new(move |tool: &mut DbTool, _s: &Services| {
-                                tool.apply_cell_edit(i, r, c, &t, n);
-                            }));
-                        }
-                        if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-                Dialog::Review { result, sql } => {
-                    ui.heading(s.t("db-edit-review-title"));
-                    ui.add_space(4.0);
-                    ui.label(
-                        s.i18n
-                            .t_args("db-edit-review-body", &[("conn", &conn), ("env", &env)]),
-                    );
-                    ui.add_space(4.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt("db-edit-review")
-                        .max_height(260.0)
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::TextEdit::multiline(sql)
-                                    .code_editor()
-                                    .desired_width(f32::INFINITY)
-                                    .interactive(false),
-                            );
-                        });
-                    ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if form::primary_button(
-                            ui,
-                            theme,
-                            &format!("{} {}", ph::CHECK, s.t("db-edit-apply")),
-                        )
-                        .clicked()
-                        {
-                            let (i, text) = (*result, sql.clone());
-                            then = Some(Box::new(move |tool: &mut DbTool, s: &Services| {
-                                tool.apply_edits(i, &text, s);
-                            }));
-                        }
-                        if ui
-                            .button(format!("{} {}", ph::COPY, s.t("db-edit-copy-sql")))
-                            .clicked()
-                        {
-                            ui.ctx().copy_text(sql.clone());
-                        }
-                        if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-                Dialog::SaveQuery { name } => {
-                    ui.heading(s.t("db-save-query"));
-                    ui.add_space(6.0);
-                    let r = ui.add(
-                        hs_ui::form::line_edit(name)
-                            .hint_text(s.t("db-query-name"))
-                            .desired_width(f32::INFINITY),
-                    );
-                    if name.is_empty() && !r.has_focus() {
-                        r.request_focus();
-                    }
-                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    ui.add_space(10.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if (form::primary_button(
-                            ui,
-                            theme,
-                            &format!("{} {}", ph::FLOPPY_DISK, s.t("save")),
-                        )
-                        .clicked()
-                            || enter)
-                            && !name.trim().is_empty()
-                        {
-                            let n = name.trim().to_string();
-                            then = Some(Box::new(move |t, s| {
-                                if let Err(e) = t.save_query(s, Some(n)) {
-                                    t.shared.lock().messages.push((false, e));
-                                }
-                            }));
-                        }
-                        if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-                Dialog::Ddl {
-                    snap,
-                    dialect,
-                    opts,
-                    sql,
-                    skipped,
-                } => {
-                    ui.set_width(700.0);
-                    ui.heading(s.t("db-ddl-title"));
-                    ui.add_space(4.0);
-                    ui.label(s.i18n.t_args("db-ddl-body", &[("schema", &snap.schema)]));
-                    if *skipped > 0 {
-                        ui.colored_label(
-                            theme.warning,
-                            s.i18n
-                                .t_args("db-snapshot-capped", &[("count", &skipped.to_string())]),
-                        );
-                    }
-                    ui.add_space(6.0);
-                    let before = (*dialect, *opts);
-                    hs_ui::form::centred_row(ui, |ui| {
-                        ui.label(s.t("db-ddl-dialect"));
-                        let mark = |e: Engine| {
-                            hs_ui::form::Mark::conn(hs_ui::icons::conn_icon("db", e.id()), theme)
-                        };
-                        hs_ui::form::mark_combo(
-                            ui,
-                            egui::ComboBox::from_id_salt("db-ddl-dialect"),
-                            mark(*dialect),
-                            dialect.label(),
-                            |ui| {
-                                for e in Engine::ALL {
-                                    hs_ui::form::mark_selectable_value(
-                                        ui,
-                                        dialect,
-                                        e,
-                                        mark(e),
-                                        e.label(),
+                        if let Some(sql) = migration.as_mut() {
+                            ui.add_space(8.0);
+                            ui.label(egui::RichText::new(s.t("db-cmp-migration")).strong());
+                            egui::ScrollArea::vertical()
+                                .id_salt("db-cmp-migration")
+                                .max_height(200.0)
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::TextEdit::multiline(sql)
+                                            .code_editor()
+                                            .desired_width(f32::INFINITY)
+                                            .interactive(false),
                                     );
-                                }
-                            },
-                        );
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.checkbox(&mut opts.if_not_exists, s.t("db-ddl-if-not-exists"));
-                        ui.add_space(hs_ui::form::OPTION_GAP);
-                        ui.checkbox(&mut opts.drop_first, s.t("db-ddl-drop-first"));
-                        ui.add_space(hs_ui::form::OPTION_GAP);
-                        ui.checkbox(&mut opts.indexes, s.t("db-ddl-indexes"));
-                        ui.add_space(hs_ui::form::OPTION_GAP);
-                        ui.checkbox(&mut opts.foreign_keys, s.t("db-ddl-keys"));
-                    });
-                    // Only re-walk the schema when something actually changed.
-                    if before != (*dialect, *opts) {
-                        *sql = ddlgen::script(snap, *dialect, opts);
-                    }
-                    if *dialect != snap.engine {
-                        ui.add_space(4.0);
-                        ui.colored_label(theme.text_muted, s.t("db-ddl-types-kept"));
-                    }
-                    ui.add_space(6.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt("db-ddl-sql")
-                        .max_height(320.0)
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::TextEdit::multiline(sql)
-                                    .code_editor()
-                                    .desired_width(f32::INFINITY)
-                                    .interactive(false),
-                            );
+                                });
+                        }
+                        ui.add_space(12.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if !diffs.is_empty()
+                                && migration.is_none()
+                                && form::primary_button(
+                                    ui,
+                                    theme,
+                                    &format!("{} {}", ph::FILE_SQL, s.t("db-cmp-make-migration")),
+                                )
+                                .clicked()
+                            {
+                                *migration =
+                                    Some(compare::migration(&out.source, diffs, out.target.engine));
+                            }
+                            if let Some(sql) = migration.clone()
+                                && form::button(
+                                    ui,
+                                    theme,
+                                    ph::ARROW_SQUARE_OUT,
+                                    &s.t("db-cmp-to-editor"),
+                                )
+                                .clicked()
+                            {
+                                then = Some(Box::new(move |t: &mut DbTool, _s: &Services| {
+                                    t.insert_text(&sql);
+                                }));
+                            }
+                            if ui.button(format!("{} {}", ph::X, s.t("close"))).clicked() {
+                                close = true;
+                            }
                         });
-                    ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if form::primary_button(
-                            ui,
-                            theme,
-                            &format!("{} {}", ph::ARROW_SQUARE_OUT, s.t("db-ddl-to-editor")),
-                        )
-                        .clicked()
-                        {
-                            let text = sql.clone();
-                            then = Some(Box::new(move |t: &mut DbTool, _s: &Services| {
-                                t.insert_text(&text);
-                            }));
-                        }
-                        if ui.button(format!("{} {}", ph::COPY, s.t("copy"))).clicked() {
-                            ui.ctx().copy_text(sql.clone());
-                        }
-                        if ui.button(format!("{} {}", ph::X, s.t("close"))).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-                Dialog::ComparePick {
-                    table,
-                    schema,
-                    conn_id,
-                    other_schema,
-                    limit,
-                    error,
-                } => {
-                    let data = table.is_some();
-                    ui.heading(s.t(if data {
-                        "db-cmp-data-title"
-                    } else {
-                        "db-cmp-schema-title"
-                    }));
-                    ui.add_space(4.0);
-                    ui.label(match table.as_deref() {
-                        Some(t) => s.i18n.t_args("db-cmp-data-body", &[("table", t)]),
-                        None => s.i18n.t_args("db-cmp-schema-body", &[("schema", schema)]),
-                    });
-                    ui.add_space(8.0);
-                    // Every other saved database profile is a candidate; the
-                    // tab's own connection is the source, so it is not one.
-                    let others: Vec<(String, String, hs_ui::icons::ConnIcon)> = {
-                        let conns = s.connections.read();
-                        conns
-                            .all()
-                            .iter()
-                            .filter(|c| c.kind == "db")
-                            .filter(|c| Some(c.id.as_str()) != current_conn.as_deref())
-                            .map(|c| {
-                                let icon = hs_ui::icons::profile_conn_icon(c);
-                                (c.id.clone(), c.name.clone(), icon)
-                            })
-                            .collect()
-                    };
-                    let selected = others.iter().find(|(id, ..)| id == conn_id);
-                    // No target yet: the database kind's own mark.
-                    let selected_mark = hs_ui::form::Mark::conn(
-                        selected.map_or(hs_ui::icons::conn_icon("db", ""), |(.., icon)| *icon),
-                        theme,
-                    );
-                    let selected = selected
-                        .map(|(_, n, _)| n.clone())
-                        .unwrap_or_else(|| s.t("db-cmp-pick-target"));
-                    form::field_grid(ui, "db-cmp-pick-grid", |ui| {
-                        ui.label(s.t("db-cmp-target"));
-                        hs_ui::form::mark_combo(
-                            ui,
-                            egui::ComboBox::from_id_salt("db-cmp-target").width(260.0),
-                            selected_mark,
-                            selected,
-                            |ui| {
-                                for (id, name, icon) in &others {
-                                    hs_ui::form::mark_selectable_value(
-                                        ui,
-                                        conn_id,
-                                        id.clone(),
-                                        hs_ui::form::Mark::conn(*icon, theme),
-                                        name,
-                                    );
-                                }
-                            },
-                        );
-                        ui.end_row();
-                        ui.label(s.t("db-cmp-target-schema"));
-                        ui.add(
-                            hs_ui::form::line_edit(other_schema)
-                                .hint_text(schema.as_str())
-                                .desired_width(260.0),
-                        );
-                        ui.end_row();
-                        if data {
-                            ui.label(s.t("db-cmp-limit"));
-                            ui.add(hs_ui::form::line_edit(limit).desired_width(100.0));
-                            ui.end_row();
-                        }
-                    });
-                    if others.is_empty() {
-                        ui.add_space(6.0);
-                        ui.colored_label(theme.text_muted, s.t("db-cmp-no-others"));
                     }
-                    if let Some(e) = error.as_ref() {
-                        ui.add_space(6.0);
-                        ui.colored_label(theme.error, e);
-                    }
-                    ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let ready = !conn_id.is_empty();
-                        // The form button: its accessible name is the
-                        // label alone, without the glyph.
-                        if ui
-                            .add_enabled_ui(ready, |ui| {
-                                form::button(ui, theme, ph::PLAY, &s.t("db-cmp-run"))
-                            })
-                            .inner
-                            .clicked()
-                        {
-                            let (t, sc, id) = (table.clone(), schema.clone(), conn_id.clone());
-                            let osc = if other_schema.trim().is_empty() {
-                                schema.clone()
-                            } else {
-                                other_schema.clone()
-                            };
-                            let n = limit.trim().parse().unwrap_or(DATA_COMPARE_LIMIT);
-                            then = Some(Box::new(move |tool: &mut DbTool, s: &Services| {
-                                if let Err(e) = tool.start_compare(t, &sc, &id, &osc, n, s) {
-                                    tool.shared.lock().messages.push((false, e));
-                                }
-                            }));
-                        }
-                        if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-                Dialog::Compare {
-                    out,
-                    diffs,
-                    migration,
-                } => {
-                    ui.set_width(760.0);
-                    ui.heading(s.t("db-cmp-schema-title"));
-                    ui.add_space(4.0);
-                    ui.label(s.i18n.t_args(
-                        "db-cmp-sides",
-                        &[("source", &conn), ("target", &out.target_label)],
-                    ));
-                    ui.add_space(6.0);
-                    if diffs.is_empty() {
-                        ui.colored_label(theme.success, s.t("db-cmp-same"));
-                    } else {
-                        ui.label(
-                            s.i18n
-                                .t_args("db-cmp-count", &[("count", &diffs.len().to_string())]),
-                        );
+                    Dialog::DataCompare {
+                        out,
+                        diffs,
+                        migration,
+                    } => {
+                        ui.set_width(700.0);
+                        ui.heading(s.t("db-cmp-data-title"));
                         ui.add_space(4.0);
-                        egui::ScrollArea::vertical()
-                            .id_salt("db-cmp-list")
-                            .max_height(300.0)
-                            .show(ui, |ui| {
-                                egui::Grid::new("db-cmp-grid")
-                                    .striped(true)
-                                    .num_columns(5)
-                                    .spacing([12.0, 3.0])
-                                    .show(ui, |ui| {
-                                        for h in [
-                                            "db-cmp-h-side",
-                                            "db-cmp-h-kind",
-                                            "db-cmp-h-name",
-                                            "db-cmp-h-source",
-                                            "db-cmp-h-target",
-                                        ] {
-                                            ui.label(egui::RichText::new(s.t(h)).strong().small());
-                                        }
-                                        ui.end_row();
-                                        for d in diffs.iter() {
-                                            ui.colored_label(
-                                                side_colour(d.side, theme),
-                                                s.t(d.side.label_key()),
-                                            );
-                                            ui.label(s.t(d.kind.label_key()));
-                                            let name = if d.item.is_empty() {
-                                                d.table.clone()
-                                            } else {
-                                                format!("{}.{}", d.table, d.item)
-                                            };
-                                            ui.label(egui::RichText::new(name).monospace().small());
-                                            ui.label(
-                                                egui::RichText::new(&d.source).monospace().small(),
-                                            );
-                                            ui.label(
-                                                egui::RichText::new(&d.target).monospace().small(),
-                                            );
-                                            ui.end_row();
-                                        }
-                                    });
-                            });
-                    }
-                    if let Some(sql) = migration.as_mut() {
-                        ui.add_space(8.0);
-                        ui.label(egui::RichText::new(s.t("db-cmp-migration")).strong());
-                        egui::ScrollArea::vertical()
-                            .id_salt("db-cmp-migration")
-                            .max_height(200.0)
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::TextEdit::multiline(sql)
-                                        .code_editor()
-                                        .desired_width(f32::INFINITY)
-                                        .interactive(false),
-                                );
-                            });
-                    }
-                    ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if !diffs.is_empty()
-                            && migration.is_none()
-                            && form::primary_button(
-                                ui,
-                                theme,
-                                &format!("{} {}", ph::FILE_SQL, s.t("db-cmp-make-migration")),
-                            )
-                            .clicked()
-                        {
-                            *migration =
-                                Some(compare::migration(&out.source, diffs, out.target.engine));
-                        }
-                        if let Some(sql) = migration.clone()
-                            && form::button(
-                                ui,
-                                theme,
-                                ph::ARROW_SQUARE_OUT,
-                                &s.t("db-cmp-to-editor"),
-                            )
-                            .clicked()
-                        {
-                            then = Some(Box::new(move |t: &mut DbTool, _s: &Services| {
-                                t.insert_text(&sql);
-                            }));
-                        }
-                        if ui.button(format!("{} {}", ph::X, s.t("close"))).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-                Dialog::DataCompare {
-                    out,
-                    diffs,
-                    migration,
-                } => {
-                    ui.set_width(700.0);
-                    ui.heading(s.t("db-cmp-data-title"));
-                    ui.add_space(4.0);
-                    ui.label(s.i18n.t_args(
-                        "db-cmp-data-sides",
-                        &[
-                            ("table", &out.table.name),
-                            ("source", &conn),
-                            ("target", &out.target_label),
-                        ],
-                    ));
-                    ui.label(
-                        egui::RichText::new(s.i18n.t_args(
-                            "db-cmp-data-read",
+                        ui.label(s.i18n.t_args(
+                            "db-cmp-data-sides",
                             &[
-                                ("source", &out.source.len().to_string()),
-                                ("target", &out.target.len().to_string()),
+                                ("table", &out.table.name),
+                                ("source", &conn),
+                                ("target", &out.target_label),
                             ],
-                        ))
-                        .small()
-                        .color(theme.text_muted),
-                    );
-                    if out.truncated {
-                        ui.colored_label(theme.warning, s.t("db-cmp-data-truncated"));
-                    }
-                    ui.add_space(6.0);
-                    if diffs.is_empty() {
-                        ui.colored_label(theme.success, s.t("db-cmp-data-same"));
-                    } else {
-                        egui::ScrollArea::vertical()
-                            .id_salt("db-cmp-data-list")
-                            .max_height(280.0)
-                            .show(ui, |ui| {
-                                egui::Grid::new("db-cmp-data-grid")
-                                    .striped(true)
-                                    .num_columns(3)
-                                    .spacing([12.0, 3.0])
-                                    .show(ui, |ui| {
-                                        for h in
-                                            ["db-cmp-h-side", "db-cmp-h-key", "db-cmp-h-columns"]
-                                        {
-                                            ui.label(egui::RichText::new(s.t(h)).strong().small());
-                                        }
-                                        ui.end_row();
-                                        for d in diffs.iter() {
-                                            ui.colored_label(
-                                                side_colour(d.side, theme),
-                                                s.t(d.side.label_key()),
-                                            );
-                                            ui.label(
-                                                egui::RichText::new(show_key(&d.key))
-                                                    .monospace()
-                                                    .small(),
-                                            );
-                                            ui.label(
-                                                egui::RichText::new(d.columns.join(", ")).small(),
-                                            );
+                        ));
+                        ui.label(
+                            egui::RichText::new(s.i18n.t_args(
+                                "db-cmp-data-read",
+                                &[
+                                    ("source", &out.source.len().to_string()),
+                                    ("target", &out.target.len().to_string()),
+                                ],
+                            ))
+                            .small()
+                            .color(theme.text_muted),
+                        );
+                        if out.truncated {
+                            ui.colored_label(theme.warning, s.t("db-cmp-data-truncated"));
+                        }
+                        ui.add_space(6.0);
+                        if diffs.is_empty() {
+                            ui.colored_label(theme.success, s.t("db-cmp-data-same"));
+                        } else {
+                            egui::ScrollArea::vertical()
+                                .id_salt("db-cmp-data-list")
+                                .max_height(280.0)
+                                .show(ui, |ui| {
+                                    egui::Grid::new("db-cmp-data-grid")
+                                        .striped(true)
+                                        .num_columns(3)
+                                        .spacing([12.0, 3.0])
+                                        .show(ui, |ui| {
+                                            for h in [
+                                                "db-cmp-h-side",
+                                                "db-cmp-h-key",
+                                                "db-cmp-h-columns",
+                                            ] {
+                                                ui.label(
+                                                    egui::RichText::new(s.t(h)).strong().small(),
+                                                );
+                                            }
                                             ui.end_row();
-                                        }
-                                    });
-                            });
+                                            for d in diffs.iter() {
+                                                ui.colored_label(
+                                                    side_colour(d.side, theme),
+                                                    s.t(d.side.label_key()),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(show_key(&d.key))
+                                                        .monospace()
+                                                        .small(),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(d.columns.join(", "))
+                                                        .small(),
+                                                );
+                                                ui.end_row();
+                                            }
+                                        });
+                                });
+                        }
+                        if let Some(sql) = migration.as_mut() {
+                            ui.add_space(8.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt("db-cmp-data-migration")
+                                .max_height(180.0)
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::TextEdit::multiline(sql)
+                                            .code_editor()
+                                            .desired_width(f32::INFINITY)
+                                            .interactive(false),
+                                    );
+                                });
+                        }
+                        ui.add_space(12.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if !diffs.is_empty()
+                                && migration.is_none()
+                                && form::primary_button(
+                                    ui,
+                                    theme,
+                                    &format!("{} {}", ph::FILE_SQL, s.t("db-cmp-make-rows")),
+                                )
+                                .clicked()
+                            {
+                                *migration = Some(compare::data_migration(
+                                    &out.table,
+                                    diffs,
+                                    &out.source,
+                                    data_engine,
+                                ));
+                            }
+                            if let Some(sql) = migration.clone()
+                                && form::button(
+                                    ui,
+                                    theme,
+                                    ph::ARROW_SQUARE_OUT,
+                                    &s.t("db-cmp-to-editor"),
+                                )
+                                .clicked()
+                            {
+                                then = Some(Box::new(move |t: &mut DbTool, _s: &Services| {
+                                    t.insert_text(&sql);
+                                }));
+                            }
+                            if ui.button(format!("{} {}", ph::X, s.t("close"))).clicked() {
+                                close = true;
+                            }
+                        });
                     }
-                    if let Some(sql) = migration.as_mut() {
-                        ui.add_space(8.0);
-                        egui::ScrollArea::vertical()
-                            .id_salt("db-cmp-data-migration")
-                            .max_height(180.0)
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::TextEdit::multiline(sql)
-                                        .code_editor()
-                                        .desired_width(f32::INFINITY)
-                                        .interactive(false),
-                                );
-                            });
-                    }
-                    ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if !diffs.is_empty()
-                            && migration.is_none()
-                            && form::primary_button(
-                                ui,
-                                theme,
-                                &format!("{} {}", ph::FILE_SQL, s.t("db-cmp-make-rows")),
-                            )
-                            .clicked()
-                        {
-                            *migration = Some(compare::data_migration(
-                                &out.table,
-                                diffs,
-                                &out.source,
-                                data_engine,
-                            ));
-                        }
-                        if let Some(sql) = migration.clone()
-                            && form::button(
-                                ui,
-                                theme,
-                                ph::ARROW_SQUARE_OUT,
-                                &s.t("db-cmp-to-editor"),
-                            )
-                            .clicked()
-                        {
-                            then = Some(Box::new(move |t: &mut DbTool, _s: &Services| {
-                                t.insert_text(&sql);
-                            }));
-                        }
-                        if ui.button(format!("{} {}", ph::X, s.t("close"))).clicked() {
-                            close = true;
-                        }
-                    });
                 }
-            }
-        });
+            });
         if modal.should_close() {
             close = true;
         }
@@ -3393,7 +3654,7 @@ impl DbTool {
         let Some(schemas) = loaded("root") else {
             return failed_or_loading("root").into_iter().collect();
         };
-        schemas
+        let mut nodes = schemas
             .iter()
             .map(|sc| {
                 let sid = node_id(&["s", &sc.name]);
@@ -3518,7 +3779,42 @@ impl DbTool {
                     .collect();
                 TreeNode::branch(sid, sc.name.clone(), art("database", ph::DATABASE), groups)
             })
-            .collect()
+            .collect::<Vec<_>>();
+        // The server's other databases, under the schemas (FEAT-0104).
+        if ddlgen::lists_databases(self.engine) {
+            let connected = match &sh.status {
+                Some(Status::Ready(info)) => info.database.clone(),
+                _ => String::new(),
+            };
+            let mut g = TreeNode::branch(
+                DATABASES_NODE.to_string(),
+                s.t("db-kind-databases"),
+                hs_ui::fileicons::folder_icon(material, "database", ph::FOLDER_SIMPLE),
+                Vec::new(),
+            );
+            g.children = match (loaded(DATABASES_NODE), failed_or_loading(DATABASES_NODE)) {
+                (Some(dbs), _) => Some(
+                    dbs.iter()
+                        .map(|d| {
+                            let mut n = TreeNode::leaf(
+                                node_id(&["db", &d.name]),
+                                d.name.clone(),
+                                art("database", ph::DATABASE),
+                            );
+                            if d.name == connected {
+                                n.badge = Some(s.t("db-database-connected"));
+                            }
+                            n
+                        })
+                        .collect(),
+                ),
+                (None, Some(n)) => Some(vec![n]),
+                (None, None) => None,
+            };
+            g.badge = loaded(DATABASES_NODE).map(|v| v.len().to_string());
+            nodes.push(g);
+        }
+        nodes
     }
 
     fn load_node(&mut self, id: &str, s: &Services) {
@@ -3536,6 +3832,7 @@ impl DbTool {
                 schema: schema.to_string(),
                 table: name.to_string(),
             }),
+            [DATABASES_NODE] => Some(Scope::Databases),
             _ => None,
         };
         if let Some(scope) = scope {
@@ -3591,6 +3888,9 @@ impl DbTool {
         let mut compare_pick: Option<(Option<String>, String)> = None;
         // The table designer (FEAT-0103): (schema, table or None for new).
         let mut design: Option<(String, Option<String>)> = None;
+        // A schema or a database to create, rename or drop (FEAT-0104).
+        let mut container: Option<(ddlgen::Level, ContainerKind, String)> = None;
+        let connected = self.connected_database();
         let area = egui::Area::new(self.id.with("tree-menu"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
@@ -3605,6 +3905,49 @@ impl DbTool {
                         )
                         .clicked()
                     };
+                    // One schema or database action: disabled, with the
+                    // engine's reason on hover, where it cannot be made.
+                    let engine = self.engine;
+                    let mut container_item =
+                        |ui: &mut egui::Ui,
+                         level: ddlgen::Level,
+                         kind: ContainerKind,
+                         target: &str| {
+                            // A probe with made-up names: only whether the
+                            // engine refuses matters here.
+                            let probe = match kind {
+                                ContainerKind::Create => container_op(kind, "", "a", false),
+                                ContainerKind::Rename => container_op(kind, target, "\u{1}", false),
+                                ContainerKind::Drop => container_op(kind, target, "", false),
+                            };
+                            let refused = ddlgen::container_ddl(
+                                engine,
+                                level,
+                                &probe,
+                                ddlgen::ContainerCx {
+                                    connected: &connected,
+                                    manual_tx: false,
+                                },
+                            )
+                            .refused;
+                            let r = ui.add_enabled(
+                                refused.is_empty(),
+                                egui::Button::new(format!(
+                                    "{} {}",
+                                    container_glyph(kind),
+                                    s.t(container_key(level, kind))
+                                ))
+                                .frame(false)
+                                .min_size(egui::vec2(ui.available_width(), 0.0)),
+                            );
+                            let r = match refused.first() {
+                                Some(why) => r.on_disabled_hover_text(why.as_str()),
+                                None => r,
+                            };
+                            if r.clicked() {
+                                container = Some((level, kind, target.to_string()));
+                            }
+                        };
                     match parts
                         .iter()
                         .map(String::as_str)
@@ -3697,11 +4040,41 @@ impl DbTool {
                                 compare_pick = Some((None, schema.to_string()));
                             }
                             ui.separator();
+                            // What the top level is on this engine; the
+                            // schema wording where it is neither.
+                            let level = ddlgen::top_level(engine).unwrap_or(ddlgen::Level::Schema);
+                            container_item(ui, level, ContainerKind::Create, "");
+                            container_item(ui, level, ContainerKind::Rename, schema);
+                            container_item(ui, level, ContainerKind::Drop, schema);
+                            ui.separator();
                             if item(
                                 ui,
                                 format!("{} {}", ph::ARROW_CLOCKWISE, s.t("db-refresh-schema")),
                             ) {
                                 refresh = true;
+                            }
+                        }
+                        // The Databases group and one database in it.
+                        [DATABASES_NODE] => {
+                            container_item(ui, ddlgen::Level::Database, ContainerKind::Create, "");
+                            ui.separator();
+                            if item(
+                                ui,
+                                format!("{} {}", ph::ARROW_CLOCKWISE, s.t("db-refresh-schema")),
+                            ) {
+                                refresh = true;
+                            }
+                        }
+                        ["db", name] => {
+                            container_item(
+                                ui,
+                                ddlgen::Level::Database,
+                                ContainerKind::Rename,
+                                name,
+                            );
+                            container_item(ui, ddlgen::Level::Database, ContainerKind::Drop, name);
+                            if item(ui, format!("{} {}", ph::COPY, s.t("db-copy-name"))) {
+                                copy = Some(sql::quote_ident(name, self.engine));
                             }
                         }
                         _ => {
@@ -3747,6 +4120,11 @@ impl DbTool {
         if let Some((schema, use_for)) = snapshot_for {
             self.menu = None;
             self.start_snapshot(&schema, use_for, s);
+            return;
+        }
+        if let Some((level, kind, target)) = container {
+            self.menu = None;
+            self.open_container(level, kind, &target);
             return;
         }
         if let Some((schema, table)) = design {
@@ -4004,6 +4382,38 @@ impl DbTool {
                 _ => String::new(),
             },
         }
+    }
+
+    /// The database the session is connected to, as the server reported it.
+    fn connected_database(&self) -> String {
+        match &self.shared.lock().status {
+            Some(Status::Ready(info)) => info.database.clone(),
+            _ => String::new(),
+        }
+    }
+
+    /// Open the dialog that creates, renames or drops a schema or a
+    /// database (FEAT-0104). It shows the statement and runs it through
+    /// the query path, like the table designer's Apply.
+    fn open_container(&mut self, level: ddlgen::Level, kind: ContainerKind, target: &str) {
+        let connected = self.connected_database();
+        let script = ddlgen::container_ddl(
+            self.engine,
+            level,
+            &container_op(kind, target, "", false),
+            ddlgen::ContainerCx {
+                connected: &connected,
+                manual_tx: self.state.manual_tx,
+            },
+        );
+        self.dialog = Some(Dialog::Container {
+            level,
+            kind,
+            target: target.to_string(),
+            name: String::new(),
+            cascade: false,
+            script,
+        });
     }
 
     /// Decide whether result `i` can be edited (docs/tools/database.md §8):
@@ -6093,6 +6503,8 @@ impl DbTool {
             ),
             c("db.explain", "Database: Explain", Some("db.explain")),
             c("db.new_table", "Database: New Table", None),
+            c("db.new_schema", "Database: New Schema", None),
+            c("db.new_database", "Database: New Database", None),
             c("db.explain_analyze", "Database: Explain Analyze", None),
             c("db.export_xlsx", "Database: Export Result as Excel", None),
             c("db.cancel", "Database: Cancel", None),
@@ -6157,6 +6569,13 @@ impl DbTool {
             "db.new_table" => {
                 let schema = self.default_schema();
                 self.open_designer(&schema, None, s);
+            }
+            // The dialog says why where the engine has none (FEAT-0104).
+            "db.new_schema" => {
+                self.open_container(ddlgen::Level::Schema, ContainerKind::Create, "")
+            }
+            "db.new_database" => {
+                self.open_container(ddlgen::Level::Database, ContainerKind::Create, "")
             }
             "db.erd_export" => {
                 let schema = self.default_schema();

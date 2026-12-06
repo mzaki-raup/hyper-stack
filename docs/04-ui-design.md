@@ -1619,3 +1619,26 @@ change. A pictograph is an emoji by itself; an older text symbol (a check
 mark, a heart, a warning sign) is one only when U+FE0F follows it, as
 Unicode has it, so a terminal's own ticks and arrows keep the colour the
 program gave them. Built in `hs_ui::emoji` (2026-11-30).
+
+## Addendum (2026-12-06): a dashboard's summary figures are multi-coloured (CR-0106)
+
+Every figure of a dashboard's summary row - `hs_ui::dashboard::stats`, on
+each activity's dashboard and on the work panes that use the same row (a
+Docker host's summary, Redis' Info and Streams) - wears a multi-colour
+mark, as Scratchpad's Folders and Notes already did:
+
+- **Material icons on for the activity:** the figure's `Stat::picture`,
+  a bundled Material picture named through `hs_ui::dashboard::picture(on,
+  name)` - the picture that kind wears in the activity's sidebar and tabs
+  where there is one (a database for Connections, a bucket for S3's, a
+  key for Redis' Keys), a tabbed window (`tabs`, violet) for Open Tabs everywhere,
+  and never one picture for two figures of a row.
+- **Material icons off, an activity without the switch, or no fitting
+  picture:** the glyph, in `hs_ui::palette8::by_index(position in the
+  row)` - blue, orange, emerald, violet … - so the row is multi-coloured
+  and two neighbours never share a colour. The single accent is no longer
+  used for the whole row.
+
+The box is measured from what is drawn (a picture is the glyph's size),
+so the boxes of a row stay one width. `stats_pictured` is gone: the
+picture is a field of the figure.

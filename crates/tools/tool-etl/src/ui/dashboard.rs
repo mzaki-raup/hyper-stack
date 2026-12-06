@@ -116,21 +116,25 @@ pub fn show(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
                         icon: ph::FOLDERS,
                         value: &saved.len().to_string(),
                         label: &s.t("etl-stat-projects"),
+                        picture: dash::picture(material, "project"),
                     },
                     dash::Stat {
                         icon: ph::SHUFFLE,
                         value: &shown(pipelines),
                         label: &s.t("etl-section-pipelines"),
+                        picture: dash::picture(material, "network"),
                     },
                     dash::Stat {
                         icon: ph::GEAR_SIX,
                         value: &shown(workflows),
                         label: &s.t("etl-section-workflows"),
+                        picture: dash::picture(material, "github-actions-workflow"),
                     },
                     dash::Stat {
                         icon: ph::COLUMNS,
                         value: &tabs.iter().filter(|t| !t.home).count().to_string(),
                         label: &s.t("dash-open-tabs"),
+                        picture: dash::picture(material, "tabs"),
                     },
                 ],
             );

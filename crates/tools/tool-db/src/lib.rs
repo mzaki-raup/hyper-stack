@@ -5837,6 +5837,7 @@ impl DbTool {
             extra: None,
             entry_menu: None,
         };
+        let material = s.settings.read().appearance.material_icons("db");
         let pick = hs_ui::dashboard::saved_dashboard(
             ui,
             &theme,
@@ -5846,11 +5847,13 @@ impl DbTool {
                     icon: hs_ui::icons::ph::DATABASE,
                     value: &saved.len().to_string(),
                     label: &s.t("dash-connections"),
+                    picture: hs_ui::dashboard::picture(material, "database"),
                 },
                 hs_ui::dashboard::Stat {
                     icon: hs_ui::icons::ph::COLUMNS,
                     value: &tabs.len().to_string(),
                     label: &s.t("dash-open-tabs"),
+                    picture: hs_ui::dashboard::picture(material, "tabs"),
                 },
             ],
             &[format!(

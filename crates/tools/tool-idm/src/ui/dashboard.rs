@@ -116,21 +116,25 @@ pub fn show(tool: &mut IdmTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
                         icon: ph::PLUGS_CONNECTED,
                         value: &saved.len().to_string(),
                         label: &s.t("idm-stat-servers"),
+                        picture: None,
                     },
                     dash::Stat {
                         icon: ph::GLOBE_HEMISPHERE_WEST,
                         value: &realms_text,
                         label: &s.t("idm-stat-realms"),
+                        picture: None,
                     },
                     dash::Stat {
                         icon: ph::USER,
                         value: &users_text,
                         label: &s.t("idm-stat-users"),
+                        picture: None,
                     },
                     dash::Stat {
                         icon: ph::COLUMNS,
                         value: &tabs.iter().filter(|t| !t.home).count().to_string(),
                         label: &s.t("dash-open-tabs"),
+                        picture: None,
                     },
                 ],
             );

@@ -75,21 +75,25 @@ pub fn show(ui: &mut egui::Ui, cx: &mut ToolContext) {
                         icon: ph::PLUGS_CONNECTED,
                         value: &saved.len().to_string(),
                         label: &s.t("email-stat-servers"),
+                        picture: None,
                     },
                     dash::Stat {
                         icon: ph::ENVELOPE,
                         value: &shown(messages),
                         label: &s.t("email-stat-messages"),
+                        picture: None,
                     },
                     dash::Stat {
                         icon: ph::ENVELOPE_SIMPLE,
                         value: &shown(unread),
                         label: &s.t("email-stat-unread"),
+                        picture: None,
                     },
                     dash::Stat {
                         icon: ph::COLUMNS,
                         value: &tabs.iter().filter(|t| !t.home).count().to_string(),
                         label: &s.t("dash-open-tabs"),
+                        picture: None,
                     },
                 ],
             );

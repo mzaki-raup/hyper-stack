@@ -566,11 +566,13 @@ impl TerminalTool {
                             icon: hs_ui::icons::ph::TERMINAL,
                             value: &shells.len().to_string(),
                             label: &s.t("dash-shells"),
+                            picture: None,
                         },
                         hs_ui::dashboard::Stat {
                             icon: hs_ui::icons::ph::COLUMNS,
                             value: &tabs.len().to_string(),
                             label: &s.t("dash-open-tabs"),
+                            picture: None,
                         },
                     ],
                 );

@@ -37,6 +37,52 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-06: the dashboards' summary rows (CR-0106)
+
+Every picture that shows a summary row, retaken now that each figure wears
+its own coloured mark. Taken by the coordinator from the debug build of
+`batch/dashboard-figure-icons` on a scratch `--data-dir` at 1736x900, with a
+PrintWindow capture, quantised with `magick -colors 256 -depth 8`.
+HyperStack Dark, coloured rail icons, the Dev environment. The servers are
+the bench; their secrets were typed from `bench/.env` and `bench/.state` by
+a script into a scratch vault, which was deleted afterwards.
+
+- `terminal-dashboard.png`, `git-dashboard.png`, `db-dashboard.png` (SQLite,
+  PostgreSQL and MySQL profiles), `graphics-dashboard.png` - the dashboards.
+- `containers-dashboard.png`, `containers-docker.png`,
+  `containers-images.png` - Docker Engine in WSL and the k3s cluster found
+  by Scan Local; the host's own summary row.
+- `redis-info.png`, `redis-streams.png` - the bench's Redis (port 6381):
+  the Info pane's six figures, and a stream with two consumer groups.
+- `automation.png`, `tracker.png` - Jenkins, TeamCity, the bench's Forgejo,
+  and a public GitHub and GitLab project read without a token; Redmine.
+- `identity.png` - Keycloak's demo realm and OpenLDAP.
+- `analytics.png` - Metabase, Grafana, Superset and the Tableau mock.
+- `etl.png` - the Apache Hop sample project.
+- `nosql-elastic-health.png` - Elasticsearch's health card, beside MongoDB,
+  CouchDB, Qdrant and Cassandra.
+- `queue.png` - RabbitMQ, Kafka, NATS, MQTT and Redis Streams.
+- `email-dashboard.png` - the five mail catchers.
+- `api-open-here.png` - a collection, a request open, a package library.
+
+`hyperstack-demo.gif` (11 frames) and `git-walkthrough.gif` (its first
+frame) had the frames that show these screens replaced by the new pictures
+at 1200x622 and were reassembled, 3 s a frame. `database-walkthrough.gif`
+holds no dashboard and is unchanged.
+
+## 2026-12-06: Allow Writes in S3 and SFTP (CR-0105)
+
+Taken by the coordinator from the debug build of
+`fix/email-attachments-and-hangul` (released as v0.166.0) on a scratch
+`--data-dir` at 1736x900, with a PrintWindow capture, quantised with
+`magick -colors 256 -depth 8`. The active environment is a protected one
+named PROD.
+
+- `s3-allow-writes.png` - the bench's S3 mock (port 9000), a scratch bucket:
+  the Allow Writes button in the toolbar and New Folder's refusal toast.
+- `ssh-allow-writes.png` - the bench's SSH server (port 2222): the same in
+  the SFTP pane.
+
 ## 2026-12-05: the Email activity (FEAT-0148 to FEAT-0152)
 
 Taken by the coordinator from the debug build of `feat/depth-s-email` on a

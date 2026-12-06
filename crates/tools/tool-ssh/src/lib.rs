@@ -297,6 +297,7 @@ impl SshTool {
             extra: None,
             entry_menu: None,
         };
+        let material = s.settings.read().appearance.material_icons("ssh");
         let pick = hs_ui::dashboard::saved_dashboard(
             ui,
             &theme,
@@ -306,11 +307,13 @@ impl SshTool {
                     icon: hs_ui::icons::ph::PLUGS_CONNECTED,
                     value: &hosts.len().to_string(),
                     label: &s.t("dash-connections"),
+                    picture: hs_ui::dashboard::picture(material, "console"),
                 },
                 hs_ui::dashboard::Stat {
                     icon: hs_ui::icons::ph::COLUMNS,
                     value: &tabs.len().to_string(),
                     label: &s.t("dash-open-tabs"),
+                    picture: hs_ui::dashboard::picture(material, "tabs"),
                 },
             ],
             &[format!(

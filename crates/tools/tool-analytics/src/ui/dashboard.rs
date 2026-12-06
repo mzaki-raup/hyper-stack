@@ -62,6 +62,7 @@ pub fn show(_tool: &mut AnalyticsTool, ui: &mut egui::Ui, cx: &mut ToolContext) 
                 &s.t("analytics-dashboard-sub"),
             );
             dash::rule(ui, &theme);
+            let material = s.settings.read().appearance.material_icons("analytics");
             dash::stats(
                 ui,
                 &theme,
@@ -70,21 +71,25 @@ pub fn show(_tool: &mut AnalyticsTool, ui: &mut egui::Ui, cx: &mut ToolContext) 
                         icon: ph::PLUGS_CONNECTED,
                         value: &saved.len().to_string(),
                         label: &s.t("analytics-stat-servers"),
+                        picture: dash::picture(material, "node"),
                     },
                     dash::Stat {
                         icon: ph::SQUARES_FOUR,
                         value: &shown(boards),
                         label: &s.t("analytics-stat-dashboards"),
+                        picture: dash::picture(material, "view"),
                     },
                     dash::Stat {
                         icon: ph::CHART_LINE,
                         value: &shown(questions),
                         label: &s.t("analytics-stat-questions"),
+                        picture: dash::picture(material, "saved-query"),
                     },
                     dash::Stat {
                         icon: ph::COLUMNS,
                         value: &tabs.iter().filter(|t| !t.home).count().to_string(),
                         label: &s.t("dash-open-tabs"),
+                        picture: dash::picture(material, "tabs"),
                     },
                 ],
             );

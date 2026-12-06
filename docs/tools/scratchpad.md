@@ -100,7 +100,9 @@ saved travels in the layout as a draft.
   bordered band carrying the icon, the name and the subtitle; a rule;
   the **summaries** - Folders, Notes and Open Tabs (Folders added
   2026-10-31, FEAT-0076; it counts every folder, nested ones included) - each in a rounded box with
-  the figure above an icon-and-label line, every box one width taken
+  the figure above an icon-and-label line (each icon multi-coloured:
+  the folder, note and window pictures with Material icons on, else the
+  glyph in its place's palette colour, CR-0106), every box one width taken
   from the widest of them; a rule; **Start Here** with the New Note
   button; a rule; **Saved Notes**, every note a clickable button in a
   grid sized to the pane; a rule; and **Open Here**, the shared grid of

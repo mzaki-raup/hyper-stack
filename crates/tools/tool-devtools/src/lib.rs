@@ -336,11 +336,13 @@ impl DevtoolsTool {
                     icon: ph::WRENCH,
                     value: &tools.len().to_string(),
                     label: &s.t("dash-tools"),
+                    picture: None,
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::COLUMNS,
                     value: &tabs.len().to_string(),
                     label: &s.t("dash-open-tabs"),
+                    picture: None,
                 },
             ],
             &[],

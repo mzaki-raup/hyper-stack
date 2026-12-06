@@ -3560,21 +3560,25 @@ impl LogsTool {
                     icon: ph::SCROLL,
                     value: &saved.len().to_string(),
                     label: &s.t("logs-dash-sources"),
+                    picture: None,
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::MAGNIFYING_GLASS,
                     value: &self.views.len().to_string(),
                     label: &s.t("logs-dash-investigations"),
+                    picture: None,
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::FUNNEL,
                     value: &self.presets.len().to_string(),
                     label: &s.t("logs-dash-presets"),
+                    picture: None,
                 },
                 hs_ui::dashboard::Stat {
                     icon: ph::COLUMNS,
                     value: &tabs.len().to_string(),
                     label: &s.t("dash-open-tabs"),
+                    picture: None,
                 },
             ],
             &[

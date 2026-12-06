@@ -620,6 +620,35 @@ services:
       retries: 20
       start_period: 15s
 
+  # Samba as an Active Directory domain controller for the IDM activity's
+  # Active Directory mode (FEAT-0118). The domain is AD.HYPERSTACK.TEST
+  # (base dc=ad,dc=hyperstack,dc=test), the admin Administrator. 636 serves
+  # LDAPS with Samba's own self-signed certificate; plain 389 takes a simple
+  # bind (INSECURELDAP) so the app's "no password reset without TLS" refusal
+  # can be seen. SYS_ADMIN is for the sysvol's extended attributes.
+  # seed/seed-ad.sh loads the OUs, users, nested groups and account states.
+  samba-ad:
+    <<: *defaults
+    image: nowsci/samba-domain:20261201025201
+    profiles: [idm]
+    hostname: hsdc
+    cap_add: [SYS_ADMIN]
+    environment:
+      DOMAIN: AD.HYPERSTACK.TEST
+      DOMAIN_DC: dc=ad,dc=hyperstack,dc=test
+      DOMAINPASS: ${AD_ADMIN_PASSWORD}
+      INSECURELDAP: "true"
+      NOCOMPLEXITY: "true"
+    ports: ["${AD_LDAP_PORT:-2389}:389", "${AD_LDAPS_PORT:-2636}:636"]
+    volumes: [samba-ad-data:/var/lib/samba, samba-ad-config:/etc/samba/external]
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD-SHELL", "ldapsearch -x -H ldap://localhost -b '' -s base defaultNamingContext 2>/dev/null | grep -q '^defaultNamingContext:'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
   # ============================================================== bi
   # Metabase for the Analytics activity (FEAT-0126). Its application database
   # is the embedded H2 in the volume: fine for a bench. The first start shows
@@ -963,5 +992,7 @@ volumes:
   superset-data:
   ldap-data:
   ldap-config:
+  samba-ad-data:
+  samba-ad-config:
   elastic-data:
   cassandra-data:

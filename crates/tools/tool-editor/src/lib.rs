@@ -3295,6 +3295,7 @@ impl EditorTool {
                 );
                 hs_ui::dashboard::rule(ui, &theme);
 
+                let material = s.settings.read().appearance.material_icons("editor");
                 hs_ui::dashboard::stats(
                     ui,
                     &theme,
@@ -3303,11 +3304,13 @@ impl EditorTool {
                             icon: ph::FOLDER,
                             value: &projects.len().to_string(),
                             label: &s.t("editor-dash-projects"),
+                            picture: hs_ui::dashboard::picture(material, "project"),
                         },
                         hs_ui::dashboard::Stat {
                             icon: ph::COLUMNS,
                             value: &s.open_tabs.projects().len().to_string(),
                             label: &s.t("dash-open-tabs"),
+                            picture: hs_ui::dashboard::picture(material, "tabs"),
                         },
                     ],
                 );

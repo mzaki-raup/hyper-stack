@@ -400,7 +400,9 @@ lists them under the collection tree (about 30 % of the column, scrolling
 on its own); **+** creates one and opens it. A library opens in its own
 tab (`api://library/<id>`): name, kind (Custom - typed in; Imported - read
 from a `.js` file; Uploaded - fetched from a URL on the runtime), the
-source, an Enabled switch and the code.
+source, an Enabled switch and the code. A library saved or deleted in one
+tab reaches every other open tab at once, as a collection does; only the
+library a tab is itself editing keeps that tab's unsaved text (BUG-0113).
 
 A script uses a library with a `// @library <name>` line at the top; the
 Snippets menu above every pre-request and post-response script (request

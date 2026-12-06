@@ -551,6 +551,7 @@ impl DbSession for OdbcSession {
             badges,
         };
         Ok(match scope {
+            Scope::Databases => Vec::new(),
             Scope::Schemas => self
                 .rows_of(d.schemas().into())
                 .await?

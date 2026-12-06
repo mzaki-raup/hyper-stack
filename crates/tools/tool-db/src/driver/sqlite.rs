@@ -261,6 +261,7 @@ impl DbSession for SqliteSession {
             badges,
         };
         match scope {
+            Scope::Databases => Ok(Vec::new()),
             Scope::Schemas => {
                 let rows = self.rows_of("PRAGMA database_list".into()).await?;
                 Ok(rows

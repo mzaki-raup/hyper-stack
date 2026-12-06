@@ -385,6 +385,7 @@ impl DbSession for ChSession {
             badges,
         };
         Ok(match scope {
+            Scope::Databases => Vec::new(),
             Scope::Schemas => self
                 .rows_of(&format!(
                     "SELECT name FROM system.databases WHERE name NOT IN {SYSTEM_DBS} \

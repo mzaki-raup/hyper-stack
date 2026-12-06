@@ -860,6 +860,163 @@ pub fn drops_something(script: &Script) -> bool {
     })
 }
 
+// ---- schema- and database-level DDL (FEAT-0104) ------------------------------
+
+/// What holds the tables: a schema inside the connected database, or a
+/// whole database on the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Schema,
+    Database,
+}
+
+/// What the schema tree's top-level nodes are on this engine: schemas on
+/// PostgreSQL, SQL Server, DuckDB and Db2, databases on MySQL and
+/// ClickHouse. `None` where neither is DDL: an Oracle schema is a user
+/// account and a SQLite database is a file.
+pub fn top_level(engine: Engine) -> Option<Level> {
+    match engine {
+        Engine::Postgres | Engine::Mssql | Engine::DuckDb | Engine::Db2 => Some(Level::Schema),
+        Engine::Mysql | Engine::ClickHouse => Some(Level::Database),
+        Engine::Oracle | Engine::Sqlite => None,
+    }
+}
+
+/// The server holds several databases beside the connected one's schemas,
+/// so the tree lists them in a group of their own.
+pub fn lists_databases(engine: Engine) -> bool {
+    matches!(engine, Engine::Postgres | Engine::Mssql)
+}
+
+/// `DROP … CASCADE` is the engine's to offer: without it a schema that
+/// still holds something is refused by the server.
+pub fn has_cascade(engine: Engine, level: Level) -> bool {
+    level == Level::Schema && matches!(engine, Engine::Postgres | Engine::DuckDb)
+}
+
+/// A drop always takes everything inside with it (MySQL, ClickHouse, and
+/// a whole database anywhere).
+pub fn drop_takes_contents(engine: Engine, level: Level) -> bool {
+    level == Level::Database || top_level(engine) == Some(Level::Database)
+}
+
+/// One change to a schema or a database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContainerOp {
+    Create { name: String },
+    Rename { from: String, to: String },
+    Drop { name: String, cascade: bool },
+}
+
+/// Where the statement would run, for what cannot be done from there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ContainerCx<'a> {
+    /// The database the session is connected to.
+    pub connected: &'a str,
+    /// The tab opens a transaction before each run (Manual commit).
+    pub manual_tx: bool,
+}
+
+/// The statement for one schema- or database-level change, or why the
+/// engine cannot make it. A name left empty, or a rename to the same
+/// name, is an empty script: nothing to run yet.
+pub fn container_ddl(
+    engine: Engine,
+    level: Level,
+    op: &ContainerOp,
+    cx: ContainerCx<'_>,
+) -> Script {
+    let mut script = Script::default();
+    let eng = engine_name(engine);
+    let q = |n: &str| quote_ident(n.trim(), engine);
+    // The tree's top level on MySQL and ClickHouse is the database.
+    let whole_database = level == Level::Database && lists_databases(engine);
+    let offered = match level {
+        Level::Schema => top_level(engine) == Some(Level::Schema),
+        Level::Database => whole_database || top_level(engine) == Some(Level::Database),
+    };
+    if !offered {
+        script.refused.push(match (engine, level) {
+            (Engine::Oracle, _) => {
+                "An Oracle schema is a user account; create or drop it with CREATE USER and DROP USER".to_string()
+            }
+            (Engine::Sqlite, _) => {
+                "A SQLite database is a file; there is no schema or database to create, rename or drop".to_string()
+            }
+            (_, Level::Database) => format!("{eng} has no databases beside the one the connection opened"),
+            (_, Level::Schema) => format!("{eng} keeps tables in databases, not schemas"),
+        });
+        return script;
+    }
+    let noun = match level {
+        Level::Schema => "SCHEMA",
+        Level::Database => "DATABASE",
+    };
+    if whole_database && cx.manual_tx {
+        script.refused.push(format!(
+            "{eng} cannot run {noun} statements inside a transaction; switch the tab to Auto-Commit first"
+        ));
+    }
+    let connected = |n: &str| whole_database && n.trim() == cx.connected;
+    match op {
+        ContainerOp::Create { name } => {
+            if !name.trim().is_empty() {
+                script
+                    .statements
+                    .push(format!("CREATE {noun} {};", q(name)));
+            }
+        }
+        ContainerOp::Rename { from, to } => {
+            if to.trim().is_empty() || to.trim() == from.trim() {
+                return script;
+            }
+            if connected(from) {
+                script.refused.push(format!(
+                    "{eng} cannot rename the database this connection is using; connect to another database first"
+                ));
+            }
+            match (engine, level) {
+                (Engine::Postgres, _) => {
+                    script
+                        .statements
+                        .push(format!("ALTER {noun} {} RENAME TO {};", q(from), q(to)))
+                }
+                (Engine::Mssql, Level::Database) => script.statements.push(format!(
+                    "ALTER DATABASE {} MODIFY NAME = {};",
+                    q(from),
+                    q(to)
+                )),
+                (Engine::ClickHouse, _) => {
+                    script
+                        .statements
+                        .push(format!("RENAME DATABASE {} TO {};", q(from), q(to)))
+                }
+                _ => script.refused.push(format!(
+                    "{eng} cannot rename a {}; create the new one and move the tables into it",
+                    noun.to_ascii_lowercase()
+                )),
+            }
+        }
+        ContainerOp::Drop { name, cascade } => {
+            if connected(name) {
+                script.refused.push(format!(
+                    "{eng} cannot drop the database this connection is using; connect to another database first"
+                ));
+            }
+            let tail = match engine {
+                _ if *cascade && has_cascade(engine, level) => " CASCADE",
+                // Db2 wants the keyword; it drops an empty schema only.
+                Engine::Db2 => " RESTRICT",
+                _ => "",
+            };
+            script
+                .statements
+                .push(format!("DROP {noun} {}{tail};", q(name)));
+        }
+    }
+    script
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1337,5 +1494,198 @@ mod tests {
             },
             Engine::Postgres
         )));
+    }
+
+    // ---- schema- and database-level DDL (FEAT-0104) ----
+
+    fn run(engine: Engine, level: Level, op: ContainerOp) -> Script {
+        container_ddl(
+            engine,
+            level,
+            &op,
+            ContainerCx {
+                connected: "shop",
+                manual_tx: false,
+            },
+        )
+    }
+
+    fn create(n: &str) -> ContainerOp {
+        ContainerOp::Create { name: n.into() }
+    }
+
+    fn rename(a: &str, b: &str) -> ContainerOp {
+        ContainerOp::Rename {
+            from: a.into(),
+            to: b.into(),
+        }
+    }
+
+    fn drop_of(n: &str, cascade: bool) -> ContainerOp {
+        ContainerOp::Drop {
+            name: n.into(),
+            cascade,
+        }
+    }
+
+    #[test]
+    fn a_schema_is_created_renamed_and_dropped_in_each_dialect() {
+        let one = |e, op| run(e, Level::Schema, op).statements.join(" ");
+        for e in [Engine::Postgres, Engine::Mssql, Engine::DuckDb] {
+            assert_eq!(one(e, create("audit")), "CREATE SCHEMA audit;");
+        }
+        // Db2 folds to upper case, so a lower-case name is quoted.
+        assert_eq!(one(Engine::Db2, create("AUDIT")), "CREATE SCHEMA AUDIT;");
+        assert_eq!(
+            one(Engine::Db2, create("audit")),
+            "CREATE SCHEMA \"audit\";"
+        );
+        assert_eq!(
+            one(Engine::Postgres, rename("audit", "Audit Log")),
+            "ALTER SCHEMA audit RENAME TO \"Audit Log\";"
+        );
+        assert_eq!(
+            one(Engine::Postgres, drop_of("audit", false)),
+            "DROP SCHEMA audit;"
+        );
+        assert_eq!(
+            one(Engine::Postgres, drop_of("audit", true)),
+            "DROP SCHEMA audit CASCADE;"
+        );
+        assert_eq!(
+            one(Engine::DuckDb, drop_of("audit", true)),
+            "DROP SCHEMA audit CASCADE;"
+        );
+        // No CASCADE where the engine has none, whatever was ticked.
+        assert_eq!(
+            one(Engine::Mssql, drop_of("my schema", true)),
+            "DROP SCHEMA [my schema];"
+        );
+        assert_eq!(
+            one(Engine::Db2, drop_of("AUDIT", true)),
+            "DROP SCHEMA AUDIT RESTRICT;"
+        );
+    }
+
+    #[test]
+    fn the_top_level_on_mysql_and_clickhouse_is_a_database() {
+        let one = |e, op| run(e, Level::Database, op).statements.join(" ");
+        assert_eq!(
+            one(Engine::Mysql, create("my-shop")),
+            "CREATE DATABASE `my-shop`;"
+        );
+        assert_eq!(
+            one(Engine::Mysql, drop_of("shop", true)),
+            "DROP DATABASE shop;"
+        );
+        assert_eq!(
+            one(Engine::ClickHouse, rename("logs", "logs_old")),
+            "RENAME DATABASE logs TO logs_old;"
+        );
+        // Dropping the database in use is theirs to allow; only the
+        // engines that list databases beside schemas refuse it.
+        assert!(
+            run(Engine::Mysql, Level::Database, drop_of("shop", false))
+                .refused
+                .is_empty()
+        );
+        assert!(drop_takes_contents(Engine::Mysql, Level::Database));
+        assert!(!has_cascade(Engine::Mysql, Level::Database));
+    }
+
+    #[test]
+    fn whole_databases_on_postgres_and_sql_server() {
+        let one = |e, op| run(e, Level::Database, op).statements.join(" ");
+        assert_eq!(
+            one(Engine::Postgres, create("reports")),
+            "CREATE DATABASE reports;"
+        );
+        assert_eq!(
+            one(Engine::Postgres, rename("reports", "reports2")),
+            "ALTER DATABASE reports RENAME TO reports2;"
+        );
+        assert_eq!(
+            one(Engine::Mssql, rename("reports", "reports2")),
+            "ALTER DATABASE reports MODIFY NAME = reports2;"
+        );
+        assert_eq!(
+            one(Engine::Mssql, drop_of("reports", true)),
+            "DROP DATABASE reports;"
+        );
+    }
+
+    #[test]
+    fn what_an_engine_cannot_do_is_refused_not_guessed() {
+        // No rename of a schema or database on these.
+        for (e, level) in [
+            (Engine::Mssql, Level::Schema),
+            (Engine::DuckDb, Level::Schema),
+            (Engine::Db2, Level::Schema),
+            (Engine::Mysql, Level::Database),
+        ] {
+            let s = run(e, level, rename("a", "b"));
+            assert!(s.statements.is_empty(), "{e:?}");
+            assert_eq!(s.refused.len(), 1, "{e:?}");
+        }
+        // Oracle and SQLite have neither; nor a schema on MySQL or a
+        // second database on DuckDB.
+        for (e, level) in [
+            (Engine::Oracle, Level::Schema),
+            (Engine::Sqlite, Level::Schema),
+            (Engine::Sqlite, Level::Database),
+            (Engine::Mysql, Level::Schema),
+            (Engine::DuckDb, Level::Database),
+        ] {
+            let s = run(e, level, create("x"));
+            assert!(s.statements.is_empty(), "{e:?}");
+            assert_eq!(s.refused.len(), 1, "{e:?}");
+        }
+        // The connected database is neither renamed nor dropped.
+        for e in [Engine::Postgres, Engine::Mssql] {
+            assert_eq!(
+                run(e, Level::Database, drop_of("shop", false))
+                    .refused
+                    .len(),
+                1
+            );
+            assert_eq!(
+                run(e, Level::Database, rename("shop", "x")).refused.len(),
+                1
+            );
+            assert!(
+                run(e, Level::Database, drop_of("other", false))
+                    .refused
+                    .is_empty()
+            );
+        }
+        // A database statement cannot run inside the tab's transaction.
+        let in_tx = container_ddl(
+            Engine::Postgres,
+            Level::Database,
+            &create("reports"),
+            ContainerCx {
+                connected: "shop",
+                manual_tx: true,
+            },
+        );
+        assert_eq!(in_tx.refused.len(), 1);
+        // A schema can.
+        let schema_in_tx = container_ddl(
+            Engine::Postgres,
+            Level::Schema,
+            &create("audit"),
+            ContainerCx {
+                connected: "shop",
+                manual_tx: true,
+            },
+        );
+        assert!(schema_in_tx.refused.is_empty());
+    }
+
+    #[test]
+    fn nothing_to_run_until_there_is_a_name() {
+        assert!(run(Engine::Postgres, Level::Schema, create("  ")).is_empty());
+        assert!(run(Engine::Postgres, Level::Schema, rename("audit", "")).is_empty());
+        assert!(run(Engine::Postgres, Level::Schema, rename("audit", "audit")).is_empty());
     }
 }

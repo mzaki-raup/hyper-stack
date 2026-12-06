@@ -311,6 +311,7 @@ impl DbSession for DuckSession {
             badges,
         };
         Ok(match scope {
+            Scope::Databases => Vec::new(),
             Scope::Schemas => self
                 .rows_of(
                     "SELECT schema_name FROM information_schema.schemata \

@@ -344,6 +344,7 @@ impl DbSession for MySession {
             badges,
         };
         Ok(match scope {
+            Scope::Databases => Vec::new(),
             Scope::Schemas => self
                 .rows_of(
                     "SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT IN \

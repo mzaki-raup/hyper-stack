@@ -668,6 +668,7 @@ and ADR-025.
 | Git hosts: the Files view - read, edit, add files, phase 2 (FEAT-0101) | Completed | Files row under Workspace; lazy folder tree; preview in the editor engine, Edit / Save / Discard, New File, New Folder, Open in Editor; a save re-reads the status so File Status shows it. Phase 3 in FEAT-0102 |
 | Git hosts: rename, delete, upload, a branch picker in Files, shallow clones, phase 3 (FEAT-0102) | Completed | Rename and Delete (guarded) on the picked row, Upload through the system picker, a local-branch picker that checks out through the pane's verbs, Settings → Git → Shallow Clones from Hosts |
 | Database: the table designer (FEAT-0103) | Completed | Design Table… / New Table… open a designer tab: columns, indexes and foreign keys as a form, the ALTER or CREATE script underneath, refusals for what the engine cannot do, Apply through the guarded run path; verified on the bench MySQL and SQLite 2026-11-06; app v0.127.0 |
+| Database: schema- and database-level DDL (FEAT-0104) | Completed | New / Rename / Drop Schema from the tree (Database on MySQL and ClickHouse), a Databases group on PostgreSQL and SQL Server, a dialog with the statement, typed confirmation on a drop, optional CASCADE; seen on the bench PostgreSQL 2026-12-06 (schema and database, each created, renamed and dropped), menu wording and the server's refusal seen on MySQL; SQL Server, ClickHouse, DuckDB and Db2 by unit test only |
 
 ## Owner's requests, 2026-11-06 (marks, Git follow-ups and the layout standard)
 

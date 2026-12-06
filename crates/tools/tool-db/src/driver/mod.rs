@@ -375,10 +375,22 @@ pub struct SchemaObject {
 /// What to list. Each level is fetched lazily when its tree node opens.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Scope {
+    /// The server's databases, where it has several beside the connected
+    /// one's schemas (PostgreSQL, SQL Server); empty elsewhere.
+    Databases,
     Schemas,
-    Objects { schema: String, kind: ObjectKind },
-    Columns { schema: String, table: String },
-    Indexes { schema: String, table: String },
+    Objects {
+        schema: String,
+        kind: ObjectKind,
+    },
+    Columns {
+        schema: String,
+        table: String,
+    },
+    Indexes {
+        schema: String,
+        table: String,
+    },
 }
 
 /// Tables and their columns for completion (one round trip per engine).

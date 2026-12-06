@@ -387,11 +387,20 @@ impl DbSession for MssqlSession {
             badges,
         };
         Ok(match scope {
+            // The server's own databases (master, tempdb, model, msdb) are
+            // left out; the connected one comes first (FEAT-0104).
+            Scope::Databases => self
+                .rows_of(
+                    "SELECT name FROM sys.databases WHERE database_id > 4                      ORDER BY CASE WHEN name = DB_NAME() THEN 0 ELSE 1 END, name",
+                )
+                .await?
+                .into_iter()
+                .map(|r| o(ObjectKind::Schema, r[0].clone(), String::new(), vec![]))
+                .collect(),
             Scope::Schemas => self
                 .rows_of(
                     "SELECT s.name FROM sys.schemas s WHERE s.schema_id < 16384 \
                      AND s.name NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest') \
-                     AND (s.name = 'dbo' OR EXISTS (SELECT 1 FROM sys.objects o WHERE o.schema_id = s.schema_id)) \
                      ORDER BY CASE WHEN s.name = 'dbo' THEN 0 ELSE 1 END, s.name",
                 )
                 .await?

@@ -242,26 +242,26 @@ Change Request : CR-0106
 - **Notes:** pictures chosen (Material on): Open Tabs `tabs` (drawn for this, violet) in every activity with the switch; Scratchpad `folder-base`, `note`; Editor `project`; Git `source-control`, `diff`, `remote`, `key`; SSH `console`; Containers `container`, `node`, `settings` (a Docker host's summary as before: `image`, `volume`, `network`, `project`, Running and Stopped glyphs); Database, NoSQL and Redis `database`; Redis Info `key` for Keys; S3 `bucket`; Queue `node`, `queue` (Ready keeps its glyph); Analytics `node`, `view`, `saved-query`; ETL `project`, `network`, `github-actions-workflow`. No asset was added. A picture's own colour can sit beside a palette glyph of a like hue in a mixed row (Redis Info, Queue) - to be judged on screen
 
 ### BUG-0112 · Analytics: the dashboard's Dashboards and Questions figures always show a dash
-- **State:** Pending · **Spec:** docs/tools/analytics.md (dashboard)
+- **State:** Completed · **Spec:** docs/tools/analytics.md §3.1
 - **Source:** seen on screen 2026-12-06 during the README retake (CR-0106): with Metabase, Grafana, Superset and the Tableau mock saved and their tabs open, both figures stayed "—"
-- **Scope:** `FIGURES` in `tool-analytics/src/ui/dashboard.rs` is read by the summary row and written nowhere. A tab that has listed its server's dashboards and questions records its counts there, and the row sums them; a dash only while no tab has listed anything
-- [ ] Test: a tab's listed counts reach the dashboard's figures — written first, failing
-- [ ] Fix
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — the bench's Metabase tab open, then the dashboard's two figures
-- [ ] Docs: docs/tools/analytics.md · CHANGELOG · GOTCHAS
-- **Notes:** `docs/screenshots/analytics.png` shows the dashes and is retaken with the fix. The spec decides what a figure counts when a server has no "questions" (Grafana)
+- **Scope:** `FIGURES` in `tool-analytics/src/ui/dashboard.rs` was read by the summary row and written nowhere. Each tab now records the dashboards and questions among the items its browse column has read (the root, every collection opened, every search result), and the row sums them; a dash only while no open tab has read its root. No request is made only to fill a figure, so a figure grows as a tree is opened
+- [x] Test: a tab's read items are counted, and the figures are the open tabs' sum — 2026-12-06: `what_a_tab_has_read_is_counted_for_the_dashboard` (`ui::browse`) and `the_figures_are_what_the_open_tabs_recorded` (`ui::dashboard`). Written with the fix: there was no writer to call, so they could not be run failing first
+- [x] Fix — 2026-12-06: `Browse::counted`, recounted when a read lands; `dashboard::Recorded`, a guard field on the tool that writes the tab's entry each frame it is drawn and takes it out when the tab turns to another server or closes
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-06: fmt, clippy -D warnings, 2,381 tests passed and none failed, deny, each exit 0; the release build first failed at link on a full D: drive (0 GB free), and after `target/debug/build` and `target/debug/incremental` were deleted (the owner's go-ahead) it built and `--self-test` said ok on 0.167.0
+- [x] App: `--data-dir ./tmp-data` — the bench's Metabase tab open, then the dashboard's two figures — 2026-12-06, seen by the coordinator against the bench: 0 and 0 with Metabase's root read (two collections, nothing else); 2 and 46 after two collections were opened and Grafana's tab too; back to 0 and 0 when the Metabase tab was closed
+- [x] Docs: docs/tools/analytics.md · CHANGELOG · GOTCHAS — 2026-12-06; `docs/screenshots/analytics.png` retaken (1 dashboard, 37 questions)
+- **Notes:** a report counts as a dashboard; a model, metric, view or KPI as a question. A figure is what the tabs have read, not the server's total: a collection never opened is not counted. Superset's and the Tableau mock's tabs were not opened in the check
 
 ### BUG-0113 · API Client: a saved package library leaves the sidebar's list until a restart
-- **State:** Pending · **Spec:** docs/tools/api-client.md (package libraries)
+- **State:** Completed · **Spec:** docs/tools/api-client.md (package libraries)
 - **Source:** seen on screen 2026-12-06 during the README retake (CR-0106): a new library renamed to "Bench Helpers" and saved with Save Library; the sidebar's Package Libraries section then said there were none, and listed it again after the app was restarted
-- **Scope:** the sidebar's list after Save Library, at least when the save carries a new name. The cause is not found yet: the file on disk was right, so it is the list's reload or its key after the rename
-- [ ] Test: saving a library under a new name leaves it in the list — written first, failing
-- [ ] Fix
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — New Library, rename, Save Library: the sidebar lists it without a restart
-- [ ] Docs: CHANGELOG · GOTCHAS
-- **Notes:** seen once; a save without a rename was not tried. In the same session New Request saved a request and opened no tab, against ui.md's *What opens a tab shows it* - not filed, to be confirmed with this one
+- **Scope:** every API Client tab holds its own copy of the libraries and the sidebar draws the front tab's; the `api.collections` event made the other tabs reload their collections only. So a tab opened before a library was made or renamed never learned of it - the rename was not the cause. The other tabs reload the libraries on that event too, keeping only the library a tab is itself editing
+- [x] Test: a library saved in another tab reaches this tab, and the one being edited keeps its text — 2026-12-06: `a_library_saved_in_another_tab_reaches_this_tab` and `the_library_a_tab_is_editing_keeps_its_unsaved_text` (tool-api). Written with the fix, on the new `libraries_after_change`; not run failing first
+- [x] Fix — 2026-12-06: `on_event` reloads `libraries` through `libraries_after_change`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-06: fmt, clippy -D warnings, 2,381 tests passed and none failed, deny, each exit 0; the release build first failed at link on a full D: drive (0 GB free), and after `target/debug/build` and `target/debug/incremental` were deleted (the owner's go-ahead) it built and `--self-test` said ok on 0.167.0
+- [x] App: `--data-dir ./tmp-data` — New Library, rename, Save Library: the sidebar lists it without a restart — 2026-12-06, seen by the coordinator: with a request tab already open, + made a library in a new tab, it was renamed "New Library Two" and saved; the older request tab's sidebar listed both libraries at once
+- [x] Docs: docs/tools/api-client.md · CHANGELOG · GOTCHAS — 2026-12-06
+- **Notes:** a delete in another tab goes the same way, by reading and the unit test, not seen on screen. In the retake session New Request saved a request and opened no tab, against ui.md's *What opens a tab shows it* - not looked at here and not filed
 
 ## v0.20.0 — Done 2026-12-04
 

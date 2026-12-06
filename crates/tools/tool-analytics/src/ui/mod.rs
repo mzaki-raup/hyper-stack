@@ -110,6 +110,8 @@ pub struct AnalyticsTool {
     /// The picked data source's Explore page.
     explore: Option<explore::Explore>,
     assistant: hs_ui::ai_assistant::AssistantPanel,
+    /// This tab's entry among the dashboard's figures.
+    recorded: dashboard::Recorded,
 }
 
 impl AnalyticsTool {

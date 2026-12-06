@@ -505,6 +505,14 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **fal.ai has no "enhance" category.** `q=enhance` returns nothing; the search is a prefix match on word stems, so `enhanc`, `restor`, `denois` find the restoring models. Narrow with `category=image-to-image` or the video tools come too.
 
 ## Tool-Specific: API Client (tool-api)
+- **Every API Client tab holds its own copy of the workspace's lists, and
+  the sidebar draws the front tab's.** The `api.collections` event made
+  the other tabs reload their collections and nothing else, so a package
+  library made or renamed in one tab was missing from the sidebar whenever
+  an older tab was in front, until a restart (BUG-0113). Whatever a tab
+  keeps a copy of - collections, package libraries - is reloaded on that
+  event, keeping only the one item the tab is editing
+  (`libraries_after_change`).
 - **A script that throws on line one writes nothing, and that reads as
   "variables are not saved".** `pm.environmentVariables.set(...)` is
   not a Postman API, so the shim had no such object and the TypeError
@@ -676,6 +684,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Tool-Specific: Analytics (tool-analytics)
 
+- **A dashboard figure read from a static needs a writer, and a test that there is one.** `FIGURES` was read by the summary row from the first commit and written nowhere, so Dashboards and Questions showed a dash for every server (BUG-0112, seen only when the README pictures were retaken). The tab records what its browse column has read through a `Recorded` guard field, which also takes the entry out when the tab turns to another server or closes; a `Drop` on the tool itself would forbid `AnalyticsTool { state, ..Default::default() }` (E0509).
 - **A new connection kind must be listed in `conn_test::testable`, or Test Connection is greyed out.** `start` can handle the kind and the button still never lights: `testable` is a separate allow-list, and its test lists the kinds by name. Found on the screen check of the Metabase kind (FEAT-0126); add the kind to both the function and its test.
 - **Metabase keeps `setup-token` in `/api/session/properties` after setup.** Use `has-user-setup` to tell whether first-run setup is done; a seed that tests the token alone gets a 403 from `/api/setup` on its second run.
 - **A Metabase API key is shown once**, at creation (`unmasked_key`). The bench seed writes it to `.state/metabase-api-key`; losing it means creating another.

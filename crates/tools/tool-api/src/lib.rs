@@ -1972,6 +1972,17 @@ impl Tool for ApiTool {
                 // Only the collections: the request being edited in this
                 // tab is this tab's business and must not be replaced.
                 self.collections = Collection::load_all(&self.collections_dir());
+                // And the package libraries, or a library made or renamed in
+                // another tab is missing from this tab's sidebar (BUG-0113).
+                let editing = match &self.state.mode {
+                    TabMode::Library(id) => Some(id.as_str()),
+                    _ => None,
+                };
+                self.libraries = libraries_after_change(
+                    PackageLibrary::load_all(&self.libraries_dir()),
+                    &self.libraries,
+                    editing,
+                );
             }
             _ => {}
         }
@@ -2082,6 +2093,23 @@ pub(crate) fn library_icon(kind: crate::model::LibraryKind) -> hs_ui::icons::Con
     }
 }
 
+/// A tab's package libraries after another tab changed them: what is on
+/// disk, except the library this tab is editing, whose unsaved text stays
+/// (unless it was deleted meanwhile).
+fn libraries_after_change(
+    mut on_disk: Vec<PackageLibrary>,
+    mine: &[PackageLibrary],
+    editing: Option<&str>,
+) -> Vec<PackageLibrary> {
+    if let Some(id) = editing
+        && let Some(slot) = on_disk.iter_mut().find(|l| l.id == id)
+        && let Some(own) = mine.iter().find(|l| l.id == id)
+    {
+        *slot = own.clone();
+    }
+    on_disk
+}
+
 #[cfg(test)]
 mod unique_name_tests {
     use super::unique_name;
@@ -2100,5 +2128,43 @@ mod unique_name_tests {
             ),
             "New Folder 002"
         );
+    }
+}
+
+#[cfg(test)]
+mod library_reload_tests {
+    use super::{PackageLibrary, libraries_after_change};
+
+    fn lib(id: &str, name: &str, code: &str) -> PackageLibrary {
+        PackageLibrary {
+            id: id.into(),
+            name: name.into(),
+            code: code.into(),
+            ..Default::default()
+        }
+    }
+
+    /// BUG-0113: a tab opened before a library was made, or renamed, listed
+    /// none of it until a restart.
+    #[test]
+    fn a_library_saved_in_another_tab_reaches_this_tab() {
+        let disk = vec![lib("a", "Bench Helpers", "x()")];
+        let got = libraries_after_change(disk.clone(), &[], None);
+        assert_eq!(got, disk, "made elsewhere");
+        let stale = [lib("a", "New Library", "")];
+        let got = libraries_after_change(disk.clone(), &stale, None);
+        assert_eq!(got[0].name, "Bench Helpers", "renamed elsewhere");
+    }
+
+    #[test]
+    fn the_library_a_tab_is_editing_keeps_its_unsaved_text() {
+        let disk = vec![lib("a", "Helpers", "old()"), lib("b", "Other", "")];
+        let mine = [lib("a", "Helpers", "typed()")];
+        let got = libraries_after_change(disk, &mine, Some("a"));
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].code, "typed()");
+        // Deleted in another tab: it does not come back.
+        let got = libraries_after_change(vec![lib("b", "Other", "")], &mine, Some("a"));
+        assert_eq!(got.len(), 1);
     }
 }

@@ -22,6 +22,58 @@ pub type Figures = HashMap<String, Figure>;
 
 pub static FIGURES: LazyLock<Mutex<Figures>> = LazyLock::new(Default::default);
 
+/// Keep a tab's figure in step with what its browse column has read:
+/// `None` (no session, nothing read yet, the tab closing) takes it out.
+pub fn record(figures: &mut Figures, conn: &str, counted: Option<(u64, u64)>) {
+    match counted {
+        Some((boards, questions)) => {
+            let figure = (Some(boards), Some(questions));
+            if figures.get(conn) != Some(&figure) {
+                figures.insert(conn.to_string(), figure);
+            }
+        }
+        None => {
+            figures.remove(conn);
+        }
+    }
+}
+
+/// A tab's entry in [`FIGURES`]: written as the tab reads, taken out when
+/// the tab turns to another server or closes.
+#[derive(Default)]
+pub struct Recorded(Option<String>);
+
+impl Recorded {
+    pub fn set(&mut self, conn: Option<&str>, counted: Option<(u64, u64)>) {
+        let mut figures = FIGURES.lock();
+        if self.0.as_deref() != conn {
+            if let Some(old) = self.0.take() {
+                figures.remove(&old);
+            }
+            self.0 = conn.map(str::to_string);
+        }
+        if let Some(conn) = conn {
+            record(&mut figures, conn, counted);
+        }
+    }
+}
+
+impl Drop for Recorded {
+    fn drop(&mut self) {
+        if let Some(old) = self.0.take() {
+            FIGURES.lock().remove(&old);
+        }
+    }
+}
+
+/// Dashboards and Questions over the open tabs, `None` where none has read
+/// anything.
+fn sums(figures: &Figures) -> (Option<u64>, Option<u64>) {
+    let sum =
+        |pick: fn(&Figure) -> Option<u64>| figures.values().filter_map(pick).reduce(|a, b| a + b);
+    (sum(|f| f.0), sum(|f| f.1))
+}
+
 pub fn show(_tool: &mut AnalyticsTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     let s = cx.services;
     let theme = Theme::from_settings(&s.settings.read().appearance);
@@ -41,13 +93,7 @@ pub fn show(_tool: &mut AnalyticsTool, ui: &mut egui::Ui, cx: &mut ToolContext) 
             })
             .collect()
     };
-    let (boards, questions) = {
-        let figures = FIGURES.lock();
-        let sum = |pick: fn(&Figure) -> Option<u64>| {
-            figures.values().filter_map(pick).reduce(|a, b| a + b)
-        };
-        (sum(|f| f.0), sum(|f| f.1))
-    };
+    let (boards, questions) = sums(&FIGURES.lock());
     let shown = |n: Option<u64>| n.map(|n| n.to_string()).unwrap_or_else(|| "—".into());
     let mut pick = None;
     egui::ScrollArea::vertical()
@@ -137,5 +183,25 @@ pub fn show(_tool: &mut AnalyticsTool, ui: &mut egui::Ui, cx: &mut ToolContext) 
         Some(dash::Pick::Open(id)) => cx.open("analytics", Some(OpenRequest::Connection { id })),
         Some(dash::Pick::Focus(tab_id)) => cx.actions.push(Action::FocusTab { tab_id }),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_figures_are_what_the_open_tabs_recorded() {
+        let mut f = Figures::default();
+        assert_eq!(sums(&f), (None, None), "a dash while no tab has read");
+        record(&mut f, "metabase", Some((3, 12)));
+        record(&mut f, "grafana", Some((5, 0)));
+        assert_eq!(sums(&f), (Some(8), Some(12)));
+        record(&mut f, "metabase", Some((4, 12)));
+        assert_eq!(sums(&f), (Some(9), Some(12)), "a later read replaces it");
+        record(&mut f, "metabase", None);
+        assert_eq!(sums(&f), (Some(5), Some(0)), "a closed tab leaves the sum");
+        record(&mut f, "grafana", None);
+        assert_eq!(sums(&f), (None, None));
     }
 }

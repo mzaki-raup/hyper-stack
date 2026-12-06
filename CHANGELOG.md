@@ -11,7 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Analytics: the dashboard's Dashboards and Questions figures count what the open tabs have read, instead of always showing a dash (BUG-0112).
+- API Client: a package library made, renamed or deleted in one tab reaches the other open tabs' sidebars at once, not after a restart (BUG-0113).
 
 ## 0.167.0 — 2026-12-06
 

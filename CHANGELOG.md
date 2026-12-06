@@ -11,9 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Dashboards: every figure of a summary row wears a multi-colour icon in every activity, as Scratchpad's did - its kind's Material picture where the activity has Material icons on, else its glyph in the colour of its place in the row from the rotating palette of eight, never the one accent for the whole row (CR-0106).
-- README: the 18 screenshots that show a dashboard's summary row retaken with the coloured figures, and the two GIFs that hold them rebuilt (CR-0106).
-- Bench: a Samba Active Directory domain controller in the `idm` profile (`samba-ad`, LDAP 2389, LDAPS 2636), seeded with OUs, 12 users, nested groups of every scope and a disabled, a locked-out, a must-change and an expiring account, for FEAT-0118. The app's Active Directory mode is not built yet.
+- (nothing yet)
+
+## 0.167.0 — 2026-12-06
+
+### Added
+
+- A multi-colour icon on every dashboard summary figure (57275ab9)
 
 ## 0.166.0 — 2026-12-05
 

@@ -81,6 +81,9 @@ pub struct Browse {
     /// The databases read, by id, and each table's columns by its node id.
     dbs: HashMap<String, Database>,
     fields: HashMap<String, Vec<FieldMeta>>,
+    /// The dashboards and questions among the items read so far, once the
+    /// root has been read; recounted only when a read lands.
+    counted: Option<(u64, u64)>,
 }
 
 /// The tree id of a node.
@@ -176,6 +179,12 @@ impl Browse {
     pub fn select(&mut self, n: Node) {
         self.tree.selected = Some(node_key(&n));
         self.selected = Some(n);
+    }
+
+    /// The dashboards and questions among the items this tab has read, for
+    /// the activity dashboard's figures (§3.1); `None` until the root is read.
+    pub fn counted(&self) -> Option<(u64, u64)> {
+        self.counted
     }
 
     /// Open search mode with the keyboard in its field.
@@ -298,6 +307,7 @@ impl Browse {
                 std::mem::take(&mut g.tables),
             )
         };
+        let landed = !children.is_empty() || search.is_some();
         if let Some(r) = dbs {
             self.loaded.insert(
                 DATABASES.to_string(),
@@ -391,6 +401,17 @@ impl Browse {
                     self.seen.insert(node_key(n), n.clone());
                 }
             }
+        }
+        if landed {
+            self.counted = matches!(self.loaded.get(ROOT), Some(Loaded::Ready(_))).then(|| {
+                self.seen.values().fold((0, 0), |(d, q), n| match n.kind {
+                    Kind::Dashboard | Kind::Report | Kind::PowerBi => (d + 1, q),
+                    Kind::Question | Kind::Model | Kind::Metric | Kind::View | Kind::Kpi => {
+                        (d, q + 1)
+                    }
+                    _ => (d, q),
+                })
+            });
         }
     }
 
@@ -874,6 +895,47 @@ mod tests {
             ]),
         );
         b
+    }
+
+    #[test]
+    fn what_a_tab_has_read_is_counted_for_the_dashboard() {
+        let mut b = Browse::default();
+        assert_eq!(b.counted(), None, "nothing read yet");
+        b.inbox.lock().children.push((
+            "4".into(),
+            Ok(vec![
+                node(Kind::Question, "7", "Revenue"),
+                node(Kind::Model, "8", "Orders"),
+            ]),
+        ));
+        b.drain();
+        assert_eq!(b.counted(), None, "the root has not been read");
+        b.inbox.lock().children.push((
+            ROOT.into(),
+            Ok(vec![
+                node(Kind::Collection, "4", "Sales"),
+                node(Kind::Dashboard, "9", "Overview"),
+            ]),
+        ));
+        b.drain();
+        assert_eq!(b.counted(), Some((1, 2)));
+        // The same item read again (a search result) is not counted twice.
+        b.search_no = 1;
+        b.inbox.lock().search = Some((
+            1,
+            0,
+            Ok(Found {
+                nodes: vec![
+                    node(Kind::Dashboard, "9", "Overview"),
+                    node(Kind::Dashboard, "10", "Sales by Region"),
+                ],
+                total: 2,
+            }),
+        ));
+        b.drain();
+        assert_eq!(b.counted(), Some((2, 2)));
+        b.reset();
+        assert_eq!(b.counted(), None, "a new session starts uncounted");
     }
 
     #[test]

@@ -46,7 +46,13 @@ rules and sandboxes apply unchanged.
 
 Through `hs_ui::dashboard`, like the other activities: the band; the
 summaries *Servers*, *Dashboards*, *Questions*, *Open Tabs* (figures
-from the servers open in tabs); **Start Here** with **Add BI Server**;
+from the servers open in tabs: each tab counts the dashboards and the
+questions among the items its browse column has read so far - the root,
+every collection opened, every search result - so a figure grows as a
+tree is opened and no request is made only to fill it; a report counts as
+a dashboard, and a model, metric, view or KPI as a question; a dash while
+no open tab has read its root, and a closed tab's count leaves the sum);
+**Start Here** with **Add BI Server**;
 **Saved Servers** (a grid, each with its product's mark); **Recent** (the
 items opened in this workspace, with Clear History and Remove behind a
 confirmation, CR-0067); **Open Here**.

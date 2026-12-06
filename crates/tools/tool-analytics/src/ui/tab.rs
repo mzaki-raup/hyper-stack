@@ -15,6 +15,9 @@ use crate::session::Status;
 pub fn body(tool: &mut AnalyticsTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     let s = cx.services;
     let theme = Theme::from_settings(&s.settings.read().appearance);
+    // The dashboard's figures follow what this tab has read (§3.1).
+    tool.recorded
+        .set(tool.state.conn_id.as_deref(), tool.browse.counted());
     if tool.state.conn_id.is_none() {
         form::pane(ui, |ui| {
             form::note(ui, &theme, ph::PLUGS_CONNECTED, &s.t("analytics-pick-hint"))

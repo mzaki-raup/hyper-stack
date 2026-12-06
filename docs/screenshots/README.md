@@ -70,6 +70,11 @@ frame) had the frames that show these screens replaced by the new pictures
 at 1200x622 and were reassembled, 3 s a frame. `database-walkthrough.gif`
 holds no dashboard and is unchanged.
 
+`analytics.png` was taken again the same day from
+`fix/analytics-figures-api-library`, with the Metabase and Grafana tabs
+open and a collection read: its Dashboards and Questions figures count
+now (BUG-0112).
+
 ## 2026-12-06: Allow Writes in S3 and SFTP (CR-0105)
 
 Taken by the coordinator from the debug build of

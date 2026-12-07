@@ -347,6 +347,10 @@ pub struct Caps {
     /// no admin console or realm export. Those controls are drawn
     /// disabled with the reason.
     pub directory: bool,
+    /// Active Directory mode (§4.12, FEAT-0118): a directory whose
+    /// accounts do have an enabled flag, a lockout, a password that must
+    /// change at next logon and an expiry.
+    pub active_directory: bool,
 }
 
 impl Caps {
@@ -379,6 +383,12 @@ impl Caps {
                 || held.contains("realm-admin")
                 || implied.is_some_and(|m| held.contains(&m)),
         )
+    }
+
+    /// Whether a user has an enabled flag and required actions: every
+    /// server but a plain directory.
+    pub fn account_flags(&self) -> bool {
+        !self.directory || self.active_directory
     }
 
     /// Whether `section` can be shown in `realm`, with the reason it
@@ -1139,6 +1149,11 @@ pub trait IdmProvider: Send + Sync {
     async fn create_user(&self, realm: &str, user: &NewUser) -> Result<String>;
     async fn update_user(&self, realm: &str, user: &ObjRef, change: &Change) -> Result<()>;
     async fn set_user_enabled(&self, realm: &str, user: &ObjRef, enabled: bool) -> Result<()>;
+    /// Clear an account's lockout (Active Directory, §4.12); the others
+    /// keep this default and the screens never offer it to them.
+    async fn unlock_user(&self, _realm: &str, _user: &ObjRef) -> Result<()> {
+        Err(IdmError::Unsupported("unlocking an account".into()))
+    }
     async fn reset_password(
         &self,
         realm: &str,

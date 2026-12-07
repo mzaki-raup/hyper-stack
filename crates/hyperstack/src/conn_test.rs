@@ -260,6 +260,7 @@ pub fn testable(kind: &str) -> bool {
             | "confluence"
             | "keycloak"
             | "ldap"
+            | "active-directory"
             | "metabase"
             | "tableau"
             | "sasviya"

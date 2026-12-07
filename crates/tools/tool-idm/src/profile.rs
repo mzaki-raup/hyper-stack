@@ -24,11 +24,20 @@ pub const AUTH_KINDS: &[&str] = &["api-key", "password", "token"];
 /// reads only (§4.12).
 pub const LDAP_AUTH_KINDS: &[&str] = &["password", "none"];
 
+/// The connection kind of Active Directory mode (§4.12, FEAT-0118).
+pub const ACTIVE_DIRECTORY: &str = "active-directory";
+
+/// Whether `kind` is spoken to over LDAP: a plain directory, or a domain.
+pub fn is_directory(kind: &str) -> bool {
+    kind == "ldap" || kind == ACTIVE_DIRECTORY
+}
+
 /// The credential kinds `kind` takes.
 pub fn auth_kinds(kind: &str) -> &'static [&'static str] {
-    match kind {
-        "ldap" => LDAP_AUTH_KINDS,
-        _ => AUTH_KINDS,
+    if is_directory(kind) {
+        LDAP_AUTH_KINDS
+    } else {
+        AUTH_KINDS
     }
 }
 
@@ -43,6 +52,8 @@ pub fn default_url(kind: &str) -> &'static str {
     match kind {
         "keycloak" => "http://127.0.0.1:8180",
         "ldap" => "ldap://127.0.0.1:1389",
+        // A domain controller takes a new password only over TLS.
+        ACTIVE_DIRECTORY => "ldaps://127.0.0.1:636",
         _ => "",
     }
 }
@@ -179,7 +190,7 @@ impl IdmFields {
             },
             // A directory has no auth realm: its tab opens on the default
             // base, else the server's first naming context.
-            auth_realm: if auth_realm.is_empty() && kind != "ldap" {
+            auth_realm: if auth_realm.is_empty() && !is_directory(kind) {
                 "master".into()
             } else {
                 auth_realm
@@ -288,8 +299,8 @@ impl IdmFields {
             missing.dedup();
             return Err(ProfileError::MissingVariables(missing));
         }
-        if kind == "ldap" {
-            return self.resolve_ldap(url, ca_file, secrets, lookup);
+        if is_directory(kind) {
+            return self.resolve_ldap(kind == ACTIVE_DIRECTORY, url, ca_file, secrets, lookup);
         }
         let url = url.trim().trim_end_matches('/').to_string();
         if !url.starts_with("http://") && !url.starts_with("https://") {
@@ -351,6 +362,7 @@ impl IdmFields {
     /// bind DN and its password, or an anonymous bind.
     fn resolve_ldap(
         &self,
+        ad: bool,
         url: String,
         ca_file: String,
         secrets: &dyn SecretStore,
@@ -415,6 +427,7 @@ impl IdmFields {
             group_filter,
             page_size: self.page_size,
             timeout: TIMEOUT,
+            ad,
         }))
     }
 }
@@ -671,5 +684,28 @@ mod tests {
             f.resolve("ldap", &NoVault, &same),
             Err(ProfileError::Invalid(_))
         ));
+        assert!(!l.ad, "a plain directory is not a domain");
+    }
+
+    /// FEAT-0118: the `active-directory` kind is the LDAP provider in its
+    /// domain mode, bound with a user principal name, on LDAPS by default.
+    #[test]
+    fn an_active_directory_profile_resolves_to_the_ldap_provider_in_ad_mode() {
+        assert!(is_directory(ACTIVE_DIRECTORY) && is_directory("ldap"));
+        assert!(!is_directory("keycloak"));
+        let mut f = IdmFields::from_table(ACTIVE_DIRECTORY, &toml::Table::new());
+        assert_eq!(f.url, "ldaps://127.0.0.1:636");
+        assert_eq!(f.credential.auth, "password");
+        assert_eq!(f.opening_realm(), "", "no master: the domain's own base");
+        f.credential.user = "administrator@example.com".into();
+        f.credential.secret = "pw".into();
+        let mut t = toml::Table::new();
+        f.write_into(&mut t);
+        assert_eq!(IdmFields::from_table(ACTIVE_DIRECTORY, &t), f);
+        let Ok(ConnectConfig::Ldap(l)) = f.resolve(ACTIVE_DIRECTORY, &NoVault, &same) else {
+            panic!("not an LDAP config");
+        };
+        assert!(l.ad);
+        assert_eq!(l.bind_dn, "administrator@example.com");
     }
 }

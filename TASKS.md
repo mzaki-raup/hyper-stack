@@ -1629,7 +1629,7 @@ Change Request : CR-0106
 > 2026-11-17; BUG-0065 in v0.134.1, 2026-11-17; BUG-0066 in v0.134.2,
 > 2026-11-18; FEAT-0119 in v0.135.0, 2026-11-18; FEAT-0120 and BUG-0067
 > to BUG-0069 in v0.136.0, 2026-11-19; FEAT-0117 in v0.137.0 and
-> v0.138.0, 2026-11-19 and 2026-11-20. FEAT-0118 is not built.
+> v0.138.0, 2026-11-19 and 2026-11-20. FEAT-0118 built 2026-12-07 (its Mark box open).
 
 ### FEAT-0109 · IDM activity: crate, provider trait, connections, Settings page, dashboard
 - **State:** Completed · **Spec:** docs/tools/idm.md §3, §4.1, §5.1, §8 · **Phase:** P
@@ -1772,16 +1772,18 @@ Change Request : CR-0106
 
 ### FEAT-0118 · Identity: Active Directory mode on the LDAP provider
 - **State:** In-Progress · **Spec:** docs/tools/idm.md §4.12 · **Phase:** P
+- **Branch:** feat/idm-active-directory
 - **Source:** owner, 2026-11-08 (as FEAT-0117)
 - **Scope:** connection kind `active-directory` on the LDAP provider: UPN bind, the domain's naming context, `sAMAccountName` / `userPrincipalName`; enable / disable (`userAccountControl`), unlock (`lockoutTime`), must change password at next logon, account expiry; password reset through `unicodePwd`, refused in words without LDAPS or StartTLS; security and distribution groups with scope, nested groups and effective `memberOf`; the Active Directory mark everywhere the server is drawn; a Samba AD domain controller in the bench kit's `idm` profile, seeded
 - **Depends on:** FEAT-0117
-- [ ] AD mode: account flags, password reset over TLS, groups with scope and nesting
-- [ ] Mark: the Active Directory logo vendored and registered
+- [x] AD mode: account flags, password reset over TLS, groups with scope and nesting — 2026-12-07: kind `active-directory` on the LDAP provider (`provider/ldap/ad.rs`): enable / disable, Unlock (a new guarded verb), Change Password at Next Logon, Account Expires, `unicodePwd` reset refused before any I/O without `ldaps://` or StartTLS, group kind and scope, in-chain effective groups marked Inherited, nested groups in the tree
+- [ ] Mark: the Active Directory logo vendored and registered — not ticked: a mark is registered and drawn everywhere the server is (`assets/icons/simple/activedirectory.svg`, tint `#0078D4`), but it is our own drawing (a blue tile with a node tree), not Microsoft's logo; the owner decides whether it stays or the real artwork is supplied
 - [x] Bench: a Samba AD DC in the `idm` profile, seeded with OUs, users and nested groups — 2026-12-06: `samba-ad` (`nowsci/samba-domain`, Samba 4.15) on LDAP 2389 and LDAPS 2636; `seed/seed-ad.sh` run twice (11 then 0 users added); on the server: 12 users, 6 groups, `Engineering` holding `Backend`, `Frontend` and grace, dennis `userAccountControl` 514, edsger with a `lockoutTime`, tim `pwdLastSet` 0, frances with an `accountExpires`; a demo user binds over LDAPS and the in-chain filter on `All Staff` answers 15 entries
-- [ ] Test: unit (`userAccountControl` flags, `unicodePwd` encoding, the in-chain membership filter); live round trip gated on `HS_AD`; the data-folder grep after it
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — the Samba AD server: disable, enable and unlock a user, reset a password, nested group membership; the *Checking a screen* list
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS · bench/README
+- [x] Test: unit (`userAccountControl` flags, `unicodePwd` encoding, the in-chain membership filter); live round trip gated on `HS_AD`; the data-folder grep after it — 2026-12-07: 9 unit tests in `ad.rs`, the profile and guard tests; `tests/ad_live.rs` against the bench Samba AD 4.15 over LDAPS, 2 passed (the reset refused on `ldap://`; seeded states, create, reset, enable, bind, disable, must-change, expiry, lock and unlock, join and leave, group create / rename / delete, the read-only guard); the scratch data folder searched for the demo password typed into Reset Password and for the admin password after the scratch profile was deleted: no file holds either
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-07: all green on the final code, 2,398 tests
+- [x] App: `--data-dir ./tmp-data` — the Samba AD server: disable, enable and unlock a user, reset a password, nested group membership; the *Checking a screen* list — 2026-12-07, scratch data folder, bench Samba AD over LDAPS: the tab connects (TLS not verified badge, version), 11 users with Status; dennis enabled then disabled again, chip and toast each time; edsger's Locked Out chip, Unlock behind its confirmation, chip gone and the button disabled; Reset Password with Temporary off; ada's Groups tab with Backend and Leave, All Staff and Engineering Inherited with Leave disabled; Engineering's Security and Universal chips; the group tree's carets and counts; the audit log's enable, disable, unlock and reset entries `ok`. The list: fields, heights, margins, chips and buttons hold at 1736 px; the window's minimum is 1720 px, so no narrower check exists
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS · bench/README — 2026-12-07: spec "Active Directory mode" with its Not built list, README with a screenshot, three GOTCHAS entries, `HS_AD` in bench/README and testing.md
+- **Notes:** checked against Samba AD only, never Microsoft AD DS. Not seen on screen: the Settings form's Active Directory wording after it was changed (seen before the change; three later tries landed on another screen), Account Expires and Change Password at Next Logon edited in the form, Create User, the palette's Identity: Unlock User, a reset refused on `ldap://`, a protected environment - each is covered by the live or unit tests, none by eye. Not built: choosing a group's kind and scope, effective members on a group's Members tab, the primary group, Kerberos. The bench seed judged "locked out" by a stale `lockoutTime`; fixed in the same commit.
 
 ### FEAT-0119 · Automation: sign in to an older TeamCity (9.x) with a domain password
 - **State:** Completed · **Spec:** docs/tools/automation.md §4, §5

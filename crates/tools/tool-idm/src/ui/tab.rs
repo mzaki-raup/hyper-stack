@@ -704,6 +704,7 @@ pub(super) fn follow_environment(tool: &mut IdmTool, s: &hs_core::Services) {
 const VERBS: &[&str] = &[
     "idm.user.enable",
     "idm.user.disable",
+    "idm.user.unlock",
     "idm.user.reset_password",
     "idm.user.logout",
     "idm.user.join_group",
@@ -740,6 +741,7 @@ pub fn commands() -> Vec<CommandDescriptor> {
         c("idm.add", "Identity: Add Identity Server", None),
         c("idm.user.enable", "Identity: Enable User", None),
         c("idm.user.disable", "Identity: Disable User", None),
+        c("idm.user.unlock", "Identity: Unlock User", None),
         c("idm.user.reset_password", "Identity: Reset Password…", None),
         c("idm.user.logout", "Identity: Log Out User", None),
         c("idm.user.join_group", "Identity: Join Group…", None),
@@ -815,6 +817,7 @@ pub fn run_command(tool: &mut IdmTool, id: &str, cx: &mut ToolContext) -> bool {
         // the control that does the same thing takes it (§9).
         "idm.user.enable"
         | "idm.user.disable"
+        | "idm.user.unlock"
         | "idm.user.reset_password"
         | "idm.user.logout"
         | "idm.user.join_group"

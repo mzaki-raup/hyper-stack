@@ -37,6 +37,17 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-07: Active Directory mode (FEAT-0118)
+
+- `identity-active-directory.png` - the bench's Samba AD tab on Users with
+  `edsger` open: the Status column, the Enabled and Locked Out chips,
+  Unlock beside Disable, and Account Expires on the Details page. Debug
+  build of `feat/idm-active-directory` on a scratch `--data-dir` at
+  1736x900, PrintWindow capture, quantised with
+  `magick -colors 256 -depth 8`. The account was locked with six wrong
+  passwords on the server; the scratch profile's password was removed
+  afterwards.
+
 ## 2026-12-06: the dashboards' summary rows (CR-0106)
 
 Every picture that shows a summary row, retaken now that each figure wears

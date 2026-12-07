@@ -76,7 +76,8 @@ HS_MONGO=127.0.0.1:27017 HS_COUCH=http://admin:<password>@127.0.0.1:5984 cargo t
 The queue, automation and tracker tests take `HS_RABBITMQ`, `HS_KAFKA`,
 `HS_KAFKA_SASL`, `HS_NATS`, `HS_MQTT`, `HS_REDIS_STREAMS`, `HS_JENKINS`,
 `HS_FORGEJO`, `HS_FORGEJO_ISSUES` and `HS_REDMINE`; the identity tests
-take `HS_KEYCLOAK` and `HS_LDAP` (with `HS_LDAP_PASSWORD`); Cassandra takes
+take `HS_KEYCLOAK`, `HS_LDAP` (with `HS_LDAP_PASSWORD`) and `HS_AD` (with
+`HS_AD_PASSWORD`); Cassandra takes
 `HS_CASSANDRA`; the ELK tests `HS_ELASTIC`, `HS_ELASTIC_API_KEY` and
 `HS_KIBANA`; the Email tests `HS_MAILPIT`, `HS_MAILCATCHER`, `HS_MAILHOG`,
 `HS_SMTP4DEV` and `HS_INBUCKET`; the Analytics tests `HS_METABASE`,

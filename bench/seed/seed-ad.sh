@@ -78,10 +78,15 @@ HS Admins|Domain|Security|grace,barbara
 All Staff|Universal|Distribution|Engineering,Support,tim
 GROUPS
 
-# edsger is locked out: wrong passwords until lockoutTime is set.
+# edsger is locked out: wrong passwords until the server says so. lockoutTime
+# stays set after the 30 minutes ran out, so the computed flag is asked
+# (bit 16: locked out now).
 locked() {
-  ex ldbsearch -H /var/lib/samba/private/sam.ldb "(sAMAccountName=edsger)" lockoutTime 2>/dev/null |
-    grep -Eq '^lockoutTime: [1-9]'
+  local v
+  v=$(ex ldbsearch -H /var/lib/samba/private/sam.ldb "(sAMAccountName=edsger)" \
+    msDS-User-Account-Control-Computed 2>/dev/null |
+    sed -n 's/^msDS-User-Account-Control-Computed: //p' | tr -d '\r')
+  (( ${v:-0} & 16 ))
 }
 if ! locked; then
   for _ in 1 2 3 4 5 6; do

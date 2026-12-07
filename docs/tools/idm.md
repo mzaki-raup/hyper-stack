@@ -1240,3 +1240,70 @@ the CA File). Checked against the bench's `hs-openldap` by
   `dir_move`, `dir_delete`) have defaults that answer "unsupported", so
   Keycloak needed no change; the three writes are guarded and audited as
   `entry` (update, move, delete) like every other write.
+
+## What is implemented (2026-12-07): Active Directory mode (FEAT-0118)
+
+§4.12's Active Directory mode: the LDAP provider with a domain's own
+attributes, chosen by the connection kind `active-directory`
+(`connections::IDM_KINDS`). Checked against the bench's Samba AD domain
+controller by `tests/ad_live.rs` (`HS_AD`, `HS_AD_PASSWORD`). The pure half
+is `provider/ldap/ad.rs`. Where the build differs from §4.12, or adds to it:
+
+- **Connection**: the LDAP form with a domain's defaults - `ldaps://` on
+  636, a **Bind User** (a user principal name such as
+  `administrator@example.com`, `DOMAIN\user` or a DN), the user filter
+  `(&(objectCategory=person)(objectClass=user))` and the group filter
+  `(objectClass=group)`. The realm is the domain's default naming context
+  alone; Configuration, Schema and the DNS zones are not offered. Test
+  Connection names the product `Active Directory`, or `Samba Active
+  Directory` for Samba; the tab's header shows the kind and the version
+  where the server gives one (Samba does).
+- **Users**: the username is `sAMAccountName`; a search word is matched in
+  it, `userPrincipalName`, `cn`, `mail`, given name and surname. The
+  Status column, the Enabled / Disabled filter (a bit test on
+  `userAccountControl`) and Enable / Disable are live: they set or clear
+  the disabled bit and keep every other flag. What the domain controller
+  keeps itself (`memberOf`, `objectSid`, `whenChanged`, the logon
+  counters …) is not shown as an attribute.
+- **Locked Out**: a red chip on the user's header, from
+  `msDS-User-Account-Control-Computed` where the server gives it (it knows
+  the lockout duration), else a set `lockoutTime`. **Unlock** (the header
+  button, and the palette's *Identity: Unlock User*) writes
+  `lockoutTime = 0` behind a confirmation; it is drawn only for a domain
+  and disabled with the reason when the account is not locked.
+- **Change Password at Next Logon** is the domain's one required action,
+  offered in the Required Actions field: `pwdLastSet = 0`, taken back with
+  `-1`. Verified e-mail stays disabled; a domain has none.
+- **Account Expires**: a date field on the Details page, the last day the
+  account can sign in; empty for never. `accountExpires` holds the instant
+  that day ends, in UTC.
+- **Reset Password** writes `unicodePwd` (the password in double quotes,
+  UTF-16 little-endian). Without LDAPS or StartTLS it is refused before
+  anything is sent, in words that name the fix. *Temporary* also sets
+  Change Password at Next Logon.
+- **Create User** makes a `user` entry `CN=<name>` under the users base
+  with `sAMAccountName` and `userPrincipalName` (`<name>@<domain>`). It
+  starts **disabled**: a domain enables an account only once it has a
+  password, so the order is Create, Reset Password, Enable.
+- **Groups**: the group's header shows its kind (Security or Distribution)
+  and scope (Global, Domain Local, Universal) from `groupType`. Child
+  groups and members are the entries that name the group in their own
+  `memberOf`, wherever in the domain they live; a list page asks once
+  how many groups each of its groups holds, so the tree shows a caret
+  and a count on the ones that open. A new group is a global security
+  group; a rename also renames its pre-Windows 2000 name.
+- **A user's Groups tab** shows the effective membership: one search with
+  the in-chain matching rule (`1.2.840.113556.1.4.1941`). A group reached
+  through another one wears an **Inherited** chip, and its Leave is
+  disabled with the reason. The primary group (Domain Users) is not in
+  `memberOf` and is not listed.
+- **Delete** leaves the group links to the domain controller, which keeps
+  them itself.
+- **Not built**: choosing a new group's kind and scope, changing them
+  later, effective (nested) members on a group's Members tab, the primary
+  group, and Kerberos sign-in. The Directory section is the LDAP one
+  unchanged; a domain controller does not report `hasSubordinates`, so
+  every entry there has a caret.
+- **The mark** is drawn for HyperStack in Microsoft's blue
+  (`assets/icons/simple/activedirectory.svg`), as Power BI's is; it is not
+  Microsoft's artwork.

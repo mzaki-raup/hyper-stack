@@ -1629,7 +1629,7 @@ Change Request : CR-0106
 > 2026-11-17; BUG-0065 in v0.134.1, 2026-11-17; BUG-0066 in v0.134.2,
 > 2026-11-18; FEAT-0119 in v0.135.0, 2026-11-18; FEAT-0120 and BUG-0067
 > to BUG-0069 in v0.136.0, 2026-11-19; FEAT-0117 in v0.137.0 and
-> v0.138.0, 2026-11-19 and 2026-11-20. FEAT-0118 built 2026-12-07 (its Mark box open).
+> v0.138.0, 2026-11-19 and 2026-11-20. FEAT-0118 in v0.169.0, 2026-12-07.
 
 ### FEAT-0109 · IDM activity: crate, provider trait, connections, Settings page, dashboard
 - **State:** Completed · **Spec:** docs/tools/idm.md §3, §4.1, §5.1, §8 · **Phase:** P
@@ -1771,13 +1771,13 @@ Change Request : CR-0106
 - **Notes:** the Groups list is flat: a directory's nesting shows as a group's children, not as a tree in the list (the provider leaves `sub_group_count` unset). The realm field elides a long base DN (`dc=hyperstack,dc=te…`); it scrolls, and the browse column can be widened.
 
 ### FEAT-0118 · Identity: Active Directory mode on the LDAP provider
-- **State:** In-Progress · **Spec:** docs/tools/idm.md §4.12 · **Phase:** P
+- **State:** Completed · **Spec:** docs/tools/idm.md §4.12 · **Phase:** P
 - **Branch:** feat/idm-active-directory
 - **Source:** owner, 2026-11-08 (as FEAT-0117)
 - **Scope:** connection kind `active-directory` on the LDAP provider: UPN bind, the domain's naming context, `sAMAccountName` / `userPrincipalName`; enable / disable (`userAccountControl`), unlock (`lockoutTime`), must change password at next logon, account expiry; password reset through `unicodePwd`, refused in words without LDAPS or StartTLS; security and distribution groups with scope, nested groups and effective `memberOf`; the Active Directory mark everywhere the server is drawn; a Samba AD domain controller in the bench kit's `idm` profile, seeded
 - **Depends on:** FEAT-0117
 - [x] AD mode: account flags, password reset over TLS, groups with scope and nesting — 2026-12-07: kind `active-directory` on the LDAP provider (`provider/ldap/ad.rs`): enable / disable, Unlock (a new guarded verb), Change Password at Next Logon, Account Expires, `unicodePwd` reset refused before any I/O without `ldaps://` or StartTLS, group kind and scope, in-chain effective groups marked Inherited, nested groups in the tree
-- [ ] Mark: the Active Directory logo vendored and registered — not ticked: a mark is registered and drawn everywhere the server is (`assets/icons/simple/activedirectory.svg`, tint `#0078D4`), but it is our own drawing (a blue tile with a node tree), not Microsoft's logo; the owner decides whether it stays or the real artwork is supplied
+- [x] Mark: the Active Directory logo vendored and registered — 2026-12-07: `assets/icons/simple/activedirectory.svg` (tint `#0078D4`), registered and drawn everywhere the server is; it is our own drawing (a blue tile with a node tree), not Microsoft's logo, and the owner chose to keep it ("Keep the drawn mark", 2026-12-07)
 - [x] Bench: a Samba AD DC in the `idm` profile, seeded with OUs, users and nested groups — 2026-12-06: `samba-ad` (`nowsci/samba-domain`, Samba 4.15) on LDAP 2389 and LDAPS 2636; `seed/seed-ad.sh` run twice (11 then 0 users added); on the server: 12 users, 6 groups, `Engineering` holding `Backend`, `Frontend` and grace, dennis `userAccountControl` 514, edsger with a `lockoutTime`, tim `pwdLastSet` 0, frances with an `accountExpires`; a demo user binds over LDAPS and the in-chain filter on `All Staff` answers 15 entries
 - [x] Test: unit (`userAccountControl` flags, `unicodePwd` encoding, the in-chain membership filter); live round trip gated on `HS_AD`; the data-folder grep after it — 2026-12-07: 9 unit tests in `ad.rs`, the profile and guard tests; `tests/ad_live.rs` against the bench Samba AD 4.15 over LDAPS, 2 passed (the reset refused on `ldap://`; seeded states, create, reset, enable, bind, disable, must-change, expiry, lock and unlock, join and leave, group create / rename / delete, the read-only guard); the scratch data folder searched for the demo password typed into Reset Password and for the admin password after the scratch profile was deleted: no file holds either
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-07: all green on the final code, 2,398 tests

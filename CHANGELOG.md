@@ -11,7 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Security: `serde_json` 1.0.151 to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (a `RawValue` read from a map skips validation; a crafted input overflows the stack). The workspace does not turn on `serde_json`'s `raw_value` feature and never names `RawValue`.
+- (nothing yet)
+
+## 0.169.1 — 2026-12-07
+
+### Security
+
+- Serde_json 1.0.157 for RUSTSEC-2026-0649 and -0650 (3639f182)
 
 ## 0.169.0 — 2026-12-07
 

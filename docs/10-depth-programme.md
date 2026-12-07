@@ -65,7 +65,7 @@ is its summary.
 | M — ELK | In-Progress (built 2026-12-03/04 as FEAT-0167 to FEAT-0171, [tools/elk.md](tools/elk.md): the connection, the Logs source, the NoSQL Search tab, Kibana links and Saved Objects, the health card; seen on screen against the bench's Elasticsearch and Kibana; open: OpenSearch untested here, Discover after a Kibana sign-in not seen, and the gate) |
 | N — Tracker activity | Completed (closed 2026-12-02; Jira and Confluence only ever driven against a mock server) |
 | O — Scratchpad folders | Completed |
-| P — IDM activity | In-Progress (Keycloak, FEAT-0109 to FEAT-0116, and the LDAP provider, FEAT-0117, shipped; the Active Directory mode, FEAT-0118, is open) |
+| P — IDM activity | Completed 2026-12-07 (Keycloak, FEAT-0109 to FEAT-0116; the LDAP provider, FEAT-0117; the Active Directory mode, FEAT-0118, in v0.169.0) |
 | Q — Analytics activity | Completed (all six providers shipped, app v0.139.0 to v0.153.1; closed 2026-12-02 with the on-screen checks of Tableau, SAS Viya and Power BI against the owners' servers unmade) |
 | R — ETL activity | In-Progress (the shell, the tree with Search and Recent, and the canvas with Export SVG shipped, FEAT-0138 to FEAT-0140; node detail and Hop Server, FEAT-0141 and FEAT-0142, are open) |
 | S — Email activity | In-Progress (built 2026-12-04/05 as FEAT-0148 to FEAT-0152, all five providers live against the bench and seen on screen; the gate and part of the screen check open) |

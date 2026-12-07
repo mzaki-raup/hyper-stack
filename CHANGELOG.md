@@ -11,10 +11,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Database: the schema tree creates, renames and drops schemas (databases on MySQL and ClickHouse), and on PostgreSQL and SQL Server a Databases group lists the server's databases and does the same for them. A dialog shows the statement before it runs, a drop asks for the name to be typed, CASCADE is an option that starts off, and what an engine cannot do is disabled with the reason. Palette: Database: New Schema, Database: New Database (FEAT-0104).
-- Database: SQL Server's schema tree lists a schema that holds nothing yet (FEAT-0104).
 - Identity: an Active Directory connection kind (Active Directory and Samba AD) on the LDAP provider - accounts by logon name with their Enabled state, Enable / Disable, a Locked Out chip and Unlock, Change Password at Next Logon, Account Expires, Reset Password through `unicodePwd` (refused in words without LDAPS or StartTLS), groups with their kind and scope, and a user's nested memberships marked Inherited (FEAT-0118).
 - Bench: the Samba AD seed locks its locked-out user again once the lockout has run out; it read a stale `lockoutTime` and reported him locked when he was not (FEAT-0118).
+
+## 0.168.0 — 2026-12-06
+
+### Added
+
+- Create, rename and drop schemas and databases from the tree (5fb67ebd)
 
 ## 0.167.1 — 2026-12-06
 

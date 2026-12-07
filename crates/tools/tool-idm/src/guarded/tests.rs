@@ -47,6 +47,7 @@ async fn every_write(g: &Guarded) -> Vec<(&'static str, Result<()>)> {
         ),
         ("update_user", g.update_user(r, &u, &change).await),
         ("set_user_enabled", g.set_user_enabled(r, &u, false).await),
+        ("unlock_user", g.unlock_user(r, &u).await),
         (
             "reset_password",
             g.reset_password(r, &u, SecretString::from(PASSWORD.to_string()), true)

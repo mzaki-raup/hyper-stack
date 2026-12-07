@@ -12373,7 +12373,7 @@ fn idm_form(
 ) {
     use tool_idm::profile::{AUTH_KINDS, IdmFields};
     let kind = draft.kind.clone();
-    if kind == "ldap" {
+    if tool_idm::profile::is_directory(&kind) {
         ldap_form(ui, theme, s, realms, draft, scratch);
         return;
     }
@@ -12709,15 +12709,41 @@ fn ldap_form(
     scratch: &mut String,
 ) {
     use tool_idm::profile::{IdmFields, LDAP_AUTH_KINDS};
-    use tool_idm::provider::ldap::map::{DEFAULT_GROUP_FILTER, DEFAULT_USER_FILTER};
-    let mut f = IdmFields::from_table("ldap", &draft.fields);
+    use tool_idm::provider::ldap::{ad, map};
+    // Active Directory mode (FEAT-0118): the same form, a domain's
+    // defaults and its own bind hint.
+    let is_ad = draft.kind == tool_idm::profile::ACTIVE_DIRECTORY;
+    let (user_filter_hint, group_filter_hint) = if is_ad {
+        (ad::DEFAULT_USER_FILTER, ad::DEFAULT_GROUP_FILTER)
+    } else {
+        (map::DEFAULT_USER_FILTER, map::DEFAULT_GROUP_FILTER)
+    };
+    let mut f = IdmFields::from_table(&draft.kind, &draft.fields);
     let mut changed = false;
-    form::section(ui, theme, &s.t("conn-ldap-section"), |ui| {
+    let section = if is_ad {
+        "conn-ad-section"
+    } else {
+        "conn-ldap-section"
+    };
+    form::section(ui, theme, &s.t(section), |ui| {
         form::field_grid(ui, "ldap-server", |ui| {
             form::label(ui, &s.t("conn-ldap-url"));
-            changed |= form::text_field(ui, &mut f.url, "ldaps://ldap.example.com:636").changed();
+            let url_hint = if is_ad {
+                "ldaps://dc01.example.com:636"
+            } else {
+                "ldaps://ldap.example.com:636"
+            };
+            changed |= form::text_field(ui, &mut f.url, url_hint).changed();
             ui.end_row();
-            form::row_hint(ui, theme, &s.t("conn-ldap-url-hint"));
+            form::row_hint(
+                ui,
+                theme,
+                &s.t(if is_ad {
+                    "conn-ad-url-hint"
+                } else {
+                    "conn-ldap-url-hint"
+                }),
+            );
             form::label(ui, &s.t("conn-ldap-starttls"));
             changed |= ui.checkbox(&mut f.starttls, "").changed();
             ui.end_row();
@@ -12733,6 +12759,7 @@ fn ldap_form(
     form::section(ui, theme, &s.t("conn-ssh-section-auth"), |ui| {
         form::field_grid(ui, "ldap-auth", |ui| {
             let auth_key = |a: &str| match a {
+                "password" if is_ad => "conn-ad-bind-password",
                 "password" => "conn-ldap-bind-password",
                 _ => "conn-ldap-bind-anonymous",
             };
@@ -12753,14 +12780,26 @@ fn ldap_form(
                 });
             ui.end_row();
             if c.auth == "password" {
-                form::label(ui, &s.t("conn-ldap-bind-dn"));
-                changed |=
-                    form::text_field(ui, &mut c.user, "cn=admin,dc=example,dc=com").changed();
+                let (label, hint, about) = if is_ad {
+                    (
+                        "conn-ad-bind-user",
+                        "administrator@example.com",
+                        "conn-ad-bind-hint",
+                    )
+                } else {
+                    (
+                        "conn-ldap-bind-dn",
+                        "cn=admin,dc=example,dc=com",
+                        "conn-ldap-bind-hint",
+                    )
+                };
+                form::label(ui, &s.t(label));
+                changed |= form::text_field(ui, &mut c.user, hint).changed();
                 ui.end_row();
                 form::label(ui, &s.t("conn-queue-password"));
                 changed |= secret_field(ui, theme, s, "ldap-secret", &mut c.secret, scratch, 0);
                 ui.end_row();
-                form::row_hint(ui, theme, &s.t("conn-ldap-bind-hint"));
+                form::row_hint(ui, theme, &s.t(about));
             } else {
                 form::row_hint(ui, theme, &s.t("conn-ldap-anonymous-hint"));
             }
@@ -12778,12 +12817,20 @@ fn ldap_form(
             ui.end_row();
             form::row_hint(ui, theme, &s.t("conn-ldap-bases-hint"));
             form::label(ui, &s.t("conn-ldap-user-filter"));
-            changed |= form::text_field(ui, &mut f.user_filter, DEFAULT_USER_FILTER).changed();
+            changed |= form::text_field(ui, &mut f.user_filter, user_filter_hint).changed();
             ui.end_row();
             form::label(ui, &s.t("conn-ldap-group-filter"));
-            changed |= form::text_field(ui, &mut f.group_filter, DEFAULT_GROUP_FILTER).changed();
+            changed |= form::text_field(ui, &mut f.group_filter, group_filter_hint).changed();
             ui.end_row();
-            form::row_hint(ui, theme, &s.t("conn-ldap-filters-hint"));
+            form::row_hint(
+                ui,
+                theme,
+                &s.t(if is_ad {
+                    "conn-ad-filters-hint"
+                } else {
+                    "conn-ldap-filters-hint"
+                }),
+            );
             form::label(ui, &s.t("conn-ldap-page-size"));
             changed |= ui
                 .add(egui::DragValue::new(&mut f.page_size).range(10..=1000))

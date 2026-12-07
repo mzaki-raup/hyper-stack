@@ -262,6 +262,7 @@ pub fn connection_icon(kind: &str, engine: &str) -> &'static str {
         // A directory: no product logo for LDAP itself, so its tree in
         // OpenLDAP's blue (§3.6).
         "ldap" => ph::TREE_STRUCTURE,
+        "active-directory" => ph::TREE_STRUCTURE,
         _ => container_kind_icon(kind),
     }
 }
@@ -469,6 +470,10 @@ pub static PRODUCT_LOGOS: &[(&str, &[u8])] = &[
     (
         "bytes://product/keycloak.svg",
         include_bytes!("../../../assets/icons/simple/keycloak.svg"),
+    ),
+    (
+        "bytes://product/activedirectory.svg",
+        include_bytes!("../../../assets/icons/simple/activedirectory.svg"),
     ),
     (
         "bytes://product/metabase.svg",
@@ -879,6 +884,7 @@ fn product_logo(kind: &str, engine: &str) -> Option<&'static str> {
         "mqtt" => "mqtt",
         "redmine" => "redmine",
         "keycloak" => "keycloak",
+        "active-directory" => "activedirectory",
         "metabase" => "metabase",
         "tableau" => "tableau",
         "sasviya" => "sasviya",
@@ -1119,6 +1125,7 @@ pub fn conn_icon(kind: &str, engine: &str) -> ConnIcon {
         ("webdav", _) => ConnTint::Brand(egui::Color32::from_rgb(0x4a, 0x90, 0xe2)),
         ("puppet", _) => ConnTint::Brand(egui::Color32::from_rgb(0xff, 0xae, 0x1a)),
         ("ldap", _) => ConnTint::Brand(egui::Color32::from_rgb(0x3b, 0x7d, 0xd8)),
+        ("active-directory", _) => ConnTint::Brand(egui::Color32::from_rgb(0x00, 0x78, 0xd4)),
         // No vendored logo yet: the envelope in Mailpit's green.
         ("mailpit", _) => ConnTint::Brand(egui::Color32::from_rgb(0x00, 0xb7, 0x86)),
         // MailCatcher's Ruby red; MailHog's pig pink, a step deeper so it
@@ -1726,6 +1733,7 @@ mod tests {
             ("mqtt", "mqtt"),
             ("redmine", "redmine"),
             ("keycloak", "keycloak"),
+            ("active-directory", "activedirectory"),
             ("metabase", "metabase"),
             ("tableau", "tableau"),
             ("sasviya", "sasviya"),

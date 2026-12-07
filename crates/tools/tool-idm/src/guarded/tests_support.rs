@@ -104,6 +104,9 @@ impl IdmProvider for Fake {
     async fn set_user_enabled(&self, _: &str, _: &ObjRef, _: bool) -> Result<()> {
         self.hit("set_user_enabled")
     }
+    async fn unlock_user(&self, _: &str, _: &ObjRef) -> Result<()> {
+        self.hit("unlock_user")
+    }
     async fn reset_password(&self, _: &str, _: &ObjRef, pw: SecretString, _: bool) -> Result<()> {
         *self.password.lock() = pw.expose_secret().to_string();
         self.hit("reset_password")

@@ -58,6 +58,11 @@ impl Tab {
     }
 }
 
+/// Active Directory: whether the account is locked out now.
+fn locked(u: &User) -> bool {
+    u.raw["locked"].as_bool().unwrap_or(false)
+}
+
 /// The Details page's fields while they are edited.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Draft {
@@ -67,6 +72,8 @@ struct Draft {
     enabled: bool,
     email_verified: bool,
     required_actions: Vec<String>,
+    /// Active Directory: the last day the account works, or "" for never.
+    account_expires: String,
     /// Profile-managed attributes (24+) beyond the four core fields.
     profile: BTreeMap<String, String>,
     /// Unmanaged attributes, one row per value.
@@ -84,6 +91,10 @@ impl Draft {
             enabled: u.row.enabled,
             email_verified: u.row.email_verified,
             required_actions: u.required_actions.clone(),
+            account_expires: u.raw["accountExpires"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
             profile: u
                 .attributes
                 .iter()
@@ -127,6 +138,9 @@ impl Draft {
         }
         if self.required_actions != base.required_actions {
             c = c.set("requiredActions", json!(self.required_actions));
+        }
+        if self.account_expires.trim() != base.account_expires {
+            c = c.set("accountExpires", self.account_expires.trim());
         }
         if self.profile != base.profile || self.attributes != base.attributes {
             // The whole map: attributes left out of a PUT are removed
@@ -503,9 +517,9 @@ Federated: {}
                     Some(true) => cx.t("idm-enabled"),
                     Some(false) => cx.t("idm-disabled"),
                 };
-                // A directory has no enabled flag: the filter is drawn, not
-                // offered (§4.12).
-                let flags = !cx.caps.directory;
+                // A plain directory has no enabled flag: the filter is drawn,
+                // not offered (§4.12).
+                let flags = cx.caps.account_flags();
                 ui.add_enabled_ui(flags, |ui| {
                     egui::ComboBox::from_id_salt("idm-users-enabled")
                         .selected_text(label)
@@ -553,8 +567,9 @@ Federated: {}
         let Some(list) = self.list.ready() else {
             return;
         };
-        // A directory has no enabled flag, so no Status column (§4.12).
-        let status = !cx.caps.directory;
+        // A plain directory has no enabled flag, so no Status column
+        // (§4.12).
+        let status = cx.caps.account_flags();
         let mut cols = vec![
             ColumnSpec::new(cx.t("idm-username"), 140.0),
             ColumnSpec::new(cx.t("idm-email"), 170.0),
@@ -678,13 +693,17 @@ Federated: {}
                 ui.label(egui::RichText::new(glyph).size(20.0).color(colour));
                 ui.label(egui::RichText::new(&user.row.username).strong().size(16.0));
                 ui.add_space(form::BUTTON_GAP);
-                // A directory has no enabled flag: no chip that would say so.
-                if !cx.caps.directory {
+                // A plain directory has no enabled flag: no chip that would
+                // say so.
+                if cx.caps.account_flags() {
                     if user.row.enabled {
                         chip(ui, &cx.t("idm-enabled"), theme.success);
                     } else {
                         chip(ui, &cx.t("idm-disabled"), theme.text_muted);
                     }
+                }
+                if locked(user) {
+                    chip(ui, &cx.t("idm-locked-out"), theme.error);
                 }
                 if user.row.email_verified {
                     chip(ui, &cx.t("idm-email-verified"), theme.accent);
@@ -721,7 +740,8 @@ Federated: {}
                         cx.ta(k, &[("name", &target.name)]),
                     ));
                 }
-                let flags = !cx.caps.directory;
+                let flags = cx.caps.account_flags();
+                let sessions = !cx.caps.directory;
                 let no_flag = cx.t("idm-directory-no-enabled");
                 if write_button(ui, theme, &may, flags, icon, &cx.t(key), &no_flag)
                     || (flags && cx.verb(want, &may))
@@ -755,6 +775,48 @@ Federated: {}
                         ),
                     });
                 }
+                // Active Directory: clear a lockout. Drawn only for a domain;
+                // disabled, never hidden, when the account is not locked.
+                if cx.caps.active_directory {
+                    let not_locked = cx.t("idm-unlock-not-locked");
+                    if write_button(
+                        ui,
+                        theme,
+                        &may,
+                        locked(user),
+                        ph::LOCK_OPEN,
+                        &cx.t("idm-unlock"),
+                        &not_locked,
+                    ) || (locked(user) && cx.verb("idm.user.unlock", &may))
+                    {
+                        let (t, r) = (target.clone(), realm.clone());
+                        cx.out.dialog = Some(Dialog::Confirm {
+                            title: cx.t("idm-unlock"),
+                            body: cx.ta("idm-unlock-confirm", &[("name", &target.name)]),
+                            ok: format!("{} {}", ph::LOCK_OPEN, cx.t("idm-unlock")),
+                            danger: false,
+                            then: WriteReq::new(
+                                cx.ta("idm-done-unlocked", &[("name", &target.name)]),
+                                After::Reload(Section::Users),
+                                move |p| async move {
+                                    p.unlock_user(&r, &t).await.map(|()| WriteOk::Done)
+                                },
+                            ),
+                        });
+                    }
+                }
+                // Asked to unlock where nothing is locked: say so.
+                if cx.verb_is("idm.user.unlock") {
+                    *cx.verb = None;
+                    let k = if cx.caps.active_directory {
+                        "idm-unlock-not-locked"
+                    } else {
+                        "idm-unlock-domain-only"
+                    };
+                    cx.out
+                        .toasts
+                        .push((hs_core::tool::ToastLevel::Info, cx.t(k)));
+                }
                 if write_button(
                     ui,
                     theme,
@@ -777,11 +839,11 @@ Federated: {}
                     ui,
                     theme,
                     &may,
-                    flags,
+                    sessions,
                     ph::SIGN_OUT,
                     &cx.t("idm-log-out"),
                     &no_sessions,
-                ) || (flags && cx.verb("idm.user.logout", &may))
+                ) || (sessions && cx.verb("idm.user.logout", &may))
                 {
                     let (t, r) = (target.clone(), realm.clone());
                     cx.out.dialog = Some(Dialog::Confirm {
@@ -872,15 +934,25 @@ Federated: {}
             .map(|(a, b)| (a.as_str(), b.as_str())),
         );
         ui.add_space(form::ROW_GAP);
+        let months: Vec<String> = (1..=12).map(|m| cx.t(&format!("date-month-{m}"))).collect();
+        let weekdays: Vec<String> = (1..=7).map(|d| cx.t(&format!("date-day-{d}"))).collect();
+        let (open, today, clear) = (cx.t("date-open"), cx.t("date-today"), cx.t("date-clear"));
+        let labels = hs_ui::datefield::DateLabels {
+            open: &open,
+            today: &today,
+            clear: &clear,
+            months: &months,
+            weekdays: &weekdays,
+        };
         ui.add_enabled_ui(editable, |ui| {
             form::field_grid(ui, "idm-user-details", |ui| {
                 form::label(ui, &cx.t("idm-email"));
                 form::text_field(ui, &mut draft.email, "alice@example.com");
                 ui.end_row();
-                let flags = !cx.caps.directory;
+                let flags = cx.caps.account_flags();
                 form::label(ui, &cx.t("idm-email-verified"));
                 ui.add_enabled(
-                    flags,
+                    !cx.caps.directory,
                     egui::Checkbox::without_text(&mut draft.email_verified),
                 );
                 ui.end_row();
@@ -893,6 +965,18 @@ Federated: {}
                 form::label(ui, &cx.t("idm-enabled"));
                 ui.add_enabled(flags, egui::Checkbox::without_text(&mut draft.enabled));
                 ui.end_row();
+                if cx.caps.active_directory {
+                    form::label(ui, &cx.t("idm-account-expires"));
+                    hs_ui::datefield::date_field(
+                        ui,
+                        theme,
+                        "idm-user-expires",
+                        &mut draft.account_expires,
+                        &labels,
+                    );
+                    ui.end_row();
+                    form::row_hint(ui, theme, &cx.t("idm-account-expires-hint"));
+                }
                 // The profile's own attributes (24+), in its order, with
                 // its display names; read-only ones as text.
                 if let Some(profile) = &user.profile {
@@ -961,6 +1045,8 @@ Federated: {}
                 ui.end_row();
                 if !flags {
                     form::row_hint(ui, theme, &cx.t("idm-directory-no-flags"));
+                } else if cx.caps.active_directory {
+                    form::row_hint(ui, theme, &cx.t("idm-domain-flags"));
                 }
             });
         });
@@ -1200,14 +1286,21 @@ Federated: {}
                 let (glyph, colour) = super::common::section_mark(Section::Groups);
                 ui.label(egui::RichText::new(glyph).color(colour));
                 ui.label(&g.path);
+                // Active Directory: a group reached through another one
+                // cannot be left here - the user is not its member.
+                let inherited = g.raw.get("inherited").is_some();
+                if inherited {
+                    chip(ui, &cx.t("idm-group-inherited"), theme.text_muted);
+                }
+                let through = cx.t("idm-group-inherited-tip");
                 if write_button(
                     ui,
                     theme,
                     &may,
-                    true,
+                    !inherited,
                     ph::USER_MINUS,
                     &cx.t("idm-leave"),
-                    "",
+                    &through,
                 ) {
                     leave = Some(ObjRef::new(&g.id, &g.path));
                 }

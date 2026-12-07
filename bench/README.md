@@ -490,8 +490,10 @@ docker compose --profile idm up -d
 - **How HyperStack connects:** URL `ldaps://<host>:2636` with Verify TLS
   off (or `ldap://<host>:2389`), bind `Administrator@ad.hyperstack.test`,
   password `$AD_ADMIN_PASSWORD`, base `dc=ad,dc=hyperstack,dc=test`.
-- **Live test variables:** FEAT-0118's test is to be gated on `HS_AD`; the
-  app side is not built yet, so nothing reads it today.
+- **Live test variables:** `HS_AD=ldaps://<host>:2636` and
+  `HS_AD_PASSWORD=$AD_ADMIN_PASSWORD` (`tool-idm`'s `tests/ad_live.rs`,
+  which does not verify the self-signed certificate). The test locks its
+  own throwaway user with six wrong passwords and unlocks it.
 - **The admin password** is set when the domain is first provisioned.
   Changing `AD_ADMIN_PASSWORD` afterwards does nothing; remove the two
   `samba-ad-*` volumes to provision again. It needs upper and lower case
@@ -941,6 +943,7 @@ export HS_KEYCLOAK_SECRET=$KEYCLOAK_HS_ADMIN_SECRET   # needed with HS_KEYCLOAK,
 # Optional: the master admin, for the part that signs in with a password.
 export HS_KEYCLOAK_ADMIN=$KEYCLOAK_ADMIN_USER HS_KEYCLOAK_ADMIN_PASSWORD=$KEYCLOAK_ADMIN_PASSWORD
 export HS_LDAP=ldap://$H:$LDAP_PORT HS_LDAP_PASSWORD=$LDAP_ADMIN_PASSWORD   # bind cn=admin,dc=hyperstack,dc=test
+export HS_AD=ldaps://$H:$AD_LDAPS_PORT HS_AD_PASSWORD=$AD_ADMIN_PASSWORD   # bind Administrator@ad.hyperstack.test
 # The Analytics activity (profile bi). Metabase by API key and by session; Tableau by
 # password and by personal access token (the default site has an empty site name).
 export HS_METABASE=http://$H:${METABASE_PORT:-3030}\|$(cat .state/metabase-api-key)

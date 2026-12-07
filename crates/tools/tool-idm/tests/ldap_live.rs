@@ -46,6 +46,7 @@ fn config(url: &str, password: &str) -> LdapConfig {
         user_filter: String::new(),
         group_filter: String::new(),
         page_size: 5,
+        ad: false,
         timeout: Duration::from_secs(15),
     }
 }

@@ -26,6 +26,7 @@ pub const WRITES: &[&str] = &[
     "create_user",
     "update_user",
     "set_user_enabled",
+    "unlock_user",
     "reset_password",
     "delete_user",
     "join_group",
@@ -394,6 +395,19 @@ impl IdmProvider for Guarded {
         let r = self.inner.set_user_enabled(realm, user, enabled).await;
         let verb = if enabled { "enable" } else { "disable" };
         self.record_obj(realm, "user", user, verb, vec!["enabled".into()], &r);
+        r
+    }
+    async fn unlock_user(&self, realm: &str, user: &ObjRef) -> Result<()> {
+        self.allow()?;
+        let r = self.inner.unlock_user(realm, user).await;
+        self.record_obj(
+            realm,
+            "user",
+            user,
+            "unlock",
+            vec!["lockoutTime".into()],
+            &r,
+        );
         r
     }
     async fn reset_password(

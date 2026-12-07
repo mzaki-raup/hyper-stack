@@ -5,6 +5,7 @@
 //! events and realm settings are switched off through [`Caps`], with the
 //! reason. Active Directory mode (FEAT-0118) builds on this.
 
+pub mod ad;
 pub mod map;
 
 use std::collections::{BTreeSet, HashSet};
@@ -53,6 +54,9 @@ pub struct LdapConfig {
     /// Entries a search asks for at a time (the paged-results size).
     pub page_size: u32,
     pub timeout: Duration,
+    /// Active Directory mode (FEAT-0118): the domain's own attributes,
+    /// account flags and `unicodePwd`.
+    pub ad: bool,
 }
 
 impl std::fmt::Debug for LdapConfig {
@@ -90,6 +94,91 @@ impl LdapProvider {
 
     fn anonymous(&self) -> bool {
         self.cfg.bind_dn.trim().is_empty()
+    }
+
+    /// Whether what is sent is encrypted: LDAPS, or StartTLS.
+    fn secure(&self) -> bool {
+        let url = self.cfg.url.trim();
+        url.starts_with("ldaps://") || (self.cfg.starttls && url.starts_with("ldap://"))
+    }
+
+    fn user_filter(&self, q: &UserQuery) -> String {
+        if self.cfg.ad {
+            ad::user_filter(&self.cfg.user_filter, q)
+        } else {
+            map::user_filter(&self.cfg.user_filter, q)
+        }
+    }
+
+    fn user_row(&self, e: &Entry) -> UserRow {
+        if self.cfg.ad {
+            ad::user_row(e)
+        } else {
+            map::user_row(e)
+        }
+    }
+
+    fn group_of(&self, e: &Entry) -> Group {
+        if self.cfg.ad {
+            ad::group(e)
+        } else {
+            map::group(e)
+        }
+    }
+
+    fn user_attrs(&self) -> &'static [&'static str] {
+        if self.cfg.ad {
+            &ad::USER_ATTRS
+        } else {
+            &USER_ATTRS
+        }
+    }
+
+    /// The group filter of this mode, the profile's when it gives one.
+    fn group_base_filter(&self) -> &str {
+        match self.cfg.group_filter.trim() {
+            "" if self.cfg.ad => ad::DEFAULT_GROUP_FILTER,
+            "" => map::DEFAULT_GROUP_FILTER,
+            f => f,
+        }
+    }
+
+    /// Active Directory: how many groups each of `groups` holds directly,
+    /// so the tree knows which ones open. One search for the whole page.
+    async fn count_child_groups(&self, realm: &str, groups: &mut [Group]) -> Result<()> {
+        if groups.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<&str> = groups.iter().map(|g| g.id.as_str()).collect();
+        let filter = ad::direct_members_of_any(self.group_base_filter(), &ids);
+        let children = self
+            .search(realm, Scope::Subtree, &filter, &["memberOf"], usize::MAX)
+            .await?;
+        for g in groups {
+            let n = children
+                .iter()
+                .filter(|c| {
+                    c.values("memberOf")
+                        .iter()
+                        .any(|m| m.eq_ignore_ascii_case(&g.id))
+                })
+                .count();
+            g.sub_group_count = Some(n as u64);
+        }
+        Ok(())
+    }
+
+    /// Values that are bytes, not text (`unicodePwd`).
+    async fn replace_bytes(&self, dn: &str, attr: &str, value: Vec<u8>) -> Result<()> {
+        let set: HashSet<Vec<u8>> = [value].into_iter().collect();
+        let mut ldap = self.handle().await?;
+        ldap.with_timeout(self.cfg.timeout)
+            .modify(dn, vec![Mod::Replace(attr.as_bytes().to_vec(), set)])
+            .await
+            .map_err(|e| network(&e))?
+            .success()
+            .map_err(|e| ldap_err(e, "user"))?;
+        Ok(())
     }
 
     /// A bound handle: the open one, or a new connection.
@@ -186,8 +275,13 @@ impl LdapProvider {
 
     /// One entry by DN, or `NotFound`.
     async fn read(&self, dn: &str, what: &'static str) -> Result<Entry> {
-        let mut attrs = vec!["*"];
-        attrs.extend(map::OPERATIONAL);
+        let attrs: Vec<&str> = if self.cfg.ad {
+            ad::READ_ATTRS.to_vec()
+        } else {
+            let mut attrs = vec!["*"];
+            attrs.extend(map::OPERATIONAL);
+            attrs
+        };
         self.search(dn, Scope::Base, "(objectClass=*)", &attrs, 1)
             .await
             .map_err(|e| match e {
@@ -438,6 +532,11 @@ impl IdmProvider for LdapProvider {
             contexts.retain(|c| !c.eq_ignore_ascii_case(&default));
             contexts.insert(0, default);
         }
+        // A domain's other contexts (Configuration, Schema, the DNS zones)
+        // hold no accounts: its realm is the default naming context.
+        if self.cfg.ad && !contexts.is_empty() {
+            contexts.truncate(1);
+        }
         let preferred = self.cfg.default_base.trim();
         if !preferred.is_empty() && !contexts.iter().any(|c| c.eq_ignore_ascii_case(preferred)) {
             contexts.insert(0, preferred.to_string());
@@ -450,6 +549,10 @@ impl IdmProvider for LdapProvider {
             Ordering::Relaxed,
         );
         let product = match dse.first("vendorName") {
+            v if self.cfg.ad && v.to_lowercase().contains("samba") => {
+                "Samba Active Directory".to_string()
+            }
+            _ if self.cfg.ad => "Active Directory".to_string(),
             v if !v.is_empty() => v,
             _ if dse.has_class("OpenLDAProotDSE") => "OpenLDAP".to_string(),
             _ => "LDAP Directory".to_string(),
@@ -496,6 +599,7 @@ impl IdmProvider for LdapProvider {
             roles: None,
             auth_realm: self.info.lock().auth_realm.clone(),
             directory: true,
+            active_directory: self.cfg.ad,
         }
     }
 
@@ -532,11 +636,11 @@ impl IdmProvider for LdapProvider {
     }
 
     async fn users(&self, realm: &str, q: &UserQuery, page: Page) -> Result<Paged<UserRow>> {
-        let filter = map::user_filter(&self.cfg.user_filter, q);
+        let filter = self.user_filter(q);
         let mut p = self
-            .page(&self.users_base(realm), &filter, &USER_ATTRS, page)
+            .page(&self.users_base(realm), &filter, self.user_attrs(), page)
             .await?
-            .map(|e| map::user_row(&e));
+            .map(|e| self.user_row(&e));
         // A directory returns entries in its own order; a page reads by name.
         p.rows.sort_by_key(|r| r.username.to_lowercase());
         Ok(p)
@@ -547,7 +651,12 @@ impl IdmProvider for LdapProvider {
     }
 
     async fn user(&self, _realm: &str, id: &str) -> Result<User> {
-        Ok(map::user(&self.read(id, "user").await?))
+        let e = self.read(id, "user").await?;
+        Ok(if self.cfg.ad {
+            ad::user(&e)
+        } else {
+            map::user(&e)
+        })
     }
 
     async fn unmanaged_policy(&self, _realm: &str) -> Result<UnmanagedPolicy> {
@@ -556,6 +665,13 @@ impl IdmProvider for LdapProvider {
     }
 
     async fn required_actions(&self, _realm: &str) -> Result<Vec<RequiredAction>> {
+        if self.cfg.ad {
+            return Ok(vec![RequiredAction {
+                alias: ad::MUST_CHANGE.into(),
+                name: ad::MUST_CHANGE.into(),
+                enabled: true,
+            }]);
+        }
         Ok(Vec::new())
     }
 
@@ -565,6 +681,24 @@ impl IdmProvider for LdapProvider {
 
     async fn user_groups(&self, realm: &str, id: &str, page: Page) -> Result<Paged<Group>> {
         let e = self.read(id, "user").await?;
+        if self.cfg.ad {
+            // Every group, however deep the nesting, in one search; the
+            // ones the user is not a direct member of are marked.
+            let filter = ad::groups_in_chain(&self.cfg.group_filter, &e.dn);
+            let direct = e.values("memberOf");
+            let mut p = self.page(realm, &filter, &["*"], page).await?.map(|g| {
+                let mut group = ad::group(&g);
+                if !direct.iter().any(|d| d.eq_ignore_ascii_case(&g.dn))
+                    && let Some(raw) = group.raw.as_object_mut()
+                {
+                    raw.insert("inherited".into(), true.into());
+                }
+                group
+            });
+            p.rows
+                .sort_by_key(|g| (g.raw.get("inherited").is_some(), g.name.to_lowercase()));
+            return Ok(p);
+        }
         let filter = map::member_of_filter(&self.cfg.group_filter, &e.dn, &map::username(&e));
         let mut p = self
             .page(&self.groups_base(realm), &filter, &["*"], page)
@@ -595,6 +729,23 @@ impl IdmProvider for LdapProvider {
                 field: Some("username".into()),
             });
         }
+        if self.cfg.ad {
+            let (first, last) = (user.first_name.trim(), user.last_name.trim());
+            let dn = map::child(
+                "CN",
+                &ad::new_user_cn(username, first, last),
+                &self.users_base(realm),
+            );
+            let attrs = ad::new_user_attrs(
+                username,
+                first,
+                last,
+                user.email.trim(),
+                &ad::dns_domain(realm),
+            );
+            self.add(&dn, attrs).await?;
+            return Ok(dn);
+        }
         let dn = map::child("uid", username, &self.users_base(realm));
         let attrs = map::new_user_attrs(
             username,
@@ -608,6 +759,9 @@ impl IdmProvider for LdapProvider {
 
     async fn update_user(&self, _realm: &str, user: &ObjRef, change: &Change) -> Result<()> {
         let e = self.read(&user.id, "user").await?;
+        if self.cfg.ad {
+            return self.modify(&e.dn, ad::user_mods(&e, change)?.mods).await;
+        }
         let edit = map::user_mods(&e, change)?;
         let dn = match &edit.rename {
             Some(new) => self.rename(&e.dn, "uid", new).await?,
@@ -622,10 +776,36 @@ impl IdmProvider for LdapProvider {
         self.modify(&dn, mods).await
     }
 
-    async fn set_user_enabled(&self, _realm: &str, _user: &ObjRef, _enabled: bool) -> Result<()> {
+    async fn set_user_enabled(&self, _realm: &str, user: &ObjRef, enabled: bool) -> Result<()> {
+        if self.cfg.ad {
+            let e = self.read(&user.id, "user").await?;
+            let flags = ad::with_enabled(ad::uac(&e), enabled);
+            return self
+                .modify(
+                    &e.dn,
+                    vec![ModOp::Replace(
+                        "userAccountControl".into(),
+                        vec![flags.to_string()],
+                    )],
+                )
+                .await;
+        }
         Err(IdmError::Other(
             "a plain directory has no enabled flag (Active Directory mode has one)".into(),
         ))
+    }
+
+    async fn unlock_user(&self, _realm: &str, user: &ObjRef) -> Result<()> {
+        if !self.cfg.ad {
+            return Err(IdmError::Other(
+                "a plain directory has no lockout to clear (Active Directory mode has one)".into(),
+            ));
+        }
+        self.modify(
+            &user.id,
+            vec![ModOp::Replace("lockoutTime".into(), vec!["0".into()])],
+        )
+        .await
     }
 
     async fn reset_password(
@@ -633,8 +813,34 @@ impl IdmProvider for LdapProvider {
         _realm: &str,
         user: &ObjRef,
         password: SecretString,
-        _temporary: bool,
+        temporary: bool,
     ) -> Result<()> {
+        if self.cfg.ad {
+            // A domain controller takes unicodePwd only on an encrypted
+            // connection; asking on a plain one would also send the
+            // password in the clear (§4.12).
+            if !self.secure() {
+                return Err(IdmError::Other(
+                    "Active Directory takes a new password only over an encrypted connection: \
+                     use an ldaps:// URL or turn StartTLS on in the connection"
+                        .into(),
+                ));
+            }
+            self.replace_bytes(
+                &user.id,
+                "unicodePwd",
+                ad::unicode_pwd(password.expose_secret()),
+            )
+            .await?;
+            if temporary {
+                self.modify(
+                    &user.id,
+                    vec![ModOp::Replace("pwdLastSet".into(), vec!["0".into()])],
+                )
+                .await?;
+            }
+            return Ok(());
+        }
         if self.password_modify.load(Ordering::Relaxed) {
             let mut ldap = self.handle().await?;
             ldap.with_timeout(self.cfg.timeout)
@@ -662,6 +868,10 @@ impl IdmProvider for LdapProvider {
     async fn delete_user(&self, realm: &str, user: &ObjRef) -> Result<()> {
         let e = self.read(&user.id, "user").await?;
         self.delete(&e.dn, "user").await?;
+        // A domain controller keeps its own links: nothing dangles.
+        if self.cfg.ad {
+            return Ok(());
+        }
         self.drop_from_groups(realm, &e).await
     }
 
@@ -684,12 +894,19 @@ impl IdmProvider for LdapProvider {
     }
 
     async fn groups(&self, realm: &str, search: &str, page: Page) -> Result<Paged<Group>> {
-        let filter = map::group_filter(&self.cfg.group_filter, search);
+        let filter = if self.cfg.ad {
+            ad::group_filter(&self.cfg.group_filter, search)
+        } else {
+            map::group_filter(&self.cfg.group_filter, search)
+        };
         let mut p = self
             .page(&self.groups_base(realm), &filter, &["*"], page)
             .await?
-            .map(|g| map::group(&g));
+            .map(|g| self.group_of(&g));
         p.rows.sort_by_key(|g| g.name.to_lowercase());
+        if self.cfg.ad {
+            self.count_child_groups(realm, &mut p.rows).await?;
+        }
         Ok(p)
     }
 
@@ -697,12 +914,30 @@ impl IdmProvider for LdapProvider {
         Ok(None)
     }
 
-    async fn group(&self, _realm: &str, id: &str) -> Result<Group> {
-        Ok(map::group(&self.read(id, "group").await?))
+    async fn group(&self, realm: &str, id: &str) -> Result<Group> {
+        let mut g = [self.group_of(&self.read(id, "group").await?)];
+        if self.cfg.ad {
+            self.count_child_groups(realm, &mut g).await?;
+        }
+        let [g] = g;
+        Ok(g)
     }
 
     /// The groups a group lists as members: a directory's nesting.
-    async fn group_children(&self, _realm: &str, id: &str, page: Page) -> Result<Paged<Group>> {
+    async fn group_children(&self, realm: &str, id: &str, page: Page) -> Result<Paged<Group>> {
+        if self.cfg.ad {
+            // The groups that name this one in their own memberOf, wherever
+            // in the domain they live.
+            let filter = ad::direct_members(self.group_base_filter(), id);
+            let mut p = self.page(realm, &filter, &["*"], page).await?.map(|g| {
+                let mut child = ad::group(&g);
+                child.parent_id = Some(id.to_string());
+                child
+            });
+            p.rows.sort_by_key(|g| g.name.to_lowercase());
+            self.count_child_groups(realm, &mut p.rows).await?;
+            return Ok(p);
+        }
         let g = self.read(id, "group").await?;
         let (attr, by_dn) = map::member_attr(&g);
         if !by_dn {
@@ -726,6 +961,16 @@ impl IdmProvider for LdapProvider {
     }
 
     async fn group_members(&self, realm: &str, id: &str, page: Page) -> Result<Paged<UserRow>> {
+        if self.cfg.ad {
+            let users = self.user_filter(&UserQuery::default());
+            let filter = ad::direct_members(&users, id);
+            let mut p = self
+                .page(realm, &filter, &ad::USER_ATTRS, page)
+                .await?
+                .map(|e| ad::user_row(&e));
+            p.rows.sort_by_key(|r| r.username.to_lowercase());
+            return Ok(p);
+        }
         let g = self.read(id, "group").await?;
         let (attr, by_dn) = map::member_attr(&g);
         let mut values = g.values(attr);
@@ -769,6 +1014,18 @@ impl IdmProvider for LdapProvider {
                 field: Some("name".into()),
             });
         }
+        if self.cfg.ad {
+            let dn = map::child("CN", name, &self.groups_base(realm));
+            self.add(&dn, ad::new_group_attrs(name)).await?;
+            if let Some(p) = parent {
+                let child = Entry {
+                    dn: dn.clone(),
+                    ..Entry::default()
+                };
+                self.membership(&p.id, &child, true).await?;
+            }
+            return Ok(dn);
+        }
         let dn = map::child("cn", name, &self.groups_base(realm));
         // groupOfNames must have a member: the bind account holds the place
         // until the first real one joins.
@@ -793,9 +1050,16 @@ impl IdmProvider for LdapProvider {
 
     async fn update_group(&self, _realm: &str, group: &ObjRef, change: &Change) -> Result<()> {
         let e = self.read(&group.id, "group").await?;
-        let edit = map::group_mods(&e, change)?;
+        let edit = if self.cfg.ad {
+            ad::group_mods(&e, change)?
+        } else {
+            map::group_mods(&e, change)?
+        };
         let dn = match &edit.rename {
-            Some(new) => self.rename(&e.dn, "cn", new).await?,
+            Some(new) => {
+                let attr = if self.cfg.ad { "CN" } else { "cn" };
+                self.rename(&e.dn, attr, new).await?
+            }
             None => e.dn.clone(),
         };
         self.modify(&dn, edit.mods).await
@@ -804,6 +1068,9 @@ impl IdmProvider for LdapProvider {
     async fn delete_group(&self, realm: &str, group: &ObjRef) -> Result<()> {
         let e = self.read(&group.id, "group").await?;
         self.delete(&e.dn, "group").await?;
+        if self.cfg.ad {
+            return Ok(());
+        }
         self.drop_from_groups(realm, &e).await
     }
 
@@ -1081,6 +1348,9 @@ impl IdmProvider for LdapProvider {
             });
         }
         self.delete(&e.dn, "entry").await?;
+        if self.cfg.ad {
+            return Ok(());
+        }
         self.drop_from_groups(realm, &e).await
     }
 }

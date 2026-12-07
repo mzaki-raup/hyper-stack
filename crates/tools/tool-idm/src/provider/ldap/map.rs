@@ -128,7 +128,7 @@ pub fn member_of_filter(base: &str, dn: &str, uid: &str) -> String {
     format!("(&{}(|{any}))", wrap(base))
 }
 
-fn wrap(f: &str) -> String {
+pub(super) fn wrap(f: &str) -> String {
     if f.starts_with('(') {
         f.to_string()
     } else {
@@ -136,7 +136,7 @@ fn wrap(f: &str) -> String {
     }
 }
 
-fn and(parts: Vec<String>) -> String {
+pub(super) fn and(parts: Vec<String>) -> String {
     if parts.len() == 1 {
         parts.into_iter().next().unwrap_or_default()
     } else {
@@ -465,7 +465,7 @@ fn attribute_mods(e: &Entry, value: &Value) -> Result<Vec<ModOp>> {
 
 /// The modifications that turn `before` into `after`: changed attributes
 /// replaced, missing ones deleted, the hidden ones never touched.
-fn mods_between(
+pub(super) fn mods_between(
     before: &BTreeMap<String, Vec<String>>,
     after: &BTreeMap<String, Vec<String>>,
 ) -> Result<Vec<ModOp>> {
@@ -503,7 +503,7 @@ fn mods_between(
     Ok(mods)
 }
 
-fn set_or_delete(attr: &str, value: String) -> ModOp {
+pub(super) fn set_or_delete(attr: &str, value: String) -> ModOp {
     if value.is_empty() {
         ModOp::Delete(attr.into())
     } else {
@@ -511,11 +511,11 @@ fn set_or_delete(attr: &str, value: String) -> ModOp {
     }
 }
 
-fn text(v: &Value) -> String {
+pub(super) fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().trim().to_string()
 }
 
-fn list(v: &Value) -> Vec<String> {
+pub(super) fn list(v: &Value) -> Vec<String> {
     match v {
         Value::Array(a) => a
             .iter()
@@ -528,7 +528,7 @@ fn list(v: &Value) -> Vec<String> {
     }
 }
 
-fn invalid(message: &str, field: &str) -> IdmError {
+pub(super) fn invalid(message: &str, field: &str) -> IdmError {
     IdmError::Invalid {
         message: message.to_string(),
         field: Some(field.to_string()),

@@ -89,8 +89,9 @@ and theme.
 > pull requests, issues and CI status in the Git activity (v0.161.0,
 > 2026-12-03), Elasticsearch / OpenSearch as a Logs source and a NoSQL
 > Search tab with Kibana links (v0.162.0, 2026-12-04) and Cassandra /
-> ScyllaDB in the NoSQL activity (v0.163.0, 2026-12-04). Still to come:
-> Active Directory mode in Identity, and ETL's node detail and Hop Server.
+> ScyllaDB in the NoSQL activity (v0.163.0, 2026-12-04) and Active
+> Directory mode in Identity (2026-12-07). Still to come: ETL's node detail
+> and Hop Server.
 > The remaining
 > milestones are in [docs/07-roadmap.md](docs/07-roadmap.md). Sibling project:
 > `../eden-explorer` (Rust + egui file manager) serves as a **reference
@@ -137,7 +138,7 @@ the fixtures behind them.
 | [Email](#email) | The test mail a local SMTP catcher holds - **Mailpit**, **MailCatcher**, **MailHog**, **smtp4dev** and **Inbucket**: the list with search and Live, the message beside it, delete and mark read, guarded; it never sends mail |
 | [Automation](#automation) | Jenkins, TeamCity, GitHub Actions, GitLab CI, Forgejo Actions, AWX and Puppet: jobs and runs, run with parameters, follow the log, guarded cancel |
 | [Tracker](#tracker) | Jira, Redmine, GitHub, GitLab and Forgejo issues and Confluence pages: queries, read, change status, edit with a review, comment, file new items |
-| [Identity](#identity) | Keycloak: users, groups, realm and client roles, clients, sessions, login and admin events, realm settings, realm export; LDAP directories: users and groups; every write guarded and audited |
+| [Identity](#identity) | Keycloak: users, groups, realm and client roles, clients, sessions, login and admin events, realm settings, realm export; LDAP directories and Active Directory: users and groups; every write guarded and audited |
 | [Analytics](#analytics) | Business intelligence servers, read-only: **Metabase** collections, questions drawn as charts, dashboards with their filters, and SQL; **Tableau Server**, **SAS Viya**, **Apache Superset**, **Power BI Report Server** and **Grafana** too |
 | [ETL](#etl) | Apache **Hop** projects, read-only: the project tree with a filter, Search and Recent, pipelines and workflows drawn as their real canvas, Export SVG |
 | [API client](#api-client) | Requests, scripts, assistant |
@@ -631,6 +632,9 @@ One tab per identity server, **Keycloak** first (22 to 26), through its Admin RE
 - **Looking deeper** - Show Effective lists the realm and client roles a user holds through composites and groups; Include Sub-Group Users lists a group's members across its whole subtree; the realm export and admin events open as JSON in the read-only editor (colours, search).
 - **Version** - Keycloak shows its version only to master-realm admins; a realm-scoped account can add an optional Version Lookup account in Settings → Identity, used once on connect to read it for the tab's header.
 - **LDAP directories** - OpenLDAP, 389 Directory Server, FreeIPA, OpenDJ and any LDAP v3 directory through the same Users and Groups pages: `ldap://`, `ldaps://` or StartTLS, a bind DN with its password in the vault (or an anonymous, read-only bind), the users and groups bases and filters; search, create, edit attributes, rename, reset a password, nested and posix groups, join and leave. A directory's naming contexts are its realms; the **Directory** section shows the tree a level at a time, with every attribute of an entry in a raw editor (reviewed before save), Move To and Delete; the sections a directory has no use for are shown disabled with the reason.
+- **Active Directory** - a domain controller (Active Directory or Samba AD) as its own connection kind, bound with a user principal name over `ldaps://` or StartTLS. Accounts are listed by logon name with their Enabled state; a user's page has Enable / Disable, a Locked Out chip with **Unlock**, Change Password at Next Logon and an **Account Expires** date. Reset Password is sent only over an encrypted connection and refused in words on a plain one. A new account starts disabled until it has a password. Groups show their kind (Security or Distribution) and scope; a user's Groups tab lists the effective membership, with the groups reached through another group marked Inherited.
+
+  ![An Active Directory account that is locked out](docs/screenshots/identity-active-directory.png)
 
   ![Settings → Identity: Version Lookup](docs/screenshots/identity-version-lookup.png)
 
@@ -989,7 +993,7 @@ Full reasoning in [docs/08-decisions.md](docs/08-decisions.md).
 | Queue (RabbitMQ, Kafka, Redis Streams, NATS, MQTT) | [tools/queue.md](docs/tools/queue.md) | Built (Kafka TLS and OAUTHBEARER open) |
 | Automation (Jenkins, TeamCity, GitHub Actions, GitLab CI, Forgejo Actions, AWX, Puppet) | [tools/automation.md](docs/tools/automation.md) | Built (AWX not yet against a live server) |
 | Tracker (Jira, Redmine, GitHub, GitLab, Forgejo, Confluence) | [tools/tracker.md](docs/tools/tracker.md) | Built (Jira and Confluence against a mock only) |
-| Identity (Keycloak, LDAP) | [tools/idm.md](docs/tools/idm.md) | Built (Active Directory mode open) |
+| Identity (Keycloak, LDAP, Active Directory) | [tools/idm.md](docs/tools/idm.md) | Built |
 | Analytics (Metabase, Tableau Server, SAS Viya, Superset, Power BI Report Server, Grafana) | [tools/analytics.md](docs/tools/analytics.md) | Built, read-only |
 | ETL (Apache Hop) | [tools/etl.md](docs/tools/etl.md) | Built in part: tree, search and canvas; node detail and Hop Server planned |
 | Email (Mailpit, MailCatcher, MailHog, smtp4dev, Inbucket) | [tools/email.md](docs/tools/email.md) | Built (part of the on-screen check open) |

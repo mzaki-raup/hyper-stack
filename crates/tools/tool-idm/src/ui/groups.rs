@@ -409,6 +409,22 @@ impl GroupsView {
             form::centred_row(ui, |ui| {
                 ui.label(egui::RichText::new(glyph).size(20.0).color(colour));
                 ui.label(egui::RichText::new(&g.path).strong().size(16.0));
+                // Active Directory: what kind of group it is, and how far
+                // it reaches (§4.12).
+                let fact = |k: &str| g.raw[k].as_str().unwrap_or_default().to_string();
+                let (kind, scope) = (fact("groupKind"), fact("groupScope"));
+                if !kind.is_empty() {
+                    ui.add_space(form::BUTTON_GAP);
+                    let colour = if kind == "Security" {
+                        theme.accent
+                    } else {
+                        theme.text_muted
+                    };
+                    super::common::chip(ui, &kind, colour);
+                }
+                if !scope.is_empty() {
+                    super::common::chip(ui, &scope, theme.text_muted);
+                }
             });
             ui.add_space(form::PANE_GAP);
             ui.horizontal_wrapped(|ui| {

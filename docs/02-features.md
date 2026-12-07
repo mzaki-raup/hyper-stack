@@ -294,7 +294,7 @@ suggestion.
 | Keycloak through its Admin REST API: realms, users, groups, realm and client roles, clients, sessions, login and admin events, realm settings and export — done 2026-11-16 (FEAT-0109 to FEAT-0116) | P1 | L |
 | Every write guarded: a review of the change, a typed confirmation for delete, a local audit log, read-only on a protected environment until Allow Writes — done | P1 | M |
 | LDAP directories: users, groups and the directory tree with an attribute editor — done 2026-11-20 (FEAT-0117) | P1 | M |
-| Active Directory mode (FEAT-0118) | P2 | M |
+| Active Directory mode: account flags, lockout and Unlock, password reset over TLS, account expiry, group kind and scope, nested membership — done 2026-12-07 (FEAT-0118) | P2 | M |
 
 ## 9h. Analytics (owner's request, 2026-11-20) — [spec](tools/analytics.md)
 

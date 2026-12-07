@@ -51,6 +51,7 @@ pub const KINDS: &[&str] = &[
     "confluence",
     "keycloak",
     "ldap",
+    "active-directory",
     "metabase",
     "tableau",
     "sasviya",
@@ -136,7 +137,7 @@ pub const TRACKER_KINDS: &[&str] = &[
 
 /// The kinds the **Identity** activity opens (`docs/tools/idm.md` §5.1):
 /// Keycloak first; Authentik, Zitadel, Okta, Entra ID and LDAP later.
-pub const IDM_KINDS: &[&str] = &["keycloak", "ldap"];
+pub const IDM_KINDS: &[&str] = &["keycloak", "ldap", "active-directory"];
 
 /// Whether a kind is opened by the Identity (IDM) activity.
 pub fn is_idm_kind(kind: &str) -> bool {
@@ -241,6 +242,7 @@ fn known_kind_label(kind: &str) -> Option<&'static str> {
         "confluence" => "Confluence",
         "keycloak" => "Keycloak",
         "ldap" => "LDAP",
+        "active-directory" => "Active Directory",
         "metabase" => "Metabase",
         "tableau" => "Tableau",
         "sasviya" => "SAS Viya",

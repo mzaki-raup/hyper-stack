@@ -11,8 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Identity: an Active Directory connection kind (Active Directory and Samba AD) on the LDAP provider - accounts by logon name with their Enabled state, Enable / Disable, a Locked Out chip and Unlock, Change Password at Next Logon, Account Expires, Reset Password through `unicodePwd` (refused in words without LDAPS or StartTLS), groups with their kind and scope, and a user's nested memberships marked Inherited (FEAT-0118).
-- Bench: the Samba AD seed locks its locked-out user again once the lockout has run out; it read a stale `lockoutTime` and reported him locked when he was not (FEAT-0118).
+- (nothing yet)
+
+## 0.169.0 — 2026-12-07
+
+### Added
+
+- Active Directory mode on the LDAP provider (83eb9d70)
 
 ## 0.168.0 — 2026-12-06
 

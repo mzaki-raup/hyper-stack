@@ -632,7 +632,7 @@ impl Browse {
             form::note(ui, theme, ph::LIGHTBULB, &s.t("analytics-filter-empty"));
             return None;
         }
-        let resp = tree::show(ui, theme, &mut self.tree, nodes);
+        let resp = tree_body(ui, theme, &mut self.tree, nodes);
         let mut picked = None;
         for id in resp.load {
             if let Some(coll) = id.strip_prefix("collection:") {
@@ -763,6 +763,22 @@ impl Browse {
     }
 }
 
+/// The tree, in the room the column has left: `tree::show` draws every
+/// row and scrolls nothing itself, so a tree longer than the column needs
+/// its own scroll area or its rows run off the pane (BUG-0114).
+fn tree_body(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    state: &mut TreeState,
+    nodes: &[TreeNode],
+) -> tree::TreeResponse {
+    egui::ScrollArea::vertical()
+        .id_salt("analytics-tree")
+        .auto_shrink([false, false])
+        .show(ui, |ui| tree::show(ui, theme, state, nodes))
+        .inner
+}
+
 /// One search result: its picture and name, the collection under them.
 fn result_row(
     ui: &mut egui::Ui,
@@ -875,6 +891,35 @@ mod tests {
             edited: String::new(),
             editor: String::new(),
         }
+    }
+
+    #[test]
+    fn a_tree_longer_than_its_column_scrolls_inside_it() {
+        // BUG-0114: 300 rows in a column 300 px tall.
+        let nodes: Vec<TreeNode> = (0..300)
+            .map(|i| {
+                TreeNode::leaf(
+                    format!("question:{i}"),
+                    format!("Question {i}"),
+                    TreeIcon::Glyph(ph::COLUMNS.to_string()),
+                )
+            })
+            .collect();
+        let theme = Theme::dark();
+        let mut state = TreeState::default();
+        let used = std::cell::Cell::new(0.0_f32);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(320.0, 300.0))
+            .build_ui(|ui| {
+                tree_body(ui, &theme, &mut state, &nodes);
+                used.set(ui.min_rect().height());
+            });
+        harness.run();
+        assert!(
+            used.get() <= 300.0,
+            "the tree took {} px of a 300 px column",
+            used.get()
+        );
     }
 
     /// root: [Sales (4): [Revenue question, EU (5)], Overview dashboard]

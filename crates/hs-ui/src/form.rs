@@ -713,19 +713,36 @@ pub fn detail_table<'a>(
     id: impl std::hash::Hash + std::fmt::Debug,
     rows: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) {
+    detail_grid(ui, id, |ui| {
+        for (name, value) in rows {
+            detail_name(ui, theme, name);
+            ui.add(egui::Label::new(value).wrap());
+            ui.end_row();
+        }
+    });
+}
+
+/// The grid a [`detail_table`] is drawn in, for a caller whose values are
+/// more than text (a masked value, a block of code): each row is a
+/// [`detail_name`], the value's own widget, then `ui.end_row()`.
+pub fn detail_grid<R>(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
     egui::Grid::new(id)
         .num_columns(2)
         .striped(true)
         .spacing([16.0, 4.0])
         .min_col_width(150.0)
         .min_row_height(crate::table::ROW_HEIGHT)
-        .show(ui, |ui| {
-            for (name, value) in rows {
-                ui.label(RichText::new(name).color(theme.text_muted));
-                ui.add(egui::Label::new(value).wrap());
-                ui.end_row();
-            }
-        });
+        .show(ui, add)
+        .inner
+}
+
+/// The name cell of a [`detail_grid`] row.
+pub fn detail_name(ui: &mut egui::Ui, theme: &Theme, name: &str) {
+    ui.label(RichText::new(name).color(theme.text_muted));
 }
 
 /// The well itself, for content that scrolls on its own (a `DataTable`

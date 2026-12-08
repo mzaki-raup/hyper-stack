@@ -4,12 +4,15 @@
 
 mod canvas;
 mod dashboard;
+mod detail;
 mod export;
+mod metadata;
 mod page;
 mod picture;
 mod sidebar;
 mod tab;
 mod tree;
+mod variables;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -26,6 +29,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::hopfile::Kind;
+use crate::metadata::Metadata;
 use crate::project::{self, Walk};
 use crate::search::Index;
 use crate::tree::{Item, Labels, Node, Pick, Tree};
@@ -244,6 +248,8 @@ pub(crate) struct Project {
     pub walk: Walk,
     pub index: Index,
     pub tree: Tree,
+    /// Every metadata kind's entries, read in the walk's Job (§4.5).
+    pub metadata: Metadata,
 }
 
 /// Where the project's walk stands.
@@ -257,7 +263,7 @@ pub(crate) enum Loaded {
 }
 
 /// A walk's answer, with the number of the walk it answers.
-type Inbox = Arc<Mutex<Option<(u64, Result<(Walk, Index), String>)>>>;
+type Inbox = Arc<Mutex<Option<(u64, Result<(Walk, Index, Metadata), String>)>>>;
 
 /// A screen's strings by their Fluent key and arguments. The canvas takes
 /// them this way, so it is drawn in a test without the app's services.
@@ -273,6 +279,10 @@ fn deliver<T>(inbox: &Mutex<Option<(u64, T)>>, no: u64, answer: T) {
         *slot = Some((no, answer));
     }
 }
+
+/// What the assistant's context describes: the project's name, the pick,
+/// the selected node, and how many nodes the file on screen has.
+type ContextKey = (String, Option<Pick>, Option<String>, Option<u64>, bool);
 
 #[derive(Default)]
 pub struct EtlTool {
@@ -304,6 +314,10 @@ pub struct EtlTool {
     /// that project's file.
     confirm_recent: Option<Option<(String, String)>>,
     assistant: hs_ui::ai_assistant::AssistantPanel,
+    /// Copy Path was asked: done on the next frame, with the clipboard.
+    copy_path: bool,
+    /// What the assistant's context was last built from.
+    context_for: Option<ContextKey>,
 }
 
 impl EtlTool {
@@ -333,15 +347,17 @@ impl EtlTool {
             move |h| async move {
                 let token = h.cancel_token();
                 let job = h.clone();
-                // The walk, then every file's outline for the tree and
-                // Search: one Job, and a cancel stops it between files.
+                // The walk, the metadata, then every file's outline for the
+                // tree and Search: one Job, and a cancel stops it between
+                // files.
                 let read = tokio::task::spawn_blocking(move || {
                     let cancelled = || token.is_cancelled();
                     let walk = project::walk(&root, &cancelled)?;
+                    let metadata = crate::metadata::read(&walk.config.metadata_folder, &cancelled)?;
                     let index = Index::build(&root, &walk, max_mb, &cancelled, &|done, of| {
                         job.set_progress(Progress::Fraction(done as f32 / of.max(1) as f32));
                     })?;
-                    Ok((walk, index))
+                    Ok((walk, index, metadata))
                 })
                 .await
                 .unwrap_or_else(|e| Err(format!("The walk stopped unexpectedly: {e}")));
@@ -373,7 +389,7 @@ impl EtlTool {
             return;
         }
         self.loaded = match result {
-            Ok((walk, index)) => {
+            Ok((walk, index, metadata)) => {
                 if let Some(id) = &self.state.project_id {
                     dashboard::FIGURES
                         .lock()
@@ -395,7 +411,12 @@ impl EtlTool {
                     self.browse.reveal(&tree, pick);
                 }
                 self.page.reset();
-                Loaded::Ready(Box::new(Project { walk, index, tree }))
+                Loaded::Ready(Box::new(Project {
+                    walk,
+                    index,
+                    tree,
+                    metadata,
+                }))
             }
             Err(e) => Loaded::Failed(e),
         };

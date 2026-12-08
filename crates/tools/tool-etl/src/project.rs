@@ -62,6 +62,9 @@ pub struct Variable {
     pub name: String,
     pub value: String,
     pub description: String,
+    /// The value was in Hop's encoded password form: it was dropped in
+    /// parsing and `value` is empty (docs/tools/etl.md §6).
+    pub withheld: bool,
 }
 
 /// What `project-config.json` says, with its folders resolved.
@@ -110,8 +113,9 @@ impl ProjectConfig {
     /// Parse the file's text. An unknown key is ignored; a missing one
     /// takes what [`ProjectConfig::assumed`] would.
     pub fn parse(root: &Path, text: &str) -> Result<ProjectConfig, String> {
-        let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-            .map_err(|e| format!("project-config.json is not valid JSON: {e}"))?;
+        let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| {
+            crate::secrets::redact(&format!("project-config.json is not valid JSON: {e}"))
+        })?;
         let assumed = ProjectConfig::assumed(root);
         let folder = |key: &str, fallback: &Path| match v.get(key).and_then(Value::as_str) {
             Some(t) if !t.trim().is_empty() => resolve(root, t),
@@ -130,10 +134,13 @@ impl ProjectConfig {
                                 .to_string()
                         };
                         let name = text("name");
+                        let value = text("value");
+                        let withheld = crate::secrets::holds_encoded(&value);
                         (!name.is_empty()).then(|| Variable {
                             name,
-                            value: text("value"),
-                            description: text("description"),
+                            value: if withheld { String::new() } else { value },
+                            description: crate::secrets::redact(&text("description")),
+                            withheld,
                         })
                     })
                     .collect()

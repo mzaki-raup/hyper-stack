@@ -1189,3 +1189,13 @@ additions:
   beyond) and one file per tab were the suggestion the owner asked for;
   the owner confirmed them as built on 2026-12-05.
 
+## Add Source says what Open needs (BUG-0115, 2026-12-08)
+
+Open is off until the form holds what its source kind needs. The form
+names the first thing still missing in a hint above its buttons, for
+every kind: a path, a command, a connection (or that none of the kind is
+saved yet, to be added in Settings), a data source, a query, an index
+pattern, a server address, an event log's name, pasted text. The grey
+text in an empty field is an example, never a value. A connection picked
+for one kind of source is dropped when the kind changes to one that takes
+another kind of connection; the two SSH kinds and journald share theirs.

@@ -1,6 +1,5 @@
 //! A project's tab (§3.3): the toolbar, the browse column (`tree`) and the
-//! page beside it (`page`), with the picked file's canvas (`canvas`). The
-//! node detail arrives with its own item (FEAT-0141).
+//! page beside it (`page`), with the picked file's canvas (`canvas`).
 
 use hs_core::tool::{Action, CommandDescriptor, OpenRequest, ToastLevel, ToolContext};
 use hs_ui::form;
@@ -21,7 +20,7 @@ const BROWSE_DEFAULT: f32 = 330.0;
 const BROWSE_RANGE: std::ops::RangeInclusive<f32> = 220.0..=520.0;
 
 /// The main toolbar (§3.3): the Browse toggle first (CR-0073), then
-/// Refresh, Search, Export SVG and Open in Editor.
+/// Refresh, Search, Export SVG, Open in Editor and Copy Path (§4.7).
 pub fn toolbar(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     let s = cx.services;
     let theme = Theme::from_settings(&s.settings.read().appearance);
@@ -84,6 +83,18 @@ pub fn toolbar(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     {
         run_command(tool, "etl.editor", cx);
     }
+    if hs_ui::toolbar::btn_enabled(
+        ui,
+        &theme,
+        !tool.missing && !tool.root.as_os_str().is_empty(),
+        hs_ui::icons::COPY,
+        &s.t("etl-copy-path"),
+    )
+    .tip(s.t("etl-copy-path-tip"))
+    .clicked()
+    {
+        run_command(tool, "etl.copy-path", cx);
+    }
 }
 
 pub fn commands() -> Vec<CommandDescriptor> {
@@ -97,6 +108,8 @@ pub fn commands() -> Vec<CommandDescriptor> {
         c("etl.search", "ETL: Search…", Some("etl.search")),
         c("etl.browse", "ETL: Show or Hide Browse", Some("etl.browse")),
         c("etl.editor", "ETL: Open in Editor", None),
+        c("etl.copy-path", "ETL: Copy Path", None),
+        c("etl.database", "ETL: Open in Database", None),
         c("etl.export", "ETL: Export Canvas as SVG…", None),
         c("etl.fit", "ETL: Fit Canvas", None),
         c("etl.add", "ETL: Add Hop Project…", None),
@@ -120,16 +133,26 @@ pub fn run_command(tool: &mut EtlTool, id: &str, cx: &mut ToolContext) -> bool {
             true
         }
         "etl.editor" => {
-            if !tool.root.as_os_str().is_empty() {
-                // The project's folder, as the Editor opens any folder.
+            // What is picked: the file, the metadata entry's file, or the
+            // project's folder, as the Editor opens any folder.
+            if let Some(path) = picked_path(tool) {
                 cx.open(
                     "editor",
                     Some(OpenRequest::File {
-                        uri: tool.root.to_string_lossy().to_string(),
+                        uri: path.to_string_lossy().to_string(),
                         line: None,
                     }),
                 );
             }
+            true
+        }
+        "etl.copy-path" => {
+            // Copied on the next frame, where the clipboard is at hand.
+            tool.copy_path = true;
+            true
+        }
+        "etl.database" => {
+            open_database(tool, cx);
             true
         }
         "etl.export" => {
@@ -152,6 +175,79 @@ pub fn run_command(tool: &mut EtlTool, id: &str, cx: &mut ToolContext) -> bool {
         }
         _ => false,
     }
+}
+
+/// The path of what the page shows (§4.7): the picked file, the selected
+/// metadata entry's file (else its kind's folder), `project-config.json`
+/// for the variables, and the project's folder with nothing picked.
+fn picked_path(tool: &EtlTool) -> Option<std::path::PathBuf> {
+    if tool.missing || tool.root.as_os_str().is_empty() {
+        return None;
+    }
+    let project = match &tool.loaded {
+        Loaded::Ready(project) => Some(project),
+        _ => None,
+    };
+    Some(match (&tool.state.picked, project) {
+        (Some(Pick::File(path)), _) => crate::project::absolute(&tool.root, path),
+        (Some(Pick::Metadata(folder)), Some(project)) => {
+            let dir = project.walk.config.metadata_folder.join(folder);
+            match tool.page.meta.selected(project.metadata.entries(folder)) {
+                Some(entry) => dir.join(&entry.file),
+                None => dir,
+            }
+        }
+        (Some(Pick::Variables), Some(project)) if project.walk.config.found => {
+            tool.root.join("project-config.json")
+        }
+        _ => tool.root.clone(),
+    })
+}
+
+/// Open in Database (§4.5): the selected connection matched against the
+/// saved Database connections by its identity. One match opens a Database
+/// tab on it; none or several opens the tab with its picker and says why.
+/// The request carries the saved connection's id, never a credential.
+fn open_database(tool: &EtlTool, cx: &mut ToolContext) {
+    let s = cx.services;
+    let selected = match (&tool.loaded, &tool.state.picked) {
+        (Loaded::Ready(project), Some(Pick::Metadata(folder))) => tool
+            .page
+            .meta
+            .selected(project.metadata.entries(folder))
+            .and_then(|entry| Some((entry, entry.connection.as_ref()?, project))),
+        _ => None,
+    };
+    // From the palette, with no connection selected: say so, not nothing.
+    let Some((entry, connection, project)) = selected else {
+        cx.toast(ToastLevel::Info, s.t("etl-open-database-nothing"));
+        return;
+    };
+    let ids = crate::open_db::candidates(
+        connection,
+        &project.walk.config.variables,
+        s.connections.read().all(),
+    );
+    match ids.len() {
+        1 => {}
+        0 => cx.toast(
+            ToastLevel::Info,
+            s.i18n
+                .t_args("etl-open-database-none", &[("name", &entry.name)]),
+        ),
+        _ => cx.toast(
+            ToastLevel::Info,
+            s.i18n
+                .t_args("etl-open-database-several", &[("name", &entry.name)]),
+        ),
+    }
+    cx.open_new_tab(
+        "db",
+        Some(OpenRequest::Sql {
+            connection: (ids.len() == 1).then(|| ids[0].clone()),
+            sql: String::new(),
+        }),
+    );
 }
 
 /// Export SVG (§4.3.3): the canvas as it is drawn, for a white page,
@@ -202,6 +298,18 @@ fn counted(s: &hs_core::Services, key: &str, n: usize) -> String {
 /// The tab's body: the browse column when shown, and the page.
 pub fn body(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     exported(cx);
+    if std::mem::take(&mut tool.copy_path)
+        && let Some(path) = picked_path(tool)
+    {
+        let text = path.display().to_string();
+        ui.ctx().copy_text(text.clone());
+        cx.toast(
+            ToastLevel::Info,
+            cx.services
+                .i18n
+                .t_args("etl-path-copied", &[("path", &text)]),
+        );
+    }
     let s = cx.services;
     let theme = Theme::from_settings(&s.settings.read().appearance);
     tool.drain(s);
@@ -263,7 +371,7 @@ pub fn body(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
         Loaded::Ready(_) => {}
     }
     let mut chosen = None;
-    let mut node = None;
+    let mut asked = None;
     {
         let Loaded::Ready(project) = &tool.loaded else {
             return;
@@ -288,7 +396,7 @@ pub fn body(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
         }
         form::pane(ui, |ui| match &tool.state.picked {
             Some(pick) => {
-                node = page::show(
+                asked = page::show(
                     ui,
                     s,
                     &theme,
@@ -303,9 +411,11 @@ pub fn body(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
             None => project_page(ui, s, &theme, &tool.name, &tool.root, &project.walk),
         });
     }
-    // A transform or an action selected on the canvas or in its list.
-    if node.is_some() {
-        tool.picked_node = node;
+    match asked {
+        // A transform or an action selected on the canvas or in its list.
+        Some(page::Ask::Node(node)) => tool.picked_node = Some(node),
+        Some(page::Ask::OpenDatabase) => open_database(tool, cx),
+        None => {}
     }
     if let Some(chosen) = chosen {
         tool.pick(s, chosen.pick, chosen.node);
@@ -409,8 +519,9 @@ fn protected_env(tool: &EtlTool, s: &hs_core::Services) -> Option<String> {
     env.filter(|e| e.protected).map(|e| e.name.clone())
 }
 
-/// The review-only assistant (ADR-019): told the project's name and counts,
-/// never a variable's value, and never able to write anything.
+/// The review-only assistant (ADR-019): told the project, the file on
+/// screen with its nodes and the selected node's fields - never a masked
+/// value and never an encoded password (§4.7) - and never able to write.
 pub fn assistant_column(
     tool: &mut EtlTool,
     outer: &mut egui::Ui,
@@ -422,16 +533,33 @@ pub fn assistant_column(
     }
     let s = cx.services;
     let theme = Theme::from_settings(&s.settings.read().appearance);
-    let counts = match &tool.loaded {
-        Loaded::Ready(p) => format!(
-            ", {} pipelines, {} workflows",
-            p.walk.pipelines.len(),
-            p.walk.workflows.len()
-        ),
-        _ => String::new(),
-    };
-    tool.assistant
-        .set_context("ETL", format!("Apache Hop project: {}{counts}", tool.name));
+    // Built again only when what it describes changes, not per frame.
+    let key = (
+        tool.name.clone(),
+        tool.state.picked.clone(),
+        tool.picked_node.clone(),
+        tool.canvas.built().map(|b| b.print),
+        matches!(tool.loaded, Loaded::Ready(_)),
+    );
+    if tool.context_for.as_ref() != Some(&key) {
+        let counts = match &tool.loaded {
+            Loaded::Ready(p) => Some((p.walk.pipelines.len(), p.walk.workflows.len())),
+            _ => None,
+        };
+        let file = match (&tool.state.picked, tool.canvas.built()) {
+            (Some(Pick::File(path)), Some(built)) => {
+                Kind::of(path).map(|kind| (path.as_str(), kind, &built.graph))
+            }
+            _ => None,
+        };
+        let selected = file.and_then(|(_, _, graph)| {
+            let name = tool.picked_node.as_deref()?;
+            graph.nodes.iter().find(|n| n.name == name)
+        });
+        let context = crate::context::assistant(&tool.name, counts, file, selected);
+        tool.assistant.set_context("ETL", context);
+        tool.context_for = Some(key);
+    }
     let Some(panel) = panel else {
         return;
     };

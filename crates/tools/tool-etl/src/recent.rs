@@ -142,7 +142,7 @@ pub fn save(s: &Services, list: &Shared) {
             (held.file.clone(), held.items.clone())
         };
         if let Err(e) = write(&file, &items) {
-            tracing::warn!("ETL recent files not saved: {e}");
+            tracing::warn!("ETL recent files not saved: {}", crate::secrets::redact(&e));
         }
     });
 }

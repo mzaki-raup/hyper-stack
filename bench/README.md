@@ -50,7 +50,7 @@ docker compose --profile core --profile queue up -d
 ./seed/seed-all.sh
 ```
 
-Add `--profile ci`, `--profile k8s`, `--profile idm`, `--profile bi`, `--profile elk`, `--profile cassandra`, `--profile etl` or `--profile mail` (and later `--profile heavy`, a service or two at a time)
+Add `--profile ci`, `--profile k8s`, `--profile idm`, `--profile bi`, `--profile elk`, `--profile cassandra`, `--profile etl`, `--profile mail` or `--profile logs` (and later `--profile heavy`, a service or two at a time)
 when you need them, then run `./seed/seed-all.sh` again: it skips what is not
 running and re-loads the rest without duplicating anything. Run one service's
 seed alone with `./seed/seed-all.sh redis` or `./seed/seed-kafka.sh`.
@@ -97,6 +97,7 @@ The limits are ceilings (`mem_limit`); idle use is much lower.
 | `cassandra` | cassandra (Apache Cassandra 5.0, one node, 512 MB heap) | 1.5 GB | about 0.8 GB |
 | `etl` | hop (Apache Hop 2.20, kept alive for `docker exec` / `docker cp`), hop-server (the same image as a Hop Server) | 1.8 GB | about 0.5 GB (hop 0.05 GB idle, hop-server 0.45 GB) |
 | `mail` | mailpit, mailcatcher, mailhog, smtp4dev, inbucket (the Email activity's SMTP catchers) | 1 GB | about 0.2 GB |
+| `logs` | logs-http (Python's `http.server`), logs-nginx (the Logs activity's HTTP Server source) | 128 MB | a few MB |
 | `tools` | nats-box (only run by the NATS seed) | - | - |
 
 `core` + `queue` fit easily in 16 GB with the OS (about 3-4 GB in practice);
@@ -829,6 +830,29 @@ docker compose --profile etl up -d hop-server
   (`http://<user>:<password>@127.0.0.1:<port>`). **No test reads it yet**;
   it is FEAT-0142's.
 
+## Log servers (profile `logs`)
+
+Two web servers over the same folder, `fixtures/logs`, for the Logs
+activity's HTTP Server source (`docs/tools/logs.md` §22). No sign-in, and
+the folder is mounted read-only; nothing is seeded.
+
+| Service | Image | Address | Byte ranges |
+|---|---|---|---|
+| logs-http | `python:3.12-alpine`, running `python -m http.server` | `http://<host>:9000/` (`$LOGS_HTTP_PORT`) | no: every read downloads the whole file |
+| logs-nginx | `nginx:alpine` with `autoindex` (`config/logs-nginx/default.conf`) | `http://<host>:9001/` (`$LOGS_NGINX_PORT`) | yes: only the lines asked for are downloaded |
+
+```bash
+docker compose --profile logs up -d
+```
+
+- In HyperStack: Logs, Add Source, **HTTP Server**, the address above (or a
+  file under it, such as `http://<host>:9001/app.log`), Test Connection,
+  Open.
+- To watch Follow, append a line to a file in `fixtures/logs` on the host;
+  both servers read the folder as it is.
+- **9000 is also S3's default port** (`S3_PORT`, profile `core`). When both
+  profiles are up, change one of the two in `.env`.
+
 ## Mail catchers (profile `mail`)
 
 The Email activity's five SMTP catchers (`docs/tools/email.md` §8.4), all
@@ -994,7 +1018,7 @@ the bench's MySQL is on `3307` (`MYSQL_PORT`), not the usual `3306`.
 On **your Linux box** only:
 
 ```bash
-docker compose --profile core --profile queue --profile tools --profile ci --profile k8s --profile idm --profile heavy --profile bi --profile elk --profile cassandra --profile etl --profile mail down -v
+docker compose --profile core --profile queue --profile tools --profile ci --profile k8s --profile idm --profile heavy --profile bi --profile elk --profile cassandra --profile etl --profile mail --profile logs down -v
 rm -rf .state
 ```
 

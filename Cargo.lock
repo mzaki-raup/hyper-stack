@@ -9729,6 +9729,7 @@ dependencies = [
  "chrono",
  "csv",
  "egui",
+ "egui_kittest",
  "egui_plot",
  "hs-core",
  "hs-editor",
@@ -9951,17 +9952,21 @@ dependencies = [
 name = "tool-etl"
 version = "0.169.1"
 dependencies = [
+ "chrono",
  "egui",
  "egui_kittest",
  "hs-core",
  "hs-diagram",
+ "hs-editor",
  "hs-ui",
  "parking_lot",
+ "regex",
  "roxmltree",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "toml 0.8.23",
  "tracing",
 ]
 

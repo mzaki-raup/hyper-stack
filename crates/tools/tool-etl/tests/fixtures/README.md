@@ -29,3 +29,17 @@ encoded password, and the fixture for that belongs to the test of the secret
 rules (`docs/tools/etl.md` §6, §8.5), not to these.
 
 Add a file by copying it from the same place, and add its row above.
+
+## `secrets/`
+
+**Not Hop's: written for this repository** (FEAT-0141), for the test of the
+secret rules (`tests/secret_rules.rs`, `docs/tools/etl.md` §6, §8.5). A small
+project whose `project-config.json` sets six variables (`SMTP_PASS` and
+`dbPassword` masked by the whole-word rule, `AUTH_LOCKOUT_THRESHOLD` not,
+`HOP_DB_PW` holding a value in Hop's encoded form),
+with a connection, a connection file that is not valid JSON, a dataset, a
+unit test, a run configuration and one pipeline. The connection, the broken
+file, one transform and that variable each hold a password in Hop's encoded
+form (`Encrypted <hex>`). It is the encoding of a made-up word for no server;
+the tests assert that the string reaches nothing. The hosts are
+`${DB_HOST}` (127.0.0.1) and `example.com` names.

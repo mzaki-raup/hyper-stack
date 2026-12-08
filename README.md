@@ -90,8 +90,8 @@ and theme.
 > 2026-12-03), Elasticsearch / OpenSearch as a Logs source and a NoSQL
 > Search tab with Kibana links (v0.162.0, 2026-12-04) and Cassandra /
 > ScyllaDB in the NoSQL activity (v0.163.0, 2026-12-04) and Active
-> Directory mode in Identity (2026-12-07). Still to come: ETL's node detail
-> and Hop Server.
+> Directory mode in Identity (2026-12-07) and ETL's node detail, metadata
+> and variables (2026-12-08). Still to come: ETL's Hop Server.
 > The remaining
 > milestones are in [docs/07-roadmap.md](docs/07-roadmap.md). Sibling project:
 > `../eden-explorer` (Rust + egui file manager) serves as a **reference
@@ -140,7 +140,7 @@ the fixtures behind them.
 | [Tracker](#tracker) | Jira, Redmine, GitHub, GitLab and Forgejo issues and Confluence pages: queries, read, change status, edit with a review, comment, file new items |
 | [Identity](#identity) | Keycloak: users, groups, realm and client roles, clients, sessions, login and admin events, realm settings, realm export; LDAP directories and Active Directory: users and groups; every write guarded and audited |
 | [Analytics](#analytics) | Business intelligence servers, read-only: **Metabase** collections, questions drawn as charts, dashboards with their filters, and SQL; **Tableau Server**, **SAS Viya**, **Apache Superset**, **Power BI Report Server** and **Grafana** too |
-| [ETL](#etl) | Apache **Hop** projects, read-only: the project tree with a filter, Search and Recent, pipelines and workflows drawn as their real canvas, Export SVG |
+| [ETL](#etl) | Apache **Hop** projects, read-only: the project tree with a filter, Search and Recent, pipelines and workflows drawn as their real canvas with each node's detail, metadata with Open in Database, variables, secrets masked, Export SVG |
 | [API client](#api-client) | Requests, scripts, assistant |
 | [Devtools](#devtools) | JWT, hashes, Jasypt, PKI, regex, diff, Base64, URL, YAML and JSON, generators with Lorem Ipsum, QR codes, delimited text, Format (JSON, XML, SQL), cron, units, network checks, listening ports, snippets, .env editor; the utility toolbar row |
 | [Graphics](#graphics) | Activity dashboard, image and icon tabs, operations, crop |
@@ -605,7 +605,7 @@ One tab per BI server, **Metabase** first (v0.48 and newer), through its REST AP
 
 ### ETL
 
-Apache **Hop** projects, read from their folder and read-only: there is no server and no credential. Settings → ETL holds the projects (a name, a folder and an optional environment) and two limits. The home tab is a dashboard of the saved projects; a project's tab reads its `project-config.json` (with `${PROJECT_HOME}` resolved; a folder with none still opens) and walks the folder as a job you can cancel, then shows what it found in a browse column you can hide and resize: **Pipelines** and **Workflows** with the project's folders beneath them (folders first, then files, each by name), **Metadata** with a row per kind and its count, and **Variables**. A **filter** field narrows the tree by name, and the arrow keys, Enter and Space walk it. **Search** (`Ctrl+Alt+H`) looks through the file names and the names of the transforms and actions inside them, from an index read once per Refresh; a result opens its file with that transform selected. Picking a file draws its **canvas**: the pipeline or workflow as its designer laid it out in Hop, rebuilt from the file - each transform or action a square with a picture for what it does at the file's own coordinates, its name under it, the hops between them and the notes around them. A disabled hop is dashed; a workflow's success and failure paths and a pipeline's error-handling hop each have their own colour, and a hop's tooltip says how it is followed. Drag or scroll to pan, Ctrl and scroll to zoom, `Home` to fit; click a node, or walk the nodes with the arrow keys and press Enter, to select it - the list of transforms or actions under the canvas follows, and the other way round. A file with no positions is laid out for you, and one with more nodes than Settings → ETL allows is listed instead of drawn. **Export SVG** saves the canvas as a file drawn for a white page. The dashboard's **Recent** lists the files you opened, with Remove and Clear History on right-click. **Open in Editor** opens the project's folder in the Editor. Node detail, metadata tables and Hop Server runs come next (`docs/tools/etl.md`).
+Apache **Hop** projects, read from their folder and read-only: there is no server and no credential. Settings → ETL holds the projects (a name, a folder and an optional environment) and two limits. The home tab is a dashboard of the saved projects; a project's tab reads its `project-config.json` (with `${PROJECT_HOME}` resolved; a folder with none still opens) and walks the folder as a job you can cancel, then shows what it found in a browse column you can hide and resize: **Pipelines** and **Workflows** with the project's folders beneath them (folders first, then files, each by name), **Metadata** with a row per kind and its count, and **Variables**. A **filter** field narrows the tree by name, and the arrow keys, Enter and Space walk it. **Search** (`Ctrl+Alt+H`) looks through the file names and the names of the transforms and actions inside them, from an index read once per Refresh; a result opens its file with that transform selected. Picking a file draws its **canvas**: the pipeline or workflow as its designer laid it out in Hop, rebuilt from the file - each transform or action a square with a picture for what it does at the file's own coordinates, its name under it, the hops between them and the notes around them. A disabled hop is dashed; a workflow's success and failure paths and a pipeline's error-handling hop each have their own colour, and a hop's tooltip says how it is followed. Drag or scroll to pan, Ctrl and scroll to zoom, `Home` to fit; click a node, or walk the nodes with the arrow keys and press Enter, to select it - the list of transforms or actions under the canvas follows, and the other way round. A file with no positions is laid out for you, and one with more nodes than Settings → ETL allows is listed instead of drawn. **Export SVG** saves the canvas as a file drawn for a white page. The dashboard's **Recent** lists the files you opened, with Remove and Clear History on right-click. Selecting a transform or an action opens its **detail** in a column beside the canvas and the list: its name, type and description, then every field its type carries, read generically so a type the app has never heard of still shows everything - an SQL statement in the read-only editor with SQL colours, a long value in a well, and a `${VARIABLE}` showing its value on hover. **Metadata** is a table per kind with the clicked row's detail under it - Connections (engine, host, port, database, username), Pipeline and Workflow Run Configurations, Datasets and Unit Tests - and a connection's **Open in Database** opens a Database tab on the saved connection that matches it by engine, host, port and database (a toast says so when none or several match; only the saved connection's id travels, never a credential). **Variables** lists what `project-config.json` sets. **Secrets stay out of sight:** a field or a variable whose key holds a secret word by whole words (`SMTP_PASS`, `dbPassword`, not `AUTH_LOCKOUT_THRESHOLD`) is masked until you press Show Secrets, and a password in Hop's own `Encrypted …` form is never decoded, never shown and never kept - it reads *Not shown*, and the pattern is redacted from every error and log line. **File Facts** (path, size, when it changed, counts) open under a file's title; **Copy Path** copies the picked file's path and **Open in Editor** opens it in the Editor. Hop Server runs come next (`docs/tools/etl.md`).
 
 | | |
 |---|---|
@@ -613,8 +613,10 @@ Apache **Hop** projects, read from their folder and read-only: there is no serve
 | **Dashboard** - the saved Hop projects with the Hop mark, the pipelines and workflows of the open ones, and Recent: the files opened here, each with its kind's picture | **A pipeline's canvas** - the tree (Pipelines and Workflows with their folders, Metadata by kind, Variables) with its filter, and the picked pipeline drawn where its designer put each transform, with the hops between them; the list of its transforms under the canvas |
 | ![A workflow's canvas](docs/screenshots/etl-workflow.png) | ![Search in a Hop project](docs/screenshots/etl-search.png) |
 | **A workflow's canvas** - each action with a picture for what it does, the success path and the failure path in their own colours, and an action selected | **Search** - file names and the transforms and actions inside them, each result with its type and its file's path; the picked result's transform is selected on the canvas |
-| ![Settings → ETL](docs/screenshots/etl-settings.png) | |
-| **Settings → ETL** - a name, the project's folder and an optional environment; the largest file parsed and the most nodes drawn | |
+| ![A transform's detail](docs/screenshots/etl-detail.png) | ![A Hop project's connections](docs/screenshots/etl-connections.png) |
+| **A transform's detail** - beside the canvas and the list: its facts and its type's own fields, the SQL statement in the read-only editor | **Metadata → Connections** - the project's connections with the clicked one's detail, its password *Not shown*, and Open in Database |
+| ![A Hop project's variables](docs/screenshots/etl-variables.png) | ![Settings → ETL](docs/screenshots/etl-settings.png) |
+| **Variables** - what `project-config.json` sets, a value masked when its name is a secret by whole words | **Settings → ETL** - a name, the project's folder and an optional environment; the largest file parsed and the most nodes drawn |
 
 ### Identity
 
@@ -995,7 +997,7 @@ Full reasoning in [docs/08-decisions.md](docs/08-decisions.md).
 | Tracker (Jira, Redmine, GitHub, GitLab, Forgejo, Confluence) | [tools/tracker.md](docs/tools/tracker.md) | Built (Jira and Confluence against a mock only) |
 | Identity (Keycloak, LDAP, Active Directory) | [tools/idm.md](docs/tools/idm.md) | Built |
 | Analytics (Metabase, Tableau Server, SAS Viya, Superset, Power BI Report Server, Grafana) | [tools/analytics.md](docs/tools/analytics.md) | Built, read-only |
-| ETL (Apache Hop) | [tools/etl.md](docs/tools/etl.md) | Built in part: tree, search and canvas; node detail and Hop Server planned |
+| ETL (Apache Hop) | [tools/etl.md](docs/tools/etl.md) | Built in part: tree, search, canvas, node detail, metadata and variables; Hop Server planned |
 | Email (Mailpit, MailCatcher, MailHog, smtp4dev, Inbucket) | [tools/email.md](docs/tools/email.md) | Built (part of the on-screen check open) |
 
 ## Build and run
@@ -1089,7 +1091,7 @@ hyper-stack/
 │       ├── tool-tracker/      # Jira, Redmine, GitHub / GitLab / Forgejo issues, Confluence
 │       ├── tool-idm/          # Keycloak and LDAP behind one provider trait
 │       ├── tool-analytics/    # Metabase, Tableau Server, SAS Viya, Superset, Power BI Report Server, Grafana
-│       └── tool-etl/          # Apache Hop projects: tree, search, canvas
+│       └── tool-etl/          # Apache Hop projects: tree, search, canvas, detail, metadata
 ├── assets/
 │   └── icon/                  # hyperstack.png (512 master), hyperstack.ico, PNG sizes — regenerate with scripts/make-icons.ps1
 ├── locales/                   # Fluent .ftl files

@@ -41,6 +41,12 @@ pub(crate) struct Built {
     pub drawing: Drawing,
     /// Each node's picture, in the nodes' order.
     pub pictures: Vec<Picture>,
+    /// The file's size and when it changed, for its facts (§4.7).
+    pub size: u64,
+    pub modified: Option<std::time::SystemTime>,
+    /// The fingerprint of the bytes this was built from: what a view
+    /// keyed on the file's content compares.
+    pub print: u64,
 }
 
 impl Built {
@@ -53,6 +59,9 @@ impl Built {
                 .map(|n| picture::of(kind, &n.kind))
                 .collect(),
             graph,
+            size: 0,
+            modified: None,
+            print: 0,
         }
     }
 }
@@ -139,7 +148,15 @@ fn load(
     Ok(
         match graph::read(kind, &text, max_nodes).map_err(Problem::Malformed)? {
             graph::Read::TooMany(n) => Answer::TooMany(print, n),
-            graph::Read::Graph(graph) => Answer::Built(print, Box::new(Built::new(kind, graph))),
+            graph::Read::Graph(graph) => {
+                let mut built = Built::new(kind, graph);
+                built.print = print.0;
+                if let Ok(meta) = std::fs::metadata(path) {
+                    built.size = meta.len();
+                    built.modified = meta.modified().ok();
+                }
+                Answer::Built(print, Box::new(built))
+            }
         },
     )
 }

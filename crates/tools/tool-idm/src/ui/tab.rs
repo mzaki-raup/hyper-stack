@@ -329,21 +329,35 @@ pub fn body(tool: &mut IdmTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
                     ui.add_space(form::PANE_GAP);
                     ui.separator();
                     ui.add_space(form::PANE_GAP);
-                    for sec in Section::ALL {
-                        let avail = caps.section(&realm, sec);
-                        let r = ui
-                            .add_enabled_ui(avail == Availability::Yes, |ui| {
-                                rail_row(ui, &theme, sec == section, sec, &s.t(section_key(sec)))
-                            })
-                            .inner;
-                        let r = match &avail {
-                            Availability::No(why) => r.tip_disabled(hs_core::fmt::sentence(why)),
-                            Availability::Yes => r,
-                        };
-                        if r.clicked() {
-                            go = Some(sec);
-                        }
-                    }
+                    // The sections scroll in a short window (BUG-0114).
+                    egui::ScrollArea::vertical()
+                        .id_salt("idm-sections")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            for sec in Section::ALL {
+                                let avail = caps.section(&realm, sec);
+                                let r = ui
+                                    .add_enabled_ui(avail == Availability::Yes, |ui| {
+                                        rail_row(
+                                            ui,
+                                            &theme,
+                                            sec == section,
+                                            sec,
+                                            &s.t(section_key(sec)),
+                                        )
+                                    })
+                                    .inner;
+                                let r = match &avail {
+                                    Availability::No(why) => {
+                                        r.tip_disabled(hs_core::fmt::sentence(why))
+                                    }
+                                    Availability::Yes => r,
+                                };
+                                if r.clicked() {
+                                    go = Some(sec);
+                                }
+                            }
+                        });
                 });
             });
         if let Some(r) = switch {

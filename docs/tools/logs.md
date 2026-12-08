@@ -613,6 +613,13 @@ says what it is waiting on.
 
 ### 19.1 The time strip (§10, §15.6)
 
+**A bar's colours are its rows' levels** (BUG-0116, 2026-12-08). A
+record's level is the format's own (a JSON `level`,
+a syslog priority); where the format gives none, it is the level word
+the list paints in the line, so a row never shows a coloured `ERROR`
+over a grey bar. A line of the shape `time LEVEL rest` is plain text,
+not syslog with the level as its host.
+
 `chart.rs` is pure arithmetic with the drawing in `ui::time_strip`.
 
 **The bucket follows the span.** A minute is right for an incident and
@@ -630,9 +637,14 @@ rather than "when was anything logged", and it is rebuilt when
 **A gap stays a gap.** Empty buckets inside the span are kept: a log that
 stopped for ten minutes should look like it stopped.
 
-**A bar takes the colour of its worst level**, because one error in a
-minute of chatter is the thing worth seeing, and a bar is never thinner
-than a pixel so a lone record is not rounded away.
+**A bar is stacked by level** (CR-0108, 2026-12-08; before, the whole bar
+took the colour of its worst level). Each level that has records in the
+bucket is one piece in that level's colour, the worst on the baseline and
+lighter levels above it; records with no level are a grey piece on top.
+A piece is never thinner than a pixel, so one error in a minute of
+chatter is still seen, and the rest of the bar's height is shared out by
+count. A bar is never thinner than a pixel either, so a lone record is
+not rounded away.
 
 **Records with no timestamp are reported, not hidden** - "N without a
 time" beside the strip. Silently dropping half a plain log would be a lie
@@ -857,6 +869,11 @@ distribution through `wsl.exe`, the Statistics panel and an alerting
 rule; the parsers and the merge order are covered by unit tests.
 
 ## Dashboard (2026-10-29)
+
+A Saved Sources card opens what its sidebar row opens: the saved source
+itself, with its format and tail length, in the tab that already has it
+when there is one. It never opens the source's address as a file
+(BUG-0117, 2026-12-08).
 
 The activity's home tab wears the shape every activity now shares
 (`hs_ui::dashboard::saved_dashboard`): a band with the activity's

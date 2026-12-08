@@ -9952,20 +9952,25 @@ dependencies = [
 name = "tool-etl"
 version = "0.171.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "egui",
  "egui_kittest",
+ "flate2",
  "hs-core",
  "hs-diagram",
  "hs-editor",
  "hs-ui",
  "parking_lot",
  "regex",
+ "reqwest",
  "roxmltree",
+ "secrecy",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "toml 0.8.23",
  "tracing",
 ]

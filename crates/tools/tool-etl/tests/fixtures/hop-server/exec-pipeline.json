@@ -1,0 +1,6 @@
+{
+  "result" : "OK",
+  "message" : "Pipeline executed successfully",
+  "id" : null,
+  "xml" : "<webresult>\n  <result>OK</result>\n  <message>Pipeline executed successfully</message>\n  <id/>\n</webresult>\n"
+}

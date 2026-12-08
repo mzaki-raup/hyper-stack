@@ -1623,6 +1623,15 @@ impl HyperStackApp {
                 ui.state.etl_draft = Some(hs_core::projects::ProjectEntry::default());
                 ui.state.focus_form = true;
             }
+            // An empty Add Hop Server form, on the same page (§4.9.1).
+            "settings:etl-server:new" => {
+                self.open_settings(Some(settings_ui::Page::Etl));
+                let mut ui = self.settings_ui.lock();
+                ui.state.etl_selected = None;
+                ui.state.etl_draft = None;
+                ui.state.open_kind_draft(hs_core::connections::ETL_KINDS[0]);
+                ui.state.focus_form = true;
+            }
             _ if action.starts_with("settings:etl:") => {
                 let id = action.trim_start_matches("settings:etl:").to_string();
                 self.open_settings(Some(settings_ui::Page::Etl));

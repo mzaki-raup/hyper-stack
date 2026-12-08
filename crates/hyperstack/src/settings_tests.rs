@@ -822,6 +822,189 @@ fn a_saved_mailpit_password_is_in_the_vault_and_nowhere_else() {
     }
 }
 
+fn hop_state(user: &str, secret: &str) -> SettingsState {
+    let f = tool_etl::server::profile::HopFields {
+        credential: hs_core::service_auth::Credential {
+            auth: "password".into(),
+            user: user.into(),
+            secret: secret.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut c = ConnectionProfile {
+        name: "bench hop".into(),
+        kind: "hop-server".into(),
+        ..Default::default()
+    };
+    f.write_into(&mut c.fields);
+    SettingsState {
+        page: settings_ui::page_for_kind("hop-server"),
+        conn_selected: Some(c.id.clone()),
+        conn_draft: Some((c, String::new())),
+        ..Default::default()
+    }
+}
+
+/// Settings → ETL (FEAT-0142): a Hop Server is a kind of the ETL page,
+/// alone in its family, and a new one signs in by password at the
+/// product's own address.
+#[test]
+fn a_hop_server_is_a_kind_of_the_etl_page() {
+    use hs_core::connections as c;
+    assert!(settings_ui::page_for_kind("hop-server") == Page::Etl);
+    assert_eq!(settings_ui::kind_family("hop-server"), (c::ETL_KINDS, true));
+    let fresh = settings_ui::new_kind_draft("hop-server");
+    let f = tool_etl::server::profile::HopFields::from_table(&fresh.fields);
+    assert_eq!(f.credential.auth, "password");
+    assert_eq!(f.url, "http://127.0.0.1:8182");
+}
+
+/// Security: a Hop Server password typed into the form is moved into the
+/// vault by Save, the profile keeps a reference, and the typed text is
+/// nowhere in the data folder afterwards. (Seen in the running app,
+/// 2026-12-08: the save had no branch for the kind and wrote it as typed.)
+#[test]
+fn a_saved_hop_server_password_is_in_the_vault_and_nowhere_else() {
+    use secrecy::ExposeSecret;
+    let typed = "hop-pw-51c9a7e3";
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let s = &boot.services;
+    s.secrets
+        .initialize(&secrecy::SecretString::from("master".to_string()))
+        .unwrap();
+    let state = hop_state("cluster", typed);
+    let id = state.conn_selected.clone().unwrap();
+    let mut h = harness(s, state);
+    h.run();
+    h.get_by_label("Save").click();
+    h.run();
+    let saved = s.connections.read().by_id(&id).cloned().expect("saved");
+    let f = tool_etl::server::profile::HopFields::from_table(&saved.fields);
+    assert_eq!(f.credential.user, "cluster");
+    let reference = hs_core::secrets::SecretRef::parse(&f.credential.secret).expect("a reference");
+    assert_eq!(s.secrets.get(&reference).unwrap().expose_secret(), typed);
+    s.secrets.lock();
+    for file in files_under(dir.path()) {
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains(typed),
+            "{} holds the typed password",
+            file.display()
+        );
+    }
+}
+
+/// A sign-in typed into a Hop Server's URL would be written to the
+/// profile as it is: the save is refused with the reason and nothing of
+/// it reaches the data folder (FEAT-0142's review).
+#[test]
+fn a_hop_server_url_with_a_sign_in_is_not_saved() {
+    let password = "hop-url-pw-7d21";
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let s = &boot.services;
+    s.secrets
+        .initialize(&secrecy::SecretString::from("master".to_string()))
+        .unwrap();
+    let mut state = hop_state("", "");
+    let id = state.conn_selected.clone().unwrap();
+    {
+        let (draft, _) = state.conn_draft.as_mut().unwrap();
+        let mut f = tool_etl::server::profile::HopFields::from_table(&draft.fields);
+        f.url = format!("http://cluster:{password}@127.0.0.1:8182");
+        f.write_into(&mut draft.fields);
+    }
+    let mut h = harness(s, state);
+    h.run();
+    h.get_by_label("Save").click();
+    h.run();
+    assert!(s.connections.read().by_id(&id).is_none(), "nothing saved");
+    let sentence = s.t("conn-elastic-url-sign-in");
+    assert!(
+        h.state().effects.iter().any(|e| matches!(
+            e,
+            SettingsEffect::Toast(hs_core::tool::ToastLevel::Warning, why) if *why == sentence
+        )),
+        "the refusal says why"
+    );
+    for file in files_under(dir.path()) {
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains(password),
+            "{} holds the typed password",
+            file.display()
+        );
+    }
+}
+
+/// A Hop Server asked for while a project's tab is in front opens in a
+/// tab of its own: the shell offers a connection to any tab that holds
+/// none, and a project's tab holds none (FEAT-0142's review).
+#[test]
+fn a_hop_projects_tab_does_not_become_a_servers() {
+    use hs_core::tool::{Action, OpenRequest, ToolContext, ToolFactory};
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let s = &boot.services;
+    let profile = ConnectionProfile {
+        name: "bench hop".into(),
+        kind: "hop-server".into(),
+        ..Default::default()
+    };
+    let id = profile.id.clone();
+    s.connections.write().upsert(profile).unwrap();
+    let mut tool = tool_etl::EtlFactory.create(s, Some(serde_json::json!({ "project_id": "p1" })));
+    let mut actions = Vec::new();
+    let mut cx = ToolContext {
+        services: s,
+        tab_id: 1,
+        env_id: None,
+        actions: &mut actions,
+        is_home: false,
+    };
+    assert!(tool.open(OpenRequest::Connection { id: id.clone() }, &mut cx));
+    assert!(tool.current_connection().is_none(), "still a project's tab");
+    assert_eq!(tool.current_uri(), Some(tool_etl::project_uri("p1")));
+    assert!(
+        actions.iter().any(|a| matches!(
+            a,
+            Action::OpenToolNewTab { factory_id, request: Some(OpenRequest::Connection { id: asked }) }
+                if factory_id == "etl" && *asked == id
+        )),
+        "the server is asked for in a new tab"
+    );
+}
+
+/// A locked vault refuses the save: nothing of a Hop Server is written.
+#[test]
+fn a_locked_vault_refuses_to_save_a_hop_server_password() {
+    let typed = "hop-pw-51c9a7e3";
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let s = &boot.services;
+    s.secrets
+        .initialize(&secrecy::SecretString::from("master".to_string()))
+        .unwrap();
+    s.secrets.lock();
+    let state = hop_state("cluster", typed);
+    let id = state.conn_selected.clone().unwrap();
+    let mut h = harness(s, state);
+    h.run();
+    h.get_by_label("Save").click();
+    h.run();
+    assert!(s.connections.read().by_id(&id).is_none(), "nothing saved");
+    for file in files_under(dir.path()) {
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains(typed),
+            "{} holds the typed password",
+            file.display()
+        );
+    }
+}
+
 /// Test Connection tries the Mailpit form's fields, not the TOML text
 /// beside it (BUG-0104's rule for a kind with a form of its own).
 #[test]

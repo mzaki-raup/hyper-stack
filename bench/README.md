@@ -827,8 +827,10 @@ docker compose --profile etl up -d hop-server
   seed leaves the server alone, so a re-run adds nothing.
 - **Live test variable:**
   `HS_HOP=http://$HOP_SERVER_USER:$HOP_SERVER_PASSWORD@<host>:8182`
-  (`http://<user>:<password>@127.0.0.1:<port>`). **No test reads it yet**;
-  it is FEAT-0142's.
+  (`http://<user>:<password>@127.0.0.1:<port>`), read by
+  `cargo test -p tool-etl --test hop_server_live` (FEAT-0142): Test
+  Connection, a run of `add-constants` with its log, a stop of
+  `delay-row-basic`, a wrong password and a missing file.
 
 ## Log servers (profile `logs`)
 
@@ -998,7 +1000,7 @@ export HS_INBUCKET=http://$H:$INBUCKET_PORT HS_INBUCKET_SMTP=$INBUCKET_SMTP_PORT
 # The ETL activity: a Hop project folder on the machine that runs the test (the
 # seed's copy of Hop's samples) and, optionally, one file of it, relative to the folder.
 export HS_HOP_PROJECT=$PWD/.state/hop-samples HS_HOP_FILE=transforms/add-constants.hpl
-# Hop Server. No test reads HS_HOP yet (FEAT-0142).
+# Hop Server: tool-etl's hop_server_live test (FEAT-0142).
 export HS_HOP=http://$HOP_SERVER_USER:$HOP_SERVER_PASSWORD@$H:$HOP_SERVER_PORT
 ```
 

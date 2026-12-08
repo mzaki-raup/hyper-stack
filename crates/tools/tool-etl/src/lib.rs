@@ -13,6 +13,7 @@ pub mod project;
 pub mod recent;
 pub mod search;
 pub mod secrets;
+pub mod server;
 pub mod tree;
 mod ui;
 pub mod vars;

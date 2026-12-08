@@ -259,6 +259,8 @@ pub fn connection_icon(kind: &str, engine: &str) -> &'static str {
         // A Hop project (docs/tools/etl.md §3.2): not a connection, but it
         // wears a product mark the same way.
         "hop" => ph::SHUFFLE,
+        // A Hop Server (§4.9) wears the same mark as the project it runs.
+        "hop-server" => ph::SHUFFLE,
         // A directory: no product logo for LDAP itself, so its tree in
         // OpenLDAP's blue (§3.6).
         "ldap" => ph::TREE_STRUCTURE,
@@ -891,7 +893,7 @@ fn product_logo(kind: &str, engine: &str) -> Option<&'static str> {
         "superset" => "superset",
         "powerbi" => "powerbi",
         "grafana" => "grafana",
-        "hop" => "apachehop",
+        "hop" | "hop-server" => "apachehop",
         "s3" => "amazons3",
         "jira" => "jira",
         "confluence" => "confluence",
@@ -1741,6 +1743,7 @@ mod tests {
             ("powerbi", "powerbi"),
             ("grafana", "grafana"),
             ("hop", "apachehop"),
+            ("hop-server", "apachehop"),
         ] {
             assert_eq!(
                 conn_icon(k, "").image.map(str::to_owned),

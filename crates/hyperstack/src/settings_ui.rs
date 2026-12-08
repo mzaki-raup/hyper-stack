@@ -63,6 +63,8 @@ pub fn page_for_kind(kind: &str) -> Page {
         Page::Analytics
     } else if c::is_email_kind(kind) {
         Page::Email
+    } else if c::is_etl_kind(kind) {
+        Page::Etl
     } else {
         Page::Connections
     }
@@ -356,6 +358,8 @@ pub(crate) fn kind_family(kind: &str) -> (&'static [&'static str], bool) {
         (c::ANALYTICS_KINDS, true)
     } else if c::is_email_kind(kind) {
         (c::EMAIL_KINDS, true)
+    } else if c::is_etl_kind(kind) {
+        (c::ETL_KINDS, true)
     } else {
         (c::KINDS, false)
     }
@@ -389,6 +393,9 @@ pub fn new_kind_draft(kind: &str) -> ConnectionProfile {
             .write_into(&mut draft.fields);
     } else if c::is_email_kind(kind) {
         tool_email::profile::EmailFields::from_table(kind, &draft.fields)
+            .write_into(&mut draft.fields);
+    } else if c::is_etl_kind(kind) {
+        tool_etl::server::profile::HopFields::from_table(&draft.fields)
             .write_into(&mut draft.fields);
     } else if kind == "elasticsearch" {
         hs_core::elastic::ElasticFields::default().write_into(&mut draft.fields);
@@ -4847,6 +4854,8 @@ fn etl(
                 {
                     state.etl_selected = None;
                     state.etl_draft = Some(hs_core::projects::ProjectEntry::default());
+                    state.conn_draft = None;
+                    state.conn_selected = None;
                     state.focus_form = true;
                 }
                 ui.add_space(form::ROW_GAP);
@@ -4883,12 +4892,21 @@ fn etl(
                 if let Some(id) = pick {
                     state.etl_draft = list.read().by_id(&id).cloned();
                     state.etl_selected = Some(id);
+                    state.conn_draft = None;
+                    state.conn_selected = None;
                 }
             });
+            etl_servers(ui, theme, s, state, effects);
         });
         ui.add_space(12.0);
         ui.vertical(|ui| {
-            if state.etl_draft.is_some() {
+            let server = state
+                .conn_draft
+                .as_ref()
+                .is_some_and(|(d, _)| hs_core::connections::is_etl_kind(&d.kind));
+            if server {
+                conn_detail(ui, theme, s, state, effects);
+            } else if state.etl_draft.is_some() {
                 etl_detail(ui, theme, s, state, effects);
             } else {
                 form::note(
@@ -4926,6 +4944,87 @@ fn etl(
     if changed {
         effects.push(SettingsEffect::SettingsChanged);
     }
+}
+
+/// Settings → ETL's Hop Servers (docs/tools/etl.md §4.9.1): the saved
+/// `hop-server` connections under the projects. A server's form is the
+/// shared connection form, drawn in the page's right column.
+fn etl_servers(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    state: &mut SettingsState,
+    effects: &mut Vec<SettingsEffect>,
+) {
+    use hs_core::connections::ETL_KINDS;
+    form::section(ui, theme, &s.t("settings-etl-servers"), |ui| {
+        if form::primary_button(
+            ui,
+            theme,
+            &format!("{} {}", hs_ui::icons::ph::PLUS, s.t("etl-server-add")),
+        )
+        .clicked()
+        {
+            state.etl_selected = None;
+            state.etl_draft = None;
+            state.open_kind_draft(ETL_KINDS[0]);
+            state.focus_form = true;
+        }
+        ui.add_space(form::ROW_GAP);
+        let servers: Vec<(String, String, String, String)> = s
+            .connections
+            .read()
+            .of_etl_kinds()
+            .map(|c| {
+                let f = tool_etl::server::profile::HopFields::from_table(&c.fields);
+                (
+                    c.id.clone(),
+                    c.kind.clone(),
+                    c.name.clone(),
+                    tool_etl::server::profile::short(&f.url),
+                )
+            })
+            .collect();
+        if servers.is_empty() {
+            form::hint(ui, theme, &s.t("etl-server-none"));
+        }
+        let mut reorder = hs_ui::reorder::Reorder::new("etl-servers-settings-reorder");
+        let mut pick: Option<String> = None;
+        for (i, (id, kind, name, address)) in servers.iter().enumerate() {
+            let selected = state.conn_selected.as_deref() == Some(id.as_str());
+            reorder.row(ui, i, |ui| {
+                if form::conn_list_row(
+                    ui,
+                    theme,
+                    selected,
+                    hs_ui::icons::conn_icon(kind, ""),
+                    name,
+                    Some(address),
+                )
+                .clicked()
+                {
+                    pick = Some(id.clone());
+                }
+            });
+        }
+        if let Some((from, to)) = reorder.finish(ui, theme.accent)
+            && let Err(e) = s.connections.write().reorder(ETL_KINDS, from, to)
+        {
+            effects.push(SettingsEffect::Toast(
+                hs_core::tool::ToastLevel::Error,
+                e.to_string(),
+            ));
+        }
+        if let Some(id) = pick
+            && let Some(p) = s.connections.read().by_id(&id).cloned()
+        {
+            state.conn_selected = Some(id);
+            let text = toml::to_string_pretty(&p.fields).unwrap_or_default();
+            state.conn_draft = Some((p, text));
+            state.etl_draft = None;
+            state.etl_selected = None;
+        }
+    });
 }
 
 /// One Hop project's form: its name, its folder and its environment.
@@ -5259,6 +5358,7 @@ fn save_draft(
     let is_idm = hs_core::connections::is_idm_kind(&draft.kind);
     let is_analytics = hs_core::connections::is_analytics_kind(&draft.kind);
     let is_email = hs_core::connections::is_email_kind(&draft.kind);
+    let is_hop = hs_core::connections::is_etl_kind(&draft.kind);
     let is_elastic = draft.kind == "elasticsearch";
     let parsed = if is_ssh
         || is_s3
@@ -5273,6 +5373,7 @@ fn save_draft(
         || is_idm
         || is_analytics
         || is_email
+        || is_hop
         || is_elastic
     {
         // These forms write into `draft.fields` directly,
@@ -5376,6 +5477,21 @@ fn save_draft(
                 draft.fields = table.clone();
             } else if is_email {
                 let mut f = tool_email::profile::EmailFields::from_table(&draft.kind, &table);
+                secrets_ok =
+                    store_typed_secrets(s, &draft.name, f.credential.secret_fields(), effects);
+                f.write_into(&mut table);
+                draft.fields = table.clone();
+            } else if is_hop {
+                let mut f = tool_etl::server::profile::HopFields::from_table(&table);
+                // A sign-in typed into the URL would be written to the
+                // profile as it is, in plain text: nothing is saved.
+                if f.address_has_sign_in() {
+                    effects.push(SettingsEffect::Toast(
+                        hs_core::tool::ToastLevel::Warning,
+                        s.t("conn-elastic-url-sign-in"),
+                    ));
+                    return false;
+                }
                 secrets_ok =
                     store_typed_secrets(s, &draft.name, f.credential.secret_fields(), effects);
                 f.write_into(&mut table);
@@ -5730,6 +5846,8 @@ fn conn_detail(
         analytics_form(ui, theme, s, draft, fields_text);
     } else if hs_core::connections::is_email_kind(&draft.kind) {
         email_form(ui, theme, s, draft, fields_text);
+    } else if hs_core::connections::is_etl_kind(&draft.kind) {
+        hop_form(ui, theme, s, draft, fields_text);
     } else if draft.kind == "elasticsearch" {
         elastic_form(ui, theme, s, draft, fields_text);
     } else {
@@ -6783,6 +6901,13 @@ fn apply_secret_edit(
         }
         kind if hs_core::connections::is_email_kind(kind) => {
             let mut f = tool_email::profile::EmailFields::from_table(kind, &table);
+            f.credential.secret = std::mem::take(password);
+            let ok = store_typed_secrets(s, &profile.name, f.credential.secret_fields(), effects);
+            f.write_into(&mut table);
+            ok
+        }
+        kind if hs_core::connections::is_etl_kind(kind) => {
+            let mut f = tool_etl::server::profile::HopFields::from_table(&table);
             f.credential.secret = std::mem::take(password);
             let ok = store_typed_secrets(s, &profile.name, f.credential.secret_fields(), effects);
             f.write_into(&mut table);
@@ -11421,6 +11546,7 @@ pub(crate) fn test_profile(draft: &ConnectionProfile, fields_text: &str) -> Conn
         && !hs_core::connections::is_idm_kind(&probe.kind)
         && !hs_core::connections::is_analytics_kind(&probe.kind)
         && !hs_core::connections::is_email_kind(&probe.kind)
+        && !hs_core::connections::is_etl_kind(&probe.kind)
         && let Ok(table) = toml::from_str::<toml::Table>(fields_text)
     {
         probe.fields = table;
@@ -12112,6 +12238,112 @@ fn email_form(
                 .changed();
                 if let Some(p) = hs_core::file_dialog::one(
                     "settings-idm-ca",
+                    form::button(ui, theme, hs_ui::icons::ph::FOLDER_OPEN, &browse).clicked(),
+                    || {
+                        hs_core::file_dialog::Dialog::new()
+                            .add_filter("PEM", &["pem", "crt", "cer"])
+                            .pick_file()
+                    },
+                ) {
+                    f.ca_file = p.to_string_lossy().to_string();
+                    changed = true;
+                }
+            });
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("conn-idm-ca-file-hint"));
+        });
+    });
+    if changed {
+        f.write_into(&mut draft.fields);
+    }
+}
+
+/// A Hop Server's form (docs/tools/etl.md §4.9.1): its address, the Hop
+/// environment it was started with, the user name and password it signs
+/// in with, and TLS. The password goes into the vault on save.
+fn hop_form(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    draft: &mut ConnectionProfile,
+    scratch: &mut String,
+) {
+    use tool_etl::server::profile::{AUTH_KINDS, DEFAULT_URL, HopFields};
+    let mut f = HopFields::from_table(&draft.fields);
+    let mut changed = false;
+    form::section(ui, theme, &s.t("conn-email-section"), |ui| {
+        form::field_grid(ui, "hop-server", |ui| {
+            form::label(ui, &s.t("conn-email-url"));
+            changed |= form::text_field(ui, &mut f.url, DEFAULT_URL).changed();
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("conn-hop-url-hint"));
+            form::label(ui, &s.t("conn-hop-environment"));
+            changed |= form::text_field(ui, &mut f.hop_environment, "").changed();
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("conn-hop-environment-hint"));
+        });
+    });
+    form::section(ui, theme, &s.t("conn-ssh-section-auth"), |ui| {
+        form::field_grid(ui, "hop-auth", |ui| {
+            let auth_key = |a: &str| match a {
+                "password" => "conn-queue-auth-password",
+                _ => "conn-queue-auth-none",
+            };
+            let c = &mut f.credential;
+            form::label(ui, &s.t("conn-queue-credential"));
+            egui::ComboBox::from_id_salt("hop-auth-kind")
+                .width(form::FIELD_MIN_WIDTH)
+                .selected_text(s.t(auth_key(&c.auth)))
+                .show_ui(ui, |ui| {
+                    for a in AUTH_KINDS {
+                        if hs_ui::form::selectable_label(ui, c.auth == *a, s.t(auth_key(a)))
+                            .clicked()
+                        {
+                            c.auth = (*a).to_string();
+                            changed = true;
+                        }
+                    }
+                });
+            ui.end_row();
+            if c.auth == "password" {
+                form::label(ui, &s.t("conn-queue-user"));
+                changed |= form::text_field(ui, &mut c.user, "cluster").changed();
+                ui.end_row();
+                form::label(ui, &s.t("conn-queue-password"));
+                changed |= secret_field(ui, theme, s, "hop-secret", &mut c.secret, scratch, 0);
+                ui.end_row();
+            }
+            let hint = if f.credential.auth == "password" {
+                "conn-hop-hint-password"
+            } else {
+                "conn-hop-hint-none"
+            };
+            form::row_hint(ui, theme, &s.t(hint));
+        });
+    });
+    form::section(ui, theme, &s.t("conn-idm-section-tls"), |ui| {
+        form::field_grid(ui, "hop-tls", |ui| {
+            form::label(ui, &s.t("conn-idm-verify-tls"));
+            changed |= ui.checkbox(&mut f.tls_verify, "").changed();
+            ui.end_row();
+            if !f.tls_verify {
+                form::row_hint(ui, theme, &s.t("conn-idm-verify-tls-off"));
+            }
+            form::label(ui, &s.t("conn-idm-ca-file"));
+            form::centred_row_wrapped(ui, |ui| {
+                let browse = s.t("conn-ssh-browse");
+                let room = ui.available_width()
+                    - form::button_width(ui, hs_ui::icons::ph::FOLDER_OPEN, &browse)
+                    - form::BUTTON_GAP;
+                changed |= form::text_field_width(
+                    ui,
+                    &mut f.ca_file,
+                    "company-ca.pem",
+                    room.clamp(form::FIELD_MIN_WIDTH, form::FIELD_MAX_WIDTH),
+                )
+                .changed();
+                if let Some(p) = hs_core::file_dialog::one(
+                    "settings-hop-ca",
                     form::button(ui, theme, hs_ui::icons::ph::FOLDER_OPEN, &browse).clicked(),
                     || {
                         hs_core::file_dialog::Dialog::new()

@@ -95,6 +95,107 @@ pub fn toolbar(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     {
         run_command(tool, "etl.copy-path", cx);
     }
+    // Run on Server… (§4.9.4): for a picked pipeline or workflow, once a
+    // Hop Server is saved.
+    let runnable = matches!(&tool.state.picked, Some(Pick::File(p)) if Kind::of(p).is_some())
+        && s.connections.read().of_etl_kinds().next().is_some();
+    if hs_ui::toolbar::btn_enabled(ui, &theme, runnable, ph::PLAY, &s.t("etl-run-on-server"))
+        .on_hover_text(s.t("etl-run-on-server-tip"))
+        .on_disabled_hover_text(s.t("etl-run-on-server-off"))
+        .clicked()
+    {
+        run_command(tool, "etl.run-on-server", cx);
+    }
+}
+
+/// Open Run on Server… for the picked file: its path inside the project,
+/// the kind its extension says, and the project's own run configurations.
+fn open_run_on(tool: &mut EtlTool, s: &hs_core::Services) {
+    let Some(Pick::File(path)) = &tool.state.picked else {
+        return;
+    };
+    let Some(kind) = Kind::of(path) else {
+        return;
+    };
+    let Some(server) = s
+        .connections
+        .read()
+        .of_etl_kinds()
+        .next()
+        .map(|c| c.id.clone())
+    else {
+        return;
+    };
+    let names = |folder: &str| -> Vec<String> {
+        match &tool.loaded {
+            Loaded::Ready(p) => p
+                .metadata
+                .entries(folder)
+                .iter()
+                .map(|e| e.name.clone())
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
+    let configs = (
+        names(crate::metadata::PIPELINE_RUN),
+        names(crate::metadata::WORKFLOW_RUN),
+    );
+    let own = match kind {
+        Kind::Pipeline => &configs.0,
+        Kind::Workflow => &configs.1,
+    };
+    let run_config = if own.is_empty() || own.iter().any(|c| c == "local") {
+        "local".to_string()
+    } else {
+        own[0].clone()
+    };
+    tool.run_on = Some((
+        super::server::RunDialog {
+            kind,
+            file: path.replace('\\', "/"),
+            run_config,
+            configs: Some(configs),
+            ..Default::default()
+        },
+        server,
+    ));
+}
+
+/// Run on Server…'s dialog. The run is handed to the server's tab, whose
+/// guard judges it; a project in a protected environment hands nothing
+/// over (§4.9.5).
+fn run_on_dialog(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {
+    let Some((mut d, mut server)) = tool.run_on.take() else {
+        return;
+    };
+    let s = cx.services;
+    let servers: Vec<(String, String)> = s
+        .connections
+        .read()
+        .of_etl_kinds()
+        .map(|c| (c.id.clone(), c.name.clone()))
+        .collect();
+    let why = protected_env(tool, s).map(|env| {
+        s.i18n
+            .t_args("etl-run-on-server-protected", &[("env", &env)])
+    });
+    match super::server::run_dialog(
+        ui.ctx(),
+        theme,
+        s,
+        &mut d,
+        (&[], &[]),
+        Some((&servers, &mut server)),
+        why.as_deref(),
+    ) {
+        super::server::DialogEnd::Open => tool.run_on = Some((d, server)),
+        super::server::DialogEnd::Run if why.is_none() => {
+            super::server::HANDED.lock().insert(server.clone(), d);
+            cx.open("etl", Some(OpenRequest::Connection { id: server }));
+        }
+        super::server::DialogEnd::Run | super::server::DialogEnd::Cancel => {}
+    }
 }
 
 pub fn commands() -> Vec<CommandDescriptor> {
@@ -111,6 +212,7 @@ pub fn commands() -> Vec<CommandDescriptor> {
         c("etl.copy-path", "ETL: Copy Path", None),
         c("etl.database", "ETL: Open in Database", None),
         c("etl.export", "ETL: Export Canvas as SVG…", None),
+        c("etl.run-on-server", "ETL: Run on Server…", None),
         c("etl.fit", "ETL: Fit Canvas", None),
         c("etl.add", "ETL: Add Hop Project…", None),
         c("etl.ai", "ETL: AI Assistant", None),
@@ -121,6 +223,10 @@ pub fn run_command(tool: &mut EtlTool, id: &str, cx: &mut ToolContext) -> bool {
     match id {
         "etl.refresh" | "run.alt" => {
             tool.load(cx.services);
+            true
+        }
+        "etl.run-on-server" => {
+            open_run_on(tool, cx.services);
             true
         }
         "etl.search" => {
@@ -313,6 +419,8 @@ pub fn body(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     let s = cx.services;
     let theme = Theme::from_settings(&s.settings.read().appearance);
     tool.drain(s);
+    run_on_dialog(tool, ui, cx, &theme);
+    let s = cx.services;
     // A protected environment is said (§3.3); phase 1 writes nothing, so
     // the banner informs and no guard is needed yet.
     if let Some(env) = protected_env(tool, s) {

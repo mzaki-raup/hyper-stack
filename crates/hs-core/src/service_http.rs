@@ -84,7 +84,12 @@ pub fn transport_error(e: &reqwest::Error) -> String {
     } else if e.is_connect() {
         format!("nothing answered at {at}: is the server running, and is the URL right?")
     } else {
-        e.to_string()
+        // reqwest repeats the whole address, and a query can carry what
+        // the user typed (a Hop run's parameters): say the host only.
+        match e.url() {
+            Some(u) => e.to_string().replace(u.as_str(), &at),
+            None => e.to_string(),
+        }
     }
 }
 
@@ -314,6 +319,27 @@ pub fn seg(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A request that fails for a reason of its own names the host, never
+    /// the whole address: a Hop run's parameters travel in the query
+    /// (FEAT-0142's review).
+    #[test]
+    fn a_transport_error_never_repeats_the_query() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let e = rt
+            .block_on(
+                reqwest::Client::new()
+                    .get("ftp://files.example:2121/run?DB_PASSWORD=hunter2-77")
+                    .send(),
+            )
+            .expect_err("not an http address");
+        let said = transport_error(&e);
+        assert!(!said.contains("hunter2-77"), "{said}");
+        assert!(said.contains("files.example:2121"), "{said}");
+    }
 
     /// CR-0100: only an Enterprise Server is asked for its version.
     #[test]

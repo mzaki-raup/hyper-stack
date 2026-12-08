@@ -557,6 +557,62 @@ impl AddSource {
         &self.http_typed
     }
 
+    /// The kind of saved connection a source kind takes, if it takes one.
+    fn conn_kind(kind: usize) -> Option<&'static str> {
+        match kind {
+            1 | 3 | 5 => Some("ssh"),
+            7 => Some("grafana"),
+            9 => Some("elasticsearch"),
+            _ => None,
+        }
+    }
+
+    /// The source kind was `was` a moment ago: a connection picked for it
+    /// is dropped when this kind takes another kind of connection, or Open
+    /// would be on with a connection the form does not show.
+    fn kind_changed(&mut self, was: usize) {
+        if Self::conn_kind(self.kind) != Self::conn_kind(was) {
+            self.conn_id.clear();
+        }
+    }
+
+    /// Why Open cannot be pressed yet: the Fluent key of a sentence naming
+    /// the first thing the source still needs, or `None` when it can open.
+    /// `any_connection` is whether a connection of this kind is saved.
+    fn missing(&mut self, any_connection: bool) -> Option<&'static str> {
+        let no_conn = if any_connection {
+            "logs-need-connection"
+        } else {
+            "logs-need-connection-none"
+        };
+        let (conn, path, command) = (
+            self.conn_id.is_empty(),
+            self.path.trim().is_empty(),
+            self.command.trim().is_empty(),
+        );
+        match self.kind {
+            0 => path.then_some("logs-need-path"),
+            1 if conn => Some(no_conn),
+            1 => path.then_some("logs-need-path"),
+            2 => command.then_some("logs-need-command"),
+            3 if conn => Some(no_conn),
+            3 => command.then_some("logs-need-command"),
+            5 => None,
+            6 => self
+                .log_name
+                .trim()
+                .is_empty()
+                .then_some("logs-need-eventlog"),
+            7 if conn => Some(no_conn),
+            7 if self.datasource.is_empty() => Some("logs-need-datasource"),
+            7 => self.query.trim().is_empty().then_some("logs-need-query"),
+            8 => self.http_typed().target.is_err().then_some("logs-need-url"),
+            9 if conn => Some(no_conn),
+            9 => self.index.trim().is_empty().then_some("logs-need-index"),
+            _ => self.pasted.trim().is_empty().then_some("logs-need-paste"),
+        }
+    }
+
     /// The form filled in from a running service, with its log already
     /// pointed at: a file when the server writes one here, otherwise the
     /// command that follows it (docs/tools/logs.md §16).
@@ -5788,6 +5844,7 @@ impl LogsTool {
                             }
                         });
                     ui.end_row();
+                    a.kind_changed(kind_was);
                     match a.kind {
                         0 => {
                             form::label(ui, &s.t("logs-path"));
@@ -6321,24 +6378,18 @@ impl LogsTool {
                         &s.t("logs-protected-command"),
                     );
                 }
+                // What Open still needs, said rather than left as a dead
+                // button (BUG-0115).
+                let any_connection = AddSource::conn_kind(a.kind)
+                    .is_none_or(|kind| s.connections.read().of_kind(kind).next().is_some());
+                let missing = a.missing(any_connection);
+                if let Some(key) = missing {
+                    ui.add_space(form::ROW_GAP);
+                    form::hint(ui, theme, &s.t(key));
+                }
                 ui.add_space(10.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let ready = match a.kind {
-                        0 => !a.path.trim().is_empty(),
-                        1 => !a.conn_id.is_empty() && !a.path.trim().is_empty(),
-                        2 => !a.command.trim().is_empty(),
-                        3 => !a.conn_id.is_empty() && !a.command.trim().is_empty(),
-                        5 => true,
-                        6 => !a.log_name.trim().is_empty(),
-                        7 => {
-                            !a.conn_id.is_empty()
-                                && !a.datasource.is_empty()
-                                && !a.query.trim().is_empty()
-                        }
-                        8 => a.http_typed().target.is_ok(),
-                        9 => !a.conn_id.is_empty() && !a.index.trim().is_empty(),
-                        _ => !a.pasted.trim().is_empty(),
-                    };
+                    let ready = missing.is_none();
                     if ui
                         .add_enabled(
                             ready,
@@ -7100,6 +7151,66 @@ mod tests {
             follow_secs: 5,
         };
         assert_eq!(saved_icon_for(&nginx), nginx.icon());
+    }
+
+    /// Open is off until the form has what the source needs, and the form
+    /// names the first thing still missing rather than leaving a dead
+    /// button (BUG-0115): the grey `logs-*` in Index Pattern is an example,
+    /// not a value.
+    #[test]
+    fn the_form_names_what_open_still_needs() {
+        let mut a = AddSource {
+            kind: 9,
+            ..Default::default()
+        };
+        assert_eq!(a.missing(false), Some("logs-need-connection-none"));
+        assert_eq!(a.missing(true), Some("logs-need-connection"));
+        a.conn_id = "es1".into();
+        assert_eq!(a.missing(true), Some("logs-need-index"));
+        a.index = "logs-*".into();
+        assert_eq!(a.missing(true), None);
+
+        let mut g = AddSource {
+            kind: 7,
+            conn_id: "g1".into(),
+            ..Default::default()
+        };
+        assert_eq!(g.missing(true), Some("logs-need-datasource"));
+        g.datasource = "loki".into();
+        assert_eq!(g.missing(true), Some("logs-need-query"));
+        g.query = "{job=\"app\"}".into();
+        assert_eq!(g.missing(true), None);
+
+        // A local file needs no connection, saved or not.
+        let mut f = AddSource::default();
+        assert_eq!(f.missing(false), Some("logs-need-path"));
+        f.path = "app.log".into();
+        assert_eq!(f.missing(false), None);
+    }
+
+    /// A connection picked for one kind of source is not kept for a kind
+    /// that takes another kind of connection: Open would be on with a
+    /// connection the form does not show (BUG-0115).
+    #[test]
+    fn a_connection_of_another_kind_is_dropped_with_the_source_kind() {
+        let mut a = AddSource {
+            kind: 9,
+            conn_id: "grafana-1".into(),
+            ..Default::default()
+        };
+        a.kind_changed(7);
+        assert!(
+            a.conn_id.is_empty(),
+            "a Grafana connection is not Elasticsearch's"
+        );
+        // Both SSH kinds take the same connections: it stays.
+        let mut s = AddSource {
+            kind: 3,
+            conn_id: "web-01".into(),
+            ..Default::default()
+        };
+        s.kind_changed(1);
+        assert_eq!(s.conn_id, "web-01");
     }
 
     /// Edit Source opens the form on what was saved, and saving it again

@@ -63,6 +63,20 @@ pub fn show(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
         .iter()
         .map(|p| (p.id.clone(), p.label(), p.root.display().to_string()))
         .collect();
+    let servers: Vec<(String, String, String)> = s
+        .connections
+        .read()
+        .of_etl_kinds()
+        .map(|c| {
+            let f = crate::server::profile::HopFields::from_table(&c.fields);
+            (
+                c.id.clone(),
+                c.name.clone(),
+                crate::server::profile::short(&f.url),
+            )
+        })
+        .collect();
+    let mut open_server: Option<String> = None;
     let (pipelines, workflows) = {
         let figures = FIGURES.lock();
         if figures.is_empty() {
@@ -119,6 +133,12 @@ pub fn show(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
                         picture: dash::picture(material, "project"),
                     },
                     dash::Stat {
+                        icon: ph::HARD_DRIVES,
+                        value: &servers.len().to_string(),
+                        label: &s.t("etl-stat-servers"),
+                        picture: dash::picture(material, "node"),
+                    },
+                    dash::Stat {
                         icon: ph::SHUFFLE,
                         value: &shown(pipelines),
                         label: &s.t("etl-section-pipelines"),
@@ -140,8 +160,15 @@ pub fn show(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
             );
             dash::rule(ui, &theme);
             dash::section(ui, &theme, &s.t("dash-start-here"));
-            if dash::actions(ui, &theme, &[format!("{} {}", ph::PLUS, s.t("etl-add"))]).is_some() {
-                pick = Some(dash::Pick::Action(0));
+            if let Some(i) = dash::actions(
+                ui,
+                &theme,
+                &[
+                    format!("{} {}", ph::PLUS, s.t("etl-add")),
+                    format!("{} {}", ph::PLUS, s.t("etl-server-add")),
+                ],
+            ) {
+                pick = Some(dash::Pick::Action(i));
             }
             dash::rule(ui, &theme);
             dash::section(ui, &theme, &s.t("etl-saved"));
@@ -155,6 +182,23 @@ pub fn show(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
                     let (id, name, root) = &saved[i];
                     if dash::item_button_icon(ui, &theme, super::mark(), name, root, w).clicked() {
                         pick = Some(dash::Pick::Open(id.clone()));
+                    }
+                },
+            );
+            dash::rule(ui, &theme);
+            dash::section(ui, &theme, &s.t("settings-etl-servers"));
+            dash::grid(
+                ui,
+                &theme,
+                "etl-servers",
+                servers.len(),
+                &s.t("etl-server-none"),
+                |ui, i, w| {
+                    let (id, name, address) = &servers[i];
+                    if dash::item_button_icon(ui, &theme, super::server::mark(), name, address, w)
+                        .clicked()
+                    {
+                        open_server = Some(id.clone());
                     }
                 },
             );
@@ -266,9 +310,16 @@ pub fn show(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
             }),
         );
     }
+    if let Some(id) = open_server {
+        cx.open("etl", Some(OpenRequest::Connection { id }));
+    }
     match pick {
-        Some(dash::Pick::Action(_)) => cx.actions.push(Action::RunCommand {
-            id: "settings:etl:new".into(),
+        Some(dash::Pick::Action(i)) => cx.actions.push(Action::RunCommand {
+            id: if i == 0 {
+                "settings:etl:new".into()
+            } else {
+                "settings:etl-server:new".into()
+            },
         }),
         Some(dash::Pick::Open(id)) => cx.open(
             "etl",

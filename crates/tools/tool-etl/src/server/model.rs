@@ -9,26 +9,8 @@ use base64::Engine;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-/// A pipeline or a workflow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Kind {
-    Pipeline,
-    Workflow,
-}
-
-impl Kind {
-    /// The kind a project file is run as, by its extension.
-    pub fn of_path(path: &str) -> Option<Kind> {
-        let lower = path.to_ascii_lowercase();
-        if lower.ends_with(".hpl") {
-            Some(Kind::Pipeline)
-        } else if lower.ends_with(".hwf") {
-            Some(Kind::Workflow)
-        } else {
-            None
-        }
-    }
-}
+/// A pipeline or a workflow: the kind a project's file has.
+pub use crate::hopfile::Kind;
 
 /// How a run stands, from the server's flags first and its words second:
 /// the words are free text ("Finished (with errors)", "Stopped").

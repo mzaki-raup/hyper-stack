@@ -4981,7 +4981,7 @@ fn etl_servers(
                     c.id.clone(),
                     c.kind.clone(),
                     c.name.clone(),
-                    tool_etl::server::profile::short(&f.url).to_string(),
+                    tool_etl::server::profile::short(&f.url),
                 )
             })
             .collect();
@@ -5477,6 +5477,21 @@ fn save_draft(
                 draft.fields = table.clone();
             } else if is_email {
                 let mut f = tool_email::profile::EmailFields::from_table(&draft.kind, &table);
+                secrets_ok =
+                    store_typed_secrets(s, &draft.name, f.credential.secret_fields(), effects);
+                f.write_into(&mut table);
+                draft.fields = table.clone();
+            } else if is_hop {
+                let mut f = tool_etl::server::profile::HopFields::from_table(&table);
+                // A sign-in typed into the URL would be written to the
+                // profile as it is, in plain text: nothing is saved.
+                if f.address_has_sign_in() {
+                    effects.push(SettingsEffect::Toast(
+                        hs_core::tool::ToastLevel::Warning,
+                        s.t("conn-elastic-url-sign-in"),
+                    ));
+                    return false;
+                }
                 secrets_ok =
                     store_typed_secrets(s, &draft.name, f.credential.secret_fields(), effects);
                 f.write_into(&mut table);

@@ -242,6 +242,26 @@ the scratch data folder at 1736 x 900. Every value on screen is made up:
   the row.
 - `devtools-generators.png` - retaken: Lorem Ipsum, the fifth generator.
 
+## 2026-12-08: the ETL Hop Server (FEAT-0142)
+
+Taken from the `feat/etl-hop-server` debug build with the background GUI
+driver on the scratch data folder at 1736 x 900, Material icons on,
+PrintWindow capture, quantised with `magick -colors 256 -depth 8`. The
+server is the bench's Hop Server 2.20.0 reached through a local tunnel,
+so the only address in a capture is `127.0.0.1:8182`; no credential is
+in any capture. The projects are scratch copies of Apache Hop's samples
+and of `crates/tools/tool-etl/tests/fixtures/secrets`.
+
+- `etl-server.png` - new: a server's tab, a finished run picked: the
+  figures, the runs table, the run's facts, transforms and log.
+- `etl.png` - retaken: the dashboard with the Hop Servers figure, action
+  and grid.
+- `etl-settings.png` - retaken: Settings -> ETL with Hop Servers under
+  the projects and the picked server's form.
+- `etl-project.png`, `etl-workflow.png`, `etl-search.png`,
+  `etl-detail.png`, `etl-connections.png`, `etl-variables.png` - retaken:
+  the project toolbar's Run on Server..., and Hop Servers in the sidebar.
+
 ## 2026-12-08: ETL detail, metadata and variables (FEAT-0141)
 
 Taken from the `feat/etl-detail-metadata` debug build with the background

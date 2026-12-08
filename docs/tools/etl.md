@@ -416,14 +416,16 @@ projects:
 | Field | Notes |
 |---|---|
 | Name | |
-| URL | the server's root, `http://host:8182`; `/hop/...` is added by the client |
+| URL | the server's root, `http://host:8182`; `/hop/...` is added by the client. A URL with a user name or a password in it is not saved (the reason is said), and is refused at connect before any message repeats it |
 | Credential | **Username and Password**, the password a `secret:<ulid>` through `hs_core::service_auth`; Use Saved Credential (FEAT-0125). Hop Server's authentication is on by default and answers 401 without it |
 | Verify TLS, CA File | `hs_core::service_http::Tls` |
 | Environment | the usual connection environment |
 | Hop Environment | optional: the name the server was started with (`--environment`). Hop Server has no call that lists environments, so it is typed |
 
 **Test Connection** asks `/hop/status` and says the server's status, how
-many pipelines and workflows it holds, and whether the JSON API answered.
+many pipelines and workflows it holds, and - when it did not - that the
+JSON API did not answer. A 401 says the sign-in was refused; an answer
+that is not JSON is said in the server's own words.
 
 #### 4.9.2 What the server answers, and what it does not
 
@@ -436,26 +438,34 @@ as a crash:
 | `GET /hop/status/?json=Y` | the server's state, its pipelines and workflows | JSON |
 | `GET /hop/pipelineStatus/?name=&id=&from=&json=Y` | a run's transforms and its log | JSON; the log is gzip, base64-encoded, from line `from` |
 | `GET /hop/workflowStatus/?name=&id=&from=&json=Y` | a workflow run and its log | JSON |
-| `GET /hop/execPipeline/?pipeline=&runConfig=&level=&json=Y` and parameters | Run a pipeline | answers when the run has ended, with no run id |
+| `GET /hop/execPipeline/?pipeline=&runConfig=&level=&json=Y` and parameters | Run a pipeline | answers when the run has ended, with no run id; a run that failed answers the same JSON object with HTTP 500 and a Java stack trace in `message`, of which the first sentence is shown |
 | `GET /hop/execWorkflow/?workflow=&runConfig=&level=&json=Y` | Run a workflow | the same |
 | `GET /hop/stopPipeline/?name=&id=&json=Y`, `stopWorkflow` | Stop | JSON |
-| `GET /hop/api/v1/...` | the JSON API of the pre-release manual | 404: recorded as "not on this server" |
+| `GET /hop/api/v1/metadata/types` | whether the JSON API is there (the tab's API fact, Test Connection) | JSON; anything else is recorded as "web services only" |
+| `GET /hop/api/v1/metadata/list/pipeline-run-configuration`, `.../workflow-run-configuration` | the Run Configuration pick | a JSON list of names; an empty pick is a plain text field |
+
+In `pipelineStatus` and `workflowStatus`, `from` is **exclusive**: the
+answer's `lastLoggingLineNr` is sent back as the next `from`, and a run
+with nothing new answers an empty log. The rest of the pre-release
+manual's JSON API (run, status and stop under `/hop/api/v1`) is not on
+2.20.0, so those stay on the web services above. A name the server does
+not know answers an HTML page with 200, and a missing credential an HTML
+page with 401; both are read as what they are, not as a broken server.
 
 Three things §4.9 once asked for have **no server call** and are drawn
 disabled with that reason rather than faked:
 
 - **Run a unit test.** The manual has no endpoint for it; Hop runs unit
   tests from Hop GUI or a workflow action. Unit Tests stay a metadata
-  table (§4.5); **Run Test** is disabled with "Hop Server has no call
-  that runs a unit test."
+  table (§4.5), and no Run Test is offered.
 - **The server's version.** No call reports it. The tab's facts say
   which API answered (web services; JSON API yes or no), not a version
   number.
 - **Hop's environments.** Not listable; see the Hop Environment field.
 
 A status answer that is not JSON (an older server answering HTML) is
-shown as "This server did not answer in JSON; its version is not
-supported", with Retry.
+shown in the server's own words with **Retry** and **Edit Connection**;
+the tab stays open.
 
 #### 4.9.3 The server's tab
 
@@ -463,45 +473,55 @@ The sidebar gains **Hop Servers** under the projects (the Hop mark in
 the server's colour, name, host), with Add, Open, Edit and Delete
 (confirmed) like the projects; the dashboard gains a **Hop Servers**
 grid and a *Servers* figure. A server opens in its own tab, one per
-server; the tab's header wears the same mark.
+server; the tab's header wears the same mark. Asked for while a
+project's tab is in front, it opens beside that tab, never in its place.
 
 - **Toolbar:** Refresh (`F5`), Auto-Refresh (a toggle, every 5 s while
   the tab is in front), **Run…**, Stop (the selected run), Allow Writes
   (only on a protected tab), the AI Assistant hard-right.
-- **Facts** under the header, a grid of labelled figures: status,
-  uptime, memory free of total, CPU cores, load, threads, operating
-  system, API.
+- **Facts:** the header band carries the server's address and its
+  operating system; under the toolbar a row of six labelled figures:
+  status, uptime, memory free of total, load ("Load on 8 Cores"),
+  threads, JSON API. Six, because eight ran past a usual pane.
 - **Runs:** one `DataTable` of the server's pipelines and workflows
-  together - Kind (its picture), Name, Status (Running, Finished,
+  together - Kind (Pipeline or Workflow), Name, Status (Running, Finished,
   Stopped, Finished with errors … in the log-level colours: an error
   red, a stop amber, running accent), Started, Ended, Errors - sorted
   newest first, with a filter. An empty server says "This server holds
-  no pipelines or workflows yet."
+  no pipelines or workflows yet." A run that ends, fails or is stopped
+  is said in a toast, and a failed run with the server's first sentence.
 - **Picking a run** shows it beside the list (a resizable column, with
   the structured header of the preview rule): its facts, its
   **transforms** as a table (Name, Copy, Read, Written, Input, Output,
-  Updated, Rejected, Errors, Status, Seconds, Speed) for a pipeline, and
+  Updated, Rejected, Errors, Status, Seconds, Speed) for a pipeline -
+  a workflow's actions the same way when the server lists them - and
   its **log** below in a scroll well, monospace, the level word coloured
   by the shared function (CR-0077), with Copy and Follow. The log is
   fetched from the line after the last one held, never whole again, and
-  is capped at 20,000 lines; older lines drop with a note.
+  is capped at 20,000 lines; older lines drop with a note. The column
+  scrolls as a whole: the transforms table is as tall as its rows and
+  the log takes the rest of the view, never less than 240 px.
+- **Stop** asks first; the server answers at once and the run shows
+  *Halting*, then *Finished*, on the next refreshes.
 
 #### 4.9.4 Run
 
 **Run…** opens a dialog: Kind (Pipeline or Workflow), **File** - a path
 inside the server's project, sent as `${PROJECT_HOME}/<path>` - Run
-Configuration (a `pick_field`, plain text on a server tab), Log Level (a
+Configuration (a `pick_field` of the server's own run configurations of
+that kind, plain text when the server lists none), Log Level (a
 dropdown of Hop's seven levels, Basic by default) and Parameters
-(`KvEditor`). From a server tab the file is typed.
+(`KvEditor`, typed; only the ticked ones are sent). From a server tab
+the file is typed; one that starts with `${` or `/` is sent as typed.
 
 A **project tab's** toolbar gains **Run on Server…** when a pipeline or
 workflow is picked and at least one Hop Server is saved: the same
 dialog with the file filled from the picked file's path in the project,
 the Run Configuration a pick from the project's own run configurations
-of that kind, the parameters the file declares listed with their
-defaults, and a Server dropdown. It opens the server's tab and starts
-the run there. The server runs **its own copy**: when it has no such
-file, its error is shown as the run's error; nothing is uploaded.
+of that kind, and a Server dropdown. Parameters are typed here too: the
+ones a file declares are not read yet. It opens the server's tab and
+starts the run there. The server runs **its own copy**: when it has no
+such file, its error is shown as the run's error; nothing is uploaded.
 
 A run is a **Job** with cancel. `execPipeline` answers only when the run
 has ended and gives no id, so the job notes the ids the server holds,
@@ -521,8 +541,13 @@ production and production support). On a protected tab Run… and Stop
 are refused until **Allow Writes** is switched on for that tab; the
 banner says which of the two made it protected. A connection marked
 Read-Only refuses both always. Run on Server… from a project tab is
-judged by the target server's guard, and by the project's own
-environment too (§6). Status, transforms and logs are always readable.
+judged by the project's own environment first (§6): in a protected one
+it is refused there, with "run it from the server's own tab", since a
+project tab has no Allow Writes. Otherwise the run is handed to the
+server's tab and judged by that server's guard; one it refuses opens the
+Run dialog there with the reason, and nothing is sent. Stop asks first
+(a confirmation naming the run). Status, transforms and logs are always
+readable.
 
 ### 4.10 Later (not specified further now)
 
@@ -727,7 +752,14 @@ message or in a log line, and **greps the data folder** afterwards
 Widgets: `egui_kittest` snapshots of the canvas at two pane widths, the
 empty state, the too-many-nodes state and the parse-error state.
 
-Phase 2 adds a live test gated on `HS_HOP`.
+Phase 2's live test is `tests/hop_server_live.rs`, gated on `HS_HOP`
+(`http://<user>:<password>@<host>:8182`): Test Connection and the run
+configurations, a run of `transforms/add-constants.hpl` found by the id
+that was not there before, its transforms and log, a
+`transforms/delay-row-basic.hpl` run stopped while it runs, a wrong
+password (401) and a file the server does not have. The model is tested
+on answers recorded from the 2.20.0 bench server
+(`tests/fixtures/hop-server/`).
 
 ## 9. Keyboard
 
@@ -742,6 +774,12 @@ Phase 2 adds a live test gated on `HS_HOP`.
 | `etl.export` | — | ETL: Export Canvas as SVG… |
 | `etl.fit` | `Home` (in the canvas) | ETL: Fit Canvas |
 | `etl.add` | — | ETL: Add Hop Project… |
+| `etl.run-on-server` | — | ETL: Run on Server… |
+| `etl.server.add` | — | ETL: Add Hop Server… |
+| `etl.server.refresh` | `F5` (`run.alt`, on a server tab) | ETL: Refresh Hop Server |
+| `etl.server.auto` | — | ETL: Auto-Refresh Hop Server |
+| `etl.server.run` | — | ETL: Run on Hop Server… |
+| `etl.server.stop` | — | ETL: Stop the Selected Run |
 | `etl.ai` | — | ETL: AI Assistant |
 
 `Ctrl+Alt+H` and `Ctrl+Alt+Shift+H` are free: the bindings in use are

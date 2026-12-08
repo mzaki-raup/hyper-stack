@@ -123,6 +123,12 @@ impl HopFields {
         )
     }
 
+    /// Whether the address carries a user name or a password, as the
+    /// form holds it: such a profile is not saved.
+    pub fn address_has_sign_in(&self) -> bool {
+        hs_core::elastic::has_sign_in(&self.url)
+    }
+
     /// Variables and the secret resolved, on the UI thread (the vault and
     /// the environments are there); the client itself is built later, on
     /// the runtime.
@@ -147,21 +153,18 @@ impl HopFields {
             return Err(ProfileError::MissingVariables(missing));
         }
         let url = url.trim().trim_end_matches('/').to_string();
+        // A password in the address would be written to the profile in
+        // plain text and travel in every URL the tab builds. Checked
+        // first, so no later message repeats it.
+        if hs_core::elastic::has_sign_in(&url) {
+            return Err(ProfileError::Invalid(
+                "the URL holds a sign-in; put it in the credential instead".into(),
+            ));
+        }
         if !url.starts_with("http://") && !url.starts_with("https://") {
             return Err(ProfileError::Invalid(format!(
                 "“{url}” is not an http(s) URL"
             )));
-        }
-        // A password in the address would be written to the profile in
-        // plain text and travel in every URL the tab builds.
-        if url
-            .split_once("://")
-            .map(|(_, rest)| rest.split('/').next().unwrap_or("").contains('@'))
-            .unwrap_or(false)
-        {
-            return Err(ProfileError::Invalid(
-                "the URL holds a sign-in; put it in the credential instead".into(),
-            ));
         }
         let auth = self
             .credential
@@ -183,11 +186,14 @@ impl HopFields {
 }
 
 /// A URL without its scheme, for a row's second line.
-pub fn short(url: &str) -> &str {
+pub fn short(url: &str) -> String {
+    // A profile written by hand can hold a sign-in the form refuses.
+    let url = hs_core::elastic::without_sign_in(url);
     url.split_once("://")
         .map(|(_, r)| r)
-        .unwrap_or(url)
+        .unwrap_or(&url)
         .trim_end_matches('/')
+        .to_string()
 }
 
 #[cfg(test)]
@@ -230,6 +236,33 @@ mod tests {
 
     fn plain(v: &str) -> Result<String, Vec<String>> {
         Ok(v.to_string())
+    }
+
+    /// A sign-in typed into the address is refused before anything
+    /// repeats the address, with or without a scheme, and a profile
+    /// written by hand shows its host without it.
+    #[test]
+    fn a_sign_in_in_the_address_is_refused_and_never_repeated() {
+        for url in [
+            "cluster:pw-91c3@hop.example:8182",
+            "http://cluster:pw-91c3@hop.example:8182/",
+        ] {
+            let f = HopFields {
+                url: url.into(),
+                ..Default::default()
+            };
+            assert!(f.address_has_sign_in(), "{url}");
+            let said = match f.resolve(&Vault(false), &plain) {
+                Err(ProfileError::Invalid(why)) => why,
+                _ => panic!("{url} should be refused"),
+            };
+            assert!(
+                said.contains("sign-in") && !said.contains("pw-91c3"),
+                "{said}"
+            );
+            assert_eq!(short(url), "hop.example:8182");
+        }
+        assert!(!HopFields::default().address_has_sign_in());
     }
 
     #[test]

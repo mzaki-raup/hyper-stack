@@ -9,6 +9,7 @@ mod export;
 mod metadata;
 mod page;
 mod picture;
+mod server;
 mod sidebar;
 mod tab;
 mod tree;
@@ -214,7 +215,9 @@ impl ToolFactory for EtlFactory {
             .unwrap_or_default();
         let mut tool = EtlTool::default();
         tool.state = state;
-        if tool.state.project_id.is_some() {
+        if let Some(id) = tool.state.server_id.clone() {
+            tool.server = Some(Box::new(server::ServerView::open(services, &id)));
+        } else if tool.state.project_id.is_some() {
             tool.load(services);
         }
         Box::new(tool)
@@ -230,6 +233,9 @@ pub struct State {
     pub project_id: Option<String>,
     pub browse: bool,
     pub picked: Option<Pick>,
+    /// A Hop Server's tab (§4.9.3): the connection's id. Its credential
+    /// is the profile's `secret:<ulid>`, never kept here.
+    pub server_id: Option<String>,
 }
 
 impl Default for State {
@@ -238,6 +244,7 @@ impl Default for State {
             project_id: None,
             browse: true,
             picked: None,
+            server_id: None,
         }
     }
 }
@@ -318,6 +325,10 @@ pub struct EtlTool {
     copy_path: bool,
     /// What the assistant's context was last built from.
     context_for: Option<ContextKey>,
+    /// A Hop Server's tab, in place of a project's (§4.9.3).
+    server: Option<Box<server::ServerView>>,
+    /// Run on Server… (§4.9.4): the dialog and the chosen server's id.
+    run_on: Option<(server::RunDialog, String)>,
 }
 
 impl EtlTool {
@@ -490,6 +501,9 @@ impl Tool for EtlTool {
     }
 
     fn title(&self) -> std::borrow::Cow<'_, str> {
+        if let Some(server) = self.server.as_ref().filter(|v| !v.name.is_empty()) {
+            return std::borrow::Cow::Borrowed(&server.name);
+        }
         if self.name.is_empty() {
             std::borrow::Cow::Borrowed("ETL")
         } else {
@@ -498,14 +512,27 @@ impl Tool for EtlTool {
     }
 
     fn subtitle(&self) -> Option<String> {
+        if let Some(server) = &self.server {
+            return Some(server.address.clone());
+        }
         (!self.root.as_os_str().is_empty()).then(|| self.root.display().to_string())
     }
 
     fn current_uri(&self) -> Option<String> {
+        if let Some(server) = &self.server {
+            return Some(server::server_uri(&server.conn_id));
+        }
         self.state.project_id.as_deref().map(project_uri)
     }
 
+    fn current_connection(&self) -> Option<&str> {
+        self.server.as_ref().map(|v| v.conn_id.as_str())
+    }
+
     fn header(&self) -> Option<hs_core::tool::ToolHeader> {
+        if let Some(server) = &self.server {
+            return server.header();
+        }
         if self.name.is_empty() {
             return None;
         }
@@ -522,9 +549,7 @@ impl Tool for EtlTool {
     }
 
     fn tab_icon(&self) -> Option<&'static str> {
-        self.state
-            .project_id
-            .is_some()
+        (self.state.project_id.is_some() || self.server.is_some())
             .then(|| hs_ui::icons::connection_icon("hop", ""))
     }
 
@@ -543,7 +568,10 @@ impl Tool for EtlTool {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
-        if !cx.is_home && self.state.project_id.is_some() {
+        if cx.is_home {
+        } else if let Some(server) = &mut self.server {
+            server.toolbar(ui, cx);
+        } else if self.state.project_id.is_some() {
             tab::toolbar(self, ui, cx);
         }
         let s = cx.services;
@@ -566,14 +594,31 @@ impl Tool for EtlTool {
     }
 
     fn commands(&self) -> Vec<CommandDescriptor> {
-        tab::commands()
+        let mut all = tab::commands();
+        all.extend(server::commands());
+        all
     }
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
+        if id == "etl.server.add" {
+            cx.actions.push(hs_core::tool::Action::RunCommand {
+                id: "settings:etl-server:new".into(),
+            });
+            return true;
+        }
+        if let Some(server) = &mut self.server
+            && server.run_command(id, cx)
+        {
+            return true;
+        }
         tab::run_command(self, id, cx)
     }
 
     fn on_event(&mut self, ev: &hs_core::events::Event, cx: &mut ToolContext) {
+        if let Some(server) = &mut self.server {
+            server.on_event(ev, cx);
+            return;
+        }
         // The list changed (Settings → ETL saved or deleted an entry): an
         // open tab follows its project's name, folder and environment.
         if let hs_core::events::Event::Custom { topic, .. } = ev
@@ -603,13 +648,44 @@ impl Tool for EtlTool {
     }
 
     fn open(&mut self, item: OpenRequest, cx: &mut ToolContext) -> bool {
+        // A saved Hop Server opens in a tab of its own (§4.9.3).
+        if let OpenRequest::Connection { id } = &item {
+            let ours = cx
+                .services
+                .connections
+                .read()
+                .by_id(id)
+                .is_some_and(|c| hs_core::connections::is_etl_kind(&c.kind));
+            if !ours {
+                return false;
+            }
+            // The shell offers a connection to any tab that holds none,
+            // and a project's tab holds none: the server gets a tab of
+            // its own instead of this one.
+            if self.server.is_none() && self.state.project_id.is_some() {
+                cx.open_new_tab("etl", Some(item));
+                return true;
+            }
+            if self.server.as_ref().map(|v| v.conn_id.as_str()) != Some(id.as_str()) {
+                self.cancel(cx.services);
+                self.canvas.clear();
+                self.name.clear();
+                self.root = PathBuf::new();
+                self.state = State {
+                    server_id: Some(id.clone()),
+                    ..Default::default()
+                };
+                self.server = Some(Box::new(server::ServerView::open(cx.services, id)));
+            }
+            return true;
+        }
         let OpenRequest::File { uri, .. } = item else {
             return false;
         };
         let Some((id, file)) = parse_uri(&uri) else {
             return false;
         };
-        if self.state.project_id.as_deref() != Some(id) {
+        if self.server.take().is_some() || self.state.project_id.as_deref() != Some(id) {
             self.state = State {
                 project_id: Some(id.to_string()),
                 ..Default::default()
@@ -640,7 +716,10 @@ impl Tool for EtlTool {
         }
         let (mut content, assistant_rect) =
             hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open);
-        tab::body(self, &mut content, cx);
+        match &mut self.server {
+            Some(server) => server.body(&mut content, cx),
+            None => tab::body(self, &mut content, cx),
+        }
         tab::assistant_column(self, ui, assistant_rect, cx);
     }
 }

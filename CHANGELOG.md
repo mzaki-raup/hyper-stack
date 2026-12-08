@@ -11,7 +11,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- ETL: a selected transform's or action's detail in a column beside the canvas and the list - its facts and every field its type carries, read generically; SQL in the read-only editor, long values in a well, a `${VARIABLE}`'s value on hover (FEAT-0141)
+- ETL: Metadata as a table per kind with the clicked row's detail - Connections, Run Configurations, Datasets, Unit Tests - and Open in Database on a connection, matched to a saved Database connection by engine, host, port and database (FEAT-0141)
+- ETL: the Variables table, File Facts under a file's title, Copy Path (`etl.copy-path`), and Open in Editor now opens the picked file (FEAT-0141)
+- ETL: secrets - a field or variable whose key is a secret by whole words is masked until Show Secrets; a password in Hop's `Encrypted` form is never decoded, shown or kept - in a connection, a transform's field or a variable's value - and is redacted from errors and logs (FEAT-0141)
+- Changed: the whole-word secret test (`looks_secret`) and the saved-connection matcher (`matching_db`) moved to `hs-core`, shared by Devtools, Analytics and ETL; `hs_ui::form::detail_grid` added (FEAT-0141)
+- Fixed: the Analytics browse tree could not be scrolled when it was longer than its column (every provider); Identity's section rail scrolls in a short window (BUG-0114)
+- Fixed: the Logs Add Source form left Open disabled without a reason; it now names what the source still needs (a connection, a data source, a query, an index pattern - the grey `logs-*` is only an example), for every source kind, and a connection picked for one kind of source is not kept for a kind that takes another (BUG-0115)
+- Bench: a `logs` profile with two web servers over `fixtures/logs` for the Logs activity's HTTP Server source - Python's `http.server` on port 9000 (no byte ranges) and nginx with `autoindex` on 9001 (byte ranges) (CR-0107)
+- Bench: Grafana's seeded *Share by category* pie panel showed one slice in a rendered picture; it now reads every row (`reduceOptions.values`)
+- Changed: the list under an ETL canvas is 16 px taller at its least, so its third row is whole (FEAT-0141)
 
 ## 0.169.1 — 2026-12-07
 

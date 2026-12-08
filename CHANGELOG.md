@@ -11,28 +11,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- ETL: **Hop Server** (FEAT-0142). A new connection kind, added in
-  Settings → ETL under the projects (URL, Username and Password in the
-  vault or a saved credential, Verify TLS and CA File, Environment, Hop
-  Environment) with Test Connection. A server opens in its own tab: its
-  status, uptime, memory, load and whether the JSON API answered; its
-  pipelines and workflows in one table, newest first; the picked run's
-  facts, transforms and log beside it, the log fetched from the last line
-  held and coloured by level. **Run…** runs the server's own copy of a
-  file with a run configuration, a log level and parameters, as a job
-  whose Cancel stops the run on the server; **Stop** stops the picked
-  run after a confirmation. A project tab gains **Run on Server…** for
-  the picked pipeline or workflow. A server in a protected environment,
-  or whose Hop Environment is named for production, refuses Run and Stop
-  until Allow Writes. The sidebar and the dashboard list the saved
-  servers. A live test runs against the bench server when `HS_HOP` is set.
-  A URL with a user name or a password in it is not saved, and a server
-  asked for from a project's tab opens beside it, not in its place.
-- A request that fails for a reason of its own (not a timeout, not a
-  refused connection) now names the server's host and port instead of
-  the whole address with its query, in every activity that talks HTTP
-  through `hs_core::service_http` (found by FEAT-0142's review: a Hop
-  run's parameters travel in the query).
+- (nothing yet)
+
+## 0.172.0 — 2026-12-08
+
+### Added
+
+- The Hop Server tab - status, runs, logs, Run and Stop (76d666b0)
+- Hop Server connection, client and session (in progress) (f32bf352)
 
 ## 0.171.0 — 2026-12-08
 

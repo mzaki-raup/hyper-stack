@@ -264,15 +264,15 @@ Change Request : CR-0108
 - **Notes:** a delete in another tab goes the same way, by reading and the unit test, not seen on screen. In the retake session New Request saved a request and opened no tab, against ui.md's *What opens a tab shows it* - not looked at here and not filed
 
 ### BUG-0114 · Analytics: the browse tree cannot be scrolled (and Identity's section rail in a short window)
-- **State:** In-Progress · **Spec:** .claude/rules/ui.md (*A panel's content scrolls rather than clips*) · docs/tools/analytics.md §3
+- **State:** Completed · **Spec:** .claude/rules/ui.md (*A panel's content scrolls rather than clips*) · docs/tools/analytics.md §3
 - **Source:** owner, 2026-12-08: "Why is metabase browse pane cannot scroll. check also other activities"
 - **Scope:** `hs_ui::tree::show` draws every row and has no scroll area of its own; each caller wraps it. Analytics' browse column (`ui/browse.rs`, every provider, not only Metabase) called it bare, so a tree longer than the column ran off the pane with no way to reach its rows; its Search results did scroll. The audit of every other activity's sidebar and browse column (2026-12-08, by reading the code) found one more: Identity's section rail (ten fixed rows under the realm field) has no scroll area, which shows only in a short window. Graphics' four fixed function rows are left as they are, by their own comment. Fix: a vertical scroll area around the tree in Analytics and around the rail in Identity
 - [x] Test: a tree longer than its column stays inside it — 2026-12-08: `a_tree_longer_than_its_column_scrolls_inside_it` (300 leaves in a 300 px column); it failed at 7,497 px before the fix
 - [x] Fix — 2026-12-08
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-08: fmt, clippy -D warnings, test --workspace -j 4, cargo deny and --self-test on the release exe all passed on the final tree
-- [ ] App: `--data-dir ./tmp-data` — a Metabase tab's tree with more rows than the column scrolls; Identity's rail
+- [x] App: `--data-dir ./tmp-data` — a Metabase tab's tree with more rows than the column scrolls; Identity's rail — 2026-12-08, seen on screen (debug build): the bench Metabase tab's tree scrolled to its last row with the wheel; on a Bench OpenLDAP tab (anonymous bind) with the bottom dock open, the rail stopped at Sessions and the wheel brought Login Events, Admin Events and Realm Settings into view
 - [x] Docs: CHANGELOG · GOTCHAS — 2026-12-08
-- **Notes:** 2026-12-08: the App box stays open. Seen on screen: the bench Metabase tab's tree scrolled to its last row with the wheel. Not seen: Identity's rail in a short window - the scratch folder's Keycloak profile has no credential, so no Identity tab could be connected; that half is the code change alone.
+- **Notes:** 2026-12-08: the window cannot be made shorter than 860 px, where the rail fits whole, so the rail is only short of room when the bottom dock is open - that is how it was checked. The Users list of the anonymous OpenLDAP tab said "This entry no longer exists"; not looked into.
 
 ### BUG-0115 · Logs: Add Source leaves Open off without saying what is missing
 - **State:** Completed · **Spec:** docs/tools/logs.md §21, §22 (*Add Source says what Open needs*) · .claude/rules/ui.md (*States*)

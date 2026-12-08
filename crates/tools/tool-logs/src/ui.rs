@@ -4920,24 +4920,31 @@ impl LogsTool {
             if total == 0 {
                 continue;
             }
-            // A bar takes the colour of its worst level: one error in a
-            // minute of chatter is the thing worth seeing.
-            let colour = match bar.worst() {
-                Some(l) => level_colour(theme, l),
-                None => theme.text_muted,
-            };
             // Always at least a pixel, so a lone record is visible rather
             // than rounded away to nothing.
             let tall = (total as f32 / peak * (HEIGHT - 4.0)).max(1.0);
             let x = rect.left() + bar_w * i as f32;
-            painter.rect_filled(
-                egui::Rect::from_min_size(
-                    egui::pos2(x, rect.bottom() - 2.0 - tall),
-                    egui::vec2((bar_w - 1.0).max(1.0), tall),
-                ),
-                0.0,
-                colour,
-            );
+            // Stacked by level, each piece in its level's colour and the
+            // records with no level in grey (CR-0108).
+            let mut bottom = rect.bottom() - 2.0;
+            for (level, piece) in bar.stack(tall) {
+                if piece <= 0.0 {
+                    continue;
+                }
+                let colour = match level {
+                    Some(l) => level_colour(theme, l),
+                    None => theme.text_muted,
+                };
+                painter.rect_filled(
+                    egui::Rect::from_min_size(
+                        egui::pos2(x, bottom - piece),
+                        egui::vec2((bar_w - 1.0).max(1.0), piece),
+                    ),
+                    0.0,
+                    colour,
+                );
+                bottom -= piece;
+            }
         }
 
         // The ranges already chosen, drawn behind the pointer's own.

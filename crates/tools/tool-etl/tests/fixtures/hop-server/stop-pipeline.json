@@ -1,0 +1,6 @@
+{
+  "result" : "OK",
+  "message" : "Pipeline [add-constants] stop requested.",
+  "id" : "a5973bad-0e94-404b-8fc9-b1e17cb52e1a",
+  "xml" : "<webresult>\n  <result>OK</result>\n  <message>Pipeline [add-constants] stop requested.</message>\n  <id>a5973bad-0e94-404b-8fc9-b1e17cb52e1a</id>\n</webresult>\n"
+}

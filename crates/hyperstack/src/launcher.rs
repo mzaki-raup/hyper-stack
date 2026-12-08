@@ -48,6 +48,9 @@ pub fn tool_for_kind(kind: &str) -> Option<&'static str> {
             Some("analytics")
         }
         "mailpit" | "mailcatcher" | "mailhog" | "smtp4dev" | "inbucket" => Some("email"),
+        // A Hop Server opens in the ETL activity, in its own tab
+        // (docs/tools/etl.md §4.9.3).
+        "hop-server" => Some("etl"),
         _ => None,
     }
 }
@@ -514,6 +517,9 @@ mod tests {
         }
         for k in hs_core::connections::EMAIL_KINDS {
             assert_eq!(tool_for_kind(k), Some("email"), "{k}");
+        }
+        for k in hs_core::connections::ETL_KINDS {
+            assert_eq!(tool_for_kind(k), Some("etl"), "{k}");
         }
         for k in hs_core::connections::TRACKER_KINDS {
             assert_eq!(tool_for_kind(k), Some("tracker"), "{k}");

@@ -1,0 +1,6 @@
+{
+  "result" : "OK",
+  "message" : "Workflow [parallel-workflow] stop requested.",
+  "id" : null,
+  "xml" : "<webresult>\n  <result>OK</result>\n  <message>Workflow [parallel-workflow] stop requested.</message>\n  <id/>\n</webresult>\n"
+}

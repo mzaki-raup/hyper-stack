@@ -400,34 +400,129 @@ no token to refresh, no network error state, and no container in the
 bench (§8.4). The whole activity's phase 1 is exercised against Hop's own
 sample files.
 
-### 4.9 Hop Server (phase 2, specified, not built now)
+### 4.9 Hop Server (phase 2, FEAT-0142)
 
-What the server adds, and what to expect of it:
+Decided with the owner on 2026-12-08 after the bench server (Apache Hop
+2.20.0) was questioned directly: a server has **its own tab**, Run sends
+**the server's own copy** of a file, and the guard reads **both** the
+connection's environment and a Hop environment's name.
 
-- **Connection kind `hop-server`:** URL, Credential **Username and
-  Password** (Hop Server's authentication is on by default and refuses an
-  unauthenticated request with a 401), Verify TLS and CA File
-  (`hs_core::tls`).
-- **Status and runs:** the server's registered and running pipelines and
-  workflows, a run's status and its log; **Run** a pipeline or workflow
-  with its run configuration and parameters, as a Job with cancel; run a
-  unit test.
-- **The API is version-gated**, as Metabase's is (`analytics.md` §8.3).
-  The released manual (2.18.0) documents the older `/hop/...` web
-  services — `hop/status`, `hop/pipelineStatus`, `hop/workflowStatus`,
-  `hop/execPipeline`, `hop/execWorkflow` — which return HTML or XML with
-  `&json=Y` as an optional format. A JSON API under `/hop/api/v1/` is
-  documented only in the pre-release manual, which also notes that the
-  earlier separate `hop-rest` module has been removed; whether a given
-  server has it is read from the server and the unavailable calls are
-  drawn disabled with the reason. A Hop developer has said the older
-  endpoints were never designed to be used without Hop GUI or Hop Run, so
-  the provider treats a missing or differently-shaped answer as a
-  version fact, not an error.
-- **Hop's environments** (its own dev / test / prod variable sets) map
-  onto HyperStack's environment tiers (FEAT-0106), so a Hop `prod`
-  environment takes the **protected-environment guard** and its runs are
-  refused until Allow Writes is set for the tab.
+#### 4.9.1 The connection
+
+Connection kind `hop-server` in `hs_core::connections`, the ETL
+activity's only kind (`ETL_KINDS`), added in **Settings → ETL** under the
+projects:
+
+| Field | Notes |
+|---|---|
+| Name | |
+| URL | the server's root, `http://host:8182`; `/hop/...` is added by the client |
+| Credential | **Username and Password**, the password a `secret:<ulid>` through `hs_core::service_auth`; Use Saved Credential (FEAT-0125). Hop Server's authentication is on by default and answers 401 without it |
+| Verify TLS, CA File | `hs_core::service_http::Tls` |
+| Environment | the usual connection environment |
+| Hop Environment | optional: the name the server was started with (`--environment`). Hop Server has no call that lists environments, so it is typed |
+
+**Test Connection** asks `/hop/status` and says the server's status, how
+many pipelines and workflows it holds, and whether the JSON API answered.
+
+#### 4.9.2 What the server answers, and what it does not
+
+Read from the 2.20.0 bench server and the manual; the client treats a
+missing or differently-shaped answer as a fact about the version, never
+as a crash:
+
+| Call | Used for | 2.20.0 |
+|---|---|---|
+| `GET /hop/status/?json=Y` | the server's state, its pipelines and workflows | JSON |
+| `GET /hop/pipelineStatus/?name=&id=&from=&json=Y` | a run's transforms and its log | JSON; the log is gzip, base64-encoded, from line `from` |
+| `GET /hop/workflowStatus/?name=&id=&from=&json=Y` | a workflow run and its log | JSON |
+| `GET /hop/execPipeline/?pipeline=&runConfig=&level=&json=Y` and parameters | Run a pipeline | answers when the run has ended, with no run id |
+| `GET /hop/execWorkflow/?workflow=&runConfig=&level=&json=Y` | Run a workflow | the same |
+| `GET /hop/stopPipeline/?name=&id=&json=Y`, `stopWorkflow` | Stop | JSON |
+| `GET /hop/api/v1/...` | the JSON API of the pre-release manual | 404: recorded as "not on this server" |
+
+Three things §4.9 once asked for have **no server call** and are drawn
+disabled with that reason rather than faked:
+
+- **Run a unit test.** The manual has no endpoint for it; Hop runs unit
+  tests from Hop GUI or a workflow action. Unit Tests stay a metadata
+  table (§4.5); **Run Test** is disabled with "Hop Server has no call
+  that runs a unit test."
+- **The server's version.** No call reports it. The tab's facts say
+  which API answered (web services; JSON API yes or no), not a version
+  number.
+- **Hop's environments.** Not listable; see the Hop Environment field.
+
+A status answer that is not JSON (an older server answering HTML) is
+shown as "This server did not answer in JSON; its version is not
+supported", with Retry.
+
+#### 4.9.3 The server's tab
+
+The sidebar gains **Hop Servers** under the projects (the Hop mark in
+the server's colour, name, host), with Add, Open, Edit and Delete
+(confirmed) like the projects; the dashboard gains a **Hop Servers**
+grid and a *Servers* figure. A server opens in its own tab, one per
+server; the tab's header wears the same mark.
+
+- **Toolbar:** Refresh (`F5`), Auto-Refresh (a toggle, every 5 s while
+  the tab is in front), **Run…**, Stop (the selected run), Allow Writes
+  (only on a protected tab), the AI Assistant hard-right.
+- **Facts** under the header, a grid of labelled figures: status,
+  uptime, memory free of total, CPU cores, load, threads, operating
+  system, API.
+- **Runs:** one `DataTable` of the server's pipelines and workflows
+  together - Kind (its picture), Name, Status (Running, Finished,
+  Stopped, Finished with errors … in the log-level colours: an error
+  red, a stop amber, running accent), Started, Ended, Errors - sorted
+  newest first, with a filter. An empty server says "This server holds
+  no pipelines or workflows yet."
+- **Picking a run** shows it beside the list (a resizable column, with
+  the structured header of the preview rule): its facts, its
+  **transforms** as a table (Name, Copy, Read, Written, Input, Output,
+  Updated, Rejected, Errors, Status, Seconds, Speed) for a pipeline, and
+  its **log** below in a scroll well, monospace, the level word coloured
+  by the shared function (CR-0077), with Copy and Follow. The log is
+  fetched from the line after the last one held, never whole again, and
+  is capped at 20,000 lines; older lines drop with a note.
+
+#### 4.9.4 Run
+
+**Run…** opens a dialog: Kind (Pipeline or Workflow), **File** - a path
+inside the server's project, sent as `${PROJECT_HOME}/<path>` - Run
+Configuration (a `pick_field`, plain text on a server tab), Log Level (a
+dropdown of Hop's seven levels, Basic by default) and Parameters
+(`KvEditor`). From a server tab the file is typed.
+
+A **project tab's** toolbar gains **Run on Server…** when a pipeline or
+workflow is picked and at least one Hop Server is saved: the same
+dialog with the file filled from the picked file's path in the project,
+the Run Configuration a pick from the project's own run configurations
+of that kind, the parameters the file declares listed with their
+defaults, and a Server dropdown. It opens the server's tab and starts
+the run there. The server runs **its own copy**: when it has no such
+file, its error is shown as the run's error; nothing is uploaded.
+
+A run is a **Job** with cancel. `execPipeline` answers only when the run
+has ended and gives no id, so the job notes the ids the server holds,
+sends the call, and meanwhile asks `/hop/status` until an id of that
+name appears that was not there before: that is the run, its log is
+followed, and **Cancel or Stop sends `stopPipeline`** for it and waits
+for the server to say Stopped - it does not merely drop the connection.
+A cancel before the run's id is known drops the call and says so,
+because there is nothing yet to stop.
+
+#### 4.9.5 The guard
+
+A server tab is **protected** when its connection's environment (or,
+with none, the active one) is protected, **or** its Hop Environment's
+name matches a production tier (`environments::matched_tier`:
+production and production support). On a protected tab Run… and Stop
+are refused until **Allow Writes** is switched on for that tab; the
+banner says which of the two made it protected. A connection marked
+Read-Only refuses both always. Run on Server… from a project tab is
+judged by the target server's guard, and by the project's own
+environment too (§6). Status, transforms and logs are always readable.
 
 ### 4.10 Later (not specified further now)
 

@@ -131,6 +131,18 @@ fn email_error(e: tool_email::profile::ProfileError) -> Outcome {
     }
 }
 
+fn hop_error(e: tool_etl::server::profile::ProfileError) -> Outcome {
+    use hs_core::service_auth::AuthError;
+    use tool_etl::server::profile::ProfileError as E;
+    match e {
+        E::Auth(AuthError::VaultLocked) => Outcome::VaultLocked,
+        E::MissingVariables(v) | E::Auth(AuthError::MissingVariables(v)) => {
+            Outcome::MissingVariables(v.join(", "))
+        }
+        other => Outcome::Failed(other.to_string()),
+    }
+}
+
 fn elastic_error(e: hs_core::service_auth::AuthError) -> Outcome {
     use hs_core::service_auth::AuthError as E;
     match e {
@@ -272,6 +284,7 @@ pub fn testable(kind: &str) -> bool {
             | "mailhog"
             | "smtp4dev"
             | "inbucket"
+            | "hop-server"
     )
 }
 
@@ -459,6 +472,35 @@ fn probe(
                         hs_core::connections::kind_label(&cfg.kind),
                         tool_email::profile::short(&cfg.url),
                     )),
+                }
+            }))
+        }
+        kind if hs_core::connections::is_etl_kind(kind) => {
+            // Resolved here; the client (and its CA file) is built on the
+            // runtime, inside the test (docs/tools/etl.md §4.9.1).
+            let cfg = tool_etl::server::profile::HopFields::from_table(fields)
+                .resolve(secrets, &lookup)
+                .map_err(hop_error)?;
+            let i18n = s.i18n.clone();
+            Ok(Box::pin(async move {
+                let client = match tool_etl::server::client::Client::new(&cfg) {
+                    Ok(c) => c,
+                    Err(e) => return Outcome::Failed(e),
+                };
+                match client.test().await {
+                    Ok(t) => Outcome::Ok(i18n.t_args(
+                        if t.json_api {
+                            "conn-hop-test-ok"
+                        } else {
+                            "conn-hop-test-ok-no-api"
+                        },
+                        &[
+                            ("status", &t.status),
+                            ("pipelines", &t.pipelines.to_string()),
+                            ("workflows", &t.workflows.to_string()),
+                        ],
+                    )),
+                    Err(e) => Outcome::Failed(e.to_string()),
                 }
             }))
         }
@@ -735,6 +777,7 @@ mod tests {
             "mailhog",
             "smtp4dev",
             "inbucket",
+            "hop-server",
         ] {
             assert!(testable(k), "{k}");
         }

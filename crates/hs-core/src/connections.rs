@@ -63,6 +63,7 @@ pub const KINDS: &[&str] = &[
     "mailhog",
     "smtp4dev",
     "inbucket",
+    "hop-server",
 ];
 
 /// The kinds the Container activity owns (ADR-026,
@@ -155,6 +156,15 @@ pub const ANALYTICS_KINDS: &[&str] = &[
 /// the local SMTP catchers. Mailpit first; MailCatcher, MailHog, smtp4dev
 /// and Inbucket join with their providers (FEAT-0151, FEAT-0152).
 pub const EMAIL_KINDS: &[&str] = &["mailpit", "mailcatcher", "mailhog", "smtp4dev", "inbucket"];
+
+/// The kinds the **ETL** activity opens (`docs/tools/etl.md` §4.9): a Hop
+/// Server. The activity's projects are folders, not connections.
+pub const ETL_KINDS: &[&str] = &["hop-server"];
+
+/// Whether a kind is opened by the ETL activity.
+pub fn is_etl_kind(kind: &str) -> bool {
+    ETL_KINDS.contains(&kind)
+}
 
 /// Whether a kind is opened by the Email activity.
 pub fn is_email_kind(kind: &str) -> bool {
@@ -254,6 +264,7 @@ fn known_kind_label(kind: &str) -> Option<&'static str> {
         "mailhog" => "MailHog",
         "smtp4dev" => "smtp4dev",
         "inbucket" => "Inbucket",
+        "hop-server" => "Hop Server",
         _ => return None,
     })
 }
@@ -393,6 +404,11 @@ impl Connections {
     /// Every mail catcher the Email activity opens, in order.
     pub fn of_email_kinds(&self) -> impl Iterator<Item = &ConnectionProfile> + '_ {
         self.profiles.iter().filter(|c| is_email_kind(&c.kind))
+    }
+
+    /// Every Hop Server the ETL activity opens, in order.
+    pub fn of_etl_kinds(&self) -> impl Iterator<Item = &ConnectionProfile> + '_ {
+        self.profiles.iter().filter(|c| is_etl_kind(&c.kind))
     }
 
     /// Every broker the Queue activity opens, in order.
@@ -660,6 +676,7 @@ mod tests {
             .chain(IDM_KINDS)
             .chain(ANALYTICS_KINDS)
             .chain(EMAIL_KINDS)
+            .chain(ETL_KINDS)
         {
             assert!(KINDS.contains(k), "{k} is claimed but not offered");
             // A label of its own, even where it is spelt like the id

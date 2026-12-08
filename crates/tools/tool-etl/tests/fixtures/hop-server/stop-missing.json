@@ -1,0 +1,6 @@
+{
+  "result" : "ERROR",
+  "message" : "Pipeline [nope] could not be found.",
+  "id" : "x",
+  "xml" : "<webresult>\n  <result>ERROR</result>\n  <message>Pipeline [nope] could not be found.</message>\n  <id>x</id>\n</webresult>\n"
+}

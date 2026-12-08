@@ -387,7 +387,7 @@ hint, not an error.
 ## Addendum (2026-11-07): what the .env Editor masks, variable tooltips (BUG-0049, FEAT-0107)
 
 The .env Editor masks a value when its key looks secret, decided by the
-key's **whole words** (`envfile::looks_secret`): the key is split on `_`,
+key's **whole words** (`hs_core::secrets::looks_secret`, shared with ETL since FEAT-0141): the key is split on `_`,
 `-`, `.` and camelCase. `PASSWORD`, `SECRET`, `TOKEN` and their kin mark
 it wherever they appear, even run together (`DBPASSWORD`); `PASS`, `PWD`,
 `KEY`, `SALT` and the like only as a word of their own (`PASS`, not

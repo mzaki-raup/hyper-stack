@@ -9,6 +9,8 @@ pub mod workflow;
 
 use serde::{Deserialize, Serialize};
 
+use crate::fields::{self, Fields};
+
 /// A pipeline (`.hpl`) or a workflow (`.hwf`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -53,6 +55,10 @@ pub struct Placed {
     pub name: String,
     pub kind: String,
     pub at: Option<(f32, f32)>,
+    pub description: String,
+    /// The type's own fields, read generically (§4.4), with the secret
+    /// rules applied while they are read (§6).
+    pub fields: Fields,
 }
 
 /// A notepad: its text and where it sits. A size the file does not give
@@ -139,7 +145,8 @@ fn with_root<T>(
     read: impl FnOnce(roxmltree::Node) -> T,
 ) -> Result<T, String> {
     let doc = roxmltree::Document::parse(text.trim_start_matches('\u{feff}'))
-        .map_err(|e| e.to_string())?;
+        // A parser's message can quote the file: no encoded password in it (§6).
+        .map_err(|e| crate::secrets::redact(&e.to_string()))?;
     let root = doc.root_element();
     if !root.has_tag_name(root_tag) {
         return Err(format!(
@@ -190,6 +197,15 @@ fn placed_nodes(kind: Kind, root: roxmltree::Node) -> Vec<Placed> {
                 Kind::Pipeline => child(n, "GUI").and_then(location),
                 Kind::Workflow => location(n),
             },
+            description: crate::secrets::redact(&child_text(n, "description")),
+            // What the header and the canvas already show is left out.
+            fields: fields::from_xml(
+                n,
+                match kind {
+                    Kind::Pipeline => &["name", "type", "description", "GUI"],
+                    Kind::Workflow => &["name", "type", "description", "xloc", "yloc"],
+                },
+            ),
         })
         .filter(|n| !n.name.is_empty())
         .collect()

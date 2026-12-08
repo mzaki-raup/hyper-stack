@@ -179,12 +179,12 @@ A project is added by path; there is no server and no credential (§5).
   canvas (§4.3), and under the canvas its transforms or actions as a
   table of name and type, the edge between the two dragged to give
   either more room. A node selected on the canvas is the table's
-  selected row and the other way round; the node's own detail (§4.4)
-  takes the table's place with FEAT-0141. A file that could not be read
+  selected row and the other way round, and its own detail (§4.4)
+  opens in a column beside the two. A file that could not be read
   says why (too large for the limit, unreadable, not valid XML - with
   the line) and is still listed and found by its name. A metadata kind
-  shows its folder and its count of entries, and Variables their count;
-  their tables come with FEAT-0141, with the secret rules.
+  shows its folder, its count of entries and their table (§4.5), and
+  Variables their count and their table (§4.6).
 - **Recent** (§3.1) is the files picked in a tree or opened from a search
   result, newest first, at most 20, kept in `etl-recent.json` beside the
   project list. A card opens the file in its project's tab - the one that
@@ -313,18 +313,28 @@ tooltip. A missing `<enabled>` is Hop's default: on.
 
 ### 4.4 Transform and action detail
 
-Under the canvas, the selected node's facts in a
-`hs_ui::form::detail_table` (a table with no header, CR-0028): its name,
-type, description, and the type's own fields as name and value pairs,
-read generically from the XML so a type this activity has never heard of
-still shows everything it carries.
+Beside the canvas and the list, in a column of its own whose edge is
+dragged (owner, 2026-12-08: a detail under the canvas had one row's
+height; the list stays where it is and a pick shows beside it, as
+`.claude/rules/ui.md` asks): the selected node's facts as a table with
+no header (`hs_ui::form::detail_grid`, the grid `detail_table` is built
+on, CR-0028) - its name, type, description, and the type's own fields
+as name and value pairs, read generically from the XML so a type this
+activity has never heard of still shows everything it carries. A nested
+element is a dotted key (`fields.field[2].name`); at most 400 fields are
+shown and more than that says how many were left out. With no node
+selected there is no column.
 
 - A field holding a `${variable}` reference shows its value from the
   project's variables on hover, as `varfield` does elsewhere (owner,
-  2026-11-07); an unset one says so.
+  2026-11-07); an unset one says so. The hover is this activity's own:
+  the shared `varfield` reads `{{name}}` from the active environment,
+  and Hop's `${NAME}` comes from the project.
 - A field whose key is a secret by the **whole-word** rule (§6) is
-  masked, with the eye button to reveal — and nothing is revealed that
-  came from Hop's encoded password form, which is never decoded (§6).
+  masked, with one **Show Secrets** / **Hide Secrets** button over the
+  table to reveal them (shown only when a field is masked) — and nothing
+  is revealed that came from Hop's encoded password form, which is never
+  decoded (§6): such a field reads *Not shown*, whatever its key.
 - Long values (an SQL statement, a path) go in a `form::well`; SQL is
   shown through the read-only editor engine with SQL colours.
 
@@ -339,9 +349,15 @@ it:
   saved `db` connections on engine, host, port and database — host
   compared without case, `localhost` equal to `127.0.0.1` — and opens a
   new Database tab on the match, exactly as Analytics does
-  (`analytics.md` §4.3). No match or several opens the tab with the
-  connection picker on the candidates and a hint saying why. The
+  (`analytics.md` §4.3), through the one matcher both share
+  (`hs_core::connections::matching_db`). A host or a port written as a
+  `${variable}` is resolved from the project's variables first. No match
+  or several opens a Database tab with no connection chosen - its
+  sidebar is the picker - and a toast saying why, as Analytics does;
+  the Database activity has no picker narrowed to candidates. The
   `OpenRequest` carries the saved connection's id, **never a credential**.
+  A metadata file that is not valid JSON is still a row, with the reason
+  as a note in its detail.
 - **Run Configurations** (pipeline and workflow): name, engine type, and
   its fields in the detail table.
 - **Datasets:** name, the CSV folder's file, and its columns.
@@ -355,15 +371,24 @@ project has no datasets yet."), never a bare header (CR-0061).
 ### 4.6 Variables
 
 The project's variables in a `DataTable`: name, value, description, and
-where it came from (`project-config.json` or an environment file). A
-value whose **name** is a secret by the whole-word rule is masked (§6).
+where it came from. The source is always `project-config.json`: a Hop
+environment file lives wherever `hop-config.json` on the user's machine
+says, the project folder does not name it, and this activity reads the
+project folder alone (owner, 2026-12-08). A value whose **name** is a
+secret by the whole-word rule is masked (§6), in the table and in the
+clicked row's detail below it. A value in Hop's encoded form is dropped
+when the file is read, whatever the variable's name: the table and the
+detail say *Not shown*, a field's hover says so too, and nothing puts it
+into a host or a port for Open in Database.
 
 ### 4.7 What every page has
 
 **Open in Editor** (the file in the Editor activity through
-`OpenRequest`), **Copy Path**, and the item's facts (path, size, when it
-changed, transform or action count) in a `form::detail_table` under a
-disclosure. The AI assistant's context is the file's name, kind, the node
+`OpenRequest`; with no file picked, the project's folder), **Copy Path**
+(the picked file's, a metadata kind's folder, else the project's), and
+the item's facts (path, size, when it changed, transform or action
+count, hops) in a `form::detail_table` under a **File Facts**
+disclosure, closed at first. The AI assistant's context is the file's name, kind, the node
 names and types, and the selected node's fields — never a masked value
 and never an encoded password.
 
@@ -513,13 +538,18 @@ graph.rs                FlowGraph, the conversion from either file kind, and
 search.rs               the index over every file's outline, and Search
 tree.rs                 the tree's model: sections, folders first, the filter
 recent.rs               the files opened in this workspace
-secrets.rs              the whole-word mask and Hop's Encrypted redaction
+secrets.rs              Hop's Encrypted redaction; the whole-word mask on a key's leaf
+fields.rs               a node's or an entry's fields, read generically, secrets marked
+vars.rs                 ${NAME} references and their values
+metadata.rs             the metadata kinds, their columns and entries
+open_db.rs              a Hop connection matched against the saved db connections
+context.rs              the AI assistant's context, with no secret in it
 ui/{mod,tab,dashboard,sidebar,tree,page,canvas,picture,export,detail,
     metadata,variables}.rs
 ```
 
-Depends on `hs-core`, `hs-ui`, `hs-diagram` and `roxmltree`; **no other
-tool crate**. **Open in Editor** and **Open in Database** go through
+Depends on `hs-core`, `hs-ui`, `hs-diagram`, `hs-editor` (the read-only
+SQL view), `roxmltree`, `regex` and `chrono`; **no other tool crate**. **Open in Editor** and **Open in Database** go through
 `Services` and `OpenRequest`.
 
 **There is no provider trait** (ADR-035). One product needs no
@@ -612,6 +642,7 @@ Phase 2 adds a live test gated on `HS_HOP`.
 | `etl.search` | `Ctrl+Alt+H` | ETL: Search… |
 | `etl.browse` | `Ctrl+Alt+Shift+H` | ETL: Show or Hide Browse |
 | `etl.editor` | — | ETL: Open in Editor |
+| `etl.copy-path` | — | ETL: Copy Path |
 | `etl.database` | — | ETL: Open in Database |
 | `etl.export` | — | ETL: Export Canvas as SVG… |
 | `etl.fit` | `Home` (in the canvas) | ETL: Fit Canvas |
@@ -737,8 +768,8 @@ category Data, on the rail after Analytics):
   **Recent** with Open, Remove and Clear History on a card's right-click
   menu, Clear History on the heading's (disabled when there is nothing to
   clear), each behind a confirmation. A tab restores what was picked in
-  it. **Open in Editor** still opens the project's folder; the picked
-  file's own comes with §4.7 (FEAT-0141).
+  it. **Open in Editor** opened the project's folder until FEAT-0141 gave
+  it the picked file.
 - **The walk's Job** stops when its tab closes, and a cancelled walk that
   finishes late cannot replace a newer walk's answer. **The recent list**
   is saved off the UI thread, one save at a time, from a copy taken when
@@ -801,7 +832,51 @@ category Data, on the rail after Analytics):
   and in its four states. The repository has no image snapshots: the
   widget tests assert through the accessibility tree.
 
-**Not built yet**, each with its own item: node detail, the metadata
-tables, variables and the secret rules (FEAT-0141); Hop Server
+**FEAT-0141, detail, metadata, variables and the secret rules
+(2026-12-08).**
+
+- **Fields** (`fields.rs`): a transform's or an action's own elements
+  (all but its name, type, description and place) and a metadata entry's
+  JSON, flattened to key and value pairs with dotted keys. A value in
+  Hop's encoded form is **withheld where it is read** - the text never
+  enters the model - and a connection's `password` is withheld whatever
+  it holds. A key whose last part is a secret by whole words is marked
+  for the mask.
+- **The mask** is `hs_core::secrets::looks_secret`, moved there from
+  Devtools' `.env` tool so both use one function; **the redaction**
+  (`secrets::redact`) is applied to every error and log line this crate
+  builds from a file's text: the project config's, a pipeline's or
+  workflow's parse error, the search index's, the recent list's.
+- **Node detail** (`ui/detail.rs`, §4.4): the column beside the canvas
+  and the list. A value holding `${NAME}` shows the variable's value on
+  hover (masked when the variable's name is a secret, *not set* when the
+  project has none); a value over 120 characters or of several lines sits
+  in a `form::well`; a key named `sql` or ending `_sql` is drawn by the
+  read-only editor with SQL colours.
+- **Metadata** (`metadata.rs`, `ui/metadata.rs`, §4.5): read in the
+  project's walk Job. The five kinds have their columns; any other kind
+  Hop keeps shows name and file. The clicked row's detail is under the
+  table, with **Open in Database** on a connection's.
+- **Open in Database** (`open_db.rs`, `etl.database`): Hop's plugin id to
+  the Database engines it can mean, then
+  `hs_core::connections::matching_db` - the matcher Analytics had, moved
+  to `hs-core` so the two share it.
+- **Variables** (`ui/variables.rs`, §4.6) and **File Facts**, **Copy
+  Path** (`etl.copy-path`) and **Open in Editor** on the picked file
+  (§4.7).
+- **The AI context** (`context.rs`) is built when the pick or the
+  selected node changes, never per frame; a masked or withheld field is
+  named with no value.
+- **Tests:** unit tests beside each module; `tests/secret_rules.rs` over
+  `tests/fixtures/secrets/`, a small project written for this (not
+  Hop's), whose connection and one transform hold an encoded password:
+  the string is absent from the model, the AI context, every error and
+  the log, and the data folder is searched for it afterwards.
+
+**Not built**, in FEAT-0141's scope as specified: a picker narrowed to
+the candidates when several saved connections match (a toast and the
+Database tab's own sidebar instead, as Analytics); environment files as
+a variable source (above, §4.6); a per-field eye button (one button for
+the table). **Not built yet**, with its own item: Hop Server
 (FEAT-0142). The Hop mark is a drawn placeholder, not Apache Hop's own
 logo.

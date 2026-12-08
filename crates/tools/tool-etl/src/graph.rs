@@ -10,6 +10,7 @@ use std::hash::{Hash, Hasher};
 use hs_diagram::model::EdgeRoute;
 use hs_diagram::{DiagramDoc, DiagramKind, Point, Prim, Rect, Size};
 
+use crate::fields::Fields;
 use crate::hopfile::pipeline::{self, Pipeline};
 use crate::hopfile::workflow::{self, Workflow};
 use crate::hopfile::{Kind, Note, Placed};
@@ -82,6 +83,9 @@ pub struct Node {
     pub kind: String,
     pub x: f32,
     pub y: f32,
+    pub description: String,
+    /// The type's own fields (§4.4).
+    pub fields: Fields,
 }
 
 /// A hop between two nodes, by their place in `FlowGraph::nodes`.
@@ -188,6 +192,8 @@ fn build(
                 kind: n.kind,
                 x,
                 y,
+                description: n.description,
+                fields: n.fields,
             })
             .collect(),
         edges,
@@ -635,6 +641,8 @@ mod tests {
             kind: String::new(),
             x,
             y,
+            description: String::new(),
+            fields: Fields::default(),
         };
         let g = FlowGraph {
             // Placed by hand, off Hop's grid: b sits four pixels higher.

@@ -13,6 +13,7 @@ publish.workspace = true
 hs-core = { workspace = true }
 hs-ui = { workspace = true }
 hs-diagram = { workspace = true }
+hs-editor = { workspace = true }
 egui = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -20,7 +21,10 @@ parking_lot = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 roxmltree = { workspace = true }
+regex = { workspace = true }
+chrono = { workspace = true }
 
 [dev-dependencies]
+toml = { workspace = true }
 egui_kittest = { workspace = true }
 tempfile = { workspace = true }

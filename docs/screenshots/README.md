@@ -241,6 +241,22 @@ the scratch data folder at 1736 x 900. Every value on screen is made up:
   the row.
 - `devtools-generators.png` - retaken: Lorem Ipsum, the fifth generator.
 
+## 2026-12-08: ETL detail, metadata and variables (FEAT-0141)
+
+Taken from the `feat/etl-detail-metadata` debug build with the background
+GUI driver on the scratch data folder at 1736 x 900, Material icons on,
+PrintWindow capture, quantised with `magick -colors 256 -depth 8`. The
+project is a scratch copy of `crates/tools/tool-etl/tests/fixtures/secrets`
+(made-up hosts and values); no server and no credential is in any capture.
+
+- `etl-detail.png` - a pipeline with its TableInput picked: the Detail
+  column beside the canvas and the list, its facts and its SQL in the
+  read-only editor.
+- `etl-connections.png` - Metadata, Connections: the table, the picked
+  row's Detail and Open in Database.
+- `etl-variables.png` - Variables: two values masked by their keys' whole
+  words, and the picked row's Detail.
+
 ## 2026-12-01: the ETL canvas (FEAT-0140)
 
 Taken from the `feat/etl-canvas` release build with `scripts/gui-smoke.ps1` on

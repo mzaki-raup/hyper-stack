@@ -581,6 +581,68 @@ impl ConnectionProfile {
     }
 }
 
+/// A host written so that two names for this machine compare equal.
+fn db_host_key(host: &str) -> String {
+    let h = host.trim().to_lowercase();
+    match h.as_str() {
+        "127.0.0.1" | "::1" | "[::1]" | "0.0.0.0" => "localhost".to_string(),
+        _ => h,
+    }
+}
+
+/// The ids of the saved `db` connections that are the database described,
+/// in the order they are saved ("Open in Database" in Analytics and ETL).
+/// A profile matches when its engine is one of `engines` (the Database
+/// tool's own names), its host is the same machine (without case, the
+/// machine's own names equal), its port equals `port` when both are known,
+/// and its database name equals `database` when both are known. Identity
+/// only: no credential is read or compared.
+pub fn matching_db(
+    engines: &[&str],
+    host: &str,
+    port: &str,
+    database: &str,
+    profiles: &[ConnectionProfile],
+) -> Vec<String> {
+    if engines.is_empty() || host.trim().is_empty() {
+        return Vec::new();
+    }
+    let text = |t: &toml::Table, key: &str| {
+        t.get(key)
+            .and_then(toml::Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    profiles
+        .iter()
+        .filter(|p| p.kind == "db")
+        .filter(|p| {
+            let Some(t) = p.fields.get("db").and_then(toml::Value::as_table) else {
+                return false;
+            };
+            if !engines.contains(&text(t, "engine").as_str()) {
+                return false;
+            }
+            if db_host_key(&text(t, "host")) != db_host_key(host) {
+                return false;
+            }
+            let saved_port = t
+                .get("port")
+                .and_then(toml::Value::as_integer)
+                .map(|p| p.to_string());
+            if let Some(saved_port) = saved_port
+                && !port.trim().is_empty()
+                && saved_port != port.trim()
+            {
+                return false;
+            }
+            let name = text(t, "database");
+            name.is_empty() || database.is_empty() || name.eq_ignore_ascii_case(database)
+        })
+        .map(|p| p.id.clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

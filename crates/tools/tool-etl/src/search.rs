@@ -173,12 +173,13 @@ impl Index {
 /// A file's text, unless it is larger than `max_mb` megabytes. Blocking.
 pub(crate) fn read_text(path: &Path, max_mb: u32) -> Result<String, Problem> {
     let size = std::fs::metadata(path)
-        .map_err(|e| Problem::Unreadable(e.to_string()))?
+        .map_err(|e| Problem::Unreadable(crate::secrets::redact(&e.to_string())))?
         .len();
     if size > u64::from(max_mb) * 1024 * 1024 {
         return Err(Problem::TooLarge(max_mb));
     }
-    std::fs::read_to_string(path).map_err(|e| Problem::Unreadable(e.to_string()))
+    std::fs::read_to_string(path)
+        .map_err(|e| Problem::Unreadable(crate::secrets::redact(&e.to_string())))
 }
 
 fn read(path: &Path, kind: Kind, max_mb: u32) -> Result<Outline, Problem> {

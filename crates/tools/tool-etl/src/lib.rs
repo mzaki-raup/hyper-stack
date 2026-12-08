@@ -3,12 +3,18 @@
 //! credential in phase 1. There is no provider trait (ADR-035): one product
 //! needs no abstraction.
 
+pub mod context;
+pub mod fields;
 pub mod graph;
 pub mod hopfile;
+pub mod metadata;
+pub mod open_db;
 pub mod project;
 pub mod recent;
 pub mod search;
+pub mod secrets;
 pub mod tree;
 mod ui;
+pub mod vars;
 
 pub use ui::{DESCRIPTOR, EtlFactory, project_uri};

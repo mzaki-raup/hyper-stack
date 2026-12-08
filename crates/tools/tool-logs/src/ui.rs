@@ -2174,6 +2174,19 @@ fn host_icon(host: crate::services::Host) -> &'static str {
 /// uses, which is what makes a saved MySQL log and a running one look
 /// alike (owner's request, 2026-10-24). Failing that it falls back to
 /// what the source *is*, which is what the spec already answers.
+/// What opens the saved source a dashboard card stands for. The card
+/// carries the source's address, which only a local file can be opened
+/// from: a server, a command or a query needs the whole saved source, as
+/// the sidebar sends it. Sent as a file, `logs://http/http://...` was
+/// read as a path and failed with "os error 123" (BUG-0117).
+fn saved_request(saved: &[SavedSource], uri: &str) -> Option<OpenRequest> {
+    let src = saved.iter().find(|s| s.spec.uri() == uri)?;
+    Some(OpenRequest::Text {
+        mime: SPEC_MIME.into(),
+        body: serde_json::to_string(src).ok()?,
+    })
+}
+
 fn saved_icon(src: &SavedSource) -> &'static str {
     saved_icon_for(&src.spec)
 }
@@ -3656,10 +3669,20 @@ impl LogsTool {
                 self.run_command(id, cx);
             }
             Some(hs_ui::dashboard::Pick::Open(uri)) => {
-                cx.actions.push(hs_core::tool::Action::OpenTool {
-                    factory_id: "logs".into(),
-                    request: Some(hs_core::tool::OpenRequest::File { uri, line: None }),
-                });
+                // One tab per saved log, as in the sidebar: a source
+                // that is already open is focused.
+                let existing = tabs
+                    .iter()
+                    .find(|t| t.uri.as_deref() == Some(uri.as_str()))
+                    .map(|t| t.id);
+                match existing {
+                    Some(tab_id) => cx.actions.push(hs_core::tool::Action::FocusTab { tab_id }),
+                    None => {
+                        if let Some(request) = saved_request(&self.saved, &uri) {
+                            cx.open("logs", Some(request));
+                        }
+                    }
+                }
             }
             // No second grid on this dashboard (CR-0056).
             Some(hs_ui::dashboard::Pick::OpenExtra(_)) => {}
@@ -4897,24 +4920,31 @@ impl LogsTool {
             if total == 0 {
                 continue;
             }
-            // A bar takes the colour of its worst level: one error in a
-            // minute of chatter is the thing worth seeing.
-            let colour = match bar.worst() {
-                Some(l) => level_colour(theme, l),
-                None => theme.text_muted,
-            };
             // Always at least a pixel, so a lone record is visible rather
             // than rounded away to nothing.
             let tall = (total as f32 / peak * (HEIGHT - 4.0)).max(1.0);
             let x = rect.left() + bar_w * i as f32;
-            painter.rect_filled(
-                egui::Rect::from_min_size(
-                    egui::pos2(x, rect.bottom() - 2.0 - tall),
-                    egui::vec2((bar_w - 1.0).max(1.0), tall),
-                ),
-                0.0,
-                colour,
-            );
+            // Stacked by level, each piece in its level's colour and the
+            // records with no level in grey (CR-0108).
+            let mut bottom = rect.bottom() - 2.0;
+            for (level, piece) in bar.stack(tall) {
+                if piece <= 0.0 {
+                    continue;
+                }
+                let colour = match level {
+                    Some(l) => level_colour(theme, l),
+                    None => theme.text_muted,
+                };
+                painter.rect_filled(
+                    egui::Rect::from_min_size(
+                        egui::pos2(x, bottom - piece),
+                        egui::vec2((bar_w - 1.0).max(1.0), piece),
+                    ),
+                    0.0,
+                    colour,
+                );
+                bottom -= piece;
+            }
         }
 
         // The ranges already chosen, drawn behind the pointer's own.
@@ -7211,6 +7241,31 @@ mod tests {
         };
         s.kind_changed(1);
         assert_eq!(s.conn_id, "web-01");
+    }
+
+    /// A dashboard card opens the saved source itself, not its address as
+    /// a file path (BUG-0117).
+    #[test]
+    fn a_dashboard_card_opens_the_saved_source_not_a_file() {
+        let saved = vec![SavedSource {
+            name: "Bench nginx".into(),
+            spec: SourceSpec::Elasticsearch {
+                conn_id: "es1".into(),
+                index: "hs-logs".into(),
+                query: String::new(),
+                time_field: "@timestamp".into(),
+                follow_secs: 0,
+            },
+            ..Default::default()
+        }];
+        let uri = saved[0].spec.uri();
+        let Some(OpenRequest::Text { mime, body }) = saved_request(&saved, &uri) else {
+            panic!("a saved source opens as itself");
+        };
+        assert_eq!(mime, SPEC_MIME);
+        let back: SavedSource = serde_json::from_str(&body).expect("the saved source");
+        assert_eq!(back.spec.uri(), uri);
+        assert!(saved_request(&saved, "logs://file/gone.log").is_none());
     }
 
     /// Edit Source opens the form on what was saved, and saving it again

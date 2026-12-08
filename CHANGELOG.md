@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Changed: the Logs time strip's bars are stacked by level - each level's share of the bucket in its own colour, the worst at the bottom, lines with no level in grey - where the whole bar took its worst level's colour (CR-0108)
+- Fixed: the Logs time strip drew grey bars for a log of the shape `time LEVEL rest` - Auto read it as syslog with the level as the host, so the records had no level although the rows showed one. Such a line is plain now, and a record with no level takes the level word its row paints, in every format (BUG-0116)
+- Fixed: a saved source opened from the Logs dashboard was opened as a file named after its address and failed with "os error 123" (HTTP server, Grafana, Elasticsearch, SSH, command); the card now opens the saved source as the sidebar does (BUG-0117)
 
 ## 0.170.0 — 2026-12-08
 

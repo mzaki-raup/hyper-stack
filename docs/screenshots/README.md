@@ -192,8 +192,9 @@ server with an Apache-style listing, serving a generated Spring Boot log
 with JSON trailers that a script appends to every two seconds.
 
 - `logs-http.png` - a saved HTTP Server source: the folder tree with the
-  file being read marked, the log's tail with its levels coloured, and a
-  record's detail with the fields its JSON trailer gave it.
+  file being read marked, the time strip stacked by level, the log's tail
+  with its levels coloured, and a record's detail (retaken 2026-12-08 for
+  CR-0108, on `hs-bench.log` from the bench's `logs` profile).
 
 This one was not taken with `gui-smoke.ps1`. The owner was working on the
 machine, and that harness moves the real pointer and takes the keyboard.

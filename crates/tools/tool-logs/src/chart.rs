@@ -98,15 +98,32 @@ impl Bar {
     pub fn total(&self) -> u32 {
         self.levels.iter().sum::<u32>() + self.none
     }
-    /// The worst level in the bar, which is the colour the bar takes:
-    /// one error in a minute of chatter is the thing worth seeing.
-    pub fn worst(&self) -> Option<Level> {
-        Level::ALL
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(i, _)| self.levels[*i] > 0)
-            .map(|(_, l)| *l)
+    /// The bar as a stack `tall` pixels high: one piece per level that
+    /// has records, the worst first - it sits on the baseline, where a
+    /// short bar still shows it - and the records with no level (`None`,
+    /// drawn grey) last, on top. Every piece is at least a pixel, so one
+    /// error in a minute of chatter is still seen; the rest of the height
+    /// is shared out by count. Pieces with no records have height 0.
+    pub fn stack(&self, tall: f32) -> [(Option<Level>, f32); 7] {
+        let mut out = [(None, 0.0); 7];
+        let total = self.total();
+        let pieces = self.levels.iter().filter(|n| **n > 0).count() + usize::from(self.none > 0);
+        if total == 0 {
+            return out;
+        }
+        let spare = (tall - pieces as f32).max(0.0);
+        let height = |n: u32| {
+            if n == 0 {
+                0.0
+            } else {
+                1.0 + spare * n as f32 / total as f32
+            }
+        };
+        for (slot, (i, l)) in Level::ALL.iter().enumerate().rev().enumerate() {
+            out[slot] = (Some(*l), height(self.levels[i]));
+        }
+        out[6] = (None, height(self.none));
+        out
     }
 }
 
@@ -390,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bar_takes_the_colour_of_its_worst_level() {
+    fn a_bar_is_stacked_by_level_worst_first() {
         // An hour's span buckets at 30 s, so the three land together in
         // the first bar.
         let records = vec![
@@ -403,15 +420,29 @@ mod tests {
         assert_eq!(h.bucket().label(), "30s");
         let bar = &h.bars[0];
         assert_eq!(bar.total(), 3);
-        assert_eq!(
-            bar.worst(),
-            Some(Level::Error),
-            "one error among chatter is the thing to see"
-        );
         assert_eq!(h.bars[0].levels[level_slot(Level::Info)], 1);
-        // A bar with no level at all has no colour to take.
-        let plain = Bar::default();
-        assert_eq!(plain.worst(), None);
+        // One piece per level present, the worst on the baseline, equal
+        // counts equal heights, and together the height asked for.
+        let pieces: Vec<_> = bar.stack(30.0).into_iter().filter(|p| p.1 > 0.0).collect();
+        assert_eq!(
+            pieces.iter().map(|p| p.0).collect::<Vec<_>>(),
+            vec![Some(Level::Error), Some(Level::Warn), Some(Level::Info)]
+        );
+        assert!(pieces.iter().all(|p| (p.1 - 10.0).abs() < 0.01));
+        // One error among a thousand lines is still a pixel, and lines
+        // with no level are the grey piece on top.
+        let mut busy = Bar::default();
+        busy.levels[level_slot(Level::Info)] = 1000;
+        busy.levels[level_slot(Level::Error)] = 1;
+        busy.none = 10;
+        let s = busy.stack(20.0);
+        assert_eq!(s[1].0, Some(Level::Error));
+        assert!(s[1].1 >= 1.0);
+        assert_eq!(s[6].0, None);
+        assert!(s[6].1 >= 1.0);
+        assert!((s.iter().map(|p| p.1).sum::<f32>() - 20.0).abs() < 0.01);
+        // A bar with nothing in it draws nothing.
+        assert!(Bar::default().stack(20.0).iter().all(|p| p.1 == 0.0));
     }
 
     /// The chart counts the filtered window, not the log: it answers

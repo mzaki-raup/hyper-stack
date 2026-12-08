@@ -152,8 +152,8 @@ Refs: BUG-0003
 ```
 Version : v0.21.0
 Features : FEAT-0175
-Bugs : BUG-0115
-Change Request : CR-0107
+Bugs : BUG-0117
+Change Request : CR-0108
 ```
 
 ---
@@ -284,6 +284,39 @@ Change Request : CR-0107
 - [x] App: `--data-dir ./tmp-data` — the Elasticsearch and Grafana forms say what is missing; a Grafana (Loki) source opens — 2026-12-08, seen on screen (debug build, bench): Local File "Enter the log file's path to open it."; Elasticsearch "Pick a connection to open this source.", then with Bench Elasticsearch picked "Type an index pattern to open it. The grey text in the field is only an example."; before the fix, Bench Grafana's data sources listed (Loki, TestData) and a Loki source opened in a tab. The Grafana form's own sentences are covered by the unit test, not seen on screen
 - [x] Docs: spec · CHANGELOG · GOTCHAS — 2026-12-08
 - **Notes:** 2026-12-08, found on the way and left: the Source list's last entry (Elasticsearch) is cut by the list's height until it is scrolled; the dialog keeps a taller size after the kind was changed once; a dropdown shown before in a dialog that was closed and reopened opens under the dialog when a click's press and release reach the app in one frame (GOTCHAS, *Headless and GUI Testing*) - an ordinary mouse click is not affected.
+
+### BUG-0116 · Logs: the time strip's bars are grey beside rows that show a level
+- **State:** Completed · **Spec:** docs/tools/logs.md §19.1 (*A bar's colours are its rows' levels*)
+- **Source:** owner, 2026-12-08: "Why in the Log Activities, the time strip color not sync with the log level (Error, info, debug, warn, etc)"
+- **Scope:** a bar takes the colour of the worst level among its records, grey when none has one. A line of the shape `time LEVEL rest` (`2026-11-05T06:00:00.399 ERROR svc=api request handled`) fits the loose syslog shape with `ERROR` as the host, so Auto chose Syslog and the record had no level - while the row still painted the word `ERROR` red, because the list finds the word in the text itself. Every bar of such a log was grey. A syslog host is never a level word now (such a line is read as plain), and for every format a record with no level takes the level word its row paints, so the level column, the level filter and the strip agree with the list. The bar's one colour is changed by CR-0108
+- [x] Test: a `time LEVEL rest` line is not syslog and has its level, also when Syslog is chosen by hand — 2026-12-08: `a_level_after_the_time_is_a_level_not_a_syslog_host`; run against the old behaviour it failed (Auto chose Syslog)
+- [x] Fix — 2026-12-08: `syslog_captures`, and the last step of `parse`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-08: all seven steps passed on the final tree (the first run stopped at clippy on a needless clone in BUG-0117's fix)
+- [x] App: `--data-dir ./tmp-data` — a bench log of that shape shows coloured bars — 2026-12-08, seen on screen (debug build): `hs-bench.log` from the bench web server reads as Auto (Plain), the level column is filled and the strip's bars are red, yellow, blue and grey; `app.log` (`time LEVEL worker ...`), all grey before, is blue over red
+- [x] Docs: spec · CHANGELOG · GOTCHAS — 2026-12-08
+
+### BUG-0117 · Logs: a dashboard card opens its saved source as a file
+- **State:** Completed · **Spec:** docs/tools/logs.md (*Dashboard*)
+- **Source:** owner, 2026-12-08: "Why when open log from http server from dashboard, it double the protocol and some of it have error? ... But when open from sidebar, it have no error?" and "Check other activities that open from dashboard have same issue with this, and please fix it"
+- **Scope:** the dashboard's Saved Sources cards sent the source's address (`logs://http/http://host:9001/`, `logs://grafana/...`, `logs://elasticsearch/...`) as a file to open; the activity read it as a local path and the tab failed with "The filename, directory name, or volume label syntax is incorrect. (os error 123)". The doubled protocol is that address shown as a path. The sidebar sends the whole saved source, which is why it worked there. The card now sends the same thing, and focuses the tab that already has the source. Every other activity's dashboard checked for the same mistake
+- [x] Test: a card's request is the saved source, not a file — 2026-12-08: `a_dashboard_card_opens_the_saved_source_not_a_file` (did not compile before the fix: there was no such request to ask for)
+- [x] Fix — 2026-12-08: `saved_request`
+- [x] Check: every other activity's dashboard opens what its sidebar opens — 2026-12-08, read in the code, not clicked: the connection dashboards (Analytics, Automation, Database, Email, Identity, NoSQL, Queue, Redis, S3, SSH, Tracker) send the connection's id both ways; API Client, Devtools, ETL, Git, Containers, Editor and Terminal send what their sidebar sends; Graphics and Browser have no saved cards; Home's Recent restores a tab's saved state. No other mismatch
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-08: all seven steps passed on the final tree (the first run stopped at clippy on a needless clone in BUG-0117's fix)
+- [x] App: `--data-dir ./tmp-data` — an HTTP server source opens from its dashboard card — 2026-12-08, seen on screen (debug build): the HTTP Server card opened the server's tab with its file list, and a file read from it. The Grafana, Elasticsearch and command cards were not clicked (the scratch folder has no vault)
+- [x] Docs: spec · CHANGELOG · GOTCHAS — 2026-12-08
+- **Notes:** 2026-12-08, left: Quick Open hands any item's id back as a file (`app.rs`, the quick-open pick); no activity offers a non-file id there today, one that did would fail the same way.
+
+### CR-0108 · Logs: the time strip's bars are stacked by level
+- **State:** Completed · **Spec:** docs/tools/logs.md §19.1 (*A bar is stacked by level*)
+- **Source:** owner, 2026-12-08: "Stack the bar by level instead" and "if there is no level, use default grey"
+- **Scope:** a bar was one colour, its worst level, so a minute of INFO with one ERROR was all red. Each level with records in the bucket is now its own piece in the level's colour, worst on the baseline, records with no level grey on top; a piece is at least a pixel high and the rest of the height goes by count (`Bar::stack`). `Bar::worst` is gone with its only caller
+- [x] Spec: §19.1 — 2026-12-08
+- [x] Change: `Bar::stack`, drawn in `time_strip` — 2026-12-08
+- [x] Test: one piece per level, worst first, a pixel at least, grey for no level; the one-colour rule is gone — 2026-12-08: `a_bar_is_stacked_by_level_worst_first` (was `a_bar_takes_the_colour_of_its_worst_level`)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-08: all seven steps passed on the final tree (the first run stopped at clippy on a needless clone in BUG-0117's fix)
+- [x] App: `--data-dir ./tmp-data` — a mixed log shows stacked bars — 2026-12-08, seen on screen (debug build): `hs-bench.log` bars are red at the bottom, then yellow, blue and grey; not looked at in a narrow window, and no log with lines that have no level at all was opened (the grey top piece is the unit test's)
+- [x] Docs: CHANGELOG · README screenshot — 2026-12-08: `logs.png` and `logs-http.png` retaken
 
 ### CR-0107 · Bench: two web servers for the Logs activity's HTTP Server source
 - **State:** Completed · **Spec:** bench/README.md (*Log servers (profile `logs`)*)

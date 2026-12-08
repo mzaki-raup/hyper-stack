@@ -333,7 +333,7 @@ pub fn detect(sample: &[&str]) -> Format {
     if count(|l| POSTGRES.is_match(l)) >= 0.6 {
         return Format::Postgres;
     }
-    if count(|l| SYSLOG.is_match(l)) >= 0.6 {
+    if count(|l| syslog_captures(l).is_some()) >= 0.6 {
         return Format::Syslog;
     }
     if count(|l| logfmt_pairs(l).len() >= 2) >= 0.6 {
@@ -449,6 +449,12 @@ pub fn parse(format: Format, line_no: u64, line: &str) -> Record {
         Format::Journal => parse_journal(&mut rec, &text),
         Format::EventLog => parse_eventlog(&mut rec, &text),
         Format::Plain | Format::Auto => parse_plain(&mut rec, &text),
+    }
+    // Whatever the format made of the line, a level word the list paints
+    // in colour is the record's level too, so the level column, the
+    // filter and the time strip agree with the row (BUG-0116).
+    if rec.level.is_none() {
+        rec.level = level_span(&text).map(|(_, l)| l);
     }
     rec
 }
@@ -993,8 +999,21 @@ fn parse_logfmt(rec: &mut Record, text: &str) {
         .unwrap_or_else(|| text.trim().to_string());
 }
 
+/// A line the syslog shape really fits. The shape is loose - a time,
+/// then two words - so `2026-11-05T06:00:00 ERROR svc=api request ...`
+/// fits it too, with `ERROR` as the host; the level was then lost and the
+/// time strip drew the bar grey beside a row that showed a red `ERROR`
+/// (BUG-0116). No host is named after a level, so such a line is plain.
+fn syslog_captures(text: &str) -> Option<regex::Captures<'_>> {
+    let c = SYSLOG.captures(text)?;
+    let host = c.name("host").map_or("", |m| m.as_str());
+    let level_word =
+        host.chars().all(|ch| ch.is_ascii_alphabetic()) && Level::parse(host).is_some();
+    (!level_word).then_some(c)
+}
+
 fn parse_syslog(rec: &mut Record, text: &str) {
-    let Some(c) = SYSLOG.captures(text) else {
+    let Some(c) = syslog_captures(text) else {
         parse_plain(rec, text);
         return;
     };
@@ -1187,6 +1206,34 @@ mod tests {
         assert_eq!(r.field("n"), Some("3"));
         assert!(r.ts.is_some());
         assert_eq!(detect(&[line, line, "{\"a\":1}"]), Format::Json);
+    }
+
+    /// `time LEVEL rest` is not syslog with a host called ERROR: the level
+    /// was lost that way, so the time strip drew grey bars beside rows
+    /// that showed a red `ERROR` (BUG-0116).
+    #[test]
+    fn a_level_after_the_time_is_a_level_not_a_syslog_host() {
+        let lines = [
+            "2026-11-05T06:00:00.399 ERROR svc=api request handled path=/api/orders status=200",
+            "2026-11-05T06:00:00.457 WARN svc=api job #2 finished in 442ms",
+            "2026-11-02T10:00:01Z ERROR failed to parse config at lib.rs:12 unexpected token",
+            "2026-12-05T04:00:00Z INFO worker-0 handled request 0",
+        ];
+        assert_ne!(detect(&lines), Format::Syslog);
+        // Read as syslog all the same (a format chosen by hand), each
+        // record has the level its row paints.
+        for f in [detect(&lines), Format::Syslog] {
+            for l in lines {
+                let r = parse(f, 1, l);
+                assert_eq!(r.level, level_span(l).map(|(_, l)| l), "{f:?}: {l}");
+                assert!(r.level.is_some(), "{f:?}: {l}");
+                assert!(r.ts.is_some(), "{f:?}: {l}");
+            }
+        }
+        // A real syslog line is still one.
+        let real = "Oct 22 14:32:01 web-01 sshd[123]: session opened";
+        assert_eq!(detect(&[real]), Format::Syslog);
+        assert_eq!(parse(Format::Syslog, 1, real).field("host"), Some("web-01"));
     }
 
     #[test]

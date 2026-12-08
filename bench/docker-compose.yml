@@ -7,7 +7,7 @@
 #   docker compose --profile core --profile queue up -d
 #   ./seed/seed-all.sh
 #
-# Profiles: core, queue, ci, k8s, idm, bi, elk, cassandra, etl, mail, heavy (see README.md for RAM per profile).
+# Profiles: core, queue, ci, k8s, idm, bi, elk, cassandra, etl, mail, logs, heavy (see README.md for RAM per profile).
 # Everything a service stores lives in a named volume (hs-bench_<name>).
 
 x-defaults: &defaults
@@ -952,6 +952,32 @@ services:
     profiles: [mail]
     ports: ["${INBUCKET_PORT:-9002}:9000", "${INBUCKET_SMTP_PORT:-2500}:2500"]
     mem_limit: 128m
+
+  # =============================================================== logs
+  # Two web servers over fixtures/logs for the Logs activity's HTTP Server
+  # source. No auth, read-only. Port 9000 is also S3's default (core): give
+  # one of them another port in .env when both are up.
+  # Python's http.server: a folder listing, no byte ranges, so every read
+  # downloads the whole file.
+  logs-http:
+    <<: *defaults
+    image: python:3.12-alpine
+    profiles: [logs]
+    command: ["python", "-m", "http.server", "8000", "--directory", "/logs"]
+    ports: ["${LOGS_HTTP_PORT:-9000}:8000"]
+    volumes:
+      - ./fixtures/logs:/logs:ro
+    mem_limit: 64m
+  # nginx with autoindex: the same folder, with byte ranges.
+  logs-nginx:
+    <<: *defaults
+    image: nginx:alpine
+    profiles: [logs]
+    ports: ["${LOGS_NGINX_PORT:-9001}:80"]
+    volumes:
+      - ./config/logs-nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./fixtures/logs:/logs:ro
+    mem_limit: 64m
 
 volumes:
   postgres-data:

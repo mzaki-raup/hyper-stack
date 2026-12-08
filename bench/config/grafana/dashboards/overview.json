@@ -96,6 +96,10 @@
     {
       "id": 7, "type": "piechart", "title": "Share by category",
       "gridPos": { "x": 8, "y": 8, "w": 6, "h": 7 },
+      "options": {
+        "reduceOptions": { "values": true, "calcs": ["lastNotNull"], "fields": "" },
+        "legend": { "displayMode": "list", "placement": "right", "showLegend": true }
+      },
       "datasource": { "type": "grafana-testdata-datasource", "uid": "testdata" },
       "targets": [
         { "refId": "A", "scenarioId": "csv_content",

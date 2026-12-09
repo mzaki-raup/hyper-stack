@@ -150,11 +150,28 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.22.0
+Version : v0.22.1
 Features : FEAT-0176
-Bugs : BUG-0118
+Bugs : BUG-0119
 Change Request : CR-0109
 ```
+
+---
+
+## v0.22.1 — In-Progress
+
+> The owner, 2026-12-09: "Can you check why build and release in github
+> failed since 2 days ago".
+
+### BUG-0119 · GitHub CI and Release fail in Clippy: libduckdb-sys cannot unpack over a half-cached source folder
+- **State:** In-Progress · **Spec:** docs/09-ci-cd-and-updates.md (the GitHub mirror's workflows)
+- **Source:** owner, 2026-12-09: "Can you check why build and release in github failed since 2 days ago"
+- **Scope:** every GitHub `ci.yml` and `release.yml` run since 2026-12-07 11:53 UTC stops at Clippy with `failed to run custom build command for libduckdb-sys v1.20000.1 … unpacking bundled DuckDB sources: DirectoryNotEmpty (145)`, so GitHub's last release is v0.169.0. The serde_json bump (3639f18, a build-dependency of libduckdb-sys) made its build script run again on runs whose `Swatinem/rust-cache` restore (keys from 2026-12-05, never refreshed because the runs fail) brings back `target/duckdb-sources/<key>` without its `.complete` marker; the script then renames its staging folder onto the non-empty one and fails. A step after the cache restore in both GitHub workflows removes any source folder without `.complete` and any leftover `.duckdb-unpack-*` staging folder, so the script unpacks afresh. The Forgejo workflows are untouched: their runner keeps its own `target`
+- [x] Cause — 2026-12-09: the failing runs' logs (the error above, `serde_json v1.0.157` compiled just before `libduckdb-sys`) against the last good run 47737863437 (libduckdb-sys not rebuilt), and libduckdb-sys's `bundled_sources.rs` (`unpack` returns early only on `.complete`, else `fs::rename(staging, source_dir)`). Why the cached folder lacks the marker is not proven
+- [ ] Fix: the step in `.github/workflows/ci.yml` and `release.yml`
+- [ ] Check: the GitHub `ci.yml` run on `main` after the merge passes Clippy
+- [ ] Docs: CHANGELOG · GOTCHAS
+- **Notes:** no unit test: the fault is in a GitHub-hosted runner's cache, and GitHub CI runs only on `main`/`beta`, so the post-merge run is the test. Re-publishing the missing versions on GitHub (v0.169.1 to v0.173.0) is a separate step that waits for the owner's yes.
 
 ---
 

@@ -1234,7 +1234,9 @@ the page instead. Owner's requirement, 2026-10-17.
 **Get Started is in setup order**: New Workspace, Environments, New
 Connection, Open Folder as Project, New Terminal, Quick Open — a workspace
 to put things in, the environments they vary by, the connections that use
-them, then the day's work. Owner's order, 2026-10-17.
+them, then the day's work. Owner's order, 2026-10-17. Each card's icon
+wears the colour of its place from the shared palette of eight, so no two
+are alike (CR-0109, 2026-12-09).
 
 **Dialog buttons go on the right, action outermost.** Every modal in the
 app does this; three had been left-aligned (the SQL guard, Save Query, and

@@ -600,6 +600,16 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Tool-Specific: Scratchpad
 
+- **A hand-drawn collapsing header does not hear clicks.**
+  `CollapsingState::show_header(..).body(..)` hands back the header as the
+  response of its row layout, which senses hover only: `clicked()` is
+  never true and `context_menu` never opens, with no error anywhere. The
+  folder rows lost their click and their whole menu (Rename, Delete) that
+  way when FEAT-0084 replaced `CollapsingHeader`, and nobody saw it for
+  weeks because the GUI harness cannot open a right-click menu either.
+  Give the row its own `ui.interact(rect, id, Sense::click())` after the
+  header is drawn, and test a menu with `egui_kittest`'s
+  `click_secondary` (BUG-0118).
 - **A setting the theme carries has to say it is a theme change.** The
   shell caches its `Theme` and rebuilds it only on
   `SettingsEffect::ThemeChanged`, while a tool's sidebar builds one from

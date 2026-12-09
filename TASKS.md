@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.22.1
 Features : FEAT-0176
-Bugs : BUG-0119
+Bugs : BUG-0120
 Change Request : CR-0109
 ```
 
@@ -164,14 +164,24 @@ Change Request : CR-0109
 > failed since 2 days ago".
 
 ### BUG-0119 · GitHub CI and Release fail in Clippy: libduckdb-sys cannot unpack over a half-cached source folder
-- **State:** In-Progress · **Spec:** docs/09-ci-cd-and-updates.md (the GitHub mirror's workflows)
+- **State:** Completed · **Spec:** docs/09-ci-cd-and-updates.md (the GitHub mirror's workflows)
 - **Source:** owner, 2026-12-09: "Can you check why build and release in github failed since 2 days ago"
 - **Scope:** every GitHub `ci.yml` and `release.yml` run since 2026-12-07 11:53 UTC stops at Clippy with `failed to run custom build command for libduckdb-sys v1.20000.1 … unpacking bundled DuckDB sources: DirectoryNotEmpty (145)`, so GitHub's last release is v0.169.0. The serde_json bump (3639f18, a build-dependency of libduckdb-sys) made its build script run again on runs whose `Swatinem/rust-cache` restore (keys from 2026-12-05, never refreshed because the runs fail) brings back `target/duckdb-sources/<key>` without its `.complete` marker; the script then renames its staging folder onto the non-empty one and fails. A step after the cache restore in both GitHub workflows removes any source folder without `.complete` and any leftover `.duckdb-unpack-*` staging folder, so the script unpacks afresh. The Forgejo workflows are untouched: their runner keeps its own `target`
 - [x] Cause — 2026-12-09: the failing runs' logs (the error above, `serde_json v1.0.157` compiled just before `libduckdb-sys`) against the last good run 47737863437 (libduckdb-sys not rebuilt), and libduckdb-sys's `bundled_sources.rs` (`unpack` returns early only on `.complete`, else `fs::rename(staging, source_dir)`). Why the cached folder lacks the marker is not proven
-- [ ] Fix: the step in `.github/workflows/ci.yml` and `release.yml`
-- [ ] Check: the GitHub `ci.yml` run on `main` after the merge passes Clippy
-- [ ] Docs: CHANGELOG · GOTCHAS
+- [x] Fix: the step in `.github/workflows/ci.yml` and `release.yml` — 2026-12-09, merged as 7afc7c3 (Forgejo run 2868 green; run 2867 before it failed only in the timing-sensitive `a_cluster_that_does_not_answer_is_an_error_state_with_a_way_back`, on a tree that changed no Rust)
+- [x] Check: the GitHub `ci.yml` run on `main` after the merge passes Clippy — 2026-12-09, run 48302019842: the step ran, then Clippy and Tests passed for the first time since 2026-12-07. The run still went red, later, in the dependency audit: BUG-0120
+- [x] Docs: CHANGELOG · GOTCHAS · docs/09 — 2026-12-09
 - **Notes:** no unit test: the fault is in a GitHub-hosted runner's cache, and GitHub CI runs only on `main`/`beta`, so the post-merge run is the test. Re-publishing the missing versions on GitHub (v0.169.1 to v0.173.0) is a separate step that waits for the owner's yes.
+
+### BUG-0120 · `cargo deny` fails: serde 1.0.229 was yanked
+- **State:** In-Progress · **Spec:** —
+- **Source:** found 2026-12-09 in GitHub run 48302019842 (BUG-0119's check): `error[yanked]` for `serde`, `serde_core` and `serde_derive` 1.0.229, `advisories FAILED`
+- **Scope:** crates.io yanked serde 1.0.229; 1.0.230 is out. `cargo update -p serde -p serde_core -p serde_derive` moves the lock file to 1.0.230 and nothing else. A yank, not a security advisory: no vulnerable path is involved. Forgejo's gate would have failed the same way on its next run. A local `cargo deny check` had said `advisories ok` on the old lock until `cargo deny fetch` refreshed its index
+- [x] Fix: Cargo.lock to serde 1.0.230 — 2026-12-09
+- [x] `cargo deny check` (after `cargo deny fetch`): advisories, bans, licenses and sources ok — 2026-12-09
+- [x] Gate: Forgejo CI on the branch (fmt · clippy · tests -j 4 · deny · builds · --self-test) — 2026-12-10: run 2870 green
+- [ ] Check: the GitHub `ci.yml` run on `main` after the merge goes green
+- [x] Docs: CHANGELOG · GOTCHAS — 2026-12-09
 
 ---
 

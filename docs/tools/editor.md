@@ -605,7 +605,10 @@ root, language, order and the repository identity).
 - **Language.** `projects::detect_language` reads the folder's manifest
   (`Cargo.toml` → Rust, `go.mod` → Go, a `package.json` beside a
   `tsconfig.json` → TypeScript, …), which is right for most folders and
-  wrong for one that carries none or carries two. The Language field
+  wrong for one that carries none or carries two. An Apache Hop project
+  is found first, by the `metadataBaseFolder` key of its
+  `project-config.json`, and wears the Hop logo ("Apache Hop"); it is
+  detected only, never offered in the list (FEAT-0176). The Language field
   lists the 26 ids `hs_ui::icons::language_icon` draws, pre-selected from
   detection and overridable; **Detect from the folder** is the empty
   value and puts it back. Whatever it says reaches the tab icon, the

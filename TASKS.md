@@ -179,7 +179,7 @@ Change Request : CR-0109
 - **Scope:** crates.io yanked serde 1.0.229; 1.0.230 is out. `cargo update -p serde -p serde_core -p serde_derive` moves the lock file to 1.0.230 and nothing else. A yank, not a security advisory: no vulnerable path is involved. Forgejo's gate would have failed the same way on its next run. A local `cargo deny check` had said `advisories ok` on the old lock until `cargo deny fetch` refreshed its index
 - [x] Fix: Cargo.lock to serde 1.0.230 — 2026-12-09
 - [x] `cargo deny check` (after `cargo deny fetch`): advisories, bans, licenses and sources ok — 2026-12-09
-- [ ] Gate: Forgejo CI on the branch (fmt · clippy · tests -j 4 · deny · builds · --self-test)
+- [x] Gate: Forgejo CI on the branch (fmt · clippy · tests -j 4 · deny · builds · --self-test) — 2026-12-10: run 2870 green
 - [ ] Check: the GitHub `ci.yml` run on `main` after the merge goes green
 - [x] Docs: CHANGELOG · GOTCHAS — 2026-12-09
 

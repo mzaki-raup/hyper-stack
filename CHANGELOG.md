@@ -11,8 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Fixed: GitHub's CI and Release workflows drop a half-cached DuckDB source folder after the cache restore, so the libduckdb-sys build no longer fails with "DirectoryNotEmpty" (BUG-0119)
-- Fixed: serde moved from the yanked 1.0.229 to 1.0.230, so `cargo deny` passes again (BUG-0120)
+- (nothing yet)
+
+## 0.173.1 — 2026-12-09
+
+### Fixed
+
+- Move serde off the yanked 1.0.229 (a0b9d5d4)
 
 ## 0.173.0 — 2026-12-09
 

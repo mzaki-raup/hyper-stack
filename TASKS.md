@@ -158,21 +158,23 @@ Change Request : CR-0109
 
 ---
 
-## v0.22.0 — In-Progress
+## v0.22.0 — Done 2026-12-09
 
 > Three requests from the owner, 2026-12-09: Home's Get Started icons in
 > colour, the Hop mark on a Hop project in the Editor, and renaming and
 > deleting a Scratchpad folder - which turned out to be a menu that had
 > stopped opening.
 
+> **Shipped in:** app v0.173.0, 2026-12-09.
+
 ### BUG-0118 · Scratchpad: a folder's row takes no click, so its menu (New Folder, Rename, Delete) never opens
-- **State:** In-Progress · **Spec:** docs/tools/scratchpad.md (*Folders*: the header's right-click menu)
+- **State:** Completed · **Spec:** docs/tools/scratchpad.md (*Folders*: the header's right-click menu)
 - **Source:** owner, 2026-12-09: "In Scratchpad, Allow user to rename and delete folder also"; asked which part was missing, the owner answered "The menu does not work"
 - **Scope:** since FEAT-0084 drew the folder header by hand (`CollapsingState::show_header`), the response the row's click, drop and `context_menu` were hung on was the header layout's own, which only hovers. A right-click opened nothing and a click on the picture or the name did not fold the folder; only the caret did. The row is given a click of its own over the header's rect (`draw_level`). Rename and Delete themselves were always there behind the menu and are unchanged
 - [x] Test: a click on a folder's name folds it and a right-click shows New Folder, Rename and Delete, with Material icons on and off — 2026-12-09: `a_folder_row_opens_its_menu_on_a_right_click` (`hyperstack`, `scratchpad`); it failed first ("a click folds the folder")
 - [x] Fix — 2026-12-09: `ui.interact(header rect, …, Sense::click())` after the header and its body are drawn
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-09: all seven steps exit 0 on the batch's tree (fmt, clippy, the workspace tests, deny, the debug and release builds, `--self-test`)
-- [ ] App: `--data-dir ./tmp-data` — a folder renamed and one deleted from the menu — 2026-12-09, debug build, scratch folder: a folder Work added, and a click on its name folds it (it did not before). The menu was **not** seen: the GUI driver cannot open any right-click menu (GOTCHAS, *Headless and GUI Testing*), so Rename and Delete from it rest on the unit test until a hand tries them; the box stays open
+- [x] App: `--data-dir ./tmp-data` — a folder renamed and one deleted from the menu — 2026-12-09, the owner on v0.173.0: "Its working now" (the menu opens and Rename and Delete work). Before that, debug build, scratch folder: a folder Work added, and a click on its name folds it (it did not before). The menu was **not** seen: the GUI driver cannot open any right-click menu (GOTCHAS, *Headless and GUI Testing*), so Rename and Delete from it rested on the unit test until the owner tried them
 - [x] Docs: CHANGELOG · GOTCHAS — 2026-12-09
 
 ### FEAT-0176 · Editor: a folder that is an Apache Hop project wears the Hop mark

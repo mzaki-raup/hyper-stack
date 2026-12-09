@@ -471,6 +471,9 @@ skipped, not failed, on Forgejo.
   (fmt, clippy, tests, `cargo deny`, release build, `--self-test`, the
   portable check) on `main`, `beta` and pull requests, with the GitHub update
   source set so the tests exercise the configuration the release ships.
+  Both GitHub workflows restore `Swatinem/rust-cache` and then delete any
+  `target/duckdb-sources` folder without its `.complete` marker, which
+  libduckdb-sys's build script cannot unpack over (BUG-0119).
 - `.github/workflows/release.yml`: runs on a `v*` tag only. It takes the
   version from the tag name, refuses if `Cargo.toml` at that commit says
   otherwise, re-runs the checks, reads the notes back out of `CHANGELOG.md`

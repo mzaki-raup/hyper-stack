@@ -11,7 +11,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Scratchpad: a folder's right-click menu opens again (BUG-0118). New
+  Folder, Rename and Delete were behind a menu that had not opened since
+  the folder rows got their picture icons, and a click on a folder's name
+  did not fold it; both work now.
+- Editor: a folder that is an Apache Hop project wears the Hop logo
+  (FEAT-0176) - in the project list, the dashboard, its tab and Settings →
+  Editor. It is told by the `project-config.json` Hop writes; a project
+  already saved under another language keeps it until Detect from the
+  Folder is chosen.
+- Home: each Get Started card's icon has its own colour (CR-0109).
 
 ## 0.172.0 — 2026-12-08
 

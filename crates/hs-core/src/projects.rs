@@ -366,6 +366,11 @@ pub const LANGUAGES: &[(&str, &str)] = &[
 /// The display name for a language id, or `""` when it is not one of
 /// [`LANGUAGES`] - an empty answer is better than inventing a name.
 pub fn language_name(id: &str) -> &'static str {
+    // Not a language to pick for a file, so not in the list: a folder is
+    // found to be an Apache Hop project, never chosen as one (FEAT-0176).
+    if id == "hop" {
+        return "Apache Hop";
+    }
     LANGUAGES
         .iter()
         .find(|(k, _)| *k == id)
@@ -380,7 +385,14 @@ pub fn language_name(id: &str) -> &'static str {
 /// so the build manifests are tested before the looser signals. Returns
 /// `""` when nothing is recognised, which the list draws as a plain
 /// folder rather than guessing.
+///
+/// An Apache Hop project comes first and answers `"hop"`: its
+/// `project-config.json` is told from any other file of that name by the
+/// `metadataBaseFolder` key Hop writes into it (FEAT-0176).
 pub fn detect_language(root: &Path) -> &'static str {
+    if is_hop_project(root) {
+        return "hop";
+    }
     const MANIFESTS: &[(&str, &str)] = &[
         ("Cargo.toml", "rust"),
         ("go.mod", "go"),
@@ -429,6 +441,19 @@ pub fn detect_language(root: &Path) -> &'static str {
         }
     }
     ""
+}
+
+/// Whether `root` is an Apache Hop project: a `project-config.json` that
+/// names Hop's metadata folder. Only the start of the file is read; Hop
+/// writes a few hundred bytes.
+fn is_hop_project(root: &Path) -> bool {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(root.join("project-config.json")) else {
+        return false;
+    };
+    let mut head = String::new();
+    file.take(64 * 1024).read_to_string(&mut head).is_ok()
+        && head.contains("\"metadataBaseFolder\"")
 }
 
 #[cfg(test)]
@@ -534,6 +559,27 @@ mod tests {
         // workspace with web assets beside it is a Rust project.
         touch(tmp.path(), "Cargo.toml");
         assert_eq!(detect_language(tmp.path()), "rust");
+    }
+
+    /// FEAT-0176: a Hop project is known by what Hop writes into its
+    /// `project-config.json`, ahead of any build manifest beside it; a
+    /// file of that name from something else is not one.
+    #[test]
+    fn a_hop_project_is_read_from_its_project_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("project-config.json"), "{\"name\": \"x\"}").unwrap();
+        assert_eq!(detect_language(tmp.path()), "");
+        touch(tmp.path(), "pom.xml");
+        assert_eq!(detect_language(tmp.path()), "java");
+        std::fs::write(
+            tmp.path().join("project-config.json"),
+            "{
+  \"metadataBaseFolder\" : \"${PROJECT_HOME}/metadata\"
+}",
+        )
+        .unwrap();
+        assert_eq!(detect_language(tmp.path()), "hop");
+        assert_eq!(language_name("hop"), "Apache Hop");
     }
 
     #[test]

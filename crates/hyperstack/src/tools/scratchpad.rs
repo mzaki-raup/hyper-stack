@@ -890,7 +890,15 @@ fn draw_level(ui: &mut egui::Ui, t: &Tree, folder: &str, acts: &mut Vec<SideAct>
                                 draw_level(ui, t, f, acts)
                             });
                         ui.spacing_mut().interact_size.y = saved_h;
-                        header.response
+                        // The header's own response is its layout's, which
+                        // only hovers: the row is given a click of its own,
+                        // over the picture and the name, or neither a click
+                        // nor a right-click reaches it (BUG-0118).
+                        ui.interact(
+                            header.response.rect,
+                            header_id.with("row"),
+                            egui::Sense::click(),
+                        )
                     })
                     .inner
                 });
@@ -2551,6 +2559,73 @@ mod tests {
                 });
             });
             harness.run();
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// BUG-0118: a folder's row answers the pointer. Its header was the
+    /// hover-only response of the row's layout since FEAT-0084, so a
+    /// right-click opened no menu (no Rename, no Delete) and a click on the
+    /// name did not fold it.
+    #[test]
+    fn a_folder_row_opens_its_menu_on_a_right_click() {
+        use std::sync::Arc;
+
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        use hs_core::paths::DataDir;
+        use hs_core::runtime::NoopWaker;
+        use hs_core::secrets::KdfParams;
+
+        let tmp = std::env::temp_dir().join(format!("hs-scratch-{}", hs_core::new_id()));
+        let paths = DataDir::resolve(Some(&tmp)).unwrap();
+        let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+        let s = &boot.services;
+        let theme = Theme::dark();
+        let folders = vec!["Design".to_string()];
+        let orders = std::collections::HashMap::new();
+        let collapsed = std::collections::HashSet::new();
+
+        for material in [true, false] {
+            let t = Tree {
+                notes: &[],
+                folders: &folders,
+                orders: &orders,
+                collapsed: &collapsed,
+                selected: None,
+                untitled: "Untitled",
+                theme: &theme,
+                s,
+                material,
+            };
+            let clicked = std::cell::Cell::new(false);
+            let mut harness = Harness::new_ui(|ui| {
+                hs_ui::icons::install_fonts(ui.ctx());
+                ui.horizontal(|ui| {
+                    let mut acts = Vec::new();
+                    draw_level(ui, &t, "", &mut acts);
+                    if acts.iter().any(|a| matches!(a, SideAct::Collapse(_))) {
+                        clicked.set(true);
+                    }
+                });
+            });
+            harness.run();
+            harness.get_by_label_contains("Design").click();
+            harness.run();
+            assert!(
+                clicked.get(),
+                "a click folds the folder (material {material})"
+            );
+            harness.get_by_label_contains("Design").click_secondary();
+            harness.run();
+            for key in ["scratchpad-rename", "delete", "scratchpad-new-folder"] {
+                let label = s.t(key);
+                assert!(
+                    harness.query_by_label_contains(&label).is_some(),
+                    "the menu has {label} (material {material})"
+                );
+            }
         }
 
         let _ = std::fs::remove_dir_all(&tmp);

@@ -463,8 +463,10 @@ fn get_started(ui: &mut egui::Ui, theme: &Theme, s: &Services, hub: &mut HomeHub
     while i < cards.len() {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            for (icon, title, hint, req) in cards.iter().skip(i).take(cols) {
-                if action_card(ui, theme, w, icon, &s.t(title), &s.t(hint)).clicked() {
+            for (n, (icon, title, hint, req)) in cards.iter().enumerate().skip(i).take(cols) {
+                // Each card its own colour, by its place (CR-0109).
+                let colour = hs_ui::palette8::by_index(n);
+                if action_card(ui, theme, w, icon, colour, &s.t(title), &s.t(hint)).clicked() {
                     hub.requests.push(req.clone());
                 }
             }
@@ -480,6 +482,7 @@ fn action_card(
     theme: &Theme,
     width: f32,
     icon: &str,
+    colour: egui::Color32,
     title: &str,
     hint: &str,
 ) -> egui::Response {
@@ -509,7 +512,7 @@ fn action_card(
         egui::Align2::LEFT_CENTER,
         icon,
         egui::FontId::proportional(24.0),
-        theme.accent,
+        colour,
     );
     ui.painter().text(
         egui::pos2(rect.left() + 52.0, rect.center().y - 9.0),

@@ -1016,6 +1016,9 @@ pub fn os_conn_icon(id: &str) -> ConnIcon {
 pub fn language_conn_icon(id: &str) -> ConnIcon {
     let glyph = language_icon(id);
     let name = match id {
+        // A folder found to be an Apache Hop project wears the mark the
+        // ETL activity gives it (FEAT-0176).
+        "hop" => return conn_icon("hop", ""),
         "rust" => "rust",
         "go" => "go",
         "c" => "c",
@@ -1802,6 +1805,8 @@ mod tests {
                 "{id} has neither a logo nor a deliberate glyph"
             );
         }
+        assert_eq!(language_conn_icon("hop").image, conn_icon("hop", "").image);
+        assert!(language_conn_icon("hop").image.is_some());
         assert_eq!(
             language_conn_icon("rust").image,
             Some("bytes://product/rust.svg")

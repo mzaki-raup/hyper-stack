@@ -150,11 +150,52 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.21.0
-Features : FEAT-0175
-Bugs : BUG-0117
-Change Request : CR-0108
+Version : v0.22.0
+Features : FEAT-0176
+Bugs : BUG-0118
+Change Request : CR-0109
 ```
+
+---
+
+## v0.22.0 — In-Progress
+
+> Three requests from the owner, 2026-12-09: Home's Get Started icons in
+> colour, the Hop mark on a Hop project in the Editor, and renaming and
+> deleting a Scratchpad folder - which turned out to be a menu that had
+> stopped opening.
+
+### BUG-0118 · Scratchpad: a folder's row takes no click, so its menu (New Folder, Rename, Delete) never opens
+- **State:** In-Progress · **Spec:** docs/tools/scratchpad.md (*Folders*: the header's right-click menu)
+- **Source:** owner, 2026-12-09: "In Scratchpad, Allow user to rename and delete folder also"; asked which part was missing, the owner answered "The menu does not work"
+- **Scope:** since FEAT-0084 drew the folder header by hand (`CollapsingState::show_header`), the response the row's click, drop and `context_menu` were hung on was the header layout's own, which only hovers. A right-click opened nothing and a click on the picture or the name did not fold the folder; only the caret did. The row is given a click of its own over the header's rect (`draw_level`). Rename and Delete themselves were always there behind the menu and are unchanged
+- [x] Test: a click on a folder's name folds it and a right-click shows New Folder, Rename and Delete, with Material icons on and off — 2026-12-09: `a_folder_row_opens_its_menu_on_a_right_click` (`hyperstack`, `scratchpad`); it failed first ("a click folds the folder")
+- [x] Fix — 2026-12-09: `ui.interact(header rect, …, Sense::click())` after the header and its body are drawn
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-09: all seven steps exit 0 on the batch's tree (fmt, clippy, the workspace tests, deny, the debug and release builds, `--self-test`)
+- [ ] App: `--data-dir ./tmp-data` — a folder renamed and one deleted from the menu — 2026-12-09, debug build, scratch folder: a folder Work added, and a click on its name folds it (it did not before). The menu was **not** seen: the GUI driver cannot open any right-click menu (GOTCHAS, *Headless and GUI Testing*), so Rename and Delete from it rest on the unit test until a hand tries them; the box stays open
+- [x] Docs: CHANGELOG · GOTCHAS — 2026-12-09
+
+### FEAT-0176 · Editor: a folder that is an Apache Hop project wears the Hop mark
+- **State:** Completed · **Spec:** docs/tools/editor.md (*Language*)
+- **Source:** owner, 2026-12-09: "When adding Hop project in editor, please make the project icon using Hop Icon. Maybe detect the project json, etc."
+- **Scope:** `projects::detect_language` answers `hop` for a folder whose `project-config.json` has Hop's `metadataBaseFolder` key, ahead of any build manifest beside it; `language_conn_icon("hop")` is the ETL activity's Hop mark and `language_name("hop")` is "Apache Hop". So the project's row, dashboard card, tab, header band and its Settings → Editor row wear the Hop logo, and so does a Git repository found to be one. Not a language to pick by hand: it is not in the Language dropdown or in any file's language list, only detected. A project saved before this keeps the language it has until Detect from the Folder is chosen for it (one saved with none is detected on the next start, as before)
+- [x] Spec: docs/tools/editor.md — 2026-12-09
+- [x] Code: `is_hop_project`, `detect_language`, `language_name` (hs-core); `language_conn_icon` (hs-ui) — 2026-12-09
+- [x] Test — 2026-12-09: `a_hop_project_is_read_from_its_project_config` (hs-core: another product's `project-config.json` is not one; Hop's wins over a `pom.xml`); `hosts_languages_and_clis_wear_their_products` (hs-ui) extended
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-09: all seven steps exit 0 on the batch's tree (fmt, clippy, the workspace tests, deny, the debug and release builds, `--self-test`)
+- [x] App: `--data-dir ./tmp-data` — a Hop project folder added in the Editor — 2026-12-09, debug build at 1736 x 900: the Hop samples folder wears the Hop logo in the Projects sidebar, on its tab and in the header band, which reads "Language : Apache Hop"; the Rust-less `proj` beside it keeps its plain folder. The folder was put into the scratch `projects.toml` with no language, so it was detected on start; Add Project Folder's own path (the same `detect_language` call on Save) was not driven, because its native folder chooser cannot be
+- [x] Docs: CHANGELOG · README — 2026-12-09
+
+### CR-0109 · Home: each Get Started card's icon in its own colour
+- **State:** Completed · **Spec:** docs/04-ui-design.md (Home, *Get Started*), .claude/rules/ui.md
+- **Source:** owner, 2026-12-09: "In Home Dashboard, make the Get started Icon multi color for each of it. (New workspace, Environments, New Connection, Open folder as project, New terminal, Quick Open, etc)"
+- **Scope:** the six cards' glyphs were all the accent. Each takes the colour of its place from the shared palette of eight (`palette8::by_index`), as a dashboard's summary figures do, so no two share one. The glyphs, the order and the cards are unchanged
+- [x] Spec: docs/04 · ui.md — 2026-12-09
+- [x] Change: `get_started` / `action_card` (`hyperstack`, `tools/home.rs`) — 2026-12-09
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-09: all seven steps exit 0 on the batch's tree (fmt, clippy, the workspace tests, deny, the debug and release builds, `--self-test`)
+- [x] App: `--data-dir ./tmp-data` — Home — 2026-12-09, debug build at 1736 x 900: blue, orange, green, violet, amber and cyan, one per card, in two rows of three; not looked at in a narrow window
+- [x] Docs: CHANGELOG · README screenshot (`home.png`) — 2026-12-09: retaken
+- **Notes:** no unit test: the change is one colour argument to a painter call, checked on screen.
 
 ---
 

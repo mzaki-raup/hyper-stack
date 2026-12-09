@@ -212,6 +212,10 @@ look for it in `crates/hs-ui/src/` first.
   (`palette8::by_index`), so two neighbours never share a colour; never
   the one accent for the whole row. In every activity (owner,
   2026-12-06) (CR-0106).
+- **Home's Get Started cards each wear their own colour:** a card's icon
+  takes the palette colour of its place (`palette8::by_index`), never the
+  one accent for all of them; a card added later takes the next (owner,
+  2026-12-09) (CR-0109).
 - **An Open Here card wears its tab's mark:** every card in a dashboard's
   Open Here section leads its title and subtitle with the same coloured
   icon its tab wears in the strip (a logo, a tool's picture, a Material

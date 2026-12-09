@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Fixed: GitHub's CI and Release workflows drop a half-cached DuckDB source folder after the cache restore, so the libduckdb-sys build no longer fails with "DirectoryNotEmpty" (BUG-0119)
 
 ## 0.173.0 — 2026-12-09
 

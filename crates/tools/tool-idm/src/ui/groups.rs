@@ -460,10 +460,9 @@ impl GroupsView {
                 // A directory has no admin console (§4.12).
                 let console = !cx.caps.directory;
                 if ui
-                    .add_enabled_ui(console, |ui| {
+                    .add_enabled(console, |ui: &mut egui::Ui| {
                         form::button(ui, theme, ph::ARROW_SQUARE_OUT, &cx.t("idm-console"))
                     })
-                    .inner
                     .tip_disabled(cx.t("idm-directory-no-console"))
                     .clicked()
                 {

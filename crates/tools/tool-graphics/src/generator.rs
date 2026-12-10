@@ -155,7 +155,7 @@ impl GeneratorState {
         {
             self.open_in_editor(cx);
         }
-        ui.add_enabled_ui(self.doc.is_some(), |ui| {
+        ui.add_enabled(self.doc.is_some(), |ui: &mut egui::Ui| {
             ui.menu_button(
                 format!("{} {}", hs_ui::icons::ph::EXPORT, s.t("gfx-gen-export")),
                 |ui| {
@@ -174,7 +174,8 @@ impl GeneratorState {
                         ui.close();
                     }
                 },
-            );
+            )
+            .response
         });
         if self.doc.is_some() {
             ui.separator();

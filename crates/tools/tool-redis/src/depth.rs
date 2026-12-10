@@ -635,9 +635,9 @@ impl RedisTool {
             (sh.bigkeys_running, sh.bigkeys_scanned, sh.bigkeys.clone())
         };
         hs_ui::form::centred_row_wrapped(ui, |ui| {
-            ui.label(s.t("redis-bigkeys-pattern"));
+            hs_ui::toolbar::label(ui, s.t("redis-bigkeys-pattern"));
             ui.add(hs_ui::form::line_edit(&mut self.depth.bigkeys_pattern).desired_width(200.0));
-            ui.label(s.t("redis-bigkeys-top"));
+            hs_ui::toolbar::label(ui, s.t("redis-bigkeys-top"));
             ui.add(egui::DragValue::new(&mut self.depth.bigkeys_top).range(5..=500));
             if running {
                 ui.spinner();
@@ -739,7 +739,7 @@ impl RedisTool {
         form::hint(ui, theme, &s.t("redis-bulk-hint"));
         ui.add_space(form::PANE_GAP);
         hs_ui::toolbar::sub_strip(ui, |ui| {
-            ui.label(s.t("redis-bulk-action"));
+            hs_ui::toolbar::label(ui, s.t("redis-bulk-action"));
             for (a, icon, key) in [
                 (BulkAction::Delete, ph::TRASH, "redis-bulk-delete"),
                 (BulkAction::Expire, ph::CLOCK_COUNTDOWN, "redis-bulk-expire"),
@@ -759,7 +759,7 @@ impl RedisTool {
         });
         ui.add_space(form::PANE_GAP);
         hs_ui::form::centred_row_wrapped(ui, |ui| {
-            ui.label(s.t("redis-bulk-pattern"));
+            hs_ui::toolbar::label(ui, s.t("redis-bulk-pattern"));
             ui.add(
                 hs_ui::form::line_edit(&mut self.depth.bulk_pattern)
                     .hint_text("session:*")
@@ -767,11 +767,11 @@ impl RedisTool {
             );
             match self.depth.bulk_action {
                 BulkAction::Expire => {
-                    ui.label(s.t("redis-bulk-seconds"));
+                    hs_ui::toolbar::label(ui, s.t("redis-bulk-seconds"));
                     ui.add(hs_ui::form::line_edit(&mut self.depth.bulk_secs).desired_width(90.0));
                 }
                 BulkAction::RenamePrefix => {
-                    ui.label(s.t("redis-bulk-to"));
+                    hs_ui::toolbar::label(ui, s.t("redis-bulk-to"));
                     ui.add(
                         hs_ui::form::line_edit(&mut self.depth.bulk_to)
                             .hint_text("archive:session:")
@@ -859,14 +859,14 @@ impl RedisTool {
         let on = self.shared.lock().pubsub_on;
         ui.add_space(form::PANE_GAP);
         hs_ui::form::centred_row_wrapped(ui, |ui| {
-            ui.label(s.t("redis-pubsub-channels"));
+            hs_ui::toolbar::label(ui, s.t("redis-pubsub-channels"));
             ui.add_enabled(
                 !on,
                 hs_ui::form::line_edit(&mut self.depth.sub_channels)
                     .hint_text("events, orders")
                     .desired_width(220.0),
             );
-            ui.label(s.t("redis-pubsub-patterns"));
+            hs_ui::toolbar::label(ui, s.t("redis-pubsub-patterns"));
             ui.add_enabled(
                 !on,
                 hs_ui::form::line_edit(&mut self.depth.sub_patterns)
@@ -912,7 +912,7 @@ impl RedisTool {
         });
         ui.add_space(form::PANE_GAP);
         hs_ui::form::centred_row_wrapped(ui, |ui| {
-            ui.label(s.t("redis-pubsub-publish"));
+            hs_ui::toolbar::label(ui, s.t("redis-pubsub-publish"));
             ui.add(
                 hs_ui::form::line_edit(&mut self.depth.pub_channel)
                     .hint_text("channel")
@@ -987,7 +987,7 @@ impl RedisTool {
         let streams: Vec<String> = self.shared.lock().tree.keys_with_kind(&KeyType::Stream);
         ui.add_space(form::PANE_GAP);
         hs_ui::form::centred_row_wrapped(ui, |ui| {
-            ui.label(s.t("redis-streams-key"));
+            hs_ui::toolbar::label(ui, s.t("redis-streams-key"));
             let shown = if self.depth.stream_key.is_empty() {
                 s.t("redis-streams-pick")
             } else {
@@ -1011,7 +1011,7 @@ impl RedisTool {
                     .hint_text(s.t("redis-streams-typed"))
                     .desired_width(220.0),
             );
-            ui.label(s.t("redis-streams-last"));
+            hs_ui::toolbar::label(ui, s.t("redis-streams-last"));
             ui.add(egui::DragValue::new(&mut self.depth.stream_count).range(10..=1000));
             if let Some(k) = picked {
                 self.depth.stream_key = k.clone();

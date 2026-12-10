@@ -578,3 +578,83 @@ fn a_read_only_connection_sends_no_write_at_all() {
         assert!(!seen.lock().iter().any(|s| s.method != "GET"));
     });
 }
+
+/// FEAT-0122: the projects column is filled from Redmine's
+/// `/projects.json`, a page at a time until `total_count` is held, and
+/// from Jira's `/project`; each project carries the key a query names it
+/// by and its name.
+#[test]
+fn redmine_and_jira_list_their_projects() {
+    runtime().block_on(async {
+        let (url, seen) = serve(vec![
+            ("GET", "/issues.json", 200, r#"{"issues":[]}"#.into()),
+            (
+                "GET",
+                "/projects.json?limit=100&offset=0",
+                200,
+                r#"{"projects":[{"identifier":"demo","name":"Demo"},{"identifier":"ops","name":"Operations"}],"total_count":3}"#.into(),
+            ),
+            (
+                "GET",
+                "/projects.json?limit=100&offset=2",
+                200,
+                r#"{"projects":[{"identifier":"web","name":"Website"}],"total_count":3}"#.into(),
+            ),
+        ])
+        .await;
+        let cfg = config(
+            "redmine",
+            &url,
+            false,
+            Auth::ApiKey {
+                header: "X-Redmine-API-Key".into(),
+                key: "k".into(),
+            },
+            TokenAs::Bearer,
+        );
+        let mut d = driver::connect(&cfg).await.expect("connect");
+        let projects = d.projects().await.expect("projects");
+        let listed: Vec<(&str, &str)> = projects
+            .iter()
+            .map(|p| (p.key.as_str(), p.name.as_str()))
+            .collect();
+        assert_eq!(
+            listed,
+            [("demo", "Demo"), ("ops", "Operations"), ("web", "Website")]
+        );
+        let pages = seen
+            .lock()
+            .iter()
+            .filter(|s| s.path.starts_with("/projects.json"))
+            .count();
+        assert_eq!(pages, 2, "one read per page, and none after the last");
+
+        let (url, _) = serve(vec![
+            ("GET", "/rest/api/2/serverInfo", 200, r#"{"version":"9.12.0"}"#.into()),
+            (
+                "GET",
+                "/rest/api/2/project",
+                200,
+                r#"[{"key":"OPS","name":"Operations"},{"key":"WEB","name":"Website"}]"#.into(),
+            ),
+        ])
+        .await;
+        let cfg = config(
+            "jira",
+            &url,
+            false,
+            Auth::Token {
+                user: String::new(),
+                token: "pat".into(),
+            },
+            TokenAs::Bearer,
+        );
+        let mut d = driver::connect(&cfg).await.expect("connect");
+        let projects = d.projects().await.expect("projects");
+        let listed: Vec<(&str, &str)> = projects
+            .iter()
+            .map(|p| (p.key.as_str(), p.name.as_str()))
+            .collect();
+        assert_eq!(listed, [("OPS", "Operations"), ("WEB", "Website")]);
+    });
+}

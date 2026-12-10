@@ -1824,14 +1824,13 @@ impl QueueTool {
         form::centred_row_wrapped(ui, |ui| {
             ui.spacing_mut().item_spacing.x = form::BUTTON_GAP;
             if ui
-                .add_enabled_ui(!self.read_only(), |ui| {
+                .add_enabled(!self.read_only(), |ui: &mut egui::Ui| {
                     form::primary_button(
                         ui,
                         theme,
                         &format!("{} {}", ph::PAPER_PLANE_RIGHT, s.t("queue-publish")),
                     )
                 })
-                .inner
                 .tip_disabled(reason)
                 .clicked()
             {

@@ -5136,17 +5136,18 @@ fn etl_detail(
         ui.add_space(form::ROW_GAP);
         form::centred_row_wrapped(ui, |ui| {
             let can_save = !draft.root.as_os_str().is_empty();
-            ui.add_enabled_ui(can_save, |ui| {
-                if form::primary_button(
-                    ui,
-                    theme,
-                    &format!("{} {}", hs_ui::icons::ph::FLOPPY_DISK, s.t("save")),
-                )
+            if ui
+                .add_enabled(can_save, |ui: &mut egui::Ui| {
+                    form::primary_button(
+                        ui,
+                        theme,
+                        &format!("{} {}", hs_ui::icons::ph::FLOPPY_DISK, s.t("save")),
+                    )
+                })
                 .clicked()
-                {
-                    save = true;
-                }
-            });
+            {
+                save = true;
+            }
             ui.add_space(form::BUTTON_GAP);
             if !is_new {
                 if form::button(ui, theme, hs_ui::icons::ph::TRASH, &s.t("delete")).clicked() {
@@ -5628,7 +5629,7 @@ fn reuse_credential_pick(
 /// Copy `from`'s user and secret into `draft`: the secret as a new vault
 /// entry of its own, so editing or deleting either connection later
 /// leaves the other's alone (FEAT-0125).
-fn reuse_credential(
+pub(crate) fn reuse_credential(
     s: &Services,
     draft: &mut ConnectionProfile,
     from: &crate::credentials::Row,
@@ -5889,10 +5890,9 @@ fn conn_detail(
             s.t("conn-test")
         };
         if ui
-            .add_enabled_ui(can_test && !busy, |ui| {
+            .add_enabled(can_test && !busy, |ui: &mut egui::Ui| {
                 form::button(ui, theme, hs_ui::icons::ph::PLUGS, &label)
             })
-            .inner
             .tip_disabled(if can_test {
                 s.t("conn-test-running")
             } else {
@@ -5906,10 +5906,9 @@ fn conn_detail(
         // opens is the profile on the form rather than a stale copy of it.
         let can_open = crate::launcher::tool_for_kind(&draft.kind).is_some();
         if ui
-            .add_enabled_ui(can_open, |ui| {
+            .add_enabled(can_open, |ui: &mut egui::Ui| {
                 form::button(ui, theme, hs_ui::icons::ph::PLUG, &s.t("conn-connect"))
             })
-            .inner
             .tip(s.t("conn-connect-tip"))
             .tip_disabled(s.t("conn-connect-not-openable"))
             .clicked()

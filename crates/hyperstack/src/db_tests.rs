@@ -615,3 +615,28 @@ fn allow_writes_does_not_carry_to_another_connection() {
         !offers(h, "Writes Allowed") && offers(h, "Allow Writes")
     });
 }
+
+/// BUG-0047: with a Design tab in front, New Query on the tab strip brings
+/// the query tab it makes to the front; the designer does not stay over it.
+#[test]
+fn a_new_query_comes_in_front_of_the_design_tab() {
+    use egui::accesskit::Role;
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("shop.db");
+    make_db(&db, false);
+    let boot = boot(tmp.path());
+    let s = &boot.services;
+    let p = profile("shop", &db);
+    let id = p.id.clone();
+    s.connections.write().upsert(p).unwrap();
+
+    let mut h = harness(s, id);
+    pump(&mut h, "the connection", |h| {
+        h.state().tool.current_connection().is_some()
+    });
+    assert!(!offers(&h, "Apply"), "no designer is open yet");
+    h.state_mut().command = Some("db.new_table".into());
+    pump(&mut h, "the designer in front", |h| offers(h, "Apply"));
+    h.get_by_role_and_label(Role::Button, "New Query").click();
+    pump(&mut h, "the query tab in front", |h| !offers(h, "Apply"));
+}

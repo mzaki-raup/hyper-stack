@@ -395,10 +395,9 @@ pub fn sidebar(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: 
         }
         let collection = t.state_collection();
         if ui
-            .add_enabled_ui(collection.is_some(), |ui| {
+            .add_enabled(collection.is_some(), |ui: &mut egui::Ui| {
                 form::button(ui, theme, ph::FOLDER_PLUS, &s.t("api-new-folder"))
             })
-            .inner
             .tip(s.t("api-new-folder"))
             .clicked()
             && let Some(c) = collection

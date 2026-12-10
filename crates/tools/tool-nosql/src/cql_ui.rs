@@ -169,23 +169,22 @@ impl CqlConsole {
             }
             let next = c.summary.as_ref().is_some_and(|s| s.next_page.is_some());
             if ui
-                .add_enabled_ui(can_back, |ui| {
+                .add_enabled(can_back, |ui: &mut egui::Ui| {
                     hs_ui::toolbar::btn(ui, theme, ph::CARET_LEFT, &s.t("nosql-previous-page"))
                 })
-                .inner
                 .clicked()
             {
                 out.push(Request::Previous);
             }
-            ui.label(
+            hs_ui::toolbar::label(
+                ui,
                 s.i18n
                     .t_args("nosql-page-number", &[("n", &page_no.to_string())]),
             );
             if ui
-                .add_enabled_ui(next, |ui| {
+                .add_enabled(next, |ui: &mut egui::Ui| {
                     hs_ui::toolbar::btn(ui, theme, ph::CARET_RIGHT, &s.t("nosql-next-page"))
                 })
-                .inner
                 .clicked()
             {
                 out.push(Request::Next);

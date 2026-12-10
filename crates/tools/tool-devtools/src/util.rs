@@ -214,8 +214,9 @@ pub fn button_if(
     icon: &str,
     label: &str,
 ) -> egui::Response {
-    ui.add_enabled_ui(enabled, |ui| hs_ui::form::button(ui, theme, icon, label))
-        .inner
+    ui.add_enabled(enabled, |ui: &mut egui::Ui| {
+        hs_ui::form::button(ui, theme, icon, label)
+    })
 }
 
 /// The peek and Save to Environment… buttons, laid out in the caller's row.
@@ -293,4 +294,39 @@ pub fn result(
 /// text instead of round-tripping it through a sorted map).
 pub fn pretty_json(text: &str) -> String {
     hs_core::fmt::pretty_json(text).unwrap_or_else(|| text.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// BUG-0126: a button that may be disabled moves to the next row of a
+    /// wrapping row when it does not fit, in either state; it never runs
+    /// past the row's right edge.
+    #[test]
+    fn a_button_that_may_be_disabled_moves_to_the_next_row() {
+        let theme = Theme::dark();
+        let ctx = egui::Context::default();
+        for enabled in [true, false] {
+            let (mut edge, mut right) = (0.0, 0.0);
+            for _ in 0..3 {
+                let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    ui.allocate_ui(egui::vec2(260.0, 200.0), |ui| {
+                        ui.set_max_width(260.0);
+                        edge = ui.max_rect().right();
+                        let row = hs_ui::form::centred_row_wrapped(ui, |ui| {
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                            for label in
+                                ["Generate Key Pair", "Copy Public Key", "Save Private Key"]
+                            {
+                                button_if(ui, &theme, enabled, "", label);
+                            }
+                        });
+                        right = row.response.rect.right();
+                    });
+                });
+            }
+            assert!(right <= edge + 0.5, "the row runs to {right}, past {edge}");
+        }
+    }
 }

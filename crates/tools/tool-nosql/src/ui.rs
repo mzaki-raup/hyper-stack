@@ -2304,7 +2304,7 @@ impl NoSqlTool {
                     filter: self.state.filter.clone(),
                 });
             }
-            ui.label(s.t("nosql-limit"));
+            hs_ui::toolbar::label(ui, s.t("nosql-limit"));
             let mut limit = if self.state.limit > 0 {
                 self.state.limit
             } else {
@@ -2331,29 +2331,28 @@ impl NoSqlTool {
                 (true, true)
             };
             if ui
-                .add_enabled_ui(can_back, |ui| {
+                .add_enabled(can_back, |ui: &mut egui::Ui| {
                     hs_ui::toolbar::btn(ui, theme, ph::CARET_LEFT, &s.t("nosql-previous-page"))
                         .tip(s.t("nosql-previous"))
                 })
-                .inner
                 .clicked()
             {
                 self.previous_page();
             }
             if by_state {
-                ui.label(
+                hs_ui::toolbar::label(
+                    ui,
                     s.i18n
                         .t_args("nosql-page-number", &[("n", &self.page_no.to_string())]),
                 );
             } else {
-                ui.label(format!("{}", self.state.skip));
+                hs_ui::toolbar::label(ui, format!("{}", self.state.skip));
             }
             if ui
-                .add_enabled_ui(can_next, |ui| {
+                .add_enabled(can_next, |ui: &mut egui::Ui| {
                     hs_ui::toolbar::btn(ui, theme, ph::CARET_RIGHT, &s.t("nosql-next-page"))
                         .tip(s.t("nosql-next"))
                 })
-                .inner
                 .clicked()
             {
                 self.next_page();
@@ -2373,11 +2372,9 @@ impl NoSqlTool {
             // Not offered for Cassandra, and drawn disabled with the reason
             // (nosql.md, *Cassandra*).
             let bulk = self.kind.is_none_or(StoreKind::has_delete_matching);
-            let delete_matching = ui
-                .add_enabled_ui(bulk, |ui| {
-                    hs_ui::toolbar::btn(ui, theme, ph::TRASH, &s.t("nosql-delete-matching"))
-                })
-                .inner;
+            let delete_matching = ui.add_enabled(bulk, |ui: &mut egui::Ui| {
+                hs_ui::toolbar::btn(ui, theme, ph::TRASH, &s.t("nosql-delete-matching"))
+            });
             let delete_matching = if bulk {
                 delete_matching
             } else {

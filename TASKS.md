@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.22.1
 Features : FEAT-0176
-Bugs : BUG-0121
+Bugs : BUG-0122
 Change Request : CR-0109
 ```
 
@@ -176,7 +176,7 @@ Change Request : CR-0109
 ### BUG-0120 · `cargo deny` fails: serde 1.0.229 was yanked
 - **State:** In-Progress · **Spec:** —
 - **Source:** found 2026-12-09 in GitHub run 48302019842 (BUG-0119's check): `error[yanked]` for `serde`, `serde_core` and `serde_derive` 1.0.229, `advisories FAILED`
-- **Scope:** crates.io yanked serde 1.0.229; 1.0.230 is out. `cargo update -p serde -p serde_core -p serde_derive` moves the lock file to 1.0.230 and nothing else. A yank, not a security advisory: no vulnerable path is involved. Forgejo's gate would have failed the same way on its next run. A local `cargo deny check` had said `advisories ok` on the old lock until `cargo deny fetch` refreshed its index
+- **Scope:** crates.io yanked serde 1.0.229; 1.0.230 is out. `cargo update -p serde -p serde_core -p serde_derive` moves the lock file to 1.0.230 and nothing else. A yank, not a security advisory: no vulnerable path is involved. Forgejo's gate would have failed the same way on its next run. A local `cargo deny check` said `advisories ok` on the old lock
 - [x] Fix: Cargo.lock to serde 1.0.230 — 2026-12-09
 - [x] `cargo deny check` (after `cargo deny fetch`): advisories, bans, licenses and sources ok — 2026-12-09
 - [x] Gate: Forgejo CI on the branch (fmt · clippy · tests -j 4 · deny · builds · --self-test) — 2026-12-10: run 2870 green
@@ -184,14 +184,24 @@ Change Request : CR-0109
 - [x] Docs: CHANGELOG · GOTCHAS — 2026-12-09
 
 ### BUG-0121 · A NoSQL test counts the error sentences before they have all arrived
-- **State:** In-Progress · **Spec:** —
+- **State:** Completed · **Spec:** —
 - **Source:** found 2026-12-09/10: `a_cluster_that_does_not_answer_is_an_error_state_with_a_way_back` failed in Forgejo run 2867 (2 of 4), GitHub CI 48345310162 (3 of 4) and GitHub Release 48358906110 (1 of 4), which kept v0.173.1 off GitHub; the owner, 2026-12-10: "Yes, fix the test"
 - **Scope:** the test waited until the "Nothing answered" sentence was on screen once, then asserted all four places (the Overview and the column's three sections) carry it. Each is its own read against the closed port and is refused on its own time, so on a busy runner some had not landed. The test now steps until four are there (ten seconds at most) and still asserts four. The app is unchanged
 - [x] Test: run 20 times in a row, all pass — 2026-12-10: 20 of 20 (it also passed locally before the change; the failures were on loaded runners)
 - [x] Gate: Forgejo CI on the branch (fmt · clippy · tests -j 4 · deny · builds · --self-test) — 2026-12-10: run 2872 green
-- [ ] Check: GitHub CI on `main` after the merge goes green
+- [x] Check: GitHub CI on `main` after the merge goes green — 2026-12-10, run 48456346550: Tests passed (the test among them). The run went red after that in the dependency audit, on another yank: BUG-0122
 - [x] Docs: CHANGELOG · GOTCHAS — 2026-12-10
 - **Notes:** no change to what the test proves: the count it asserts is still four.
+
+### BUG-0122 · `cargo deny` fails again: ecdsa 0.17.0 and p521 0.14.0 were yanked (RUSTSEC-2026-0662)
+- **State:** In-Progress · **Spec:** —
+- **Source:** found 2026-12-10 in GitHub run 48456346550: `error[yanked]` for `ecdsa` 0.17.0 (through `p256`/`p384`/`p521`, `russh` and `ssh-key`), `advisories FAILED`
+- **Scope:** crates.io yanked ecdsa 0.17.0; `cargo update -p ecdsa` moves the lock file to ecdsa 0.17.1 and, with it, elliptic-curve 0.14.1 to 0.14.3. Nothing else changes. A yank, not a security advisory. These are in the SSH key path, so the workspace tests are the check. The local `cargo deny check` did not report this yank on the old lock file, even after `cargo deny fetch`; the crates.io index did (`ecdsa 0.17.0 yanked: true`)
+- [x] Fix: Cargo.lock to ecdsa 0.17.1 / elliptic-curve 0.14.3 / p521 0.14.1 — 2026-12-10; every registry crate in the lock file (1,071) then checked against the crates.io index: none yanked
+- [x] Gate: Forgejo CI on the branch (fmt · clippy · tests -j 4 · deny · builds · --self-test) — 2026-12-10: run 2875 green (run 2874, ecdsa alone, failed the audit on p521)
+- [ ] Check: GitHub CI on `main` after the merge goes green
+- [x] Docs: CHANGELOG · GOTCHAS — 2026-12-10
+- **Notes:** the first push (ecdsa alone) failed Forgejo run 2874 in the audit: `p521` 0.14.0 is yanked too and carries RUSTSEC-2026-0662 - with ecdsa 0.17.0, deterministically signing a *prehash* of 66 bytes or more can leak a P-521 private key. Every release since at least v0.100.0 shipped that pair, so the exposure was checked rather than assumed: `p521` is reached only through `russh`/`ssh-key`, whose ECDSA signer calls `SigningKey::try_sign(message)` (`ssh-key` 0.7.0-rc.11, `signature.rs`), the ordinary SHA-512 path the advisory says is unaffected ("Keys used exclusively for ordinary P-521/SHA-512 signing can stay in use"); nothing in the workspace calls `sign_prehash` or `SshSig`. So a P-521 key used for SSH login from HyperStack does not need rotating on this account. Read from the sources, not tested.
 
 ---
 

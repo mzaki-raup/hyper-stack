@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.22.1
 Features : FEAT-0176
-Bugs : BUG-0122
+Bugs : BUG-0123
 Change Request : CR-0109
 ```
 
@@ -174,13 +174,13 @@ Change Request : CR-0109
 - **Notes:** no unit test: the fault is in a GitHub-hosted runner's cache, and GitHub CI runs only on `main`/`beta`, so the post-merge run is the test. Re-publishing the missing versions on GitHub (v0.169.1 to v0.173.0) is a separate step that waits for the owner's yes.
 
 ### BUG-0120 · `cargo deny` fails: serde 1.0.229 was yanked
-- **State:** In-Progress · **Spec:** —
+- **State:** Completed · **Spec:** —
 - **Source:** found 2026-12-09 in GitHub run 48302019842 (BUG-0119's check): `error[yanked]` for `serde`, `serde_core` and `serde_derive` 1.0.229, `advisories FAILED`
 - **Scope:** crates.io yanked serde 1.0.229; 1.0.230 is out. `cargo update -p serde -p serde_core -p serde_derive` moves the lock file to 1.0.230 and nothing else. A yank, not a security advisory: no vulnerable path is involved. Forgejo's gate would have failed the same way on its next run. A local `cargo deny check` said `advisories ok` on the old lock
 - [x] Fix: Cargo.lock to serde 1.0.230 — 2026-12-09
 - [x] `cargo deny check` (after `cargo deny fetch`): advisories, bans, licenses and sources ok — 2026-12-09
 - [x] Gate: Forgejo CI on the branch (fmt · clippy · tests -j 4 · deny · builds · --self-test) — 2026-12-10: run 2870 green
-- [ ] Check: the GitHub `ci.yml` run on `main` after the merge goes green
+- [x] Check: the GitHub `ci.yml` run on `main` after the merge goes green — 2026-12-10: run 48480238821 green on `27309a3`, the audit among its steps (the two runs before it went red on other causes: BUG-0121, BUG-0122)
 - [x] Docs: CHANGELOG · GOTCHAS — 2026-12-09
 
 ### BUG-0121 · A NoSQL test counts the error sentences before they have all arrived
@@ -194,14 +194,24 @@ Change Request : CR-0109
 - **Notes:** no change to what the test proves: the count it asserts is still four.
 
 ### BUG-0122 · `cargo deny` fails again: ecdsa 0.17.0 and p521 0.14.0 were yanked (RUSTSEC-2026-0662)
-- **State:** In-Progress · **Spec:** —
+- **State:** Completed · **Spec:** —
 - **Source:** found 2026-12-10 in GitHub run 48456346550: `error[yanked]` for `ecdsa` 0.17.0 (through `p256`/`p384`/`p521`, `russh` and `ssh-key`), `advisories FAILED`
 - **Scope:** crates.io yanked ecdsa 0.17.0; `cargo update -p ecdsa` moves the lock file to ecdsa 0.17.1 and, with it, elliptic-curve 0.14.1 to 0.14.3. Nothing else changes. A yank, not a security advisory. These are in the SSH key path, so the workspace tests are the check. The local `cargo deny check` did not report this yank on the old lock file, even after `cargo deny fetch`; the crates.io index did (`ecdsa 0.17.0 yanked: true`)
 - [x] Fix: Cargo.lock to ecdsa 0.17.1 / elliptic-curve 0.14.3 / p521 0.14.1 — 2026-12-10; every registry crate in the lock file (1,071) then checked against the crates.io index: none yanked
 - [x] Gate: Forgejo CI on the branch (fmt · clippy · tests -j 4 · deny · builds · --self-test) — 2026-12-10: run 2875 green (run 2874, ecdsa alone, failed the audit on p521)
-- [ ] Check: GitHub CI on `main` after the merge goes green
+- [x] Check: GitHub CI on `main` after the merge goes green — 2026-12-10: run 48480238821 green on `27309a3`, the first green GitHub CI run since 2026-12-07
 - [x] Docs: CHANGELOG · GOTCHAS — 2026-12-10
 - **Notes:** the first push (ecdsa alone) failed Forgejo run 2874 in the audit: `p521` 0.14.0 is yanked too and carries RUSTSEC-2026-0662 - with ecdsa 0.17.0, deterministically signing a *prehash* of 66 bytes or more can leak a P-521 private key. Every release since at least v0.100.0 shipped that pair, so the exposure was checked rather than assumed: `p521` is reached only through `russh`/`ssh-key`, whose ECDSA signer calls `SigningKey::try_sign(message)` (`ssh-key` 0.7.0-rc.11, `signature.rs`), the ordinary SHA-512 path the advisory says is unaffected ("Keys used exclusively for ordinary P-521/SHA-512 signing can stay in use"); nothing in the workspace calls `sign_prehash` or `SshSig`. So a P-521 key used for SSH login from HyperStack does not need rotating on this account. Read from the sources, not tested.
+
+### BUG-0123 · GitHub Release still fails in the packaging build: the `--target` build has its own DuckDB source folder
+- **State:** In-Progress · **Spec:** docs/09-ci-cd-and-updates.md §10.2
+- **Source:** found 2026-12-10 in GitHub Release run 48484975656 (v0.173.2): Formatting, Clippy and Tests passed, then *Build, package and sign* failed in `libduckdb-sys` with "unpacking bundled DuckDB sources: DirectoryNotEmpty (145)"
+- **Scope:** BUG-0119's step cleans `target/duckdb-sources` only. `libduckdb-sys` puts the folder one level above the profile folder, so `cargo build --release --target x86_64-pc-windows-msvc` in `scripts/build-and-package.ps1` uses `target/x86_64-pc-windows-msvc/duckdb-sources`, which the restored cache also brings back without `.complete`. The step now cleans `target/duckdb-sources` and every `target/*/duckdb-sources`. `release.yml` only: `ci.yml` never builds with `--target`
+- [x] Fix: the clean-up step in `.github/workflows/release.yml` covers `target/*/duckdb-sources` — 2026-12-10; the script run on a scratch tree removes a folder without `.complete` and a staging folder under `target/<triple>/` and keeps the complete ones
+- [ ] Gate: Forgejo CI on the branch
+- [ ] Check: a GitHub Release run gets past *Build, package and sign* and publishes
+- [x] Docs: CHANGELOG · GOTCHAS · docs/09 — 2026-12-10
+- **Notes:** the cause is read from `libduckdb-sys` 1.20000.1's `src/build_paths.rs` (`sources_root` is the profile folder's parent) and the failing step; the runner's folder itself was not inspected. A failed run saves no cache, so the bad one stays until a run succeeds. The Check needs a release dispatched on GitHub, which waits for the owner's word.
 
 ---
 

@@ -74,14 +74,18 @@ jobs:
       # libduckdb-sys unpacks DuckDB's sources under target/duckdb-sources and
       # only skips the unpack when the folder holds `.complete`. A cache can
       # bring the folder back without that marker, and the build script's
-      # rename then fails with "DirectoryNotEmpty (145)" (BUG-0119).
+      # rename then fails with "DirectoryNotEmpty (145)" (BUG-0119). The folder
+      # sits one level above the profile folder, so the packaging build
+      # (`--target`) has its own under target/<triple>/ (BUG-0123).
       - name: Drop half-cached DuckDB sources
         run: |
-          $root = "target/duckdb-sources"
-          if (Test-Path $root) {
-            Get-ChildItem $root -Directory -Force |
-              Where-Object { $_.Name -like '.duckdb-unpack-*' -or -not (Test-Path (Join-Path $_.FullName '.complete')) } |
-              ForEach-Object { Write-Host "removing $($_.FullName)"; Remove-Item $_.FullName -Recurse -Force }
+          $roots = @("target/duckdb-sources") + @(Get-ChildItem target -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "duckdb-sources" })
+          foreach ($root in $roots) {
+            if (Test-Path $root) {
+              Get-ChildItem $root -Directory -Force |
+                Where-Object { $_.Name -like '.duckdb-unpack-*' -or -not (Test-Path (Join-Path $_.FullName '.complete')) } |
+                ForEach-Object { Write-Host "removing $($_.FullName)"; Remove-Item $_.FullName -Recurse -Force }
+            }
           }
 
       - name: Formatting

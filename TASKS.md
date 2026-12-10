@@ -158,10 +158,12 @@ Change Request : CR-0109
 
 ---
 
-## v0.22.1 — In-Progress
+## v0.22.1 — Done 2026-12-10
 
 > The owner, 2026-12-09: "Can you check why build and release in github
 > failed since 2 days ago".
+
+> **Shipped in:** app v0.173.2, 2026-12-10 (the first GitHub release since v0.169.0).
 
 ### BUG-0119 · GitHub CI and Release fail in Clippy: libduckdb-sys cannot unpack over a half-cached source folder
 - **State:** Completed · **Spec:** docs/09-ci-cd-and-updates.md (the GitHub mirror's workflows)
@@ -204,14 +206,14 @@ Change Request : CR-0109
 - **Notes:** the first push (ecdsa alone) failed Forgejo run 2874 in the audit: `p521` 0.14.0 is yanked too and carries RUSTSEC-2026-0662 - with ecdsa 0.17.0, deterministically signing a *prehash* of 66 bytes or more can leak a P-521 private key. Every release since at least v0.100.0 shipped that pair, so the exposure was checked rather than assumed: `p521` is reached only through `russh`/`ssh-key`, whose ECDSA signer calls `SigningKey::try_sign(message)` (`ssh-key` 0.7.0-rc.11, `signature.rs`), the ordinary SHA-512 path the advisory says is unaffected ("Keys used exclusively for ordinary P-521/SHA-512 signing can stay in use"); nothing in the workspace calls `sign_prehash` or `SshSig`. So a P-521 key used for SSH login from HyperStack does not need rotating on this account. Read from the sources, not tested.
 
 ### BUG-0123 · GitHub Release still fails in the packaging build: the `--target` build has its own DuckDB source folder
-- **State:** In-Progress · **Spec:** docs/09-ci-cd-and-updates.md §10.2
+- **State:** Completed · **Spec:** docs/09-ci-cd-and-updates.md §10.2
 - **Source:** found 2026-12-10 in GitHub Release run 48484975656 (v0.173.2): Formatting, Clippy and Tests passed, then *Build, package and sign* failed in `libduckdb-sys` with "unpacking bundled DuckDB sources: DirectoryNotEmpty (145)"
 - **Scope:** BUG-0119's step cleans `target/duckdb-sources` only. `libduckdb-sys` puts the folder one level above the profile folder, so `cargo build --release --target x86_64-pc-windows-msvc` in `scripts/build-and-package.ps1` uses `target/x86_64-pc-windows-msvc/duckdb-sources`, which the restored cache also brings back without `.complete`. The step now cleans `target/duckdb-sources` and every `target/*/duckdb-sources`. `release.yml` only: `ci.yml` never builds with `--target`
 - [x] Fix: the clean-up step in `.github/workflows/release.yml` covers `target/*/duckdb-sources` — 2026-12-10; the script run on a scratch tree removes a folder without `.complete` and a staging folder under `target/<triple>/` and keeps the complete ones
 - [x] Gate: Forgejo CI on the branch — 2026-12-10: run 2877 green
-- [ ] Check: a GitHub Release run gets past *Build, package and sign* and publishes
+- [x] Check: a GitHub Release run gets past *Build, package and sign* and publishes — 2026-12-10: run 48517369777 (dispatched for `v0.173.2` on the owner's word) passed every step and published v0.173.2 with its six assets; the step's log shows it removing `target/duckdb-sources/456b4ceebba9353f` and `target/x86_64-pc-windows-msvc/duckdb-sources/456b4ceebba9353f`
 - [x] Docs: CHANGELOG · GOTCHAS · docs/09 — 2026-12-10
-- **Notes:** the cause is read from `libduckdb-sys` 1.20000.1's `src/build_paths.rs` (`sources_root` is the profile folder's parent) and the failing step; the runner's folder itself was not inspected. A failed run saves no cache, so the bad one stays until a run succeeds. The Check needs a release dispatched on GitHub, which waits for the owner's word.
+- **Notes:** the cause is read from `libduckdb-sys` 1.20000.1's `src/build_paths.rs` (`sources_root` is the profile folder's parent) and the failing step; the runner's folder itself was not inspected. A failed run saves no cache, so the bad one stays until a run succeeds. The run's log confirmed the cause: the cache restores both folders without `.complete`. GitHub has no release for v0.169.1 to v0.173.1; those were not re-published.
 
 ---
 

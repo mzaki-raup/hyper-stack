@@ -5629,7 +5629,7 @@ fn reuse_credential_pick(
 /// Copy `from`'s user and secret into `draft`: the secret as a new vault
 /// entry of its own, so editing or deleting either connection later
 /// leaves the other's alone (FEAT-0125).
-fn reuse_credential(
+pub(crate) fn reuse_credential(
     s: &Services,
     draft: &mut ConnectionProfile,
     from: &crate::credentials::Row,

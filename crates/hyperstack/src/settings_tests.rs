@@ -1090,3 +1090,89 @@ fn inbucket_names_its_mailboxes_and_smtp4dev_does_not() {
         ["ada", "barbara"]
     );
 }
+
+/// FEAT-0125: reusing a saved credential copies its secret into a vault
+/// entry of its own with the same value, leaves the source's entry as it
+/// was, and writes the value nowhere in the data folder.
+#[test]
+fn a_reused_credential_is_a_new_vault_entry_with_the_same_value() {
+    use crate::credentials::Password;
+    use secrecy::ExposeSecret;
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let s = &boot.services;
+    s.secrets
+        .initialize(&secrecy::SecretString::from("master".to_string()))
+        .unwrap();
+    let typed = "reuse-pw-9c41e7aa";
+    let source = s
+        .secrets
+        .create(
+            "Bench Redis: password",
+            &secrecy::SecretString::from(typed.to_string()),
+        )
+        .unwrap();
+    let mut saved = ConnectionProfile {
+        name: "Bench Redis".into(),
+        kind: "redis".into(),
+        ..Default::default()
+    };
+    assert!(crate::credentials::apply(
+        &mut saved,
+        "",
+        "admin",
+        &source.to_string_ref()
+    ));
+    let from = crate::credentials::row(&saved).expect("the source is listed");
+
+    let mut draft = ConnectionProfile {
+        name: "Second Redis".into(),
+        kind: "redis".into(),
+        ..Default::default()
+    };
+    let mut effects = Vec::new();
+    settings_ui::reuse_credential(s, &mut draft, &from, &mut effects);
+    let row = crate::credentials::row(&draft).expect("the draft is listed");
+    assert_eq!(row.user, "admin");
+    let Password::Vault(copy) = row.password else {
+        panic!("the draft keeps a vault reference: {:?}", row.password);
+    };
+    assert_ne!(copy, source, "the copy is an entry of its own");
+    assert_eq!(s.secrets.get(&copy).unwrap().expose_secret(), typed);
+    assert_eq!(s.secrets.get(&source).unwrap().expose_secret(), typed);
+    assert_eq!(s.secrets.list().unwrap().len(), 2);
+    // Deleting the copy leaves the source's secret where it was.
+    s.secrets.delete(&copy).unwrap();
+    assert_eq!(s.secrets.get(&source).unwrap().expose_secret(), typed);
+
+    // A locked vault copies nothing and says so.
+    s.secrets.lock();
+    let mut locked = ConnectionProfile {
+        name: "Third Redis".into(),
+        kind: "redis".into(),
+        ..Default::default()
+    };
+    effects.clear();
+    settings_ui::reuse_credential(s, &mut locked, &from, &mut effects);
+    assert!(
+        crate::credentials::row(&locked).is_none_or(|r| r.password == Password::None),
+        "nothing is written while the vault is locked"
+    );
+    let unlock_first = s.t("settings-vault-unlock-first");
+    assert!(
+        effects.iter().any(|e| matches!(
+            e,
+            settings_ui::SettingsEffect::Toast(hs_core::tool::ToastLevel::Warning, text)
+                if *text == unlock_first
+        )),
+        "the refusal is said in a toast"
+    );
+    for file in files_under(dir.path()) {
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains(typed),
+            "{} holds the secret",
+            file.display()
+        );
+    }
+}

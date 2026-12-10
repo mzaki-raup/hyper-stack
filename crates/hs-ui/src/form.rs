@@ -1396,12 +1396,13 @@ pub(crate) fn sized_button(
     name: &str,
 ) -> egui::Response {
     let h = field_height(ui);
-    let r = ui
-        .scope(|ui| {
-            ui.spacing_mut().button_padding = BUTTON_PADDING;
-            ui.add(button.min_size(Vec2::new(0.0, h)))
-        })
-        .inner;
+    // Added to the row itself, never inside a scope: a wrapping row moves
+    // a widget down only when it is not the first of its `Ui`, and a scope
+    // is a new `Ui`, so a button in one ran past the row (BUG-0124).
+    let saved = ui.spacing().button_padding;
+    ui.spacing_mut().button_padding = BUTTON_PADDING;
+    let r = ui.add(button.min_size(Vec2::new(0.0, h)));
+    ui.spacing_mut().button_padding = saved;
     let enabled = r.enabled();
     let name = name.to_owned();
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, &name));
@@ -1922,6 +1923,38 @@ mod tests {
         });
         assert!((plain - primary).abs() < 0.5, "{plain} vs {primary}");
         assert!((plain - danger).abs() < 0.5, "{plain} vs {danger}");
+    }
+
+    /// BUG-0124: a button that does not fit what is left of a wrapping row
+    /// moves to the next row; it never runs past the row's right edge.
+    #[test]
+    fn a_button_that_does_not_fit_a_wrapping_row_moves_to_the_next_row() {
+        let theme = Theme::dark();
+        let (edge, rects) = settled(|ui, out: &mut (f32, Vec<egui::Rect>)| {
+            ui.allocate_ui(egui::vec2(300.0, 200.0), |ui| {
+                ui.set_max_width(300.0);
+                out.0 = ui.max_rect().right();
+                centred_row_wrapped(ui, |ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    for label in ["Open in Browser", "Save Message", "Copy Message ID"] {
+                        out.1.push(button(ui, &theme, "", label).rect);
+                    }
+                    out.1.push(
+                        ui.add_enabled(false, |ui: &mut egui::Ui| {
+                            button(ui, &theme, "", "Copy Link")
+                        })
+                        .rect,
+                    );
+                });
+            });
+        });
+        for r in &rects {
+            assert!(r.right() <= edge + 0.5, "{r:?} runs past {edge}");
+        }
+        assert!(
+            rects[2].top() > rects[0].bottom(),
+            "the third button stays on the first row: {rects:?}"
+        );
     }
 
     /// One frame with the pointer at `pointer` (if any); the row's rect

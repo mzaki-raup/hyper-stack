@@ -3136,7 +3136,8 @@ impl Tool for LogsTool {
                 .spec
                 .as_ref()
                 .is_some_and(SourceSpec::counts_bytes);
-            ui.label(
+            hs_ui::toolbar::label(
+                ui,
                 egui::RichText::new(size_facet(counts_bytes, bytes, lines, &s.t("logs-lines")))
                     .small()
                     .color(theme.text_muted),
@@ -3188,7 +3189,7 @@ impl Tool for LogsTool {
                 }
             }
             ui.separator();
-            ui.label(s.t("logs-format"));
+            hs_ui::toolbar::label(ui, s.t("logs-format"));
             let mut chosen = self.state.format;
             egui::ComboBox::from_id_salt("logs-format")
                 .selected_text(if chosen == Format::Auto {

@@ -89,12 +89,26 @@ and its address; the grip to reorder; right-click Open, Edit, Delete
   letters) - newest first, with the status line under it (count
   and unread). A server with **mailboxes** (smtp4dev, Inbucket) has a
   `form::pick_field` for the mailbox above the search field (§4.2).
+  The column opens at six tenths of the pane (420 px at least, and never
+  past the cap) and can be dragged from 360 px up to the width that
+  still leaves the message column room for its five sub-tabs with their
+  labels (`message::min_width`, the rule of CR-0069); at the smallest
+  window that cap is what sets its width, and the table's columns that
+  no longer fit are reached by the `DataTable`'s own sideways scroll. A
+  pane too narrow for
+  both columns keeps the list's width apart, so the narrower first frame
+  of a start-up does not set the width a restored tab keeps (BUG-0124).
 - **The message** (right, beside the list, where long content has room -
   owner, 2026-11-07): the structured header (the heading, a rule, the
   subject led by a coloured envelope, a rule), the header facts in a
   `form::detail_table` (From, To, Cc, Bcc, Reply-To, Date, Size, Tags
   where the server has them), then the sub-tabs of §4.3 and the action
   row. Nothing picked says so ("Pick a message to read it here.").
+  The action row wraps inside the column, each button whole, and the
+  body above it gives up the height the row then takes, so its last row
+  never sits on the pane's bottom edge. The HTML sub-tab scrolls in the
+  body's room when its preview, links and source do not fit a short
+  pane, rather than push the action row off it (BUG-0124).
 - `hs_ui::env_banner` and the 2 px frame when the server's environment is
   protected; every write verb is then refused until Allow Writes (§6).
 

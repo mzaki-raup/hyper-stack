@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- CI: the GitHub release workflow also clears a half-cached DuckDB source folder under `target/<triple>/`, where the packaging build (`--target`) keeps its own; the v0.173.2 release run failed there after its tests passed (BUG-0123).
 
 ## 0.173.2 — 2026-12-10
 

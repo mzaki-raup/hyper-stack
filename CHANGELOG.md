@@ -11,9 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Fixed: a button or menu button that can be disabled moves to the next row of a wrapping row like any other, in every activity. Thirty controls sat in a layout of their own, where a full row made them run past its edge instead: API Client's New Folder, Git's Branch / Merge / Rebase / Stash / Tag / Flow and the forge lists' Load More and Create, NoSQL's Previous / Next / Delete Matching (and the CQL and Search tabs' paging and Cancel / More), Identity's write buttons and Console, Queue's Publish, the Editor's Save, Analytics' Export and Save buttons, the diagram generator's Export, Devtools' disabled-able buttons, Save to Environment, the dictation button, Settings' Test Connection, Connect, Fetch Models and the ETL project's Save, and the table designer's two move arrows. (Identity's Enabled filter is drawn the same way now too, though a dropdown itself never wraps.) A test reads the sources and fails when one is shut in a layout of its own inside a wrapping row again (BUG-0126).
-- Fixed: the captions before a control in NoSQL (Limit, the page number), Redis (Database, and the Big Keys, Bulk, Pub/Sub and Streams rows), Analytics (Filters, View), Identity's Events (From, To) and Git's forge lists (State) stay whole at the end of a row, through `toolbar::label` (BUG-0126).
-- Tests: a New Query comes in front of a Database Design tab (BUG-0047), a reused credential is a new vault entry with the same value (FEAT-0125), and Redmine's and Jira's project lists are read (FEAT-0122) - three checks the ledger had left open for want of a test.
+- (nothing yet)
+
+## 0.173.4 — 2026-12-10
+
+### Fixed
+
+- Let a button that may be disabled move to the next row of a wrapping row (d7d83950)
 
 ## 0.173.3 — 2026-12-10
 

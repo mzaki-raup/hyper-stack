@@ -11,8 +11,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Fixed: a NoSQL test that counted the "Nothing answered" sentences before all four had arrived now waits for them, so it no longer fails on a busy runner (BUG-0121)
-- Security: ecdsa 0.17.0 and p521 0.14.0 (yanked, RUSTSEC-2026-0662) moved to 0.17.1 and 0.14.1, with elliptic-curve 0.14.3. HyperStack's SSH signing does not use the affected prehash path, so no key needs rotating (BUG-0122)
+- (nothing yet)
+
+## 0.173.2 — 2026-12-10
+
+### Fixed
+
+- Move ecdsa off the yanked 0.17.0 (dc714b6d)
+
+### Security
+
+- Move p521 off the yanked 0.14.0 (RUSTSEC-2026-0662) (ba06a5bd)
 
 ## 0.173.1 — 2026-12-09
 

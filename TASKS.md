@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.22.1
 Features : FEAT-0176
-Bugs : BUG-0120
+Bugs : BUG-0121
 Change Request : CR-0109
 ```
 
@@ -182,6 +182,16 @@ Change Request : CR-0109
 - [x] Gate: Forgejo CI on the branch (fmt · clippy · tests -j 4 · deny · builds · --self-test) — 2026-12-10: run 2870 green
 - [ ] Check: the GitHub `ci.yml` run on `main` after the merge goes green
 - [x] Docs: CHANGELOG · GOTCHAS — 2026-12-09
+
+### BUG-0121 · A NoSQL test counts the error sentences before they have all arrived
+- **State:** In-Progress · **Spec:** —
+- **Source:** found 2026-12-09/10: `a_cluster_that_does_not_answer_is_an_error_state_with_a_way_back` failed in Forgejo run 2867 (2 of 4), GitHub CI 48345310162 (3 of 4) and GitHub Release 48358906110 (1 of 4), which kept v0.173.1 off GitHub; the owner, 2026-12-10: "Yes, fix the test"
+- **Scope:** the test waited until the "Nothing answered" sentence was on screen once, then asserted all four places (the Overview and the column's three sections) carry it. Each is its own read against the closed port and is refused on its own time, so on a busy runner some had not landed. The test now steps until four are there (ten seconds at most) and still asserts four. The app is unchanged
+- [x] Test: run 20 times in a row, all pass — 2026-12-10: 20 of 20 (it also passed locally before the change; the failures were on loaded runners)
+- [ ] Gate: Forgejo CI on the branch (fmt · clippy · tests -j 4 · deny · builds · --self-test)
+- [ ] Check: GitHub CI on `main` after the merge goes green
+- [x] Docs: CHANGELOG · GOTCHAS — 2026-12-10
+- **Notes:** no change to what the test proves: the count it asserts is still four.
 
 ---
 

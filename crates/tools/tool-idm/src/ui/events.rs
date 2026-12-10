@@ -223,7 +223,7 @@ impl EventsView {
                     changed |= form::text_field_width(ui, &mut self.ip, &cx.t("idm-ip"), 120.0)
                         .lost_focus();
                 }
-                ui.label(cx.t("idm-from"));
+                hs_ui::toolbar::label(ui, cx.t("idm-from"));
                 changed |= ui
                     .scope(|ui| {
                         ui.set_max_width(form::FIELD_MIN_WIDTH);
@@ -237,7 +237,7 @@ impl EventsView {
                     })
                     .inner
                     .changed();
-                ui.label(cx.t("idm-to"));
+                hs_ui::toolbar::label(ui, cx.t("idm-to"));
                 changed |= ui
                     .scope(|ui| {
                         ui.set_max_width(form::FIELD_MIN_WIDTH);

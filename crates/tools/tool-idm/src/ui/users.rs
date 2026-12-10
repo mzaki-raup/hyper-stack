@@ -520,7 +520,7 @@ Federated: {}
                 // A plain directory has no enabled flag: the filter is drawn,
                 // not offered (§4.12).
                 let flags = cx.caps.account_flags();
-                ui.add_enabled_ui(flags, |ui| {
+                ui.add_enabled(flags, |ui: &mut egui::Ui| {
                     egui::ComboBox::from_id_salt("idm-users-enabled")
                         .selected_text(label)
                         .show_ui(ui, |ui| {
@@ -537,8 +537,8 @@ Federated: {}
                                 }
                             }
                         })
+                        .response
                 })
-                .response
                 .on_disabled_hover_text(cx.t("idm-directory-no-enabled"));
                 let may = cx.may_write("manage-users");
                 if write_button(
@@ -886,10 +886,9 @@ Federated: {}
                 }
                 // A directory has no admin console (§4.12).
                 if ui
-                    .add_enabled_ui(!cx.caps.directory, |ui| {
+                    .add_enabled(!cx.caps.directory, |ui: &mut egui::Ui| {
                         form::button(ui, theme, ph::ARROW_SQUARE_OUT, &cx.t("idm-console"))
                     })
-                    .inner
                     .tip_disabled(cx.t("idm-directory-no-console"))
                     .clicked()
                 {

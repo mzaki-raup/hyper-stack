@@ -3883,11 +3883,14 @@ impl Tool for EditorTool {
         }
         ui.separator();
         let read_only = self.doc().view.read_only;
-        ui.add_enabled_ui(!read_only, |ui| {
-            if hs_ui::toolbar::btn(ui, &theme, ph::FLOPPY_DISK, &s.t("editor-save")).clicked() {
-                self.save_soon(cx);
-            }
-        });
+        if ui
+            .add_enabled(!read_only, |ui: &mut egui::Ui| {
+                hs_ui::toolbar::btn(ui, &theme, ph::FLOPPY_DISK, &s.t("editor-save"))
+            })
+            .clicked()
+        {
+            self.save_soon(cx);
+        }
         if hs_ui::toolbar::btn(ui, &theme, ph::FLOPPY_DISK_BACK, &s.t("editor-save-as")).clicked() {
             self.save_as();
         }

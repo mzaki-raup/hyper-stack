@@ -980,20 +980,18 @@ fn form_body(
                 // known to work: a list is of no use to a key fal.ai
                 // rejects, and the user should learn that first.
                 if ui
-                    .add_enabled_ui(d.tested_ok(), |ui| {
+                    .add_enabled(d.tested_ok(), |ui: &mut egui::Ui| {
                         form::button(ui, theme, ph::LIST, &fetch_label)
                     })
-                    .inner
                     .tip(s.t("ai-fetch-models-tip-fal"))
                     .clicked()
                 {
                     d.fal_models = Some(fal_probe(s, d));
                 }
             } else if ui
-                .add_enabled_ui(kind.lists_models(), |ui| {
+                .add_enabled(kind.lists_models(), |ui: &mut egui::Ui| {
                     form::button(ui, theme, ph::LIST, &fetch_label)
                 })
-                .inner
                 .tip(s.t("ai-fetch-models-tip"))
                 .clicked()
             {

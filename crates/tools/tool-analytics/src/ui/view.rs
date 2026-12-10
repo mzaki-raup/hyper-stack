@@ -350,7 +350,7 @@ pub fn page(
     ui.add_space(form::ROW_GAP);
     if caps.view_filters {
         form::centred_row_wrapped(ui, |ui| {
-            ui.label(s.t("analytics-view-filters"));
+            hs_ui::toolbar::label(ui, s.t("analytics-view-filters"));
             let w = ui
                 .available_width()
                 .clamp(form::FIELD_MIN_WIDTH, form::FIELD_MAX_WIDTH);
@@ -372,11 +372,15 @@ pub fn page(
         .into_iter()
         .filter(|(f, ..)| caps.view_files.contains(f))
         {
-            ui.add_enabled_ui(!v.saving, |ui| {
-                if form::button(ui, theme, icon, &s.t(key)).clicked() {
-                    v.save(s, provider, file);
-                }
-            });
+            let saving = v.saving;
+            if ui
+                .add_enabled(!saving, |ui: &mut egui::Ui| {
+                    form::button(ui, theme, icon, &s.t(key))
+                })
+                .clicked()
+            {
+                v.save(s, provider, file);
+            }
         }
     });
     ui.add_space(form::PANE_GAP);

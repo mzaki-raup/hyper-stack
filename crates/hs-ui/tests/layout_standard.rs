@@ -152,3 +152,176 @@ fn button_width_is_the_width_the_button_draws() {
         drawn.get()
     );
 }
+
+/// BUG-0126 (ui.md, *A row of buttons wraps*): a wrapping row moves a widget
+/// to its next row only when the widget is added to the row itself. The
+/// call named here opens a `Ui` of its own, so the one control inside it
+/// runs past the row's edge instead. No source in the workspace makes that
+/// call straight inside a wrapping row or a tool's toolbar: there it is
+/// `ui.add_enabled(on, |ui: &mut egui::Ui| ..)`. The needle is split so
+/// this file does not match itself.
+#[test]
+fn no_control_is_shut_in_a_ui_of_its_own_inside_a_wrapping_row() {
+    let needle = concat!("add_enabled", "_ui(");
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    rust_sources(&crates, &mut files);
+    assert!(files.len() > 100, "the workspace's sources were not found");
+    let mut found = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("a source file reads");
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if !line.contains(needle) || line.trim_start().starts_with("//") {
+                continue;
+            }
+            let trapped = match row_of(&lines, i) {
+                Row::Wraps => true,
+                Row::Holds => false,
+                // A helper that draws one button: its caller may wrap.
+                Row::Callers => draws_one_button(&lines, i),
+            };
+            if trapped {
+                found.push(format!("{}:{}", file.display(), i + 1));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "a control in a Ui of its own cannot move to the next row: {found:#?}"
+    );
+}
+
+/// Every `.rs` file under `dir`, build output left out.
+fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir)
+        .expect("a source folder reads")
+        .flatten()
+    {
+        let path = entry.path();
+        if path.is_dir() {
+            if path.file_name().is_some_and(|n| n != "target") {
+                rust_sources(&path, out);
+            }
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// Where a call draws.
+#[derive(Debug, PartialEq, Eq)]
+enum Row {
+    /// Inside a row that wraps.
+    Wraps,
+    /// Inside a layout that does not wrap (a plain row, a grid, a menu).
+    Holds,
+    /// Straight into the `Ui` its function was given: its caller's row.
+    Callers,
+}
+
+/// Where the closure that holds line `at` draws: the nearest line above
+/// with less indentation that opens a layout decides (rustfmt keeps the
+/// indentation true). A function called `toolbar` draws into the shell's
+/// wrapping strip; any other function draws into its caller's row.
+fn row_of(lines: &[&str], at: usize) -> Row {
+    const WRAPS: [&str; 4] = [
+        "horizontal_wrapped(",
+        "centred_row_wrapped(",
+        "sub_strip(",
+        "whole_row(",
+    ];
+    const HOLDS: [&str; 19] = [
+        "ui.horizontal(",
+        "centred_row(",
+        "ui.vertical(",
+        "Grid::new",
+        "field_grid(",
+        "horizontal_top(",
+        "with_layout(",
+        ".show(ui",
+        "section(",
+        "allocate_ui",
+        "ui.scope(",
+        "columns(",
+        "hard_right(",
+        "horizontal_centered(",
+        "menu_button(",
+        ".show_ui(",
+        "context_menu(",
+        "collapsing(",
+        "well(",
+    ];
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let mut level = indent(lines[at]);
+    let mut i = at;
+    while i > 0 {
+        i -= 1;
+        let line = lines[i];
+        if line.trim().is_empty() || indent(line) >= level {
+            continue;
+        }
+        level = indent(line);
+        if WRAPS.iter().any(|w| line.contains(w)) {
+            return Row::Wraps;
+        }
+        if HOLDS.iter().any(|h| line.contains(h)) {
+            return Row::Holds;
+        }
+        // The end of a signature rustfmt broke over lines: its `fn` line
+        // sits above it at the same indentation.
+        let header = if line.trim_start().starts_with(')') {
+            lines[..i]
+                .iter()
+                .rev()
+                .take_while(|l| l.trim().is_empty() || indent(l) >= level)
+                .find(|l| indent(l) == level && l.contains("fn "))
+                .copied()
+                .unwrap_or(line)
+        } else {
+            line
+        };
+        if let Some(rest) = header.split("fn ").nth(1) {
+            return if rest.starts_with("toolbar(") || rest.starts_with("toolbar<") {
+                Row::Wraps
+            } else {
+                Row::Callers
+            };
+        }
+    }
+    Row::Callers
+}
+
+/// Whether the closure the call at line `at` is given draws one button
+/// and nothing else: a one-line closure, or a block of one statement,
+/// that calls something named `…button(` or `…selectable(`.
+fn draws_one_button(lines: &[&str], at: usize) -> bool {
+    let is_button = |l: &str| l.contains("button(") || l.contains("selectable(");
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    // The line the closure starts on (`|ui| …`), the call's or one of the
+    // few after it when rustfmt broke the arguments.
+    let Some(open) = (at..lines.len().min(at + 6)).find(|&j| lines[j].contains("|ui")) else {
+        return false;
+    };
+    if !lines[open].trim_end().ends_with('{') {
+        return is_button(lines[open]) || lines.get(open + 1).is_some_and(|l| is_button(l));
+    }
+    let base = indent(lines[open]);
+    let body: Vec<&str> = lines[open + 1..]
+        .iter()
+        .take_while(|l| l.trim().is_empty() || indent(l) > base)
+        .filter(|l| !l.trim().is_empty())
+        .copied()
+        .collect();
+    let Some(first) = body.iter().map(|l| indent(l)).min() else {
+        return false;
+    };
+    let mut statements = body.iter().filter(|l| {
+        let t = l.trim_start();
+        indent(l) == first && !t.starts_with([')', '}', ']', '.']) && !t.starts_with("//")
+    });
+    match (statements.next(), statements.next()) {
+        (Some(only), None) => is_button(only),
+        _ => false,
+    }
+}

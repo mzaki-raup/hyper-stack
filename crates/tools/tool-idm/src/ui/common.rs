@@ -247,9 +247,7 @@ pub fn write_button(
     disabled_tip: &str,
 ) -> bool {
     let on = may.is_ok() && enabled;
-    let r = ui
-        .add_enabled_ui(on, |ui| form::button(ui, theme, icon, label))
-        .inner;
+    let r = ui.add_enabled(on, |ui: &mut egui::Ui| form::button(ui, theme, icon, label));
     let tip = match may {
         Err(why) => why.clone(),
         Ok(()) => disabled_tip.to_string(),
@@ -549,6 +547,34 @@ mod tests {
         assert_eq!(group(999), "999");
         assert_eq!(group(1284), "1,284");
         assert_eq!(group(1_000_000), "1,000,000");
+    }
+
+    /// BUG-0126: a write button that does not fit what is left of a
+    /// wrapping row moves to the next row, enabled or not; it never runs
+    /// past the row's right edge.
+    #[test]
+    fn a_write_button_moves_to_the_next_row_of_a_wrapping_row() {
+        let theme = Theme::dark();
+        let ctx = egui::Context::default();
+        for may in [Ok(()), Err(String::from("Read-only"))] {
+            let (mut edge, mut right) = (0.0, 0.0);
+            for _ in 0..3 {
+                let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    ui.allocate_ui(egui::vec2(260.0, 200.0), |ui| {
+                        ui.set_max_width(260.0);
+                        edge = ui.max_rect().right();
+                        let row = form::centred_row_wrapped(ui, |ui| {
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                            for label in ["Reset Password", "Remove From Group", "Delete User"] {
+                                write_button(ui, &theme, &may, true, "", label, "");
+                            }
+                        });
+                        right = row.response.rect.right();
+                    });
+                });
+            }
+            assert!(right <= edge + 0.5, "the row runs to {right}, past {edge}");
+        }
     }
 
     /// A read-only tab's write controls stay on screen, disabled, with the

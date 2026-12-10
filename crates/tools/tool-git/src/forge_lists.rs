@@ -425,7 +425,7 @@ pub fn list_ui<T: Row>(
     form::centred_row_wrapped(ui, |ui| {
         // Each label whole: the row wraps, a label does not.
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        ui.label(i18n.t("git-forge-col-state"));
+        hs_ui::toolbar::label(ui, i18n.t("git-forge-col-state"));
         let mut state = list.state;
         egui::ComboBox::from_id_salt((salt, "state"))
             .selected_text(i18n.t(list_state_key(state)))
@@ -443,11 +443,9 @@ pub fn list_ui<T: Row>(
                 .desired_width(form::FIELD_MIN_WIDTH),
         );
         let can = list.more && !list.loading;
-        let more = ui
-            .add_enabled_ui(can, |ui| {
-                form::button(ui, theme, ph::CARET_DOUBLE_DOWN, &i18n.t("git-load-more"))
-            })
-            .inner;
+        let more = ui.add_enabled(can, |ui: &mut egui::Ui| {
+            form::button(ui, theme, ph::CARET_DOUBLE_DOWN, &i18n.t("git-load-more"))
+        });
         if more.clicked() {
             list.load_more();
         }
@@ -993,11 +991,9 @@ pub fn create_buttons(
     form::centred_row_wrapped(ui, |ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         ui.spacing_mut().item_spacing.x = form::BUTTON_GAP;
-        let create = ui
-            .add_enabled_ui(blocked.is_none() && !creating, |ui| {
-                form::primary_button(ui, theme, &format!("{} {title}", ph::PLUS))
-            })
-            .inner;
+        let create = ui.add_enabled(blocked.is_none() && !creating, |ui: &mut egui::Ui| {
+            form::primary_button(ui, theme, &format!("{} {title}", ph::PLUS))
+        });
         asked.0 = create.clicked();
         asked.1 = form::button(ui, theme, ph::X, &i18n.t("cancel")).clicked();
     });

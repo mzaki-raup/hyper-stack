@@ -1160,7 +1160,7 @@ impl RedisTool {
             _ => 16,
         };
         hs_ui::form::centred_row_wrapped(ui, |ui| {
-            ui.label(s.t("redis-database"));
+            hs_ui::toolbar::label(ui, s.t("redis-database"));
             let keys_here = keyspace
                 .iter()
                 .find(|(n, _)| *n == db)

@@ -507,19 +507,15 @@ impl Designer {
                     _ => {
                         // Both arrows always drawn (dimmed where they cannot
                         // move), so the actions stay in one aligned column.
-                        let up = ui
-                            .add_enabled_ui(i > 0, |ui| {
-                                form::icon_button(ui, theme, ph::ARROW_UP, 14.0, false)
-                            })
-                            .inner;
+                        let up = ui.add_enabled(i > 0, |ui: &mut egui::Ui| {
+                            form::icon_button(ui, theme, ph::ARROW_UP, 14.0, false)
+                        });
                         if i > 0 && up.clicked() {
                             swap = Some((i, i - 1));
                         }
-                        let down = ui
-                            .add_enabled_ui(i + 1 < n, |ui| {
-                                form::icon_button(ui, theme, ph::ARROW_DOWN, 14.0, false)
-                            })
-                            .inner;
+                        let down = ui.add_enabled(i + 1 < n, |ui: &mut egui::Ui| {
+                            form::icon_button(ui, theme, ph::ARROW_DOWN, 14.0, false)
+                        });
                         if i + 1 < n && down.clicked() {
                             swap = Some((i, i + 1));
                         }

@@ -242,8 +242,9 @@ impl Verbs {
         ] {
             let b = egui::Button::selectable(self.panel == p, format!("{icon} {}", s.t(key)));
             if ui
-                .add_enabled_ui(!busy, |ui| hs_ui::form::add_selectable(ui, b))
-                .inner
+                .add_enabled(!busy, |ui: &mut egui::Ui| {
+                    hs_ui::form::add_selectable(ui, b)
+                })
                 .clicked()
             {
                 self.toggle(p);

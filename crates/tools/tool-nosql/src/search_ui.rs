@@ -1713,27 +1713,31 @@ impl SearchTab {
             {
                 run = true;
             }
-            ui.add_enabled_ui(running, |ui| {
-                if form::button(ui, theme, ph::STOP, &s.t("nosql-search-cancel"))
-                    .tip_disabled(s.t("nosql-search-cancel-none"))
-                    .clicked()
-                {
-                    cancel = true;
-                }
-            });
-            ui.add_enabled_ui(has_more && !running, |ui| {
-                if form::button(ui, theme, ph::ARROW_LINE_DOWN, &s.t("nosql-search-more"))
-                    .tip(s.t("nosql-search-more-tip"))
-                    .tip_disabled(if at_cap {
-                        more_cap(s)
-                    } else {
-                        s.t("nosql-search-more-none")
-                    })
-                    .clicked()
-                {
-                    more = true;
-                }
-            });
+            // Added to the row itself, so each can move to the next row
+            // (BUG-0126); a button in a `Ui` of its own never does.
+            if ui
+                .add_enabled(running, |ui: &mut egui::Ui| {
+                    form::button(ui, theme, ph::STOP, &s.t("nosql-search-cancel"))
+                })
+                .tip_disabled(s.t("nosql-search-cancel-none"))
+                .clicked()
+            {
+                cancel = true;
+            }
+            if ui
+                .add_enabled(has_more && !running, |ui: &mut egui::Ui| {
+                    form::button(ui, theme, ph::ARROW_LINE_DOWN, &s.t("nosql-search-more"))
+                })
+                .tip(s.t("nosql-search-more-tip"))
+                .tip_disabled(if at_cap {
+                    more_cap(s)
+                } else {
+                    s.t("nosql-search-more-none")
+                })
+                .clicked()
+            {
+                more = true;
+            }
         });
         if quick_run {
             self.quick_search(s, state);

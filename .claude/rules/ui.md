@@ -496,7 +496,14 @@ Each rule names the item that decided it, so the history is in `TASKS.md`.
   `ui.scope` or `ui.add_enabled_ui`, whose first widget cannot move to
   the next row and runs past the edge instead. A button that may be
   disabled is `ui.add_enabled(on, |ui: &mut egui::Ui| form::button(..))`
-  (BUG-0124).
+  (BUG-0124). The same holds for a menu button that may be disabled,
+  and for a helper that draws one button into its caller's row; a test
+  reads the sources for both
+  (`no_control_is_shut_in_a_ui_of_its_own_inside_a_wrapping_row`,
+  BUG-0126). A dropdown is the exception either way: egui's `ComboBox`
+  draws in what is left of the row and never moves to the next one, so
+  one that may end a wrapping row has a `toolbar::label` caption before
+  it, which does move and takes the dropdown with it.
 - **A caption before a toolbar control is `toolbar::label`:** the word
   before a dropdown or field in a toolbar (Transaction, Show Rows,
   Timeout, Format) is one line at the row's height, so it never breaks

@@ -337,7 +337,7 @@ pub fn page(
             ui.ctx().copy_text(q.text.clone());
         }
         super::open_db::button(ui, cx, theme, Some(db), &q.text);
-        ui.label(s.t("analytics-sql-view"));
+        hs_ui::toolbar::label(ui, s.t("analytics-sql-view"));
         let before = q.view;
         egui::ComboBox::from_id_salt("analytics-sql-view")
             .selected_text(s.t(q.view.key()))

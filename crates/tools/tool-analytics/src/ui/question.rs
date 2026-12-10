@@ -428,7 +428,7 @@ fn actions(
             ui.ctx().copy_text(url.to_string());
         }
         let can_export = q.done.is_some() && !q.exporting;
-        ui.add_enabled_ui(can_export, |ui| {
+        ui.add_enabled(can_export, |ui: &mut egui::Ui| {
             ui.menu_button(
                 format!("{} {}", ph::DOWNLOAD_SIMPLE, s.t("analytics-export")),
                 |ui| {
@@ -442,9 +442,9 @@ fn actions(
                         }
                     }
                 },
-            );
+            )
+            .response
         })
-        .response
         .tip(s.t("analytics-export-tip"));
     });
 }

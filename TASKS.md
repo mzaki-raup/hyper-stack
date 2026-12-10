@@ -193,14 +193,15 @@ Change Request : CR-0109
 - [x] Docs: CHANGELOG · GOTCHAS — 2026-12-10
 - **Notes:** no change to what the test proves: the count it asserts is still four.
 
-### BUG-0122 · `cargo deny` fails again: ecdsa 0.17.0 was yanked
+### BUG-0122 · `cargo deny` fails again: ecdsa 0.17.0 and p521 0.14.0 were yanked (RUSTSEC-2026-0662)
 - **State:** In-Progress · **Spec:** —
 - **Source:** found 2026-12-10 in GitHub run 48456346550: `error[yanked]` for `ecdsa` 0.17.0 (through `p256`/`p384`/`p521`, `russh` and `ssh-key`), `advisories FAILED`
 - **Scope:** crates.io yanked ecdsa 0.17.0; `cargo update -p ecdsa` moves the lock file to ecdsa 0.17.1 and, with it, elliptic-curve 0.14.1 to 0.14.3. Nothing else changes. A yank, not a security advisory. These are in the SSH key path, so the workspace tests are the check. The local `cargo deny check` did not report this yank on the old lock file, even after `cargo deny fetch`; the crates.io index did (`ecdsa 0.17.0 yanked: true`)
-- [x] Fix: Cargo.lock to ecdsa 0.17.1 / elliptic-curve 0.14.3 — 2026-12-10
+- [x] Fix: Cargo.lock to ecdsa 0.17.1 / elliptic-curve 0.14.3 / p521 0.14.1 — 2026-12-10; every registry crate in the lock file (1,071) then checked against the crates.io index: none yanked
 - [ ] Gate: Forgejo CI on the branch (fmt · clippy · tests -j 4 · deny · builds · --self-test)
 - [ ] Check: GitHub CI on `main` after the merge goes green
 - [x] Docs: CHANGELOG · GOTCHAS — 2026-12-10
+- **Notes:** the first push (ecdsa alone) failed Forgejo run 2874 in the audit: `p521` 0.14.0 is yanked too and carries RUSTSEC-2026-0662 - with ecdsa 0.17.0, deterministically signing a *prehash* of 66 bytes or more can leak a P-521 private key. Every release since at least v0.100.0 shipped that pair, so the exposure was checked rather than assumed: `p521` is reached only through `russh`/`ssh-key`, whose ECDSA signer calls `SigningKey::try_sign(message)` (`ssh-key` 0.7.0-rc.11, `signature.rs`), the ordinary SHA-512 path the advisory says is unaffected ("Keys used exclusively for ordinary P-521/SHA-512 signing can stay in use"); nothing in the workspace calls `sign_prehash` or `SshSig`. So a P-521 key used for SSH login from HyperStack does not need rotating on this account. Read from the sources, not tested.
 
 ---
 

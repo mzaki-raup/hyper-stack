@@ -89,11 +89,13 @@ and its address; the grip to reorder; right-click Open, Edit, Delete
   letters) - newest first, with the status line under it (count
   and unread). A server with **mailboxes** (smtp4dev, Inbucket) has a
   `form::pick_field` for the mailbox above the search field (§4.2).
-  The column opens at six tenths of the pane and can be dragged from
-  360 px up to the width that still leaves the message column room for
-  its five sub-tabs with their labels (`message::min_width`, the rule of
-  CR-0069); at the smallest window that cap is what sets its width, and
-  the columns that no longer fit scroll sideways. A pane too narrow for
+  The column opens at six tenths of the pane (420 px at least, and never
+  past the cap) and can be dragged from 360 px up to the width that
+  still leaves the message column room for its five sub-tabs with their
+  labels (`message::min_width`, the rule of CR-0069); at the smallest
+  window that cap is what sets its width, and the table's columns that
+  no longer fit are reached by the `DataTable`'s own sideways scroll. A
+  pane too narrow for
   both columns keeps the list's width apart, so the narrower first frame
   of a start-up does not set the width a restored tab keeps (BUG-0124).
 - **The message** (right, beside the list, where long content has room -

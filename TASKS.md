@@ -208,7 +208,7 @@ Change Request : CR-0109
 - **Source:** found 2026-12-10 in GitHub Release run 48484975656 (v0.173.2): Formatting, Clippy and Tests passed, then *Build, package and sign* failed in `libduckdb-sys` with "unpacking bundled DuckDB sources: DirectoryNotEmpty (145)"
 - **Scope:** BUG-0119's step cleans `target/duckdb-sources` only. `libduckdb-sys` puts the folder one level above the profile folder, so `cargo build --release --target x86_64-pc-windows-msvc` in `scripts/build-and-package.ps1` uses `target/x86_64-pc-windows-msvc/duckdb-sources`, which the restored cache also brings back without `.complete`. The step now cleans `target/duckdb-sources` and every `target/*/duckdb-sources`. `release.yml` only: `ci.yml` never builds with `--target`
 - [x] Fix: the clean-up step in `.github/workflows/release.yml` covers `target/*/duckdb-sources` — 2026-12-10; the script run on a scratch tree removes a folder without `.complete` and a staging folder under `target/<triple>/` and keeps the complete ones
-- [ ] Gate: Forgejo CI on the branch
+- [x] Gate: Forgejo CI on the branch — 2026-12-10: run 2877 green
 - [ ] Check: a GitHub Release run gets past *Build, package and sign* and publishes
 - [x] Docs: CHANGELOG · GOTCHAS · docs/09 — 2026-12-10
 - **Notes:** the cause is read from `libduckdb-sys` 1.20000.1's `src/build_paths.rs` (`sources_root` is the profile folder's parent) and the failing step; the runner's folder itself was not inspected. A failed run saves no cache, so the bad one stays until a run succeeds. The Check needs a release dispatched on GitHub, which waits for the owner's word.

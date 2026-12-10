@@ -11,6 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Email: at the smallest window the message column keeps room for its five sub-tabs with their labels (Attachments was a bare glyph), the action row wraps inside the column instead of running past its edge, and its second row no longer sits on the pane's bottom edge; the HTML sub-tab scrolls instead of pushing that row off a short pane. The shared `form::button` now moves to the next row in every wrapping row of the app (BUG-0124).
 - CI: the GitHub release workflow also clears a half-cached DuckDB source folder under `target/<triple>/`, where the packaging build (`--target`) keeps its own; the v0.173.2 release run failed there after its tests passed (BUG-0123).
 
 ## 0.173.2 — 2026-12-10

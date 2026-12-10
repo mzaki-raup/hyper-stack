@@ -84,11 +84,17 @@ pub fn body(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     let mut ask = None;
     if tool.state.list {
         let width = ui.available_width();
-        egui::Panel::left(ui.id().with("email-list"))
+        let message_min = super::message::min_width(ui, &s.i18n);
+        let (default, widest) = list_widths(width, message_min);
+        // The width a pane too narrow for both columns gives the list is
+        // kept apart from the one it has otherwise: the app's first frame
+        // is drawn in a narrower window, and a restored tab would keep the
+        // list's minimum from it for good.
+        let roomy = fits_both(width, message_min);
+        egui::Panel::left(ui.id().with(("email-list", roomy)))
             .resizable(true)
-            .default_size((width * 0.6).max(420.0))
-            // The message column keeps room for its five sub-tabs whole.
-            .size_range(360.0..=(width - 460.0).max(360.0))
+            .default_size(default)
+            .size_range(LIST_MIN..=widest)
             .show(ui, |ui| {
                 form::pane(ui, |ui| {
                     ask = tool.list.show(ui, &theme, &s.i18n);
@@ -108,6 +114,25 @@ pub fn body(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
         }
         tool.list.ask(session, q);
     }
+}
+
+/// The narrowest the list column goes.
+const LIST_MIN: f32 = 360.0;
+
+/// The list column's width when first shown and the widest it may be
+/// dragged, in a pane `width` wide: six tenths of the pane, but never so
+/// wide that the message column beside it falls under `message_min`, the
+/// width that shows its five sub-tabs whole (BUG-0124). The list's own
+/// minimum wins in a pane too narrow for both.
+fn list_widths(width: f32, message_min: f32) -> (f32, f32) {
+    let widest = (width - message_min).max(LIST_MIN);
+    ((width * 0.6).max(420.0).min(widest), widest)
+}
+
+/// Whether a pane `width` wide holds the list at its minimum beside a
+/// message column of `message_min`.
+fn fits_both(width: f32, message_min: f32) -> bool {
+    width >= LIST_MIN + message_min
 }
 
 /// The message column (§3.3, §4.3): the picked message, read when it is
@@ -533,5 +558,44 @@ pub fn run_command(tool: &mut EmailTool, id: &str, cx: &mut ToolContext) -> bool
             true
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// BUG-0124: at the smallest window the work pane is about 1378 px
+    /// wide; six tenths for the list left the message column 551 px, and
+    /// its Attachments sub-tab drew its glyph alone. The message column
+    /// keeps the width its five sub-tabs need, at first and when the edge
+    /// is dragged, and the list keeps its own minimum in a narrower pane.
+    #[test]
+    fn the_message_column_keeps_room_for_its_sub_tabs() {
+        let i18n = hs_core::i18n::I18n::load("en");
+        let ctx = egui::Context::default();
+        let mut message_min = 0.0;
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            message_min = super::super::message::min_width(ui, &i18n);
+        });
+        assert!(
+            message_min > 551.0,
+            "five sub-tabs whole need more than the old column: {message_min}"
+        );
+        for width in [1378.0_f32, 1600.0, 2400.0] {
+            let (default, widest) = list_widths(width, message_min);
+            assert!(width - default >= message_min, "{width}: first shown");
+            assert!(width - widest >= message_min, "{width}: dragged");
+            assert!(default >= LIST_MIN && default <= widest);
+        }
+        // A wide pane still gives the list its six tenths.
+        assert_eq!(list_widths(2400.0, message_min).0, 1440.0);
+        // Too narrow for both: the list's minimum wins.
+        assert_eq!(list_widths(700.0, message_min), (LIST_MIN, LIST_MIN));
+        // The app's first frame draws the pane about 938 px wide, before
+        // the window has its size: that width is not the one the list
+        // keeps, the smallest window's 1378 px is.
+        assert!(!fits_both(938.0, message_min));
+        assert!(fits_both(1378.0, message_min));
     }
 }

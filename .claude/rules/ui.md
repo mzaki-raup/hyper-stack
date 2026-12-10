@@ -492,6 +492,11 @@ Each rule names the item that decided it, so the history is in `TASKS.md`.
   with `ui.horizontal_wrapped`, never `ui.horizontal`, when it holds more
   than two buttons or sits beside a field. Only the AI Assistant corner
   uses `toolbar::hard_right` (CR-0027, CR-0061).
+  A button in a wrapping row is added to the row itself: never inside a
+  `ui.scope` or `ui.add_enabled_ui`, whose first widget cannot move to
+  the next row and runs past the edge instead. A button that may be
+  disabled is `ui.add_enabled(on, |ui: &mut egui::Ui| form::button(..))`
+  (BUG-0124).
 - Hover highlights a control; it never grows or moves (`Theme::apply`
   zeroes widget expansion) (CR-0026, CR-0050). This holds for every
   hand-painted row, card, tree node, link and button too: hover changes

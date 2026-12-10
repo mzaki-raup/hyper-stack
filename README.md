@@ -672,8 +672,8 @@ One tab per **SMTP catcher** - the server a developer's application "sends" its 
 
 | | |
 |---|---|
-| ![Email dashboard](docs/screenshots/email-dashboard.png) | ![A Mailpit tab](docs/screenshots/email-mailpit.png) |
-| **Dashboard** - five saved servers, each with its product's coloured mark, and the messages and unread mail of the servers open in tabs | **A server's tab** - the list (subject first) beside the picked message, here a weekly report on its HTML tab: the sanitised preview in blocks, its links and its source |
+| ![Email dashboard](docs/screenshots/email-dashboard.png) | ![A MailCatcher tab](docs/screenshots/email-mailcatcher.png) |
+| **Dashboard** - five saved servers, each with its product's coloured mark, and the messages and unread mail of the servers open in tabs | **A server's tab** - the list (subject first) beside the picked message, here MailCatcher's weekly report on its HTML tab: the sanitised preview in blocks (its links and its source scroll under it), with the action row below |
 | ![An Inbucket mailbox](docs/screenshots/email-inbucket-mailbox.png) | |
 | **Mailboxes** - Inbucket's `barbara` mailbox picked above the search field | |
 

@@ -346,35 +346,22 @@ impl MessageView {
             ui.add_space(form::PANE_GAP);
         }
         // The sub-tabs; Attachments with its count.
-        let names: Vec<String> = Sub::ALL
-            .iter()
-            .map(|s| match s {
-                Sub::Text => i18n.t("email-sub-text"),
-                Sub::Html => i18n.t("email-sub-html"),
-                Sub::Headers => i18n.t("email-sub-headers"),
-                Sub::Raw => i18n.t("email-sub-raw"),
-                Sub::Attachments => i18n.t_args(
-                    "email-sub-attachments",
-                    &[("count", &m.attachments.len().to_string())],
-                ),
-            })
-            .collect();
+        let names = sub_names(i18n, m.attachments.len());
         let labels: Vec<&str> = names.iter().map(String::as_str).collect();
         let none = [None, None, None, None, None];
-        let glyphs = [
-            Some((ph::TEXT_ALIGN_LEFT, theme.accent)),
-            Some((ph::CODE, theme.accent)),
-            Some((ph::LIST_BULLETS, theme.accent)),
-            Some((ph::FILE_TEXT, theme.accent)),
-            Some((ph::PAPERCLIP, theme.accent)),
-        ];
+        let glyphs = sub_glyphs(theme.accent);
         let current = Sub::ALL.iter().position(|s| *s == self.sub).unwrap_or(0);
         if let Some(i) = hs_ui::tabs::segmented(ui, theme, &labels, &none, &glyphs, current) {
             self.sub = Sub::ALL[i];
         }
         ui.add_space(form::PANE_GAP);
-        // The content, above the action row.
-        let footer = form::field_height(ui) + form::ROW_GAP * 2.0 + 4.0;
+        // The content, above the action row. The row wraps in a narrow
+        // column, so the room kept for it is its height on the frame
+        // before, one row until it has been drawn (BUG-0124).
+        let actions = ui
+            .data(|d| d.get_temp::<f32>(actions_height_id()))
+            .unwrap_or_else(|| form::field_height(ui));
+        let footer = actions + form::ROW_GAP * 2.0 + 4.0;
         let height = (ui.available_height() - footer).max(160.0);
         ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
             ui.set_min_height(height);
@@ -383,7 +370,17 @@ impl MessageView {
                     self.text_tab(ui, theme, i18n);
                     None
                 }
-                Sub::Html => self.html_tab(ui, theme, i18n),
+                // Preview, Links and Source are taller together than a
+                // short pane: they scroll in the body's room, so the action
+                // row under them is never pushed off the pane (BUG-0124).
+                Sub::Html => {
+                    egui::ScrollArea::vertical()
+                        .id_salt("email-html-tab")
+                        .max_height(height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.html_tab(ui, theme, i18n, height))
+                        .inner
+                }
                 Sub::Headers => {
                     self.headers_tab(ui, theme, i18n);
                     None
@@ -418,7 +415,16 @@ impl MessageView {
         });
     }
 
-    fn html_tab(&mut self, ui: &mut egui::Ui, theme: &Theme, i18n: &I18n) -> Option<Ask> {
+    /// `room` is the height the tab has before it scrolls: the source takes
+    /// what the preview and the links leave of it.
+    fn html_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        i18n: &I18n,
+        room: f32,
+    ) -> Option<Ask> {
+        let top = ui.cursor().top();
         if self.html_source.is_none() {
             form::note(ui, theme, ph::INFO, &i18n.t("email-no-html"));
             return None;
@@ -466,7 +472,7 @@ impl MessageView {
         ui.add_space(form::ROW_GAP);
         form::subsection(ui, theme, &i18n.t("email-html-source"));
         ui.add_space(form::PANE_GAP);
-        let height = ui.available_height().max(120.0);
+        let height = (room - (ui.cursor().top() - top)).max(120.0);
         if let Some(src) = &mut self.html_source {
             form::well(ui, theme, Some(height), |ui| {
                 src.show(ui, theme, height - 8.0)
@@ -627,18 +633,22 @@ impl MessageView {
         m: &Message,
     ) -> Option<Ask> {
         let mut ask = None;
-        form::centred_row_wrapped(ui, |ui| {
+        // Each button is added to the row itself (`add_enabled`, never
+        // `add_enabled_ui`): a button inside a `Ui` of its own does not
+        // move to the next row, it runs past the column (BUG-0124).
+        let row = form::centred_row_wrapped(ui, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-            let browser = ui
-                .add_enabled_ui(caps.rendered_html && !m.html.trim().is_empty(), |ui| {
+            let browser = ui.add_enabled(
+                caps.rendered_html && !m.html.trim().is_empty(),
+                |ui: &mut egui::Ui| {
                     form::button(
                         ui,
                         theme,
                         ph::ARROW_SQUARE_OUT,
                         &i18n.t("email-open-browser"),
                     )
-                })
-                .inner;
+                },
+            );
             let tip = if !caps.rendered_html {
                 i18n.t("email-open-browser-none")
             } else if m.html.trim().is_empty() {
@@ -656,21 +666,17 @@ impl MessageView {
                 ask = Some(Ask::SaveRaw);
             }
             let link = self.picked().map(String::from);
-            let copy_link = ui
-                .add_enabled_ui(link.is_some(), |ui| {
-                    form::button(ui, theme, ph::LINK, &i18n.t("email-copy-link"))
-                })
-                .inner;
+            let copy_link = ui.add_enabled(link.is_some(), |ui: &mut egui::Ui| {
+                form::button(ui, theme, ph::LINK, &i18n.t("email-copy-link"))
+            });
             if copy_link.tip(i18n.t("email-copy-link-tip")).clicked()
                 && let Some(l) = link
             {
                 ui.ctx().copy_text(l);
             }
-            let id_button = ui
-                .add_enabled_ui(!m.message_id.is_empty(), |ui| {
-                    form::button(ui, theme, ph::IDENTIFICATION_CARD, &i18n.t("email-copy-id"))
-                })
-                .inner;
+            let id_button = ui.add_enabled(!m.message_id.is_empty(), |ui: &mut egui::Ui| {
+                form::button(ui, theme, ph::IDENTIFICATION_CARD, &i18n.t("email-copy-id"))
+            });
             if id_button.clicked() {
                 ui.ctx().copy_text(m.message_id.clone());
             }
@@ -678,8 +684,59 @@ impl MessageView {
             ui.checkbox(&mut self.share_body, i18n.t("email-share-body"))
                 .on_hover_text(i18n.t("email-share-body-tip"));
         });
+        // What the content above leaves for this row on the next frame.
+        let height = row.response.rect.height();
+        let before = ui.data(|d| d.get_temp::<f32>(actions_height_id()));
+        ui.data_mut(|d| d.insert_temp(actions_height_id(), height));
+        if before.is_none_or(|b| (b - height).abs() > 0.5) {
+            ui.ctx().request_repaint();
+        }
         ask
     }
+}
+
+/// Where the action row's height is kept from one frame to the next, for
+/// every message of the session alike.
+fn actions_height_id() -> egui::Id {
+    egui::Id::new("email-message-actions-height")
+}
+
+/// The five sub-tabs' labels, Attachments with its count.
+fn sub_names(i18n: &I18n, attachments: usize) -> Vec<String> {
+    Sub::ALL
+        .iter()
+        .map(|s| match s {
+            Sub::Text => i18n.t("email-sub-text"),
+            Sub::Html => i18n.t("email-sub-html"),
+            Sub::Headers => i18n.t("email-sub-headers"),
+            Sub::Raw => i18n.t("email-sub-raw"),
+            Sub::Attachments => i18n.t_args(
+                "email-sub-attachments",
+                &[("count", &attachments.to_string())],
+            ),
+        })
+        .collect()
+}
+
+/// The glyph each sub-tab leads with.
+fn sub_glyphs(colour: egui::Color32) -> [Option<(&'static str, egui::Color32)>; 5] {
+    [
+        Some((ph::TEXT_ALIGN_LEFT, colour)),
+        Some((ph::CODE, colour)),
+        Some((ph::LIST_BULLETS, colour)),
+        Some((ph::FILE_TEXT, colour)),
+        Some((ph::PAPERCLIP, colour)),
+    ]
+}
+
+/// The narrowest the message column may be: its five sub-tabs with glyph
+/// and label whole, Attachments counted in two digits, inside the pane's
+/// margins (ui.md, "a pane is never narrower than its tabs"; BUG-0124).
+pub fn min_width(ui: &egui::Ui, i18n: &I18n) -> f32 {
+    let names = sub_names(i18n, 99);
+    let labels: Vec<&str> = names.iter().map(String::as_str).collect();
+    let glyphs = sub_glyphs(egui::Color32::WHITE);
+    hs_ui::tabs::segmented_min_width(ui, &labels, &[], &glyphs) + 2.0 * form::PANE_MARGIN
 }
 
 fn spinner(ui: &mut egui::Ui, i18n: &I18n) {
@@ -822,26 +879,41 @@ mod tests {
     }
 
     fn harness(v: MessageView, caps: Caps) -> Harness<'static, (MessageView, Option<Ask>)> {
+        harness_sized(v, caps, egui::vec2(900.0, 900.0))
+    }
+
+    fn harness_sized(
+        v: MessageView,
+        caps: Caps,
+        size: egui::Vec2,
+    ) -> Harness<'static, (MessageView, Option<Ask>)> {
         let i18n = I18n::load("en");
-        Harness::builder()
-            .with_size(egui::vec2(900.0, 900.0))
-            .build_ui_state(
-                move |ui, st: &mut (MessageView, Option<Ask>)| {
-                    let theme = Theme::dark();
-                    if let Some(a) = st.0.show(
-                        ui,
-                        &theme,
-                        &i18n,
-                        caps,
-                        ["Mailpit", "127.0.0.1:8025"],
-                        egui::Color32::GREEN,
-                        5 * 1024 * 1024,
-                    ) {
-                        st.1 = Some(a);
-                    }
-                },
-                (v, None),
-            )
+        let mut fonts_ready = false;
+        Harness::builder().with_size(size).build_ui_state(
+            move |ui, st: &mut (MessageView, Option<Ask>)| {
+                if !fonts_ready {
+                    // The app's fonts, as it installs them at start-up: the
+                    // HTML tab's source draws in the "hs-editor" family, and
+                    // the widths measured here are then the app's own.
+                    hs_ui::icons::install_fonts(ui.ctx());
+                    fonts_ready = true;
+                    return;
+                }
+                let theme = Theme::dark();
+                if let Some(a) = st.0.show(
+                    ui,
+                    &theme,
+                    &i18n,
+                    caps,
+                    ["Mailpit", "127.0.0.1:8025"],
+                    egui::Color32::GREEN,
+                    5 * 1024 * 1024,
+                ) {
+                    st.1 = Some(a);
+                }
+            },
+            (v, None),
+        )
     }
 
     /// The header facts, the five sub-tabs and the action row; a server
@@ -884,6 +956,64 @@ mod tests {
             None,
             "disabled where the server has no rendering"
         );
+    }
+
+    /// BUG-0124, seen at the smallest window: Copy Message ID ran past the
+    /// column's right edge and the wrapped Share Body with AI sat on the
+    /// pane's bottom edge. At the column's usual width every action is
+    /// inside the column, on as many rows as it takes, with room below.
+    #[test]
+    fn the_action_row_wraps_inside_the_message_column() {
+        let i = I18n::load("en");
+        let size = egui::vec2(524.0, 620.0);
+        for product in [
+            crate::provider::Product::Mailpit,
+            crate::provider::Product::MailHog,
+        ] {
+            let mut v = MessageView::new("m1", true, 13.0);
+            v.accept("m1", Ok(read()), &i);
+            let mut h = harness_sized(v, product.caps(), size);
+            h.run();
+            let margin = h.get_by_label_contains("Open in Browser").rect().left();
+            for label in [
+                "Open in Browser",
+                "Save .eml",
+                "Copy Link",
+                "Copy Message ID",
+                "Share Body with AI",
+            ] {
+                let r = h.get_by_label_contains(label).rect();
+                assert!(
+                    r.right() <= size.x - margin + 0.5,
+                    "{label} runs past the column: {r:?}"
+                );
+                assert!(
+                    r.bottom() + form::ROW_GAP <= size.y,
+                    "{label} sits on the pane's bottom edge: {r:?}"
+                );
+            }
+        }
+    }
+
+    /// The HTML tab's preview, links and source are taller together than
+    /// a short pane; they scroll in the body's room and the action row
+    /// stays on screen under them.
+    #[test]
+    fn the_html_tab_scrolls_above_the_action_row_in_a_short_pane() {
+        let i = I18n::load("en");
+        let size = egui::vec2(690.0, 560.0);
+        let mut v = MessageView::new("m1", true, 13.0);
+        v.accept("m1", Ok(read()), &i);
+        v.sub = Sub::Html;
+        let mut h = harness_sized(v, crate::provider::Product::Mailpit.caps(), size);
+        h.run();
+        for label in ["Open in Browser", "Copy Message ID", "Share Body with AI"] {
+            let r = h.get_by_label_contains(label).rect();
+            assert!(
+                r.bottom() + form::ROW_GAP <= size.y,
+                "{label} is pushed off the pane: {r:?}"
+            );
+        }
     }
 
     #[test]

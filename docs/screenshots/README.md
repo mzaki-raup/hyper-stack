@@ -86,6 +86,24 @@ holds no dashboard and is unchanged.
 open and a collection read: its Dashboards and Questions figures count
 now (BUG-0112).
 
+## 2026-12-10: Email's message column (BUG-0124)
+
+Taken from the debug build of `fix/email-column-and-toolbar-captions` on a
+scratch `--data-dir` at 1736x900 (the window's minimum), with a
+PrintWindow capture, quantised with `magick -colors 256 -depth 8`.
+
+- `email-mailcatcher.png` - MailCatcher's tab: the list beside "Your
+  weekly report (HTML)" on its HTML tab, the five sub-tabs with their
+  labels and the action row inside the column. It takes the place of
+  `email-mailpit.png`, which showed the HTML tab with the action row
+  pushed off the pane: the bench's Mailpit could not store or read a
+  message that day (`451 Unable to process mail`, 404 on a listed
+  message), so the picture is MailCatcher's. Take Mailpit's again when the
+  bench's server is put right.
+- `email-inbucket-mailbox.png` was **not** retaken: the bench's Inbucket
+  had every mailbox empty and refused new mail. Its list column is drawn
+  narrower at this size now.
+
 ## 2026-12-06: Allow Writes in S3 and SFTP (CR-0105)
 
 Taken by the coordinator from the debug build of

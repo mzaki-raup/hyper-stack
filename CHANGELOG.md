@@ -12,6 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 ## Unreleased
 
 - Fixed: a NoSQL test that counted the "Nothing answered" sentences before all four had arrived now waits for them, so it no longer fails on a busy runner (BUG-0121)
+- Fixed: ecdsa moved from the yanked 0.17.0 to 0.17.1 (and elliptic-curve to 0.14.3), so `cargo deny` passes again (BUG-0122)
 
 ## 0.173.1 — 2026-12-09
 

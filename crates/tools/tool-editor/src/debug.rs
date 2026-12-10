@@ -940,7 +940,8 @@ impl Debugger {
                     State::Stopped => s.t("debug-state-stopped"),
                     State::Ended => String::new(),
                 };
-                ui.label(
+                hs_ui::toolbar::label(
+                    ui,
                     egui::RichText::new(format!("{} {label}", ph::BUG)).color(if stopped {
                         theme.warning
                     } else {

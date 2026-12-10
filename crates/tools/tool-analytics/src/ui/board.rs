@@ -390,7 +390,7 @@ fn toolbar(
         if form::button(ui, theme, ph::COPY, &s.t("analytics-copy-link")).clicked() {
             ui.ctx().copy_text(url.to_string());
         }
-        ui.label(s.t("analytics-auto-refresh"));
+        hs_ui::toolbar::label(ui, s.t("analytics-auto-refresh"));
         let label = |m: u32| {
             if m == 0 {
                 s.t("analytics-refresh-off")

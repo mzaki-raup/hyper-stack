@@ -373,6 +373,35 @@ pub fn status(
     .inner
 }
 
+/// A caption before a toolbar control (Transaction, Show Rows, Timeout):
+/// one line, the row's height, its text on the row's middle line. A bare
+/// `ui.label` in a wrapping toolbar breaks between its words at the end
+/// of a row and, when it starts a row, sits at the row's top, because the
+/// row is only as tall as the label until the next control lands
+/// (BUG-0125).
+pub fn label(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let galley = text.into().into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Body,
+    );
+    let size = egui::vec2(
+        galley.size().x,
+        galley.size().y.max(ui.spacing().interact_size.y),
+    );
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    // What `ui.label` tells a screen reader, and what a test finds by label.
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), galley.text())
+    });
+    if ui.is_rect_visible(rect) {
+        let pos = egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(pos, galley, ui.visuals().text_color());
+    }
+    response
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,6 +443,44 @@ mod tests {
         assert!(
             main.height() > sub.height(),
             "main {main:?} is taller than sub {sub:?}"
+        );
+    }
+
+    #[test]
+    fn a_caption_is_one_line_at_the_rows_height_wherever_it_lands() {
+        let ctx = egui::Context::default();
+        let (mut cut, mut first, mut after) = (Rect::NOTHING, Rect::NOTHING, Rect::NOTHING);
+        let (mut row, mut whole) = (0.0, 0.0);
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_max_width(260.0);
+            ui.horizontal_wrapped(|ui| {
+                strip_style(ui);
+                row = ui.spacing().interact_size.y;
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                whole = ui
+                    .painter()
+                    .layout_no_wrap("Show Rows".to_owned(), font, egui::Color32::WHITE)
+                    .size()
+                    .x;
+                // Room for "Show" but not for "Show Rows" after this one.
+                let used = 260.0 - whole + 12.0 - ui.spacing().item_spacing.x;
+                let _ = ui.add_sized([used, row], egui::Button::new("A"));
+                cut = label(ui, "Show Rows").rect;
+            });
+            ui.horizontal_wrapped(|ui| {
+                strip_style(ui);
+                let _ = ui.add_sized([250.0, row], egui::Button::new("B"));
+                first = label(ui, "Timeout").rect;
+                after = ui.button("30 s timeout").rect;
+            });
+        });
+        assert!(
+            (cut.width() - whole).abs() < 0.5 && (cut.height() - row).abs() < 0.5,
+            "the caption is whole on one line of the row's height: {cut:?}"
+        );
+        assert!(
+            (first.center().y - after.center().y).abs() < 0.5,
+            "a caption that starts a row sits on its control's middle line: {first:?} {after:?}"
         );
     }
 }

@@ -711,7 +711,7 @@ impl RepoPane {
         if let Some(label) = &self.busy {
             ui.separator();
             ui.spinner();
-            ui.label(egui::RichText::new(label).color(theme.text_muted));
+            hs_ui::toolbar::label(ui, egui::RichText::new(label).color(theme.text_muted));
         }
         hs_ui::toolbar::hard_right(ui, |ui| {
             // The same control in every tool, in the same place.

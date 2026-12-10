@@ -386,7 +386,8 @@ impl Tool for DevtoolsTool {
         if let Some((_, _, title, icon)) =
             Utility::ALL.iter().find(|(u, _, _, _)| *u == self.utility)
         {
-            ui.label(
+            hs_ui::toolbar::label(
+                ui,
                 egui::RichText::new(format!("{icon} {}", s.t(title)))
                     .strong()
                     .color(theme.accent),

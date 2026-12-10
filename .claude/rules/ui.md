@@ -497,6 +497,11 @@ Each rule names the item that decided it, so the history is in `TASKS.md`.
   the next row and runs past the edge instead. A button that may be
   disabled is `ui.add_enabled(on, |ui: &mut egui::Ui| form::button(..))`
   (BUG-0124).
+- **A caption before a toolbar control is `toolbar::label`:** the word
+  before a dropdown or field in a toolbar (Transaction, Show Rows,
+  Timeout, Format) is one line at the row's height, so it never breaks
+  between its words at the end of a row and never sits high when it
+  starts one. Never a bare `ui.label` in a toolbar (BUG-0125).
 - Hover highlights a control; it never grows or moves (`Theme::apply`
   zeroes widget expansion) (CR-0026, CR-0050). This holds for every
   hand-painted row, card, tree node, link and button too: hover changes

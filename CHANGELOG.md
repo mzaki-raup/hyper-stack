@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Fixed: a NoSQL test that counted the "Nothing answered" sentences before all four had arrived now waits for them, so it no longer fails on a busy runner (BUG-0121)
 
 ## 0.173.1 — 2026-12-09
 

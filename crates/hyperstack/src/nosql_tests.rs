@@ -354,6 +354,12 @@ fn a_cluster_that_does_not_answer_is_an_error_state_with_a_way_back() {
     let sentence = format!("Nothing answered at 127.0.0.1:{port}");
     wait_for(&mut h, &sentence);
     // The Overview and each of the column's sections carry the sentence.
+    // Each is its own read, refused on its own time, so wait for all four.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while count(&h, &sentence) < 4 && Instant::now() < deadline {
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert_eq!(count(&h, &sentence), 4);
     assert_eq!(
         count(&h, &s.t("nosql-retry")),

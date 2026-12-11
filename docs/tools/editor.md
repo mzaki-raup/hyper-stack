@@ -717,6 +717,27 @@ copying the line out to count it. Lines of 4,000 characters or fewer are
 drawn exactly as before.
 
 Not changed: Find still searches the whole text on the UI thread when
-the query changes; past about two million columns on one line positions
-are coarser than a pixel (the view's coordinates are `f32`); and opening
-such a file in the Editor activity was not tried for this change.
+the query changes (what that costs is in BUG-0130's addendum below);
+past about two million columns on one line positions are coarser than a
+pixel (the view's coordinates are `f32`); and opening such a file in
+the Editor activity was not tried for this change.
+
+## Addendum (2026-12-11): Find places its matches in one walk of the text (BUG-0130)
+
+The search gives byte offsets and the view keeps places in characters.
+Each match's two offsets were turned into places by counting the
+characters from the start of the text, so a search cost its number of
+matches times the size of the text: 15 s for 9,797 matches spread
+through 16 MB. The count now carries on from the match before, one walk
+of the text for all of them. Replace All did the opposite conversion the
+same way, from the start for every match, and now cuts the text in one
+walk as well (`replace_matches`).
+
+What a query change still costs on the UI thread is one copy of the text
+and one search of it: no stall line for most queries on 16 MB, 71 ms for
+one whose first letters occur everywhere. Find shows, steps through and
+replaces at most 20,000 matches, as before.
+
+Not changed: Select All Occurrences (Ctrl+Shift+L) counts each
+occurrence's place from the start of the text and has no cap (BUG-0131,
+open).

@@ -11,7 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Fixed: a picture wider or taller than the graphics card's largest texture (8192 px) no longer ends the app. Graphics shows it from a texture scaled to fit, laid out at the picture's own size, so the zoom figure, Crop and the colour picker still count its pixels and Save As still writes it whole; a restored tab of such a picture no longer ends the app at every start (BUG-0127).
+- Fixed: the same for every picture preview drawn through `egui::Image` - an S3 object, an API response, a Database image cell, Devtools' Base64 preview, a workspace's logo - and for Analytics' pictures: one over the limit is scaled to fit a texture, on a thread of its own, with the loading spinner until it is there (`hs_ui::texfit`, BUG-0127).
 
 ## 0.173.4 — 2026-12-10
 

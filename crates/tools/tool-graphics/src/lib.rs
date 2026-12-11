@@ -520,16 +520,23 @@ struct Rendered {
 }
 
 /// Render `original`: the committed `ops` over it - or `base`, which is
-/// that already - then the sliders' `pending` operations.
+/// that already - then the sliders' `pending` operations. The pixels for
+/// the texture are scaled to fit `max_side`, the longest side a texture
+/// can have, when the picture is over it: handed over whole it ended the
+/// app (BUG-0127). `img` stays whole for what is edited and saved.
 fn render(
     original: &DynamicImage,
     base: Option<Arc<DynamicImage>>,
     ops: &[Op],
     pending: &[Op],
+    max_side: usize,
 ) -> Rendered {
     let base = base.unwrap_or_else(|| Arc::new(ops::apply_all(original, ops)));
     let img = ops::apply_all(&base, pending);
-    let rgba = img.to_rgba8();
+    let rgba = match hs_ui::texfit::fit(&img, max_side) {
+        Some(small) => small.to_rgba8(),
+        None => img.to_rgba8(),
+    };
     let (w, h) = rgba.dimensions();
     let colour = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
     Rendered { base, img, colour }
@@ -775,10 +782,11 @@ impl GraphicsTool {
         };
         let base = self.base.clone().filter(|_| !rebuild);
         let (ops, pending) = (self.ops.clone(), self.pending_ops());
+        let max_side = hs_ui::texfit::max_side(ctx);
         self.rendering = Some(
             services
                 .runtime
-                .offload(move || render(&original, base, &ops, &pending)),
+                .offload(move || render(&original, base, &ops, &pending, max_side)),
         );
     }
 
@@ -786,8 +794,9 @@ impl GraphicsTool {
     fn show_rendered(&mut self, ctx: &egui::Context, rendered: Rendered) {
         let Rendered { base, img, colour } = rendered;
         self.base = Some(base);
-        let [w, h] = colour.size;
-        let (w, h) = (w as u32, h as u32);
+        // The picture's size, not the texture's: over the texture limit
+        // the texture is the smaller of the two (BUG-0127).
+        let (w, h) = (img.width(), img.height());
         self.texture = Some(ctx.load_texture(
             format!("hs-graphics-{}", hs_core::new_id()),
             colour,
@@ -806,6 +815,16 @@ impl GraphicsTool {
             [x, y, cw.min(w - x), ch.min(h - y)]
         };
         self.current = Some(img);
+    }
+
+    /// The size the canvas lays the picture out at: its own, so the zoom
+    /// figure, the crop rectangle and the colour picker count its pixels.
+    /// Over the texture limit the texture is smaller and is stretched
+    /// over it (BUG-0127).
+    fn picture_size(&self, texture: &egui::TextureHandle) -> egui::Vec2 {
+        self.current.as_ref().map_or(texture.size_vec2(), |p| {
+            egui::vec2(p.width() as f32, p.height() as f32)
+        })
     }
 
     /// The picture as the operations and the sliders make it right now,
@@ -3902,7 +3921,7 @@ impl Tool for GraphicsTool {
         let canvas = child.max_rect();
         match self.texture.clone() {
             Some(tex) => {
-                let size = tex.size_vec2();
+                let size = self.picture_size(&tex);
                 let fit = (canvas.width() / size.x)
                     .min(canvas.height() / size.y)
                     .min(1.0);
@@ -4551,15 +4570,42 @@ mod close_tests {
     fn a_render_is_the_committed_operations_then_the_sliders() {
         let original = stripes();
         let (ops, pending) = (vec![Op::FlipH], vec![Op::Grayscale]);
-        let r = render(&original, None, &ops, &pending);
+        let r = render(&original, None, &ops, &pending, 8192);
         let base = ops::apply_all(&original, &ops);
         let shown = ops::apply_all(&base, &pending);
         assert_eq!(r.base.to_rgba8(), base.to_rgba8());
         assert_eq!(r.img.to_rgba8(), shown.to_rgba8());
         assert_eq!(r.colour.size, [4, 2]);
-        let again = render(&original, Some(r.base.clone()), &[], &pending);
+        let again = render(&original, Some(r.base.clone()), &[], &pending, 8192);
         assert!(Arc::ptr_eq(&again.base, &r.base), "the base is reused");
         assert_eq!(again.img.to_rgba8(), shown.to_rgba8());
+    }
+
+    /// BUG-0127: a render with a side over the texture limit is shown from
+    /// a texture scaled to fit it, never handed over whole (that ended the
+    /// app). The picture itself, and the size the panel shows, stay whole.
+    #[test]
+    fn a_render_over_the_texture_limit_is_shown_scaled_to_fit_it() {
+        let ctx = egui::Context::default();
+        let max = ctx.input(|i| i.max_texture_side);
+        let wide = max as u32 + 952;
+        let original = DynamicImage::ImageRgba8(image::RgbaImage::from_fn(wide, 10, |x, _| {
+            image::Rgba([(x % 251) as u8, 90, 30, 255])
+        }));
+        let mut t = GraphicsTool::default();
+        t.show_rendered(&ctx, render(&original, None, &[], &[], max));
+        let made = t.texture.as_ref().expect("a texture").size();
+        assert_eq!(made, [max, 7], "scaled to the limit, its shape kept");
+        let whole = t.current.as_ref().expect("the picture");
+        assert_eq!((whole.width(), whole.height()), (wide, 10));
+        assert_eq!((t.controls.width, t.controls.height), (wide, 10));
+        assert_eq!(t.controls.crop, [0, 0, wide, 10]);
+        let texture = t.texture.clone().expect("a texture");
+        assert_eq!(
+            t.picture_size(&texture),
+            egui::vec2(wide as f32, 10.0),
+            "the canvas counts the picture's pixels, not the texture's"
+        );
     }
 
     /// What leaves the tab is the picture as it is now. With a change

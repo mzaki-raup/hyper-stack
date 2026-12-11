@@ -239,25 +239,10 @@ struct ApiTab<'s> {
     longest: std::time::Duration,
 }
 
-/// BUG-0128: a response of 16 MB is taken in without holding the window.
-/// Its bytes were copied, turned into text, laid out as JSON and made
-/// into the viewer's buffer on the frame it arrived - 225 ms for 12 MB in
-/// the running app. That work belongs to the task that fetched it; no
-/// frame of the pane reaches the stall watch's 100 ms.
-#[test]
-fn a_large_response_is_taken_in_without_holding_the_frame() {
-    use egui_kittest::kittest::Queryable;
-    use hs_core::tool::Tool;
-    use std::time::{Duration, Instant};
-
-    let tmp = std::env::temp_dir().join(format!("hs-api-large-{}", hs_core::new_id()));
-    let paths = DataDir::resolve(Some(&tmp)).unwrap();
-    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
-    let s = &boot.services;
-
-    // About 16 MB of JSON on one line, as a server sends it. Each item
-    // carries a long text, so the body laid out has under 200,000 lines
-    // and the editor measures every one of them.
+/// About 16 MB of JSON on one line, as a server sends it. Each item
+/// carries a long text, so the body laid out has under 200,000 lines and
+/// the editor measures every one of them.
+fn big_json() -> String {
     let note = "lorem ipsum dolor sit amet ".repeat(60);
     let mut body = String::with_capacity(17 << 20);
     body.push('[');
@@ -273,7 +258,14 @@ fn a_large_response_is_taken_in_without_holding_the_frame() {
         n += 1;
     }
     body.push(']');
-    let url = serve(body.into_bytes(), "application/json");
+    body
+}
+
+/// An API tab on a new request for `url`, in a headless window, with
+/// every frame of the pane timed.
+fn open_tab<'s>(s: &'s hs_core::Services, url: &str) -> egui_kittest::Harness<'s, ApiTab<'s>> {
+    use hs_core::tool::Tool;
+    use std::time::{Duration, Instant};
 
     let mut tool = tool_api::ApiTool::new_in(s);
     {
@@ -324,6 +316,32 @@ fn a_large_response_is_taken_in_without_holding_the_frame() {
     for _ in 0..6 {
         h.step();
     }
+    h
+}
+
+/// Every text the last frame painted.
+fn painted_texts(h: &egui_kittest::Harness<'_, ApiTab<'_>>) -> Vec<String> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in &h.output().shapes {
+        walk(&clipped.shape, &mut out);
+    }
+    out
+}
+
+/// Send the tab's request and step until its response is on screen. The
+/// longest frame is counted from the send.
+fn send_and_wait(h: &mut egui_kittest::Harness<'_, ApiTab<'_>>) {
+    use egui_kittest::kittest::Queryable;
+    use hs_core::tool::Tool;
+    use std::time::{Duration, Instant};
+
     {
         let st = h.state_mut();
         let mut cx = ToolContext {
@@ -349,6 +367,24 @@ fn a_large_response_is_taken_in_without_holding_the_frame() {
     for _ in 0..5 {
         h.step();
     }
+}
+
+/// BUG-0128: a response of 16 MB is taken in without holding the window.
+/// Its bytes were copied, turned into text, laid out as JSON and made
+/// into the viewer's buffer on the frame it arrived - 225 ms for 12 MB in
+/// the running app. That work belongs to the task that fetched it; no
+/// frame of the pane reaches the stall watch's 100 ms.
+#[test]
+fn a_large_response_is_taken_in_without_holding_the_frame() {
+    use std::time::{Duration, Instant};
+
+    let tmp = std::env::temp_dir().join(format!("hs-api-large-{}", hs_core::new_id()));
+    let paths = DataDir::resolve(Some(&tmp)).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+    let url = serve(big_json().into_bytes(), "application/json");
+    let mut h = open_tab(s, &url);
+    send_and_wait(&mut h);
     let longest = h.state().longest;
     eprintln!("the longest frame while a 16 MB response came in: {longest:?}");
     assert!(
@@ -384,5 +420,68 @@ fn a_large_response_is_taken_in_without_holding_the_frame() {
         stored.contains(&url),
         "the request is in the stored history: {stored:?}"
     );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// BUG-0129: each view of a 16 MB response is drawn without holding the
+/// window. Raw was one text field over the whole body and the plain
+/// Preview one label, and egui lays a text out in one piece: 13 s and
+/// 8 s for this body in the running app. Raw is drawn through the
+/// editor's view, which draws what is in sight of a line of 16 MB, and
+/// the Preview shows the text's first part and says so.
+#[test]
+fn every_view_of_a_large_response_is_drawn_without_holding_the_frame() {
+    use egui_kittest::kittest::Queryable;
+    use std::time::Duration;
+
+    let tmp = std::env::temp_dir().join(format!("hs-api-views-{}", hs_core::new_id()));
+    let paths = DataDir::resolve(Some(&tmp)).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+    let url = serve(big_json().into_bytes(), "application/json");
+    let mut h = open_tab(s, &url);
+    send_and_wait(&mut h);
+    for key in ["api-body-raw", "api-body-preview", "api-body-pretty"] {
+        h.state_mut().longest = Duration::ZERO;
+        h.get_by_label(&s.t(key)).click();
+        for _ in 0..5 {
+            h.step();
+        }
+        let longest = h.state().longest;
+        eprintln!("the longest frame of a 16 MB response's {key}: {longest:?}");
+        assert!(
+            longest < Duration::from_millis(100),
+            "the pane held a frame {longest:?} drawing {key} of a 16 MB response"
+        );
+        let texts = painted_texts(&h);
+        let most = texts.iter().map(|t| t.chars().count()).max().unwrap_or(0);
+        match key {
+            // The body is one line of 16 MB: its start is drawn as it
+            // came, and the line is not handed over whole.
+            "api-body-raw" => {
+                assert!(
+                    texts
+                        .iter()
+                        .any(|t| t.starts_with(r#"[{"id":0,"sku":"A-0""#)),
+                    "Raw draws the start of the body"
+                );
+                assert!(most < 1_000, "Raw handed over {most} characters");
+            }
+            "api-body-preview" => {
+                assert!(
+                    h.query_all_by_label_contains("Showing the first 20,000 characters")
+                        .count()
+                        > 0,
+                    "the Preview says it shows the first part of the text"
+                );
+                assert!(most <= 20_000, "the Preview laid out {most} characters");
+            }
+            // Laid out again over many lines.
+            _ => assert!(
+                texts.iter().any(|t| t.contains("id")),
+                "Pretty draws the body"
+            ),
+        }
+    }
     let _ = std::fs::remove_dir_all(&tmp);
 }

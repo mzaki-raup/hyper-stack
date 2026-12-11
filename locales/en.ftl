@@ -3231,6 +3231,7 @@ api-resp-console = Console
 api-body-pretty = Pretty
 api-body-raw = Raw
 api-body-preview = Preview
+api-preview-cut = Showing the first { $shown } characters. Raw has the whole body.
 api-copy-body = Copy
 api-save-body = Save…
 api-no-cookies = The response set no cookies.

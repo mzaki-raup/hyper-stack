@@ -196,3 +196,193 @@ fn a_request_moves_between_folders_and_between_collections() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// A server on a std thread that answers every request with `body`.
+fn serve(body: Vec<u8>, content_type: &'static str) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/big", listener.local_addr().unwrap());
+    let body = Arc::new(body);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let body = body.clone();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    if line.trim_end().is_empty() {
+                        break;
+                    }
+                }
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            });
+        }
+    });
+    url
+}
+
+struct ApiTab<'s> {
+    tool: tool_api::ApiTool,
+    services: &'s hs_core::Services,
+    actions: Vec<hs_core::tool::Action>,
+    ready: bool,
+    /// The longest the pane took over one frame since `longest` was reset.
+    longest: std::time::Duration,
+}
+
+/// BUG-0128: a response of 16 MB is taken in without holding the window.
+/// Its bytes were copied, turned into text, laid out as JSON and made
+/// into the viewer's buffer on the frame it arrived - 225 ms for 12 MB in
+/// the running app. That work belongs to the task that fetched it; no
+/// frame of the pane reaches the stall watch's 100 ms.
+#[test]
+fn a_large_response_is_taken_in_without_holding_the_frame() {
+    use egui_kittest::kittest::Queryable;
+    use hs_core::tool::Tool;
+    use std::time::{Duration, Instant};
+
+    let tmp = std::env::temp_dir().join(format!("hs-api-large-{}", hs_core::new_id()));
+    let paths = DataDir::resolve(Some(&tmp)).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+
+    // About 16 MB of JSON on one line, as a server sends it. Each item
+    // carries a long text, so the body laid out has under 200,000 lines
+    // and the editor measures every one of them.
+    let note = "lorem ipsum dolor sit amet ".repeat(60);
+    let mut body = String::with_capacity(17 << 20);
+    body.push('[');
+    let mut n = 0;
+    while body.len() < 16 << 20 {
+        if n > 0 {
+            body.push(',');
+        }
+        body.push_str(&format!(
+            r#"{{"id":{n},"sku":"A-{n}","name":"Item number {n}","tags":["a","b"],"price":{}.5,"note":"{note}"}}"#,
+            n % 97
+        ));
+        n += 1;
+    }
+    body.push(']');
+    let url = serve(body.into_bytes(), "application/json");
+
+    let mut tool = tool_api::ApiTool::new_in(s);
+    {
+        let mut actions = Vec::new();
+        let mut cx = ToolContext {
+            services: s,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut actions,
+            is_home: false,
+        };
+        let block = format!(
+            r#"{{"actions":[{{"op":"new_collection","name":"Big"}},{{"op":"new_request","name":"Big one","method":"get","url":"{url}"}}]}}"#
+        );
+        let rep = tool.apply_assistant_block(&block, &mut cx).unwrap();
+        assert_eq!(rep.errors, Vec::<String>::new());
+    }
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1400.0, 900.0))
+        .build_ui_state(
+            |ui, st: &mut ApiTab| {
+                if !st.ready {
+                    hs_ui::icons::install_fonts(ui.ctx());
+                    hs_ui::icons::install_image_loaders(ui.ctx());
+                    st.ready = true;
+                    return;
+                }
+                let mut cx = ToolContext {
+                    services: st.services,
+                    tab_id: 1,
+                    env_id: None,
+                    actions: &mut st.actions,
+                    is_home: false,
+                };
+                let started = Instant::now();
+                st.tool.ui(ui, &mut cx);
+                st.longest = st.longest.max(started.elapsed());
+            },
+            ApiTab {
+                tool,
+                services: s,
+                actions: Vec::new(),
+                ready: false,
+                longest: Duration::ZERO,
+            },
+        );
+    // The first frames lay the pane out and fill the font atlas.
+    for _ in 0..6 {
+        h.step();
+    }
+    {
+        let st = h.state_mut();
+        let mut cx = ToolContext {
+            services: st.services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut st.actions,
+            is_home: false,
+        };
+        assert!(st.tool.run_command("api.send", &mut cx));
+        st.longest = Duration::ZERO;
+    }
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.query_all_by_label_contains("200 OK").count() == 0 && Instant::now() < deadline {
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        h.query_all_by_label_contains("200 OK").count() > 0,
+        "the response never came on screen"
+    );
+    // The frames after it, with the body on show.
+    for _ in 0..5 {
+        h.step();
+    }
+    let longest = h.state().longest;
+    eprintln!("the longest frame while a 16 MB response came in: {longest:?}");
+    assert!(
+        longest < Duration::from_millis(100),
+        "the pane held a frame {longest:?} while a 16 MB response came in"
+    );
+    // The history entry is written off the frame, and it is written.
+    fn history_file(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        for e in std::fs::read_dir(dir).ok()?.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if let Some(found) = history_file(&p) {
+                    return Some(found);
+                }
+            } else if p.file_name().is_some_and(|n| n == "history.jsonl") {
+                return Some(p);
+            }
+        }
+        None
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut stored = String::new();
+    while Instant::now() < deadline {
+        stored = history_file(&tmp)
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .unwrap_or_default();
+        if !stored.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        stored.contains(&url),
+        "the request is in the stored history: {stored:?}"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}

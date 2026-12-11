@@ -468,3 +468,26 @@ card shows its method in the method's colour before the title, as the tab
 does. The body kinds (None, JSON, Text, XML, Form, Multipart, Binary
 File), the API key's Header / Query choice and the folder picker are
 `form::selectable_label`s, which do not grow under the pointer.
+
+## Addendum (2026-12-11): a large response is read off the UI thread (BUG-0128)
+
+Everything that reads a response's whole body is done once, in the task
+that fetched it, on the blocking pool: the copy the Preview and Save
+use, the body as text, the text laid out as JSON or XML, the editor's
+buffer for the Pretty view (with its longest line measured) and the
+tags stripped for a plain Preview (`ui::BodyShown::of`, carried in
+`Outcome::shown`). The frame that takes the response in only moves
+those into the viewer (`ResponseView::set`); it reads none of the body.
+The history entry is in the list at once and its file is read and
+written back on the blocking pool, one writer at a time
+(`model::append_history` behind `HISTORY_FILE`; Clear History and Remove
+take the same turn). An open response costs no pass over its body per
+frame in Pretty and Preview: the picture's bytes are shared with egui,
+not copied, and the previous response's picture is forgotten
+(`ctx.forget_image`) when the next arrives. The assistant's context
+reads the first 16,000 bytes of the body for its 4,000 characters.
+
+**Not changed:** the Raw view is still one `TextEdit` over the whole
+text, which egui lays out in one piece - 47 s and 4 GB for a 15.7 MB
+picture's bytes shown as text (BUG-0129, open). Read Aloud, when it is
+on, still asks the tab for the response's text every frame.

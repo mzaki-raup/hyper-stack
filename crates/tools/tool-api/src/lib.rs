@@ -131,6 +131,11 @@ pub struct Outcome {
     pub script_error: Option<String>,
     pub changes: Vec<Change>,
     pub scopes: Scopes,
+    /// The body as the viewer shows it, read in the task that fetched it
+    /// so the frame that takes the response in reads none of it
+    /// (BUG-0128). Taken by the viewer; `None` after that and for a send
+    /// that failed.
+    pub(crate) shown: Option<ui::BodyShown>,
 }
 
 /// The level each script log line names, for its colour (CR-0077).
@@ -1112,6 +1117,7 @@ impl ApiTool {
                     script_error,
                     changes: Vec::new(),
                     scopes,
+                    shown: None,
                 });
                 return;
             }
@@ -1143,6 +1149,7 @@ impl ApiTool {
                 script_error,
                 changes: Vec::new(),
                 scopes: scopes.clone(),
+                shown: None,
             };
             if let Ok(ex) = &outcome.exchange
                 && !post_code.trim().is_empty()
@@ -1182,6 +1189,22 @@ impl ApiTool {
                 }
             }
             outcome.log_levels = log_levels(&outcome.logs);
+            // Read the body for the viewer here, on the blocking pool: it
+            // is work in proportion to the body (BUG-0128).
+            if let Ok(ex) = std::mem::replace(&mut outcome.exchange, Err(String::new())) {
+                let read = tokio::task::spawn_blocking(move || {
+                    let shown = ui::BodyShown::of(&ex);
+                    (ex, shown)
+                })
+                .await;
+                match read {
+                    Ok((ex, shown)) => {
+                        outcome.exchange = Ok(ex);
+                        outcome.shown = Some(shown);
+                    }
+                    Err(e) => outcome.exchange = Err(e.to_string()),
+                }
+            }
             *out.lock() = Some(outcome);
             waker.request_repaint();
         });
@@ -1311,7 +1334,7 @@ impl ApiTool {
             }
         }
         let done = self.pending.as_ref().and_then(|(p, _)| p.lock().take());
-        if let Some(outcome) = done {
+        if let Some(mut outcome) = done {
             self.pending = None;
             let changes = outcome.changes.clone();
             self.apply_changes(cx.services, &changes, cx);
@@ -1332,12 +1355,20 @@ impl ApiTool {
                         r
                     },
                 };
-                model::append_history(&self.api_dir.join("history.jsonl"), &entry, 200);
+                // The list here has the entry at once; the file is read
+                // and written back on the blocking pool (BUG-0128).
+                let path = self.api_dir.join("history.jsonl");
+                let stored = entry.clone();
+                cx.services
+                    .runtime
+                    .spawn_blocking(move || model::append_history(&path, &stored, 200));
                 self.history.push(entry);
                 if self.history.len() > 200 {
                     self.history.remove(0);
                 }
-                self.resp_view.set(ex, cx.services);
+            }
+            if let Some(shown) = outcome.shown.take() {
+                self.resp_view.set(shown);
             }
             self.last = Some(outcome);
         }
@@ -1639,7 +1670,10 @@ impl Tool for ApiTool {
                     ..
                 }) = &self.last
                 {
-                    let body = String::from_utf8_lossy(&ex.body);
+                    // 4000 characters are at most 16,000 bytes: the rest
+                    // of a large body is not read for them.
+                    let head = &ex.body[..ex.body.len().min(16_000)];
+                    let body = String::from_utf8_lossy(head);
                     let shown: String = body.chars().take(4000).collect();
                     context.push_str(&format!(
                         "\n\nLast response: {} {} in {} ms\n{}\nTests: {} passed / {}\nScript error: {}",

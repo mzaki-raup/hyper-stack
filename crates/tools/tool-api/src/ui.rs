@@ -95,16 +95,91 @@ enum BodyMode {
     Preview,
 }
 
+/// What the viewer shows of a response's body: everything that reads the
+/// whole body - the copy the Preview and Save take, its text, the text
+/// laid out as JSON or XML in the editor's buffer, the tags stripped for
+/// a plain preview. Made once by [`BodyShown::of`] in the task that
+/// fetched the response; made on the frame the response arrived it held
+/// the window 225 ms for 12 MB (BUG-0128).
+pub struct BodyShown {
+    raw: std::sync::Arc<[u8]>,
+    /// The body as text, what is not UTF-8 replaced: the Raw view.
+    text: String,
+    /// The Pretty view's buffer.
+    buf: Buffer,
+    /// Whether the buffer holds the text laid out again, or the text as
+    /// it came.
+    formatted: bool,
+    ext: &'static str,
+    /// The Preview of a body that is not a picture: its text, tags
+    /// stripped. Empty for a picture.
+    plain: String,
+    sniffed: hs_core::sniff::Sniffed,
+    image_uri: String,
+}
+
+impl BodyShown {
+    /// Read `ex`'s body for the viewer. This is work in proportion to the
+    /// body: call it off the UI thread.
+    pub fn of(ex: &Exchange) -> Self {
+        let sn = hs_core::sniff::sniff(&ex.body);
+        let ct = ex
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+            .map(|(_, v)| v.to_lowercase())
+            .unwrap_or_default();
+        let text = String::from_utf8_lossy(&ex.body).into_owned();
+        let (pretty, ext) = if ct.contains("json") || sn.ext == "json" {
+            (hs_core::fmt::pretty_json(&text), "json")
+        } else if ct.contains("xml") || sn.ext == "xml" {
+            (hs_core::fmt::pretty_xml(&text), "xml")
+        } else if ct.contains("html") {
+            (hs_core::fmt::pretty_xml(&text), "html")
+        } else {
+            (None, "txt")
+        };
+        let mut buf = Buffer::from_text(pretty.as_deref().unwrap_or(&text));
+        // The view asks for the longest line on its first frame, and the
+        // buffer walks every line to answer: have the answer kept here.
+        buf.max_line_chars();
+        let picture = matches!(
+            sn.kind,
+            hs_core::sniff::Kind::Image | hs_core::sniff::Kind::Svg
+        );
+        let plain = if picture {
+            String::new()
+        } else {
+            hs_core::html::strip_tags(&text)
+        };
+        Self {
+            raw: std::sync::Arc::from(ex.body.as_slice()),
+            text,
+            buf,
+            formatted: pretty.is_some(),
+            ext,
+            plain,
+            image_uri: format!("bytes://api-response-{}.{}", hs_core::new_id(), sn.ext),
+            sniffed: sn,
+        }
+    }
+}
+
 /// The response body, highlighted and read-only.
 pub struct ResponseView {
     buf: Buffer,
     cursors: Cursors,
     view: EditorView,
     mode: BodyMode,
-    raw: Vec<u8>,
-    pretty: String,
+    raw: std::sync::Arc<[u8]>,
+    text: String,
+    formatted: bool,
+    plain: String,
     sniffed: Option<hs_core::sniff::Sniffed>,
     image_uri: String,
+    /// The pictures of earlier responses, for egui to let go of on the
+    /// next frame: it keeps a picture's bytes and texture until told.
+    stale: Vec<String>,
 }
 
 impl ResponseView {
@@ -123,55 +198,50 @@ impl ResponseView {
             cursors: Cursors::default(),
             view,
             mode: BodyMode::Pretty,
-            raw: Vec::new(),
-            pretty: String::new(),
+            raw: std::sync::Arc::from(Vec::new()),
+            text: String::new(),
+            formatted: false,
+            plain: String::new(),
             sniffed: None,
             image_uri: String::new(),
+            stale: Vec::new(),
         }
     }
 
-    pub fn set(&mut self, ex: &Exchange, _s: &Services) {
-        self.raw = ex.body.clone();
-        let sn = hs_core::sniff::sniff(&ex.body);
-        let ct = ex
-            .headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-            .map(|(_, v)| v.to_lowercase())
-            .unwrap_or_default();
-        let text = String::from_utf8_lossy(&ex.body).into_owned();
-        let (pretty, ext) = if ct.contains("json") || sn.ext == "json" {
-            (
-                hs_core::fmt::pretty_json(&text).unwrap_or_else(|| text.clone()),
-                "json",
-            )
-        } else if ct.contains("xml") || sn.ext == "xml" {
-            (
-                hs_core::fmt::pretty_xml(&text).unwrap_or_else(|| text.clone()),
-                "xml",
-            )
-        } else if ct.contains("html") {
-            (
-                hs_core::fmt::pretty_xml(&text).unwrap_or_else(|| text.clone()),
-                "html",
-            )
-        } else {
-            (text.clone(), "txt")
-        };
-        self.pretty = pretty;
+    /// Show a body that [`BodyShown::of`] has read: nothing here reads it
+    /// again, so this is safe on the frame the response arrives.
+    pub fn set(&mut self, shown: BodyShown) {
+        let BodyShown {
+            raw,
+            text,
+            buf,
+            formatted,
+            ext,
+            plain,
+            sniffed,
+            image_uri,
+        } = shown;
+        self.raw = raw;
+        self.text = text;
+        self.formatted = formatted;
+        self.plain = plain;
         self.view.set_language(languages::by_extension(ext));
-        self.buf = Buffer::from_text(&self.pretty);
+        self.buf = buf;
         self.cursors = Cursors::default();
-        self.image_uri = format!("bytes://api-response-{}.{}", hs_core::new_id(), sn.ext);
-        self.mode = if sn.kind == hs_core::sniff::Kind::Image {
+        self.stale
+            .push(std::mem::replace(&mut self.image_uri, image_uri));
+        self.mode = if sniffed.kind == hs_core::sniff::Kind::Image {
             BodyMode::Preview
         } else {
             BodyMode::Pretty
         };
-        self.sniffed = Some(sn);
+        self.sniffed = Some(sniffed);
     }
 
     fn show(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+        for uri in self.stale.drain(..) {
+            ui.ctx().forget_image(&uri);
+        }
         ui.horizontal(|ui| {
             hs_ui::form::selectable_value(
                 ui,
@@ -198,7 +268,16 @@ impl ResponseView {
                     .small_button(format!("{} {}", ph::COPY, s.t("api-copy-body")))
                     .clicked()
                 {
-                    ui.ctx().copy_text(self.pretty.clone());
+                    // What Pretty shows: the text laid out again, or the
+                    // text as it came, its line ends included.
+                    let text = if !self.formatted {
+                        self.text.clone()
+                    } else if self.buf.eol == hs_editor::buffer::Eol::CrLf {
+                        self.buf.text().replace('\n', "\r\n")
+                    } else {
+                        self.buf.text()
+                    };
+                    ui.ctx().copy_text(text);
                 }
                 let save = ui
                     .small_button(format!("{} {}", ph::FLOPPY_DISK, s.t("api-save-body")))
@@ -224,9 +303,10 @@ impl ResponseView {
                 egui::ScrollArea::both()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let mut raw = String::from_utf8_lossy(&self.raw).into_owned();
+                        // The text was made with the response; a `&str`
+                        // is a buffer that cannot be edited.
                         ui.add(
-                            egui::TextEdit::multiline(&mut raw)
+                            egui::TextEdit::multiline(&mut self.text.as_str())
                                 .font(egui::TextStyle::Monospace)
                                 .desired_width(f32::INFINITY),
                         );
@@ -239,18 +319,18 @@ impl ResponseView {
                         match self.sniffed.as_ref().map(|sn| sn.kind) {
                             Some(hs_core::sniff::Kind::Image | hs_core::sniff::Kind::Svg) => {
                                 ui.add(
+                                    // The same bytes every frame, not a
+                                    // copy of them.
                                     egui::Image::from_bytes(
                                         self.image_uri.clone(),
-                                        self.raw.clone(),
+                                        egui::load::Bytes::Shared(self.raw.clone()),
                                     )
                                     .max_size(egui::vec2(ui.available_width(), 2000.0)),
                                 );
                             }
                             _ => {
                                 // Sanitised text: tags stripped, no scripts, as a plain preview.
-                                let text =
-                                    hs_core::html::strip_tags(&String::from_utf8_lossy(&self.raw));
-                                ui.add(egui::Label::new(text).wrap());
+                                ui.add(egui::Label::new(self.plain.as_str()).wrap());
                             }
                         }
                     });

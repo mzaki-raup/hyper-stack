@@ -11,8 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Fixed: the API Client no longer holds the window when a large response arrives. Its body was copied, turned into text, laid out as JSON or XML and made into the viewer's buffer on the frame it came in, and the history file was read and written back on that frame too - 408 ms for 16 MB in a test, 225 to 315 ms as first seen. Both are now done in the background task that fetched the response; the longest frame for the same 16 MB is 7 ms (BUG-0128).
-- Fixed: an open response no longer costs its whole body every frame - the Preview handed egui a new copy of a picture's bytes each frame and a text preview stripped the tags again each frame - and the picture of the response before it is let go of when the next one arrives; it was kept, bytes and texture, until the app closed (BUG-0128).
+- (nothing yet)
+
+## 0.173.6 — 2026-12-11
+
+### Fixed
+
+- Read a large response and write its history off the UI thread (37b665f1)
 
 ## 0.173.5 — 2026-12-11
 

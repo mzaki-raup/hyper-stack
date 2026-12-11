@@ -11,7 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Fixed: the editor's Find no longer holds the window when its matches are spread through a large text. Each match's place was counted from the start of the text, so the cost was the number of matches times the text's size: 15 s for 9,797 matches in a 16 MB API response shown in Raw. The places are now counted in one walk of the text, and the same search answers within a frame. This is the editor's own Find, so it holds for every view built on it (BUG-0130).
+- Fixed: Replace All in the editor cuts the text in one walk too; it found each match's offset from the start of the text the same way (66 s in a test of 10,000 matches in 8 MB, a few milliseconds now) (BUG-0130).
 
 ## 0.173.7 — 2026-12-11
 

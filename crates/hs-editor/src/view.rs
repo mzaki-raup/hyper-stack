@@ -7,7 +7,7 @@ use hs_ui::icons::ph;
 use hs_ui::tip::TipExt;
 
 use crate::buffer::{Buffer, Edit, EditKind};
-use crate::cursor::{Cursor, Cursors, Move, byte_to_char, char_to_byte};
+use crate::cursor::{Cursor, Cursors, Move, char_to_byte};
 use crate::highlight::LineHighlighter;
 use crate::languages::Language;
 
@@ -1603,13 +1603,22 @@ impl EditorView {
         let Ok(re) = regex::Regex::new(&pattern) else {
             return;
         };
+        // Each place is counted on from the one before. Counted from the
+        // start of the text every time, matches spread through a large
+        // text cost their number times its size: 15 s for 9,797 of them
+        // in 16 MB (BUG-0130).
+        let (mut at_byte, mut at_char) = (0usize, 0usize);
+        let mut place = |byte: usize| {
+            at_char += text[at_byte..byte].chars().count();
+            at_byte = byte;
+            at_char
+        };
         for m in re.find_iter(&text).take(20_000) {
             if m.start() == m.end() {
                 continue;
             }
-            self.find
-                .matches
-                .push((byte_to_char(&text, m.start()), byte_to_char(&text, m.end())));
+            let start = place(m.start());
+            self.find.matches.push((start, place(m.end())));
         }
         if self.find.current >= self.find.matches.len() {
             self.find.current = 0;
@@ -1751,16 +1760,7 @@ impl EditorView {
             self.find_step(buf, cursors, true);
         }
         if replace_all && !self.find.matches.is_empty() {
-            let text = buf.text();
-            let mut out = String::with_capacity(text.len());
-            let mut last = 0usize;
-            for &(s, e) in &self.find.matches {
-                let (bs, be) = (char_to_byte(&text, s), char_to_byte(&text, e));
-                out.push_str(&text[last..bs]);
-                out.push_str(&self.find.replacement);
-                last = be;
-            }
-            out.push_str(&text[last..]);
+            let out = replace_matches(&buf.text(), &self.find.matches, &self.find.replacement);
             self.replace_all_text(buf, cursors, &out);
             resp.changed = true;
         }
@@ -1846,6 +1846,30 @@ pub fn selected_text(buf: &Buffer, cursors: &Cursors) -> String {
     parts.join("\n")
 }
 
+/// `text` with each of `matches` (places in characters, in order) replaced.
+fn replace_matches(text: &str, matches: &[(usize, usize)], replacement: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0usize;
+    // Each place is found on from the one before, in one walk of the
+    // text: found from its start every time, 10,000 matches in 8 MB took
+    // 66 s (BUG-0130).
+    let (mut at_byte, mut at_char) = (0usize, 0usize);
+    let mut byte_of = |ch: usize| {
+        at_byte += char_to_byte(&text[at_byte..], ch.saturating_sub(at_char));
+        at_char = at_char.max(ch);
+        at_byte
+    };
+    for &(s, e) in matches {
+        let bs = byte_of(s);
+        let be = byte_of(e);
+        out.push_str(&text[last..bs]);
+        out.push_str(replacement);
+        last = be;
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1926,5 +1950,42 @@ mod tests {
         assert_eq!(buf.text(), "x x xbar");
         assert!(buf.undo().is_some());
         assert_eq!(buf.text(), "foo Foo foobar");
+    }
+
+    /// BUG-0130: each match's place was counted from the start of the
+    /// text, so matches spread through a large one cost their number times
+    /// its size - 15 s for 9,797 of them in 16 MB. One walk of the text
+    /// places them all, and Replace All cuts the text the same way.
+    #[test]
+    fn matches_spread_through_a_large_text_are_placed_in_one_walk() {
+        // 8 MB on one line, a match in each of 10,000 records, and
+        // characters of two bytes so a place is not a byte offset.
+        let filler = "lorem ipsum dolor sit amet ".repeat(29);
+        let text: String = (0..10_000)
+            .map(|i| format!(r#"{{"id":{i},"sku":"A-{i}","né":"{filler}"}},"#))
+            .collect();
+        assert!(text.len() > 8_000_000);
+        let buf = Buffer::from_text(&text);
+        let mut v = view();
+        v.find.open = true;
+        v.find.query = "sku".into();
+        let started = std::time::Instant::now();
+        v.recompute_matches(&buf);
+        let took = started.elapsed();
+        assert_eq!(v.find.matches.len(), 10_000);
+        assert!(
+            v.find
+                .matches
+                .iter()
+                .all(|&(s, e)| buf.slice(s, e) == "sku"),
+            "every match is placed on its word"
+        );
+        assert!(took.as_millis() < 1_000, "the search took {took:?}");
+
+        let started = std::time::Instant::now();
+        let out = replace_matches(&text, &v.find.matches, "SKU");
+        let took = started.elapsed();
+        assert!(out == text.replace("sku", "SKU"), "every match is replaced");
+        assert!(took.as_millis() < 1_000, "Replace All took {took:?}");
     }
 }

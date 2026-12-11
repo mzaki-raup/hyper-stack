@@ -515,6 +515,9 @@ process to 4.4 GB.
   as it came (made from the bytes on the click).
 
 **Not changed:** Find in Raw or Pretty searches the whole text on the UI
-thread when the query changes, as the editor does everywhere. Very far
+thread when the query changes, as the editor does everywhere. (On 16 MB
+that held the window 15 s for a query with matches all through the body;
+since BUG-0130 it is one copy and one search of the text, within a frame
+for most queries - docs/tools/editor.md.) Very far
 along one line (past about two million columns) positions are coarser
 than a pixel, so the cursor can sit a few pixels off its character.

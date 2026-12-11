@@ -487,7 +487,34 @@ not copied, and the previous response's picture is forgotten
 (`ctx.forget_image`) when the next arrives. The assistant's context
 reads the first 16,000 bytes of the body for its 4,000 characters.
 
-**Not changed:** the Raw view is still one `TextEdit` over the whole
-text, which egui lays out in one piece - 47 s and 4 GB for a 15.7 MB
-picture's bytes shown as text (BUG-0129, open). Read Aloud, when it is
-on, still asks the tab for the response's text every frame.
+**Not changed:** Read Aloud, when it is on, still asks the tab for the
+response's text every frame. (The Raw view, one `TextEdit` over the
+whole text when this was written, is BUG-0129's addendum below.)
+
+## Addendum (2026-12-11): Raw and the plain Preview of a large response (BUG-0129)
+
+egui lays a text out in one piece, whatever part of it is in sight. Raw
+was one `TextEdit` over the whole body and the plain Preview one wrapped
+label: one click held the window 13 s (Raw) and 8 s (Preview) for 16 MB
+of JSON on one line, 47 s for a 15.7 MB picture's bytes, and took the
+process to 4.4 GB.
+
+- **Raw** is drawn through a second read-only editor view (plain text,
+  no line numbers) over a buffer of the body's text as it came, made in
+  the send's task with the rest of `BodyShown`. When Pretty could not
+  lay the body out again its buffer is that text already, and Raw shows
+  the same buffer. The editor draws the lines in sight, and of a line
+  over 4,000 characters the columns in sight (docs/tools/editor.md), so
+  a body on one line can be scrolled along. Raw has the editor's
+  selection, right-click copy and Find.
+- **The plain Preview** keeps the first 20,000 characters of the text
+  with its tags stripped (`PREVIEW_CHARS`) and, when there was more,
+  says so above it: "Showing the first 20,000 characters. Raw has the
+  whole body." A picture's Preview is unchanged.
+- **Copy** gives what Pretty shows: the text laid out again, or the body
+  as it came (made from the bytes on the click).
+
+**Not changed:** Find in Raw or Pretty searches the whole text on the UI
+thread when the query changes, as the editor does everywhere. Very far
+along one line (past about two million columns) positions are coarser
+than a pixel, so the cursor can sit a few pixels off its character.

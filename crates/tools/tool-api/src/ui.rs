@@ -95,25 +95,32 @@ enum BodyMode {
     Preview,
 }
 
+/// How much of a body's text the plain Preview shows. egui lays a label
+/// out whole, and one over 16 MB of text held the window 8 s (BUG-0129);
+/// this many characters are laid out in well under a frame's budget.
+const PREVIEW_CHARS: usize = 20_000;
+
 /// What the viewer shows of a response's body: everything that reads the
-/// whole body - the copy the Preview and Save take, its text, the text
-/// laid out as JSON or XML in the editor's buffer, the tags stripped for
-/// a plain preview. Made once by [`BodyShown::of`] in the task that
-/// fetched the response; made on the frame the response arrived it held
-/// the window 225 ms for 12 MB (BUG-0128).
+/// whole body - the copy the Preview and Save take, its text in the
+/// editor's buffers (laid out as JSON or XML for Pretty, as it came for
+/// Raw), the tags stripped for a plain preview. Made once by
+/// [`BodyShown::of`] in the task that fetched the response; made on the
+/// frame the response arrived it held the window 225 ms for 12 MB
+/// (BUG-0128).
 pub struct BodyShown {
     raw: std::sync::Arc<[u8]>,
-    /// The body as text, what is not UTF-8 replaced: the Raw view.
-    text: String,
-    /// The Pretty view's buffer.
+    /// The Pretty view's buffer: the text laid out again, or as it came
+    /// when it could not be.
     buf: Buffer,
-    /// Whether the buffer holds the text laid out again, or the text as
-    /// it came.
-    formatted: bool,
+    /// The Raw view's buffer, the text as it came with what is not UTF-8
+    /// replaced. `None` when Pretty's buffer is that text already.
+    raw_buf: Option<Buffer>,
     ext: &'static str,
-    /// The Preview of a body that is not a picture: its text, tags
-    /// stripped. Empty for a picture.
+    /// The Preview of a body that is not a picture: the first
+    /// [`PREVIEW_CHARS`] of its text, tags stripped. Empty for a picture.
     plain: String,
+    /// Whether that text had more than is kept.
+    plain_cut: bool,
     sniffed: hs_core::sniff::Sniffed,
     image_uri: String,
 }
@@ -147,18 +154,27 @@ impl BodyShown {
             sn.kind,
             hs_core::sniff::Kind::Image | hs_core::sniff::Kind::Svg
         );
-        let plain = if picture {
-            String::new()
+        let (plain, plain_cut) = if picture {
+            (String::new(), false)
         } else {
-            hs_core::html::strip_tags(&text)
+            let all = hs_core::html::strip_tags(&text);
+            match all.char_indices().nth(PREVIEW_CHARS) {
+                Some((cut, _)) => (all[..cut].to_string(), true),
+                None => (all, false),
+            }
         };
+        let raw_buf = pretty.is_some().then(|| {
+            let mut raw_buf = Buffer::from_text(&text);
+            raw_buf.max_line_chars();
+            raw_buf
+        });
         Self {
             raw: std::sync::Arc::from(ex.body.as_slice()),
-            text,
             buf,
-            formatted: pretty.is_some(),
+            raw_buf,
             ext,
             plain,
+            plain_cut,
             image_uri: format!("bytes://api-response-{}.{}", hs_core::new_id(), sn.ext),
             sniffed: sn,
         }
@@ -172,9 +188,11 @@ pub struct ResponseView {
     view: EditorView,
     mode: BodyMode,
     raw: std::sync::Arc<[u8]>,
-    text: String,
-    formatted: bool,
+    raw_buf: Option<Buffer>,
+    raw_cursors: Cursors,
+    raw_view: EditorView,
     plain: String,
+    plain_cut: bool,
     sniffed: Option<hs_core::sniff::Sniffed>,
     image_uri: String,
     /// The pictures of earlier responses, for egui to let go of on the
@@ -193,15 +211,26 @@ impl ResponseView {
             st.editor.font_size,
         );
         view.read_only = true;
+        // Raw is the text and nothing else: no colours, no line numbers.
+        let mut raw_view = EditorView::new(
+            egui::Id::new(("hs-api-response-raw", hs_core::new_id())),
+            languages::by_extension("txt"),
+            dark,
+            st.editor.font_size,
+        );
+        raw_view.read_only = true;
+        raw_view.show_gutter = false;
         Self {
             buf: Buffer::from_text(""),
             cursors: Cursors::default(),
             view,
             mode: BodyMode::Pretty,
             raw: std::sync::Arc::from(Vec::new()),
-            text: String::new(),
-            formatted: false,
+            raw_buf: None,
+            raw_cursors: Cursors::default(),
+            raw_view,
             plain: String::new(),
+            plain_cut: false,
             sniffed: None,
             image_uri: String::new(),
             stale: Vec::new(),
@@ -213,18 +242,19 @@ impl ResponseView {
     pub fn set(&mut self, shown: BodyShown) {
         let BodyShown {
             raw,
-            text,
             buf,
-            formatted,
+            raw_buf,
             ext,
             plain,
+            plain_cut,
             sniffed,
             image_uri,
         } = shown;
         self.raw = raw;
-        self.text = text;
-        self.formatted = formatted;
+        self.raw_buf = raw_buf;
+        self.raw_cursors = Cursors::default();
         self.plain = plain;
+        self.plain_cut = plain_cut;
         self.view.set_language(languages::by_extension(ext));
         self.buf = buf;
         self.cursors = Cursors::default();
@@ -270,8 +300,8 @@ impl ResponseView {
                 {
                     // What Pretty shows: the text laid out again, or the
                     // text as it came, its line ends included.
-                    let text = if !self.formatted {
-                        self.text.clone()
+                    let text = if self.raw_buf.is_none() {
+                        String::from_utf8_lossy(&self.raw).into_owned()
                     } else if self.buf.eol == hs_editor::buffer::Eol::CrLf {
                         self.buf.text().replace('\n', "\r\n")
                     } else {
@@ -300,17 +330,13 @@ impl ResponseView {
                 self.view.show(ui, &mut self.buf, &mut self.cursors, &ed);
             }
             BodyMode::Raw => {
-                egui::ScrollArea::both()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        // The text was made with the response; a `&str`
-                        // is a buffer that cannot be edited.
-                        ui.add(
-                            egui::TextEdit::multiline(&mut self.text.as_str())
-                                .font(egui::TextStyle::Monospace)
-                                .desired_width(f32::INFINITY),
-                        );
-                    });
+                // The text as it came, through the editor's view, which
+                // draws the lines and columns in sight: one text field over
+                // the whole body held the window 13 to 47 s for 16 MB
+                // (BUG-0129).
+                let ed = EditorTheme::for_theme(theme);
+                let buf = self.raw_buf.as_mut().unwrap_or(&mut self.buf);
+                self.raw_view.show(ui, buf, &mut self.raw_cursors, &ed);
             }
             BodyMode::Preview => {
                 egui::ScrollArea::both()
@@ -330,6 +356,16 @@ impl ResponseView {
                             }
                             _ => {
                                 // Sanitised text: tags stripped, no scripts, as a plain preview.
+                                if self.plain_cut {
+                                    ui.label(
+                                        egui::RichText::new(s.i18n.t_args(
+                                            "api-preview-cut",
+                                            &[("shown", &grouped(PREVIEW_CHARS))],
+                                        ))
+                                        .color(theme.text_muted),
+                                    );
+                                    ui.add_space(form::ROW_GAP);
+                                }
                                 ui.add(egui::Label::new(self.plain.as_str()).wrap());
                             }
                         }
@@ -337,6 +373,19 @@ impl ResponseView {
             }
         }
     }
+}
+
+/// `n` with its thousands set apart: 20,000.
+fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
 }
 
 fn human_size(n: usize) -> String {
@@ -3331,6 +3380,51 @@ mod tests {
         assert_eq!(human_size(2048), "2.0 KB");
         let th = Theme::dark();
         assert_eq!(status_colour(&th, 404), th.warning);
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(PREVIEW_CHARS), "20,000");
+        assert_eq!(grouped(1_234_567), "1,234,567");
+    }
+
+    fn exchange(content_type: &str, body: &str) -> Exchange {
+        Exchange {
+            status: 200,
+            status_text: "OK".into(),
+            version: "HTTP/1.1".into(),
+            headers: vec![("Content-Type".into(), content_type.into())],
+            body: body.as_bytes().to_vec(),
+            millis: 1,
+            remote: String::new(),
+        }
+    }
+
+    /// What each view of a response shows is made once, where the
+    /// response is read (BUG-0128, BUG-0129).
+    #[test]
+    fn a_body_is_read_once_for_each_of_its_views() {
+        // Laid out again: Pretty has the lines, Raw the text as it came.
+        let json = r#"{"a":1,"b":[2,3]}"#;
+        let shown = BodyShown::of(&exchange("application/json", json));
+        assert!(shown.buf.len_lines() > 1, "Pretty is laid out");
+        assert_eq!(
+            shown.raw_buf.as_ref().map(Buffer::text).as_deref(),
+            Some(json)
+        );
+        assert_eq!(&*shown.raw, json.as_bytes());
+        assert!(!shown.plain_cut);
+
+        // Not laid out again: one buffer is both views' text.
+        let shown = BodyShown::of(&exchange("text/plain", "plain words"));
+        assert_eq!(shown.buf.text(), "plain words");
+        assert!(shown.raw_buf.is_none());
+        assert_eq!(shown.plain, "plain words");
+        assert!(!shown.plain_cut);
+
+        // The plain Preview keeps the first part of a long text.
+        let long = "word ".repeat(PREVIEW_CHARS);
+        let shown = BodyShown::of(&exchange("text/plain", &long));
+        assert_eq!(shown.plain.chars().count(), PREVIEW_CHARS);
+        assert!(shown.plain_cut);
+        assert!(long.starts_with(&shown.plain));
     }
 
     #[test]

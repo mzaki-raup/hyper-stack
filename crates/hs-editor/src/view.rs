@@ -579,7 +579,23 @@ impl EditorView {
                 let y = origin.y + line as f32 * cell.y;
                 let line_start = buf.line_start(line);
                 let line_len = buf.line_len(line);
-                let text = buf.line_text(line);
+                // A line too long to highlight (a minified body, a file on
+                // one line) is drawn by its visible columns only: egui lays
+                // a text out whole, and one of 16 MB took 13 s (BUG-0129).
+                let long = line_len > crate::highlight::MAX_HIGHLIGHT_LINE;
+                let text = if long {
+                    String::new()
+                } else {
+                    buf.line_text(line)
+                };
+                // The columns of such a line that are in sight.
+                let in_sight = long.then(|| {
+                    let col = |x: f32| ((x - gutter_w) / cell.x).max(0.0);
+                    (
+                        (col(viewport.min.x).floor() as usize).min(line_len),
+                        (col(viewport.max.x).ceil() as usize + 1).min(line_len),
+                    )
+                });
                 if line == primary_line && focused {
                     painter.rect_filled(
                         Rect::from_min_size(
@@ -631,6 +647,12 @@ impl EditorView {
                         }
                         let a = s.max(&line_start) - line_start;
                         let b = e.min(&(line_start + line_len)) - line_start;
+                        // One line can hold every match of a search.
+                        if let Some((c0, c1)) = in_sight
+                            && (b < c0 || a > c1)
+                        {
+                            continue;
+                        }
                         let col = if i == self.find.current {
                             theme.find_current
                         } else {
@@ -739,7 +761,23 @@ impl EditorView {
                 // Text runs.
                 let spans = self.highlighter.spans(buf, line);
                 let text_y = y + (cell.y - self.font_size) / 2.0 - 1.0;
-                if spans.is_empty() {
+                if let Some((c0, c1)) = in_sight {
+                    if c0 < c1 {
+                        // Millions of columns along, the offset is past
+                        // what an `f32` holds to the pixel; the product at
+                        // least is not rounded twice. The view's own
+                        // origin is an `f32`, so the text can still sit a
+                        // few pixels off there.
+                        let x = (f64::from(text_x) + c0 as f64 * f64::from(cell.x)) as f32;
+                        painter.text(
+                            Pos2::new(x, text_y),
+                            egui::Align2::LEFT_TOP,
+                            buf.slice(line_start + c0, line_start + c1),
+                            font.clone(),
+                            theme.text,
+                        );
+                    }
+                } else if spans.is_empty() {
                     if !text.is_empty() {
                         painter.text(
                             Pos2::new(text_x, text_y),

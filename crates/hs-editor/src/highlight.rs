@@ -18,7 +18,7 @@ static THEMES: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 
 const CHECKPOINT_EVERY: usize = 64;
 /// Lines longer than this are drawn without highlighting (minified files).
-const MAX_HIGHLIGHT_LINE: usize = 4_000;
+pub(crate) const MAX_HIGHLIGHT_LINE: usize = 4_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Span {
@@ -135,10 +135,12 @@ impl LineHighlighter {
                 .push((0, parse_state.clone(), hl_state.clone()));
         }
         while cur_line <= line && cur_line < buf.len_lines() {
-            let text = buf.line_text(cur_line);
-            let spans = if text.chars().count() > MAX_HIGHLIGHT_LINE {
+            // The length is asked of the buffer: a line of many megabytes
+            // is not copied out to be counted (BUG-0129).
+            let spans = if buf.line_len(cur_line) > MAX_HIGHLIGHT_LINE {
                 Vec::new()
             } else {
+                let text = buf.line_text(cur_line);
                 let with_nl = format!("{text}\n");
                 match parse_state.parse_line(&with_nl, &SYNTAXES) {
                     Ok(ops) => {

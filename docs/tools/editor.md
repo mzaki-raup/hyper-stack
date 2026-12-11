@@ -701,3 +701,22 @@ Project cards on the dashboard have a right-click **Remove From List**, as the s
   of a second, and typing in a Command field did it again on every key.
 - Not changed: laying out a minified JSON file on open, and the text
   sent to a language server on save, still run in the frame.
+
+## Addendum (2026-12-11): a very long line is drawn by its columns in sight (BUG-0129)
+
+The view draws the lines in sight, and until now each of them whole.
+egui lays a text out in one piece, so one line of many megabytes (a
+minified file, an API response on one line) held the window for seconds
+however little of it showed. A line longer than the highlighter's limit
+(`highlight::MAX_HIGHLIGHT_LINE`, 4,000 characters - such a line was
+already drawn without colours) is now drawn by the columns in sight
+only: the view asks the buffer for that slice and places it at its
+column. Search highlights on such a line are drawn for those columns
+only, and the highlighter asks the buffer for a line's length instead of
+copying the line out to count it. Lines of 4,000 characters or fewer are
+drawn exactly as before.
+
+Not changed: Find still searches the whole text on the UI thread when
+the query changes; past about two million columns on one line positions
+are coarser than a pixel (the view's coordinates are `f32`); and opening
+such a file in the Editor activity was not tried for this change.

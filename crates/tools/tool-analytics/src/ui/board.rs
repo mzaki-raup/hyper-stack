@@ -644,7 +644,8 @@ fn grid(
             }
         });
     if let Some((card, width)) = want {
-        b.open_picture(cx.services, provider, &card, width);
+        let max_side = hs_ui::texfit::max_side(ui.ctx());
+        b.open_picture(cx.services, provider, &card, width, max_side);
     }
     clicked
 }
@@ -782,6 +783,7 @@ impl Board {
         provider: &Arc<dyn BiProvider>,
         card: &DashCard,
         width: u32,
+        max_side: usize,
     ) {
         let title = match &card.content {
             Content::Card { card, .. } => card.name.clone(),
@@ -798,9 +800,11 @@ impl Board {
             let bytes = p.panel_picture(&card, &values, width.max(320)).await;
             let out = bytes.and_then(|bytes| {
                 // Decode off the UI thread; the texture is made there.
+                // A server may send a picture taller than a texture can
+                // be: it is scaled to fit one here (BUG-0127).
                 let img = image::load_from_memory(&bytes)
-                    .map_err(|e| format!("The picture would not open: {e}"))?
-                    .to_rgba8();
+                    .map_err(|e| format!("The picture would not open: {e}"))?;
+                let img = hs_ui::texfit::fit(&img, max_side).unwrap_or(img).to_rgba8();
                 let (w, h) = img.dimensions();
                 Ok((w as usize, h as usize, img.into_raw()))
             });

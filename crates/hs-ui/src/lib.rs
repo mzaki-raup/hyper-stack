@@ -23,6 +23,7 @@ pub mod palette8;
 pub mod reorder;
 pub mod table;
 pub mod tabs;
+pub mod texfit;
 pub mod theme;
 pub mod tip;
 pub mod toast;

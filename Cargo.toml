@@ -82,7 +82,7 @@ tool-etl = { path = "crates/tools/tool-etl" }
 
 # UI
 eframe = "0.35"
-egui = { version = "0.35", features = ["serde"] }
+egui = { version = "0.35", features = ["serde", "bytemuck"] }
 egui_extras = { version = "0.35", features = ["image", "svg"] }
 egui_plot = "0.36"
 egui-phosphor = { version = "0.13", features = ["regular", "fill"] }

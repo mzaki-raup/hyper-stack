@@ -13,6 +13,10 @@ pub fn install_fonts(ctx: &egui::Context) {
 /// Material icons render. Call once at startup, next to `install_fonts`.
 pub fn install_image_loaders(ctx: &egui::Context) {
     egui_extras::install_image_loaders(ctx);
+    // Tried before egui's own: a picture over the texture limit (BUG-0127).
+    if !ctx.is_loader_installed(crate::texfit::FitLoader::ID) {
+        ctx.add_texture_loader(std::sync::Arc::new(crate::texfit::FitLoader::default()));
+    }
     // The product logos are drawn by URI from every list, tab and header,
     // so their bytes are registered once here rather than carried around.
     for (uri, bytes) in PRODUCT_LOGOS {

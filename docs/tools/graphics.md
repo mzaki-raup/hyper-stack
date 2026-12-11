@@ -400,3 +400,25 @@ Recent has **Clear Recent** and a per-entry remove, each confirmed; the stored l
   context is formatted every frame while its column is open; a drag
   moves the revision on every frame of the drag, as it changed the
   document on every frame before.
+
+## Addendum (2026-12-11): a picture over the texture limit (BUG-0127)
+
+- **A texture has a longest side** the graphics card takes
+  (`max_texture_side`: 8192 with the limits egui asks wgpu for). A render
+  with a side over it - a 9000 x 6000 photograph - was handed over whole
+  and refused: a panic in a debug build, a fatal wgpu error in a release
+  one, and again at every start while the tab was restored.
+- **The texture is scaled, the picture is not.** `render` takes the
+  limit (read from the frame's input when the render is started) and
+  scales only the pixels it makes for the texture
+  (`hs_ui::texfit::fit`), on the blocking pool with the rest of the
+  render. The picture kept for editing, Save As, Make ICO and the
+  assistant stays whole.
+- **The canvas is laid out at the picture's own size**, not the
+  texture's: Fit, the zoom figure, the crop rectangle and the
+  transparent-colour picker count the picture's pixels, and the Size
+  fields show its real width and height. Above the scale the texture
+  was made at, zooming in shows the scaled pixels stretched.
+- The same limit holds for every other picture the app draws; that is
+  `hs_ui::texfit::FitLoader`, installed with the image loaders, and the
+  fit in Analytics' panel picture.

@@ -11,9 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Fixed: the API Client's Raw view no longer holds the window on a large response. It was one text field over the whole body, which is laid out in one piece: 13 s for 16 MB of JSON on one line, 47 s for a 15.7 MB picture's bytes, and 4.4 GB of memory. Raw is now drawn through the editor's view over a buffer made in the background, a few milliseconds a frame; it gains the editor's selection, right-click copy and Find (BUG-0129).
-- Fixed: the editor view draws a line longer than 4,000 characters by the columns in sight instead of handing the whole line to the painter, so a minified file or a body on one line of many megabytes can be shown and scrolled along; such lines were already not highlighted. Search highlights on such a line are drawn for the columns in sight only (BUG-0129).
-- Changed: the API Client's plain-text Preview shows the first 20,000 characters of a response's text and says so ("Showing the first 20,000 characters. Raw has the whole body."); one label over 16 MB of text held the window 8 s. A picture's Preview is unchanged (BUG-0129).
+- (nothing yet)
+
+## 0.173.7 — 2026-12-11
+
+### Fixed
+
+- Draw the Raw view and the plain Preview of a large response without holding the window (78bf1f11)
 
 ## 0.173.6 — 2026-12-11
 

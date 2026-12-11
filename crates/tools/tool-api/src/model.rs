@@ -667,7 +667,17 @@ pub fn load_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
     out
 }
 
+/// One writer of the history file at a time. An entry is appended on the
+/// blocking pool (BUG-0128), and an append reads the file and writes it
+/// back: two at once would lose an entry, and `write_atomic`'s temporary
+/// file has one name per process.
+static HISTORY_FILE: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+/// Append `entry` to the stored history. It reads the file, writes it back
+/// and flushes it to disk - 13 to 390 ms as measured - so never call it on
+/// the UI thread.
 pub fn append_history(path: &Path, entry: &HistoryEntry, max: usize) {
+    let _one = HISTORY_FILE.lock();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -683,6 +693,7 @@ pub fn append_history(path: &Path, entry: &HistoryEntry, max: usize) {
 
 /// Clear History (CR-0067): the stored file goes, not only the list shown.
 pub fn clear_history(path: &Path) -> Result<(), String> {
+    let _one = HISTORY_FILE.lock();
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -693,6 +704,7 @@ pub fn clear_history(path: &Path) -> Result<(), String> {
 /// Remove from History (CR-0067): drop the newest stored entry equal to
 /// `entry` and write the rest back.
 pub fn remove_history(path: &Path, entry: &HistoryEntry) -> Result<(), String> {
+    let _one = HISTORY_FILE.lock();
     let mut entries = load_history(path, usize::MAX);
     if let Some(i) = entries.iter().rposition(|e| e == entry) {
         entries.remove(i);

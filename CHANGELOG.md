@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Docs: Select All Occurrences takes no cap on the number of cursors, the owner's decision of 2026-12-12; the editor's spec and the ledger say so (BUG-0132).
 
 ## 0.173.10 — 2026-12-12
 

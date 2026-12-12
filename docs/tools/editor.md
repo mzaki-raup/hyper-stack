@@ -798,6 +798,8 @@ delete and scroll with no stall warning. At 500,000 a key still holds
 the window: 0.3 s for a character at the carets, 0.6 s for one typed
 over the selections, 0.4 s for Backspace or an arrow key, 0.2 s for
 Undo; scrolling and idling cost nothing. A key crosses the 100 ms
-warning somewhere past 100,000 cursors. Whether Select All Occurrences
-should stop at a number and say so (Find stops at 20,000 matches) is
-not decided.
+warning somewhere past 100,000 cursors.
+
+Select All Occurrences takes no cap, by the owner's decision of
+2026-12-12 on these figures ("No cap"): it selects every occurrence,
+however many, where Find stops at 20,000 matches.

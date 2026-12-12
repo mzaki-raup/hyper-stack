@@ -782,7 +782,8 @@ Occurrences still has no cap.
   cursor to the first, and place the cursors in one pass that carries
   how much the cursors before have put in and taken out. The text, the
   cursors and Undo come out as before (compared on 200,000 random
-  cases).
+  cases). What a deletion takes when cursors' ranges reach each other
+  changed afterwards: BUG-0133's addendum below.
 - **The view draws only the cursors in sight.** Every cursor was asked
   about for every line in sight, and on a line too long to highlight
   (over 4,000 characters, drawn by its columns in sight since BUG-0129)
@@ -803,3 +804,32 @@ warning somewhere past 100,000 cursors.
 Select All Occurrences takes no cap, by the owner's decision of
 2026-12-12 on these figures ("No cap"): it selects every occurrence,
 however many, where Find stops at 20,000 matches.
+
+## Addendum (2026-12-12): deletions that reach each other (BUG-0133)
+
+With several cursors, Backspace, Delete, Ctrl+Backspace and Ctrl+Delete
+take **the union of what each cursor asks for on the text as it was**:
+a selection whole, else the character or the word before or after the
+caret. Ranges that reach each other are joined and deleted once, each
+cursor lands where the range it is in starts (cursors that meet there
+become one), and Undo gives back the text and every cursor.
+
+Before, each cursor's deletion was made as if the others had already
+happened, and three cases took text no cursor asked for:
+
+- **Ctrl+Delete, two carets in one word:** both ask to the start of the
+  next word, the two edits overlapped, and a character after the word
+  went too - `abc def` with carets after `a` and after `c` left `aef`
+  for `adef`, and Undo did not give the line back.
+- **Ctrl+Backspace, two carets in one word:** the lower caret was moved
+  to the start of the higher one's deletion and deleted a further word
+  from there - `x abcdef` with carets after `b` and after `e` left `f`
+  for `x f`.
+- **Backspace, a caret on the end of a one-character selection:** the
+  selection, emptied by the caret's deletion, became a caret and took
+  the character before it - `abcd` with `c` selected left `ad` for
+  `abd`.
+
+The ranges are joined in one walk of the cursors and the cursors placed
+in one walk of the ranges, so the cost still grows with the number of
+cursors, as BUG-0132 left it.

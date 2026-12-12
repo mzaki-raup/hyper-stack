@@ -12,6 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 ## Unreleased
 
 - Docs: Select All Occurrences takes no cap on the number of cursors, the owner's decision of 2026-12-12; the editor's spec and the ledger say so (BUG-0132).
+- Fixed: with several cursors in the editor, deletions that reach each other take only what the cursors asked for. Ctrl+Delete with two carets in one word took a character after it (`abc def` with carets after `a` and `c` left `aef`, now `adef`, and Undo did not give the line back), Ctrl+Backspace took a further word before it, and Backspace at a caret on the end of a one-character selection took the character before the selection (BUG-0133).
 
 ## 0.173.10 — 2026-12-12
 

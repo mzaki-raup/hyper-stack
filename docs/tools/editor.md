@@ -752,8 +752,9 @@ selection takes 6 ms, and 580,000 occurrences of one letter in that text
 occurrences is selected with no line in the stall log.
 
 It has no cap on occurrences, and none was added: selecting is one walk
-of the text whatever their number. What very many cursors cost comes
-after the selection (BUG-0132, open):
+of the text whatever their number. What very many cursors cost came
+after the selection, as measured then (BUG-0132, fixed the same day;
+its addendum is below):
 
 - typing: `insert_at_cursors` moves every other cursor for each cursor
   it types at, so its time grows with the square of their number - 3 ms
@@ -767,3 +768,36 @@ after the selection (BUG-0132, open):
 The key is Alt+F3. This document named Ctrl+Shift+L until this change;
 that combination is the shell's Lock Vault, which wins over a tool's
 keys.
+
+## Addendum (2026-12-12): very many cursors (BUG-0132)
+
+Two things made very many cursors slow, and both are fixed. Select All
+Occurrences still has no cap.
+
+- **Typing and deleting move each cursor once.** `insert_at_cursors`
+  and `delete_at_cursors` moved every other cursor for each cursor they
+  edited at, so a key cost the square of the number of cursors: three
+  characters at 40,000 cursors took 3.3 s in a test. Both now put the
+  cursors in order and merge them first, build the edits from the last
+  cursor to the first, and place the cursors in one pass that carries
+  how much the cursors before have put in and taken out. The text, the
+  cursors and Undo come out as before (compared on 200,000 random
+  cases).
+- **The view draws only the cursors in sight.** Every cursor was asked
+  about for every line in sight, and on a line too long to highlight
+  (over 4,000 characters, drawn by its columns in sight since BUG-0129)
+  every selection and caret on the line was handed to the painter
+  wherever it was: with 587,820 occurrences selected on one 16 MB line
+  every frame took 40 to 100 ms. The view now picks out, once a frame,
+  the cursors that reach the lines in sight - and on such a long line
+  the columns in sight - and draws those.
+
+What is left grows with the number of cursors, about half a microsecond
+a cursor for a key. In the app (a debug build) 50,000 cursors type,
+delete and scroll with no stall warning. At 500,000 a key still holds
+the window: 0.3 s for a character at the carets, 0.6 s for one typed
+over the selections, 0.4 s for Backspace or an arrow key, 0.2 s for
+Undo; scrolling and idling cost nothing. A key crosses the 100 ms
+warning somewhere past 100,000 cursors. Whether Select All Occurrences
+should stop at a number and say so (Find stops at 20,000 matches) is
+not decided.

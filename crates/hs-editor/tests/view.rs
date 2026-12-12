@@ -127,6 +127,92 @@ fn all_painted(harness: &Harness<'_, State>) -> Vec<Painted> {
     out
 }
 
+fn filled(shape: &egui::Shape, fill: egui::Color32, out: &mut usize) {
+    match shape {
+        egui::Shape::Rect(r) if r.fill == fill => *out += 1,
+        egui::Shape::Vec(v) => v.iter().for_each(|s| filled(s, fill, out)),
+        _ => {}
+    }
+}
+
+/// How many rectangles of one colour the last frame painted.
+fn count_filled(harness: &Harness<'_, State>, fill: egui::Color32) -> usize {
+    let mut out = 0;
+    for clipped in &harness.output().shapes {
+        filled(&clipped.shape, fill, &mut out);
+    }
+    out
+}
+
+/// BUG-0132: every selection and caret of a long line was handed to the
+/// painter, in sight or not - 587,820 of them made each frame take 40 to
+/// 100 ms. Only those in the columns in view are drawn.
+#[test]
+fn selections_and_carets_out_of_sight_are_not_handed_to_the_painter() {
+    let theme = EditorTheme::dark();
+    let mut harness = harness();
+    harness.run();
+    harness.get_by_label("editor").click();
+    harness.run();
+    assert!(harness.state().last.focused);
+
+    // "sku" selected 20,000 times along one line of 240,000 characters.
+    let line = "sku 0123456 ".repeat(20_000);
+    {
+        let st = harness.state_mut();
+        st.buf = Buffer::from_text(&line);
+        st.cursors.list = (0..20_000)
+            .map(|i| hs_editor::Cursor {
+                head: i * 12 + 3,
+                anchor: i * 12,
+                goal_col: None,
+            })
+            .collect();
+    }
+    // The caret blinks: it is on for the first half second of each one.
+    let on = |harness: &mut Harness<'_, State>| {
+        for _ in 0..40 {
+            harness.step();
+            if count_filled(harness, theme.cursor) > 0 {
+                return;
+            }
+        }
+        panic!("the carets never showed");
+    };
+    on(&mut harness);
+    let (selections, carets) = (
+        count_filled(&harness, theme.selection),
+        count_filled(&harness, theme.cursor),
+    );
+    assert!(
+        (3..100).contains(&selections),
+        "{selections} selections were handed to the painter"
+    );
+    assert!(
+        (3..100).contains(&carets),
+        "{carets} carets were handed to the painter"
+    );
+
+    // Scrolled to the line's end, the last ones are drawn. The view
+    // scrolls to the first cursor of the list, so the last goes first.
+    harness.state_mut().cursors.list.rotate_right(1);
+    harness.state_mut().view.scroll_to_cursor();
+    harness.run();
+    on(&mut harness);
+    let (selections, carets) = (
+        count_filled(&harness, theme.selection),
+        count_filled(&harness, theme.cursor),
+    );
+    assert!(
+        (3..100).contains(&selections),
+        "{selections} selections were handed to the painter at the line's end"
+    );
+    assert!(
+        (3..100).contains(&carets),
+        "{carets} carets were handed to the painter at the line's end"
+    );
+}
+
 /// BUG-0129: a line of 350,000 characters is drawn by the columns in
 /// view. egui lays a text out whole, so the whole line handed to the
 /// painter held the window - 13 s for a response of 16 MB on one line.

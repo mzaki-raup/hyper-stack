@@ -989,15 +989,13 @@ impl EditorView {
         let before = cursors.snapshot();
         // In order and merged, as for typing.
         cursors.normalise(buf.len_chars());
-        let mut edits = Vec::new();
-        // From the highest cursor down. A word deleted backwards can reach
-        // past the cursor before it: `floor` is where the lowest deletion
-        // so far starts, and a cursor above it is brought down to it.
-        let mut floor = usize::MAX;
-        for c in cursors.list.iter_mut().rev() {
-            c.head = c.head.min(floor);
-            c.anchor = c.anchor.min(floor);
-            let (s, e) = if c.has_selection() {
+        // What goes: the union of what each cursor asks for, as ranges in
+        // order that do not meet. A word's deletion can reach into the
+        // next cursor's or back past the one before; made one after the
+        // other, such deletions took text no cursor asked for (BUG-0133).
+        let mut gone: Vec<(usize, usize)> = Vec::with_capacity(cursors.list.len());
+        for c in &cursors.list {
+            let (mut s, mut e) = if c.has_selection() {
                 c.range()
             } else if forward {
                 let e = if word {
@@ -1017,34 +1015,47 @@ impl EditorView {
             if s == e {
                 continue;
             }
-            edits.push(Edit {
+            // The cursors are in order, so a range that reaches an earlier
+            // one reaches the last of them first.
+            while let Some(&(ls, le)) = gone.last() {
+                if s >= le {
+                    break;
+                }
+                s = s.min(ls);
+                e = e.max(le);
+                gone.pop();
+            }
+            gone.push((s, e));
+        }
+        let Some(&(lowest, _)) = gone.first() else {
+            return;
+        };
+        let min_line = buf.char_to_line_col(lowest).0;
+        // From the highest range down so earlier positions stay valid.
+        let edits: Vec<Edit> = gone
+            .iter()
+            .rev()
+            .map(|&(s, e)| Edit {
                 pos: s,
                 removed: buf.slice(s, e),
                 inserted: String::new(),
-            });
-            // Kept as what it deletes until the cursors are placed below.
-            *c = Cursor {
-                head: e,
-                anchor: s,
-                goal_col: None,
-            };
-            floor = s;
-        }
-        let Some(lowest) = edits.last() else {
-            return;
-        };
-        let min_line = buf.char_to_line_col(lowest.pos).0;
-        // Each cursor lands where its deletion starts, moved back by what
-        // the cursors before it took out, and never before one of them.
-        // Moving every other cursor for each one cost the square of their
-        // number (BUG-0132).
-        let (mut removed, mut last) = (0usize, 0usize);
+            })
+            .collect();
+        // Each cursor lands where the range it is in starts, moved back by
+        // the ranges before it. One walk of both: moving every other cursor
+        // for each one cost the square of their number (BUG-0132).
+        let (mut next, mut removed) = (0usize, 0usize);
         for c in &mut cursors.list {
-            let (s, e) = c.range();
-            last = s.saturating_sub(removed).max(last);
-            c.head = last;
-            c.anchor = last;
-            removed += e - s;
+            let at = c.range().0;
+            while let Some(&(s, e)) = gone.get(next) {
+                if e > at {
+                    break;
+                }
+                removed += e - s;
+                next += 1;
+            }
+            let start = gone.get(next).map_or(at, |&(s, _)| s.min(at));
+            *c = Cursor::at(start - removed);
         }
         buf.apply(edits, EditKind::Deleting, before, cursors.snapshot());
         cursors.normalise(buf.len_chars());
@@ -2064,6 +2075,150 @@ mod tests {
         v.delete_at_cursors(&mut buf, &mut cursors, true, false);
         assert_eq!(buf.text(), "ne wo");
         assert_eq!(cursors.snapshot(), vec![(0, 0), (3, 3), (5, 5)]);
+    }
+
+    /// BUG-0133: word deletions that reached each other were made one
+    /// after the other, so Ctrl+Delete took a character after both and
+    /// Ctrl+Backspace a further word before both. What goes is now the
+    /// union of what each cursor asked for.
+    #[test]
+    fn word_deletions_that_reach_each_other_take_only_what_was_asked() {
+        let sel = |anchor: usize, head: usize| Cursor {
+            head,
+            anchor,
+            goal_col: None,
+        };
+        let mut v = view();
+        // (text, cursors, forward, by word, text after, cursors after)
+        type Case = (
+            &'static str,
+            Vec<Cursor>,
+            bool,
+            bool,
+            &'static str,
+            Vec<(usize, usize)>,
+        );
+        let at = Cursor::at;
+        let cases: Vec<Case> = vec![
+            // Ctrl+Delete in "abc": the first caret asks for "bc ", the
+            // second for the space alone.
+            (
+                "abc def",
+                vec![at(1), at(3)],
+                true,
+                true,
+                "adef",
+                vec![(1, 1)],
+            ),
+            // Three carets in one word ask for the same end.
+            (
+                "abcdef gh",
+                vec![at(1), at(2), at(4)],
+                true,
+                true,
+                "agh",
+                vec![(1, 1)],
+            ),
+            // Ctrl+Backspace in "abcdef": both carets ask back to the
+            // word's start, and "x " is nobody's.
+            (
+                "x abcdef",
+                vec![at(4), at(7)],
+                false,
+                true,
+                "x f",
+                vec![(2, 2)],
+            ),
+            // A selection inside a caret's word goes with the word, made
+            // forwards or backwards.
+            (
+                "abcdef",
+                vec![sel(1, 2), at(4)],
+                false,
+                true,
+                "ef",
+                vec![(0, 0)],
+            ),
+            (
+                "x abcdef",
+                vec![sel(5, 3), at(7)],
+                false,
+                true,
+                "x f",
+                vec![(2, 2)],
+            ),
+            // A word that reaches back over two selections takes both.
+            (
+                "abcdef",
+                vec![sel(1, 2), sel(3, 4), at(6)],
+                false,
+                true,
+                "",
+                vec![(0, 0)],
+            ),
+            // Over a line end: the line end is one caret's, the word
+            // after it the other's, and the two only touch.
+            (
+                "ab\ncd",
+                vec![at(3), at(5)],
+                false,
+                true,
+                "ab",
+                vec![(2, 2)],
+            ),
+            ("ab\ncd", vec![at(2), at(3)], true, true, "ab", vec![(2, 2)]),
+            // Words that do not reach each other go as before.
+            (
+                "one two three",
+                vec![at(0), at(8)],
+                true,
+                true,
+                "two ",
+                vec![(0, 0), (4, 4)],
+            ),
+            (
+                "one two three",
+                vec![at(3), at(13)],
+                false,
+                true,
+                " two ",
+                vec![(0, 0), (5, 5)],
+            ),
+            // Backspace at carets side by side: a character each.
+            ("abc", vec![at(1), at(2)], false, false, "c", vec![(0, 0)]),
+            // Backspace at a caret on the end of a selection takes the
+            // selection and nothing before it ...
+            (
+                "one two",
+                vec![sel(0, 3), at(3)],
+                false,
+                false,
+                " two",
+                vec![(0, 0)],
+            ),
+            // ... and when the selection is that one character, the
+            // character before it stays.
+            (
+                "abcd",
+                vec![sel(2, 3), at(3)],
+                false,
+                false,
+                "abd",
+                vec![(2, 2)],
+            ),
+        ];
+        for (text, list, forward, word, after, placed) in cases {
+            let mut buf = Buffer::from_text(text);
+            let mut cursors = Cursors { list };
+            let before = cursors.snapshot();
+            v.delete_at_cursors(&mut buf, &mut cursors, forward, word);
+            assert_eq!(buf.text(), after, "{text:?} from {before:?}");
+            assert_eq!(cursors.snapshot(), placed, "{text:?} from {before:?}");
+            assert_eq!(buf.undo(), Some(before), "Undo of {text:?}");
+            assert_eq!(buf.text(), text, "Undo restores {text:?}");
+            assert!(buf.redo().is_some(), "Redo of {text:?}");
+            assert_eq!(buf.text(), after, "Redo repeats {text:?}");
+        }
     }
 
     /// BUG-0132: typing or deleting at many cursors moved every other

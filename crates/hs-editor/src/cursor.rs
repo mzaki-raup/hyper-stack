@@ -265,7 +265,7 @@ impl Cursors {
         self.normalise(buf.len_chars());
     }
 
-    /// One cursor per occurrence of the primary selection (Ctrl+Shift+L).
+    /// One cursor per occurrence of the primary selection (Alt+F3).
     pub fn select_all_occurrences(&mut self, buf: &Buffer) {
         let primary = self.list[0];
         if !primary.has_selection() {
@@ -282,15 +282,19 @@ impl Cursors {
         let text = buf.text();
         let n = needle.chars().count();
         let mut out = Vec::new();
-        let mut from = 0;
+        // Each place is counted on from the occurrence before. Counted from
+        // the start of the text every time, 10,000 occurrences in 8 MB took
+        // 1.6 s (BUG-0131).
+        let (mut from, mut pos) = (0usize, 0usize);
         while let Some(b) = text[from..].find(&needle) {
-            let pos = byte_to_char(&text, from + b);
+            pos += text[from..from + b].chars().count();
             out.push(Cursor {
                 head: pos + n,
                 anchor: pos,
                 goal_col: None,
             });
             from += b + needle.len();
+            pos += n;
         }
         if !out.is_empty() {
             self.list = out;
@@ -361,6 +365,41 @@ mod tests {
         assert_eq!(c.list[1].range(), (8, 11));
         c.select_all_occurrences(&b);
         assert_eq!(c.list.len(), 3);
+    }
+
+    /// BUG-0131: each occurrence's place was counted from the start of the
+    /// text.
+    #[test]
+    fn occurrences_spread_through_a_large_text_are_placed_in_one_walk() {
+        // 8 MB on one line, an occurrence in each of 10,000 records, and
+        // characters of two bytes so a place is not a byte offset.
+        let filler = "lorem ipsum dolor sit amet ".repeat(29);
+        let text: String = (0..10_000)
+            .map(|i| format!(r#"{{"id":{i},"sku":"A-{i}","né":"{filler}"}},"#))
+            .collect();
+        assert!(text.len() > 8_000_000);
+        let b = Buffer::from_text(&text);
+        // Nothing before the first "sku" is wider than a byte.
+        let at = text.find("sku").unwrap();
+        let mut c = Cursors {
+            list: vec![Cursor {
+                head: at + 3,
+                anchor: at,
+                goal_col: None,
+            }],
+        };
+        let started = std::time::Instant::now();
+        c.select_all_occurrences(&b);
+        let took = started.elapsed();
+        assert_eq!(c.list.len(), 10_000);
+        assert!(
+            c.list.iter().all(|c| {
+                let (s, e) = c.range();
+                b.slice(s, e) == "sku"
+            }),
+            "every cursor is on its word"
+        );
+        assert!(took.as_millis() < 1_000, "selecting took {took:?}");
     }
 
     #[test]

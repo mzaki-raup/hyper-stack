@@ -128,8 +128,8 @@ same day). Two multi-row tab strips:
 
 - Multiple cursors with independent selections; add cursor (Ctrl+Alt+↑/↓,
   Alt+click), select next occurrence (Ctrl+D), select all occurrences
-  (Ctrl+Shift+L), column/box selection (Shift+Alt+drag), expand selection to
-  word/line/bracket/indent block.
+  (Alt+F3; Ctrl+Shift+L locks the vault), column/box selection
+  (Shift+Alt+drag), expand selection to word/line/bracket/indent block.
 - Standard navigation: word, line, page, document, matching bracket (Ctrl+Shift+\),
   go to line (Ctrl+G), smart Home.
 
@@ -236,7 +236,7 @@ Makefile, Diff, Log/logfmt, CSV (coloured columns).
 |---|---|
 | Ctrl+S / Ctrl+Shift+S | save / save as (local or remote) |
 | Ctrl+F / Ctrl+H / Ctrl+Shift+F | find / replace / find in project |
-| Ctrl+D / Ctrl+Shift+L | select next occurrence / all occurrences |
+| Ctrl+D / Alt+F3 | select next occurrence / all occurrences |
 | Ctrl+Alt+↑/↓ | add cursor above/below |
 | Alt+↑/↓ · Shift+Alt+↓ | move line · duplicate line |
 | Ctrl+/ · Ctrl+Shift+/ | toggle line / block comment |
@@ -738,6 +738,32 @@ and one search of it: no stall line for most queries on 16 MB, 71 ms for
 one whose first letters occur everywhere. Find shows, steps through and
 replaces at most 20,000 matches, as before.
 
-Not changed: Select All Occurrences (Ctrl+Shift+L) counts each
-occurrence's place from the start of the text and has no cap (BUG-0131,
-open).
+Select All Occurrences counted the same way; BUG-0131's addendum below
+has it.
+
+## Addendum (2026-12-12): Select All Occurrences places its cursors in one walk of the text (BUG-0131)
+
+Select All Occurrences (Alt+F3) turned each occurrence's byte offset
+into a place by counting the characters from the start of the text, as
+Find did before BUG-0130: 1.6 s for 10,000 occurrences spread through
+8 MB. The count now carries on from the occurrence before; the same
+selection takes 6 ms, and 580,000 occurrences of one letter in that text
+29 ms. In the app, on a 16 MB response shown in Raw, a word with 9,797
+occurrences is selected with no line in the stall log.
+
+It has no cap on occurrences, and none was added: selecting is one walk
+of the text whatever their number. What very many cursors cost comes
+after the selection (BUG-0132, open):
+
+- typing: `insert_at_cursors` moves every other cursor for each cursor
+  it types at, so its time grows with the square of their number - 3 ms
+  for one character at 1,000 cursors, 209 ms at 10,000;
+- drawing: with the 587,820 occurrences of a word in that 16 MB response
+  selected, the selection held one frame 147 ms and every frame after it
+  40 to 100 ms (a debug build). 200,000 cursors cost under 5 ms a frame
+  in a test, so the cost is not the view's two passes over the list
+  alone; where the rest goes was not looked for.
+
+The key is Alt+F3. This document named Ctrl+Shift+L until this change;
+that combination is the shell's Lock Vault, which wins over a tool's
+keys.

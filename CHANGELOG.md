@@ -11,7 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Fixed: the editor's Select All Occurrences (Alt+F3) places its cursors in one walk of the text. Each occurrence's place was counted from the start of the text, as Find's matches were before BUG-0130: 1.6 s for 10,000 occurrences spread through 8 MB in a test, 6 ms now (BUG-0131).
+- Docs: the editor's spec named Ctrl+Shift+L for Select All Occurrences; the key is Alt+F3, because Ctrl+Shift+L locks the vault (BUG-0131).
 
 ## 0.173.8 — 2026-12-11
 

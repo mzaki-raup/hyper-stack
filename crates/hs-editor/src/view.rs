@@ -575,6 +575,40 @@ impl EditorView {
                 let t = ui.input(|i| i.time) - self.blink_start;
                 !focused || (t % 1.0) < 0.55
             };
+            // The columns in sight of a line too long to highlight.
+            let columns = |line_len: usize| {
+                let col = |x: f32| ((x - gutter_w) / cell.x).max(0.0);
+                (
+                    (col(viewport.min.x).floor() as usize).min(line_len),
+                    (col(viewport.max.x).ceil() as usize + 1).min(line_len),
+                )
+            };
+            // The cursors in sight, picked out once a frame. Every cursor
+            // was asked about for every line and drawn in sight or not, and
+            // 587,820 of them made a frame take 40 to 100 ms (BUG-0132).
+            let near: Vec<Cursor> = if first < last {
+                let ends = |line: usize| {
+                    let len = buf.line_len(line);
+                    let (a, b) = if len > crate::highlight::MAX_HIGHLIGHT_LINE {
+                        columns(len)
+                    } else {
+                        (0, len)
+                    };
+                    (buf.line_start(line) + a, buf.line_start(line) + b)
+                };
+                let (from, to) = (ends(first).0, ends(last - 1).1);
+                cursors
+                    .list
+                    .iter()
+                    .filter(|c| {
+                        let (s, e) = c.range();
+                        e >= from && s <= to
+                    })
+                    .copied()
+                    .collect()
+            } else {
+                Vec::new()
+            };
             for line in first..last {
                 let y = origin.y + line as f32 * cell.y;
                 let line_start = buf.line_start(line);
@@ -589,13 +623,7 @@ impl EditorView {
                     buf.line_text(line)
                 };
                 // The columns of such a line that are in sight.
-                let in_sight = long.then(|| {
-                    let col = |x: f32| ((x - gutter_w) / cell.x).max(0.0);
-                    (
-                        (col(viewport.min.x).floor() as usize).min(line_len),
-                        (col(viewport.max.x).ceil() as usize + 1).min(line_len),
-                    )
-                });
+                let in_sight = long.then(|| columns(line_len));
                 if line == primary_line && focused {
                     painter.rect_filled(
                         Rect::from_min_size(
@@ -617,7 +645,7 @@ impl EditorView {
                     );
                 }
                 // Selection.
-                for c in &cursors.list {
+                for c in &near {
                     if !c.has_selection() {
                         continue;
                     }
@@ -629,6 +657,11 @@ impl EditorView {
                     }
                     let a = s.max(ls) - ls;
                     let b = e.min(le) - ls;
+                    if let Some((c0, c1)) = in_sight
+                        && (b < c0 || a > c1)
+                    {
+                        continue;
+                    }
                     let extra = if e > le { cell.x * 0.5 } else { 0.0 };
                     painter.rect_filled(
                         Rect::from_min_size(
@@ -848,8 +881,12 @@ impl EditorView {
                 }
                 // Cursors.
                 if focused && blink_on {
-                    for c in &cursors.list {
-                        if c.head >= line_start && c.head <= line_start + line_len {
+                    for c in &near {
+                        if c.head >= line_start
+                            && c.head <= line_start + line_len
+                            && in_sight
+                                .is_none_or(|(c0, c1)| (c0..=c1).contains(&(c.head - line_start)))
+                        {
                             let x = text_x + (c.head - line_start) as f32 * cell.x;
                             painter.rect_filled(
                                 Rect::from_min_size(Pos2::new(x - 1.0, y), Vec2::new(2.0, cell.y)),
@@ -903,52 +940,38 @@ impl EditorView {
             return;
         }
         let before = cursors.snapshot();
+        // In order and merged, so no edit reaches into another's and a
+        // cursor is moved only by the cursors before it.
+        cursors.normalise(buf.len_chars());
         // Apply from the highest cursor down so earlier positions stay valid.
-        let mut order: Vec<usize> = (0..cursors.list.len()).collect();
-        order.sort_by_key(|&i| std::cmp::Reverse(cursors.list[i].range().0));
-        let mut edits = Vec::new();
         let n = text.chars().count();
-        let mut min_line = usize::MAX;
-        for i in order {
-            let c = cursors.list[i];
-            let (s, e) = c.range();
-            let removed = buf.slice(s, e);
-            min_line = min_line.min(buf.char_to_line_col(s).0);
-            edits.push((
-                i,
+        let edits: Vec<Edit> = cursors
+            .list
+            .iter()
+            .rev()
+            .map(|c| {
+                let (s, e) = c.range();
                 Edit {
                     pos: s,
-                    removed,
+                    removed: buf.slice(s, e),
                     inserted: text.to_string(),
-                },
-            ));
+                }
+            })
+            .collect();
+        let min_line = buf.char_to_line_col(cursors.list[0].range().0).0;
+        // Each cursor lands after its own text, moved on by what the cursors
+        // before it put in and took out. Moving every other cursor for each
+        // one cost 209 ms a key at 10,000 cursors (BUG-0132).
+        let (mut added, mut removed) = (0usize, 0usize);
+        for c in &mut cursors.list {
+            let (s, e) = c.range();
+            *c = Cursor::at(s + added - removed + n);
+            added += n;
+            removed += e - s;
         }
-        // Apply and move cursors; compute the shift for cursors after each edit.
-        let mut applied: Vec<Edit> = Vec::new();
-        for (i, e) in edits {
-            let (s, _) = cursors.list[i].range();
-            let removed_n = e.removed.chars().count();
-            // Shift every cursor positioned after this edit.
-            for (j, c) in cursors.list.iter_mut().enumerate() {
-                if j == i {
-                    continue;
-                }
-                if c.head > s {
-                    c.head = c.head + n - removed_n.min(c.head - s);
-                }
-                if c.anchor > s {
-                    c.anchor = c.anchor + n - removed_n.min(c.anchor - s);
-                }
-            }
-            cursors.list[i] = Cursor::at(s + n);
-            applied.push(e);
-        }
-        // Edits were built highest-first, which is the order they must be applied in.
-        buf.apply(applied, kind, before, cursors.snapshot());
+        buf.apply(edits, kind, before, cursors.snapshot());
         cursors.normalise(buf.len_chars());
-        if min_line != usize::MAX {
-            self.highlighter.invalidate_from(min_line);
-        }
+        self.highlighter.invalidate_from(min_line);
         self.last_version = buf.version();
     }
 
@@ -964,12 +987,16 @@ impl EditorView {
             return;
         }
         let before = cursors.snapshot();
-        let mut order: Vec<usize> = (0..cursors.list.len()).collect();
-        order.sort_by_key(|&i| std::cmp::Reverse(cursors.list[i].range().0));
+        // In order and merged, as for typing.
+        cursors.normalise(buf.len_chars());
         let mut edits = Vec::new();
-        let mut min_line = usize::MAX;
-        for i in order {
-            let c = cursors.list[i];
+        // From the highest cursor down. A word deleted backwards can reach
+        // past the cursor before it: `floor` is where the lowest deletion
+        // so far starts, and a cursor above it is brought down to it.
+        let mut floor = usize::MAX;
+        for c in cursors.list.iter_mut().rev() {
+            c.head = c.head.min(floor);
+            c.anchor = c.anchor.min(floor);
             let (s, e) = if c.has_selection() {
                 c.range()
             } else if forward {
@@ -990,35 +1017,38 @@ impl EditorView {
             if s == e {
                 continue;
             }
-            let removed = buf.slice(s, e);
-            let removed_n = e - s;
-            min_line = min_line.min(buf.char_to_line_col(s).0);
-            for (j, cc) in cursors.list.iter_mut().enumerate() {
-                if j == i {
-                    continue;
-                }
-                if cc.head > s {
-                    cc.head -= removed_n.min(cc.head - s);
-                }
-                if cc.anchor > s {
-                    cc.anchor -= removed_n.min(cc.anchor - s);
-                }
-            }
-            cursors.list[i] = Cursor::at(s);
             edits.push(Edit {
                 pos: s,
-                removed,
+                removed: buf.slice(s, e),
                 inserted: String::new(),
             });
+            // Kept as what it deletes until the cursors are placed below.
+            *c = Cursor {
+                head: e,
+                anchor: s,
+                goal_col: None,
+            };
+            floor = s;
         }
-        if edits.is_empty() {
+        let Some(lowest) = edits.last() else {
             return;
+        };
+        let min_line = buf.char_to_line_col(lowest.pos).0;
+        // Each cursor lands where its deletion starts, moved back by what
+        // the cursors before it took out, and never before one of them.
+        // Moving every other cursor for each one cost the square of their
+        // number (BUG-0132).
+        let (mut removed, mut last) = (0usize, 0usize);
+        for c in &mut cursors.list {
+            let (s, e) = c.range();
+            last = s.saturating_sub(removed).max(last);
+            c.head = last;
+            c.anchor = last;
+            removed += e - s;
         }
         buf.apply(edits, EditKind::Deleting, before, cursors.snapshot());
         cursors.normalise(buf.len_chars());
-        if min_line != usize::MAX {
-            self.highlighter.invalidate_from(min_line);
-        }
+        self.highlighter.invalidate_from(min_line);
         self.last_version = buf.version();
     }
 
@@ -1987,5 +2017,109 @@ mod tests {
         let took = started.elapsed();
         assert!(out == text.replace("sku", "SKU"), "every match is replaced");
         assert!(took.as_millis() < 1_000, "Replace All took {took:?}");
+    }
+
+    #[test]
+    fn edits_at_selections_and_carets_together_land_in_place() {
+        // Carets at 0, in "three" and at the end; "two" selected twice, the
+        // first from its end back to its start.
+        let mut buf = Buffer::from_text("one two three two one");
+        let sel = |anchor: usize, head: usize| Cursor {
+            head,
+            anchor,
+            goal_col: None,
+        };
+        let mut cursors = Cursors {
+            list: vec![
+                Cursor::at(0),
+                sel(7, 4),
+                Cursor::at(10),
+                sel(14, 17),
+                Cursor::at(21),
+            ],
+        };
+        let mut v = view();
+        v.insert_at_cursors(&mut buf, &mut cursors, "ab", EditKind::Typing);
+        assert_eq!(buf.text(), "abone ab thabree ab oneab");
+        assert_eq!(
+            cursors.snapshot(),
+            vec![(2, 2), (8, 8), (13, 13), (19, 19), (25, 25)]
+        );
+
+        // Backspace: nothing before the first caret, one character before
+        // the next two, and the selection whole.
+        let mut buf = Buffer::from_text("one two three");
+        let mut cursors = Cursors {
+            list: vec![Cursor::at(0), Cursor::at(3), Cursor::at(5), sel(8, 13)],
+        };
+        v.delete_at_cursors(&mut buf, &mut cursors, false, false);
+        assert_eq!(buf.text(), "on wo ");
+        assert_eq!(cursors.snapshot(), vec![(0, 0), (2, 2), (3, 3), (6, 6)]);
+
+        // Delete: nothing after the last caret.
+        let mut buf = Buffer::from_text("one two");
+        let mut cursors = Cursors {
+            list: vec![Cursor::at(0), Cursor::at(4), Cursor::at(7)],
+        };
+        v.delete_at_cursors(&mut buf, &mut cursors, true, false);
+        assert_eq!(buf.text(), "ne wo");
+        assert_eq!(cursors.snapshot(), vec![(0, 0), (3, 3), (5, 5)]);
+    }
+
+    /// BUG-0132: typing or deleting at many cursors moved every other
+    /// cursor for each one, so a key cost the square of their number -
+    /// 209 ms at 10,000. Each cursor is now moved once.
+    #[test]
+    fn typing_and_deleting_at_many_cursors_move_each_cursor_once() {
+        // "bb" selected on each of 40,000 lines.
+        let lines = 40_000;
+        let mut buf = Buffer::from_text(&"aa bb cc\n".repeat(lines));
+        let mut cursors = Cursors {
+            list: (0..lines)
+                .map(|i| Cursor {
+                    head: i * 9 + 5,
+                    anchor: i * 9 + 3,
+                    goal_col: None,
+                })
+                .collect(),
+        };
+        let mut v = view();
+
+        let started = std::time::Instant::now();
+        v.insert_at_cursors(&mut buf, &mut cursors, "xyz", EditKind::Typing);
+        let typed = started.elapsed();
+        assert!(
+            buf.text() == "aa xyz cc\n".repeat(lines),
+            "typed on every line"
+        );
+        assert_eq!(cursors.list.len(), lines);
+        assert!(
+            cursors
+                .list
+                .iter()
+                .enumerate()
+                .all(|(i, c)| (c.head, c.anchor) == (i * 10 + 6, i * 10 + 6)),
+            "every cursor is after what it typed"
+        );
+
+        let started = std::time::Instant::now();
+        v.delete_at_cursors(&mut buf, &mut cursors, false, false);
+        let deleted = started.elapsed();
+        assert!(
+            buf.text() == "aa xy cc\n".repeat(lines),
+            "deleted on every line"
+        );
+        assert_eq!(cursors.list.len(), lines);
+        assert!(
+            cursors
+                .list
+                .iter()
+                .enumerate()
+                .all(|(i, c)| (c.head, c.anchor) == (i * 9 + 5, i * 9 + 5)),
+            "every cursor is where it deleted"
+        );
+
+        assert!(typed.as_millis() < 1_000, "typing took {typed:?}");
+        assert!(deleted.as_millis() < 1_000, "deleting took {deleted:?}");
     }
 }

@@ -88,6 +88,16 @@ jobs:
           rustc --version; cargo --version
           if (-not (Get-Command cargo-deny -ErrorAction SilentlyContinue)) { cargo install cargo-deny --locked }
 
+      # The target folder is kept between jobs and Cargo never removes a
+      # build set: each release left one behind for every crate of the
+      # workspace until C: was full and run 2898 failed in the linker
+      # (831 GB). The old version's sets go here, before anything is built;
+      # after the toolchain step, because a new toolchain makes every set
+      # an old one.
+      - name: Prune the build folder
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: pwsh -NoProfile -File scripts/prune-target.ps1
+
       - name: Conflict markers
         # A half-resolved merge of CHANGELOG.md shipped in five releases
         # (v0.60.3 to v0.65.0) because nothing read the file; refuse the

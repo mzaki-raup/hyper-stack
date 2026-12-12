@@ -94,7 +94,10 @@ A local packaging dry run.
 - Watch disk space. Delete `target/debug/incremental` and `target/debug/build`
   (stale test binaries and their `.pdb` files; GOTCHAS, 2026-11-30) after long sessions of
   repeated builds. Do **not** set `CARGO_PROFILE_DEV_DEBUG=0` on the command
-  line.
+  line. After fetching a new release, `pwsh -File scripts/prune-target.ps1`
+  (with `CARGO_TARGET_DIR` set as for the build) removes the build sets of
+  the version before and keeps the dependencies'; CI runs it in every job
+  (BUG-0134).
 - Keep `.cargo/config.toml` (`+crt-static`) so the MSVC build stays portable.
 - The CI runner is this machine: don't run local cargo commands while a CI job
   is running — check the forge's `/actions/tasks?limit=4` first.

@@ -124,6 +124,14 @@ jobs:
           if (-not (Get-Command cargo-deny -ErrorAction SilentlyContinue)) { cargo install cargo-deny --locked }
           if (-not (Get-Command rsign -ErrorAction SilentlyContinue)) { cargo install rsign2 --locked }
 
+      # As in ci.yml: the build folder is shared with it and kept between
+      # jobs. Here the version is still the last release's, so as a rule
+      # this only acts when the toolchain step above brought a new
+      # toolchain.
+      - name: Prune the build folder
+        if: steps.plan.outputs.version != ''
+        run: pwsh -NoProfile -File scripts/prune-target.ps1
+
       - name: Formatting
         if: steps.plan.outputs.version != ''
         run: cargo fmt --all --check

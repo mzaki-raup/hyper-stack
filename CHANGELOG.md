@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- CI: the runner's build folder is pruned before each build. `scripts/prune-target.ps1`, run by `ci.yml` and `release.yml`, removes the workspace's build sets of the version before, and every set when the toolchain has moved; nothing removed them, and the folder reached 831 GB and failed a run for lack of space (BUG-0134).
 
 ## 0.173.11 — 2026-12-12
 

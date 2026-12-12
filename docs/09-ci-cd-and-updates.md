@@ -104,6 +104,28 @@ Caching: `CARGO_HOME` and `target/` are kept on the runner between jobs
 (the working copy is wiped, these live outside it) to keep a full build under
 the runner's timeout.
 
+Pruning (BUG-0134): Cargo never removes what it has built. A crate's output
+is in `<profile>/build/<crate>/<hash>/`, and the hash covers the crate's
+version and the toolchain, so every release leaves a set behind for each
+crate of the workspace in each profile: the folder reached 831 GB and run
+2898 failed for lack of space. `scripts/prune-target.ps1` runs in both
+workflows after the toolchain step and before the first build. It keeps a
+note of the version and the toolchain it saw last (`hs-prune.json` in the
+target folder) and removes:
+
+- the workspace's own crates' sets and the incremental data, in every
+  profile, when the version has moved;
+- every set, when the toolchain has moved;
+- nothing on the first run, or when neither has moved.
+
+It goes by what the hash is made of and not by age, because Cargo writes
+nothing to a set it finds up to date: a set's dates say when it was built,
+not when it was last used. What it cannot remove (a file in use, or another
+account's) it reports and leaves, and the job goes on; it never follows a
+junction out of the target folder. The sets of a
+dependency whose version changed stay until the next toolchain. The same
+script prunes a developer's own `target` when run from the repository.
+
 ### 4.2 `release.yml` — push to `main` (and `beta`), or manual dispatch
 
 ```
@@ -408,6 +430,9 @@ run locally.
 - Integration (Rust tests in `hs-core::update`): package a build into a temp
   dir and run the full install sequence against a dummy "old" executable,
   including the crash → revert path and the read-only-folder path.
+- Scripts: `prune-target.ps1` is run against a made-up target folder
+  (`scripts/tests/prune-target.Tests.ps1`): the first run, a moved version,
+  a moved toolchain, a file it cannot remove, a junction it must not follow.
 - Scripts: `next-release.ps1` is exercised against fixture repositories
   (Pester 5 tests in `scripts/tests/next-release.Tests.ps1`, run by
   `ci.yml` and locally with `Invoke-Pester scripts/tests`) for every bump

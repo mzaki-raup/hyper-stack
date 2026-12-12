@@ -11,8 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Fixed: typing and deleting at very many cursors in the editor move each cursor once. Every other cursor was moved for each one, so a key cost the square of their number: three characters at 40,000 cursors took 3.3 s in a test, and take well under a second now. Select All Occurrences still has no cap; at 500,000 cursors a key holds the window 0.3 to 0.6 s in a debug build (BUG-0132).
-- Fixed: the editor's view draws only the selections and carets in sight. With 587,820 occurrences selected on one 16 MB line every frame took 40 to 100 ms, each selection being handed to the painter wherever it was; frames there are quick again (BUG-0132).
+- (nothing yet)
+
+## 0.173.10 — 2026-12-12
+
+### Fixed
+
+- Move each cursor once when typing at many, and draw only the cursors in sight (28d0fa0a)
 
 ## 0.173.9 — 2026-12-12
 

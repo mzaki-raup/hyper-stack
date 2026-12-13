@@ -663,7 +663,7 @@ One tab per message broker: **RabbitMQ** (through its management API), **Kafka**
 - **Peek** reads up to 50 messages (1 MB) without consuming them, JSON pretty-printed and binary shown as hex with its headers; RabbitMQ can only read by requeueing, and the pane says so before the first peek.
 - **Publish** to a destination picked from the broker's list, with headers, a routing key or record key, a partition, or QoS and retain; the RabbitMQ exchange and routing key, the NATS subject and the Kafka partition are picked from what the broker lists, or typed.
 - **Consumers** - Kafka groups with lag per partition (cancellable, with progress), Redis stream groups with pending and lag, NATS consumers, RabbitMQ consumers; **Bindings** for a RabbitMQ queue.
-- **Guards** - Purge asks first, Delete asks for the name to be typed, and a protected environment's tab is read-only with the driver refusing writes too.
+- **Guards** - Purge asks first, Delete asks for the name to be typed, and a protected environment's tab is read-only with the driver refusing writes too, until the toolbar's unlock is confirmed for that tab: it asks first, naming the environment.
 - **Credentials** - username and password, token or API key, whichever the broker takes, in the vault; Kafka SASL PLAIN, SCRAM-SHA-256/512 and OAUTHBEARER.
 
 ### Email

@@ -84,6 +84,8 @@ pub enum Detail {
 
 /// A destructive action waiting for its answer.
 enum Popup {
+    /// The toolbar's unlock asks before it allows anything (CR-0110).
+    AllowWrites,
     Purge(Destination),
     /// Delete asks for the name to be typed back, as `DROP` does.
     Delete {
@@ -213,6 +215,30 @@ impl QueueTool {
         self.read_only_profile || (self.protected && !self.writes_unlocked)
     }
 
+    /// Whether the toolbar offers the unlock: a protected environment's
+    /// tab that has not been unlocked. A read-only profile has none.
+    fn can_unlock(&self) -> bool {
+        self.protected && !self.writes_unlocked && !self.read_only_profile
+    }
+
+    /// The toolbar's unlock asks first (CR-0110): the click itself
+    /// allows nothing.
+    fn ask_allow_writes(&mut self) {
+        if self.can_unlock() {
+            self.popup = Some(Popup::AllowWrites);
+        }
+    }
+
+    /// Allow Writes on that question. `true` when the tab was unlocked
+    /// and must reconnect: its session was opened read-only.
+    fn allow_writes_confirmed(&mut self) -> bool {
+        if self.can_unlock() {
+            self.writes_unlocked = true;
+            return true;
+        }
+        false
+    }
+
     /// Take the environment as it is now (BUG-0108). `protected` and
     /// `env_name` are kept from the connect, but the environment can
     /// become protected afterwards: the active one is switched, it is
@@ -225,6 +251,10 @@ impl QueueTool {
         self.env_name = env_name;
         self.protected = protected;
         self.writes_unlocked = false;
+        if matches!(self.popup, Some(Popup::AllowWrites)) {
+            // The question named the environment the tab has left.
+            self.popup = None;
+        }
         self.read_only() != was
     }
 
@@ -1098,17 +1128,14 @@ impl Tool for QueueTool {
             {
                 self.ask_delete(cx);
             }
-            if self.protected && !self.writes_unlocked && !self.read_only_profile {
+            if self.can_unlock() {
                 ui.separator();
                 let label = s.i18n.t_args("queue-protected", &[("env", &self.env_name)]);
                 if hs_ui::toolbar::btn(ui, &theme, ph::LOCK_SIMPLE_OPEN, &label)
                     .tip(s.t("queue-unlock-hint"))
                     .clicked()
                 {
-                    // The runner was started read-only; writes need a
-                    // session that is not.
-                    self.writes_unlocked = true;
-                    self.connect(s);
+                    self.ask_allow_writes();
                 }
             }
         }
@@ -1251,6 +1278,9 @@ impl QueueTool {
             form::note(ui, &theme, ph::PLUGS_CONNECTED, &s.t("queue-pick-hint"));
             return;
         }
+        // Before the states below return: the toolbar's unlock is there
+        // in every one of them, and its question must be too (CR-0110).
+        self.dialogs(ui, cx);
         if let Some(e) = self.conn_error.clone() {
             form::note(ui, &theme, ph::WARNING, &e);
             if form::button(ui, &theme, ph::ARROWS_CLOCKWISE, &s.t("queue-retry")).clicked() {
@@ -1292,7 +1322,6 @@ impl QueueTool {
                 .lock()
                 .insert(id.clone(), (l.destinations.len(), ready));
         }
-        self.dialogs(ui, cx);
         let left = (ui.available_width() * 0.5).clamp(320.0, 720.0);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
@@ -2054,6 +2083,29 @@ impl QueueTool {
             return;
         };
         match popup {
+            Popup::AllowWrites => {
+                match hs_ui::dialog::confirm(
+                    ui.ctx(),
+                    &theme,
+                    "queue-allow-writes",
+                    &s.t("queue-allow-writes-title"),
+                    &s.i18n
+                        .t_args("queue-allow-writes-body", &[("env", &self.env_name)]),
+                    &format!("{} {}", ph::LOCK_SIMPLE_OPEN, s.t("queue-allow-writes")),
+                    &s.t("cancel"),
+                    true,
+                ) {
+                    hs_ui::dialog::DialogResult::Ok => {
+                        if self.allow_writes_confirmed() {
+                            // The runner was started read-only; writes
+                            // need a session that is not.
+                            self.connect(s);
+                        }
+                    }
+                    hs_ui::dialog::DialogResult::Cancel => {}
+                    hs_ui::dialog::DialogResult::Open => self.popup = Some(Popup::AllowWrites),
+                }
+            }
             Popup::Purge(dest) => {
                 let count = dest
                     .depth
@@ -2287,6 +2339,52 @@ mod tests {
         t.read_only_profile = true;
         assert!(!t.follow("PROD".into(), true));
         assert!(t.protected);
+    }
+
+    /// CR-0110: the toolbar's unlock asks first. The click allows
+    /// nothing; only the question's Allow Writes does.
+    #[test]
+    fn the_unlock_asks_before_it_allows_writes() {
+        let mut t = QueueTool::new(State::default());
+        t.follow("PROD".into(), true);
+        t.ask_allow_writes();
+        assert!(matches!(t.popup, Some(Popup::AllowWrites)), "it asks");
+        assert!(t.read_only(), "asking allows nothing");
+        // Cancel takes the question away and nothing else.
+        t.popup = None;
+        assert!(t.read_only());
+        t.ask_allow_writes();
+        // Allow Writes unlocks, and the session must be opened again.
+        assert!(t.allow_writes_confirmed());
+        assert!(!t.read_only());
+        // Unlocked, there is nothing to ask.
+        t.popup = None;
+        t.ask_allow_writes();
+        assert!(t.popup.is_none());
+        // A question that named PROD is dropped when the environment
+        // changes under it, and an answer to it allows nothing.
+        t.follow("PROD".into(), true);
+        t.ask_allow_writes();
+        assert!(t.popup.is_some());
+        t.follow("PROD-SUPPORT".into(), true);
+        assert!(t.popup.is_none(), "the question named another environment");
+        t.ask_allow_writes();
+        t.follow(String::new(), false);
+        assert!(t.popup.is_none());
+        assert!(!t.allow_writes_confirmed(), "nothing is locked");
+        assert!(!t.writes_unlocked);
+        // A read-only profile has no unlock.
+        t.follow("PROD".into(), true);
+        t.read_only_profile = true;
+        t.ask_allow_writes();
+        assert!(t.popup.is_none());
+        assert!(!t.allow_writes_confirmed());
+        assert!(t.read_only());
+        // And nothing else in the tab unlocks: the one place that does
+        // is the question's answer, not the toolbar's click.
+        let code = include_str!("ui.rs");
+        let code = code.split("#[cfg(test)]").next().unwrap_or(code);
+        assert_eq!(code.matches("writes_unlocked = true").count(), 1);
     }
 
     #[test]

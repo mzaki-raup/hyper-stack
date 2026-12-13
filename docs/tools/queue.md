@@ -151,6 +151,16 @@ again. Renaming or pinning the profile leaves the session as it is.
   the tab is read-only: those controls are disabled with the reason as their
   tooltip, and the driver refuses them as well, so a palette command cannot get
   round the disabled button (docs/06-security.md §3).
+- **Allow Writes asks first** (CR-0110). On a protected environment the
+  toolbar's *Read-only: <environment>* button opens a question that names the
+  environment and says what it allows. Only its **Allow Writes** unlocks
+  Publish, Purge and Delete for that tab (the session reconnects without its
+  read-only flag); Cancel leaves the tab as it was. The unlock lasts until the
+  tab's environment changes, its profile's connection, environment or Read-Only
+  flag is edited, or the tab closes. A question still open when the environment
+  changes is dropped, because it named another one. The question is drawn
+  whatever the connection's state, as the button is. A read-only profile has no
+  unlock.
 - **Purge** and **Delete** ask first, naming the destination and how many
   messages go with it; **Delete** additionally asks for the destination's name
   to be typed, as the database guards do for `DROP`.

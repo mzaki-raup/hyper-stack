@@ -456,6 +456,48 @@ impl Environments {
     }
 }
 
+/// The question a protected tab's unlock asks before Allow Writes
+/// (CR-0111): the environment it named, while it is open. A toolbar's
+/// click and a palette command only `ask`; `confirm` is the one way to
+/// an unlock, and it gives the environment back only while that one
+/// still locks the tab.
+#[derive(Debug, Default)]
+pub struct AllowWritesAsk(Option<String>);
+
+impl AllowWritesAsk {
+    /// Ask for `lock`, the protected environment that locks the tab now.
+    /// With nothing locked there is nothing to ask.
+    pub fn ask(&mut self, lock: Option<&str>) {
+        self.0 = lock.map(str::to_string);
+    }
+
+    /// The environment the open question names.
+    pub fn asked(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
+
+    /// The tab's lock as it is now: a question that named another
+    /// environment, or one that no longer locks the tab, is dropped.
+    pub fn follow(&mut self, lock: Option<&str>) {
+        if self.0.as_deref() != lock {
+            self.0 = None;
+        }
+    }
+
+    /// Cancel: the question closes and nothing is allowed.
+    pub fn cancel(&mut self) {
+        self.0 = None;
+    }
+
+    /// Allow Writes: the question closes, and the environment to unlock
+    /// for comes back only when it is the one asked about and it still
+    /// locks the tab.
+    pub fn confirm(&mut self, lock: Option<&str>) -> Option<String> {
+        let asked = self.0.take()?;
+        (lock == Some(asked.as_str())).then_some(asked)
+    }
+}
+
 /// `{{$uuid}}`, `{{$ulid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`,
 /// `{{$randomInt(min,max)}}`, `{{$env:NAME}}`.
 fn builtin(name: &str) -> Option<String> {
@@ -521,6 +563,38 @@ fn uuid_v4() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CR-0111: asking allows nothing; only Allow Writes on the question
+    /// that names the environment still locking the tab does.
+    #[test]
+    fn allow_writes_is_asked_for_and_only_its_answer_unlocks() {
+        let mut q = AllowWritesAsk::default();
+        assert_eq!(q.confirm(Some("PROD")), None, "nothing was asked");
+        q.ask(None);
+        assert_eq!(q.asked(), None, "nothing locks the tab");
+        q.ask(Some("PROD"));
+        assert_eq!(q.asked(), Some("PROD"));
+        q.cancel();
+        assert_eq!(q.asked(), None);
+        assert_eq!(q.confirm(Some("PROD")), None, "it was cancelled");
+        q.ask(Some("PROD"));
+        q.follow(Some("PROD"));
+        assert_eq!(q.asked(), Some("PROD"), "the same lock keeps it");
+        assert_eq!(q.confirm(Some("PROD")), Some("PROD".to_string()));
+        assert_eq!(q.asked(), None, "an answer closes it");
+        // The environment changed, or stopped locking, under the question.
+        q.ask(Some("PROD"));
+        q.follow(Some("PROD-SUPPORT"));
+        assert_eq!(q.asked(), None);
+        q.ask(Some("PROD"));
+        q.follow(None);
+        assert_eq!(q.asked(), None);
+        // An answer that arrives after the lock moved allows nothing.
+        q.ask(Some("PROD"));
+        assert_eq!(q.confirm(Some("PROD-SUPPORT")), None);
+        q.ask(Some("PROD"));
+        assert_eq!(q.confirm(None), None);
+    }
 
     fn envs() -> Environments {
         let tmp = tempfile::tempdir().unwrap();

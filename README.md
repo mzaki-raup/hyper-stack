@@ -164,7 +164,9 @@ the fixtures behind them.
 | **Environment switcher** — colour-coded, protected ones marked | **Protected Production** — red banner and frame on every tab |
 
 A **protected environment** is read-only in every activity until **Allow
-Writes** is given for the tab. A tab follows its environment where it is
+Writes** is given for the tab. Allow Writes asks first, in every activity:
+a question that names the environment, and only its Allow Writes unlocks
+the tab. A tab follows its environment where it is
 used, not only when it connects: one that was open before its environment
 became protected - the active environment switched, Protected ticked in
 Settings → Environments, a profile bound to another environment, or the
@@ -399,7 +401,8 @@ Writes** - its toolbar button, shown while the tab is locked
 (palette: SSH: Allow Writes): Upload, Paste, saving an edited file back,
 Rename, New Folder, New File, Permissions and Delete are refused with a
 toast naming the environment, and a change of environment locks the tab
-again. Downloads, Copy and the shell itself are not held back; the
+again. Allow Writes, from the button or the palette, asks first, naming
+the environment. Downloads, Copy and the shell itself are not held back; the
 overwrite and delete confirmations stay on top.
 
 ### S3 and S3-compatible storage
@@ -429,8 +432,9 @@ Writes** - its toolbar button, shown while the tab is locked
 (palette: S3: Allow Writes): Upload, New Folder, saving an edited object
 back, Delete, saving tags, restoring or deleting a version and a Sync that
 uploads are refused with a toast naming the environment, and a change of
-environment locks the tab again. Downloads, a Sync that downloads and
-presigned URLs are not held back; the typed delete stays on top.
+environment locks the tab again. Allow Writes, from the button or the
+palette, asks first, naming the environment. Downloads, a Sync that
+downloads and presigned URLs are not held back; the typed delete stays on top.
 
 ### Containers (Docker, Podman, Kubernetes)
 
@@ -482,7 +486,7 @@ finds. Db2 is not yet verified against a server.
 | ![Redis key tree and hash viewer](docs/screenshots/redis-browser.png) | ![Slow Log](docs/screenshots/redis-slowlog.png) |
 | **Keys** — SCAN-backed tree grouped by prefix with each key's type, a filter, and a type-aware viewer: hashes, strings, lists, sets, sorted sets and streams, with TTL and inline editing behind a confirmation. **Console** runs guarded commands; **Info** shows the server. Protected environments default to read-only | **Slow Log** - the server's slow commands as a table, each duration in its log-level colour, and the clicked entry's detail below |
 | ![Console](docs/screenshots/redis-console.png) | ![Info dashboard](docs/screenshots/redis-info.png) |
-| **Console** - raw commands with history and completion, numbered replies and guards on a protected environment | **Info** - memory, clients, ops/s, hit rate, keys and uptime as cards with five-minute sparklines, role and persistence, and every raw INFO section folded under them |
+| **Console** - raw commands with history and completion, numbered replies and guards on a protected environment, whose tab is read-only until its unlock is confirmed (it asks first, naming the environment) | **Info** - memory, clients, ops/s, hit rate, keys and uptime as cards with five-minute sparklines, role and persistence, and every raw INFO section folded under them |
 | ![Tools: big keys](docs/screenshots/redis-tools.png) | ![Streams](docs/screenshots/redis-streams.png) |
 | **Tools** - **Slow Log** as a table with the clicked entry's detail below and each duration coloured from DEBUG to ERROR by how slow it was, Client List table (kill is guarded), the **big-key finder** (SCAN + MEMORY USAGE, top N with type, length and TTL, cancellable) and **Bulk Ops** that preview the keys a pattern matches before delete / expire / persist / rename-prefix, with the pattern typed back on a protected environment | **Streams** - length, consumer groups with pending counts, last id and the newest entries; **Pub/Sub** subscribes to channels and patterns on a second connection and publishes |
 
@@ -557,7 +561,7 @@ One tab per build server or automation controller: **Jenkins**, **TeamCity**, **
 | ![Automation dashboard](docs/screenshots/automation.png) | ![Following a Jenkins log](docs/screenshots/automation-jenkins-log.png) |
 | **Dashboard** - saved servers with their products' marks, and totals from the servers open in tabs | **Runs and the log** - a job's runs with state, ref, duration and who, and the selected run's log followed while it runs |
 | ![Cancel a run](docs/screenshots/automation-cancel.png) | ![Settings → Automation](docs/screenshots/automation-settings.png) |
-| **Guards** - Cancel asks first; a protected environment's tab is read-only and the driver refuses Run and Cancel too | **Settings → Automation** - a button per kind, and the credential the server takes (a Jenkins user and API token here), kept in the vault |
+| **Guards** - Cancel asks first; a protected environment's tab is read-only and the driver refuses Run and Cancel too, until the toolbar's unlock is confirmed: it asks first, naming the environment | **Settings → Automation** - a button per kind, and the credential the server takes (a Jenkins user and API token here), kept in the vault |
 
 - **Jobs** - Jenkins jobs (folders flattened), TeamCity build configurations, workflows, a GitLab project's refs with pipelines, AWX job templates, Puppet nodes with their latest report, each with its last run.
 - **Projects** - a searchable column beside the jobs, hidden from the toolbar's first button: Jenkins folders, TeamCity and AWX projects, the connection's repository; pick one and the jobs list shows only its jobs.
@@ -576,7 +580,7 @@ One tab per issue tracker or wiki: **Jira** (Cloud and Data Center), **Redmine**
 | ![Tracker dashboard](docs/screenshots/tracker.png) | ![A Redmine issue](docs/screenshots/tracker-redmine.png) |
 | **Dashboard** - saved trackers with their products' marks, and totals from the trackers open in tabs | **Query and item** - the tracker's own query language with saved queries, the items with More, and the selected item's fields, description and comments as Markdown |
 | ![Review an edit](docs/screenshots/tracker-review.png) | ![Settings → Tracker](docs/screenshots/tracker-settings.png) |
-| **Guards** - Edit shows what will change, field by field, before it is sent; a read-only or protected connection disables every write and the driver refuses them too | **Settings → Tracker** - a button per kind, Cloud or Data Center for Atlassian's, and the credential the tracker takes (a Redmine API key here), kept in the vault |
+| **Guards** - Edit shows what will change, field by field, before it is sent; a read-only or protected connection disables every write and the driver refuses them too; a protected one's unlock asks first, naming the environment | **Settings → Tracker** - a button per kind, Cloud or Data Center for Atlassian's, and the credential the tracker takes (a Redmine API key here), kept in the vault |
 
 - **Query** - JQL for Jira, CQL for Confluence, and for the others the words GitHub uses (`is:open label:bug assignee:ada`); saved queries are kept with the tracker.
 - **Projects and Search Builder** (Redmine and Jira) - a searchable projects column, hidden from the toolbar's first button, runs the list for the picked project; the Search Builder's dropdowns (status, assignee, author, type, priority, from the server) write the query into the bar and run it.

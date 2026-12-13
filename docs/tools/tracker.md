@@ -136,6 +136,14 @@ profile leaves the session as it is.
 - **Transition**, **Edit**, **Comment** and **Create** are writes. On a
   protected environment the tab is read-only: the controls are disabled with
   the reason, and the driver refuses them as well.
+- **Allow Writes asks first** (CR-0111). On a protected environment the
+  toolbar's unlock opens a question that names the environment and says
+  what it allows. Only its **Allow Writes** unlocks them for the tab (the session reconnects
+  without its read-only flag); Cancel leaves
+  it read-only. A question still open when the tab's environment changes
+  is dropped, because it named another one, and the question is drawn
+  whatever the connection's state, as the button is. A read-only profile
+  has no unlock.
 - **Edit** shows what changes, field by field, before it is sent; **Publish**
   of a Confluence page shows the page's diff first.
 - Nothing is sent from the assistant: it drafts, the user sends.

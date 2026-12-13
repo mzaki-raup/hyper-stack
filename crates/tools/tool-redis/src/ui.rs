@@ -139,6 +139,8 @@ pub struct RedisTool {
     read_only_profile: bool,
     protected: bool,
     writes_unlocked: bool,
+    /// The unlock's question, while it is open (CR-0111).
+    allow_ask: hs_core::environments::AllowWritesAsk,
     env_id: Option<String>,
     pub(crate) env_name: String,
     fields: RedisFields,
@@ -181,6 +183,7 @@ impl RedisTool {
             read_only_profile: false,
             protected: false,
             writes_unlocked: false,
+            allow_ask: Default::default(),
             env_id: None,
             env_name: String::new(),
             fields: RedisFields::default(),
@@ -206,6 +209,65 @@ impl RedisTool {
         self.read_only_profile || (self.protected && !self.writes_unlocked)
     }
 
+    /// Whether the toolbar offers the unlock: a protected environment's
+    /// tab that has not been unlocked. A read-only profile has none.
+    fn can_unlock(&self) -> bool {
+        self.protected && !self.writes_unlocked && !self.read_only_profile
+    }
+
+    /// The environment that locks the tab now and can be unlocked.
+    fn unlock_env(&self) -> Option<String> {
+        self.can_unlock().then(|| self.env_name.clone())
+    }
+
+    /// The toolbar's unlock asks first (CR-0111): the click itself
+    /// allows nothing.
+    fn ask_allow_writes(&mut self) {
+        let lock = self.unlock_env();
+        self.allow_ask.ask(lock.as_deref());
+    }
+
+    /// Allow Writes on that question: the one place the tab is unlocked,
+    /// and only for the environment the question named. `true` when it
+    /// was.
+    fn allow_writes_confirmed(&mut self) -> bool {
+        let lock = self.unlock_env();
+        if self.allow_ask.confirm(lock.as_deref()).is_some() {
+            self.writes_unlocked = true;
+            return true;
+        }
+        false
+    }
+
+    /// The unlock's question (CR-0111). Drawn with the toolbar, where its
+    /// button is, so it is there in every state the button is.
+    fn allow_writes_question(
+        &mut self,
+        ctx: &egui::Context,
+        s: &Services,
+        theme: &hs_ui::theme::Theme,
+    ) {
+        let Some(env) = self.allow_ask.asked().map(str::to_string) else {
+            return;
+        };
+        match hs_ui::dialog::confirm(
+            ctx,
+            theme,
+            "redis-allow-writes",
+            &s.t("redis-allow-writes-title"),
+            &s.i18n.t_args("redis-allow-writes-body", &[("env", &env)]),
+            &format!("{} {}", ph::LOCK_OPEN, s.t("redis-allow-writes")),
+            &s.t("cancel"),
+            true,
+        ) {
+            hs_ui::dialog::DialogResult::Ok => {
+                self.allow_writes_confirmed();
+            }
+            hs_ui::dialog::DialogResult::Cancel => self.allow_ask.cancel(),
+            hs_ui::dialog::DialogResult::Open => {}
+        }
+    }
+
     /// Take the environment as it is now (BUG-0108). `protected` and
     /// `env_name` are kept from the connect, but the environment can
     /// become protected afterwards: the active one is switched, it is
@@ -217,6 +279,10 @@ impl RedisTool {
         self.env_name = env_name;
         self.protected = protected;
         self.writes_unlocked = false;
+        // A question that named the environment the tab has left is
+        // dropped (CR-0111).
+        let lock = self.unlock_env();
+        self.allow_ask.follow(lock.as_deref());
     }
 
     /// Before anything is offered or sent: follow the connection's
@@ -241,6 +307,7 @@ impl RedisTool {
         self.conn_error = None;
         self.waiting_for_vault = false;
         self.popup = None;
+        self.allow_ask.cancel();
         self.open_groups.clear();
         let Some(id) = self.state.conn_id.clone() else {
             return;
@@ -879,7 +946,7 @@ impl Tool for RedisTool {
                 }
             }
         }
-        if self.protected && !self.writes_unlocked {
+        if self.can_unlock() {
             ui.separator();
             let label = format!(
                 "{} {}",
@@ -887,9 +954,10 @@ impl Tool for RedisTool {
                 s.i18n.t_args("redis-protected", &[("env", &self.env_name)])
             );
             if ui.button(label).tip(s.t("redis-unlock-hint")).clicked() {
-                self.writes_unlocked = true;
+                self.ask_allow_writes();
             }
         }
+        self.allow_writes_question(ui.ctx(), s, &theme);
         hs_ui::toolbar::hard_right(ui, |ui| {
             // The assistant is the same control in every tool, so it sits in
             // the same place: hard right of the toolbar.
@@ -2546,6 +2614,55 @@ impl RedisTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CR-0111: the toolbar's unlock asks first. The click allows
+    /// nothing; Allow Writes on the question does; Cancel does not; and
+    /// a question that named one environment is dropped when the tab's
+    /// environment changes.
+    #[test]
+    fn the_unlock_asks_before_it_allows_writes() {
+        let mut t = RedisTool::new(State::default());
+        t.follow("PROD".into(), true);
+        t.ask_allow_writes();
+        assert_eq!(t.allow_ask.asked(), Some("PROD"), "it asks");
+        assert!(t.read_only(), "asking allows nothing");
+        // Cancel takes the question away and nothing else.
+        t.allow_ask.cancel();
+        assert!(t.read_only());
+        // Allow Writes unlocks.
+        t.ask_allow_writes();
+        assert!(t.allow_writes_confirmed());
+        assert!(!t.read_only());
+        // Unlocked, there is nothing to ask.
+        t.ask_allow_writes();
+        assert_eq!(t.allow_ask.asked(), None);
+        // A question that named PROD is dropped when the environment
+        // changes under it, and an answer to it allows nothing.
+        t.follow("PROD".into(), true);
+        t.ask_allow_writes();
+        assert_eq!(t.allow_ask.asked(), Some("PROD"));
+        t.follow("PROD-SUPPORT".into(), true);
+        assert_eq!(t.allow_ask.asked(), None, "it named another environment");
+        assert!(!t.allow_writes_confirmed());
+        assert!(t.read_only());
+        t.ask_allow_writes();
+        t.follow(String::new(), false);
+        assert_eq!(t.allow_ask.asked(), None);
+        assert!(!t.allow_writes_confirmed(), "nothing is locked");
+        assert!(!t.writes_unlocked);
+        // A read-only profile has no unlock.
+        t.follow("PROD".into(), true);
+        t.read_only_profile = true;
+        t.ask_allow_writes();
+        assert_eq!(t.allow_ask.asked(), None);
+        assert!(!t.allow_writes_confirmed());
+        assert!(t.read_only());
+        // And nothing else in the tab unlocks: the one place that does
+        // is the question's answer, not the toolbar's click.
+        let code = include_str!("ui.rs");
+        let code = code.split("#[cfg(test)]").next().unwrap_or(code);
+        assert_eq!(code.matches("writes_unlocked = true").count(), 1);
+    }
 
     /// BUG-0108: a tab that connected before its environment was
     /// protected refuses its writes from the frame the environment is;

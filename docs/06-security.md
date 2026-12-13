@@ -85,11 +85,15 @@ existing workspace keeps exactly the protection it had.
 |---|---|
 | Database | connection opens read-only by default; toggling write asks for confirmation with the environment name; UPDATE/DELETE without WHERE, DROP, TRUNCATE, ALTER are blocked unless the user types the table name |
 | API client | non-GET requests show a confirm dialog naming environment and URL; collection runner refuses unless `--allow-protected` toggle set for the run |
-| SSH / SFTP | the file pane is read-only until **Allow Writes** for the tab: upload, paste, save back, rename, new folder, new file, permissions and delete are refused (CR-0105); after it, delete and overwrite confirmations name the host; `rm -rf` typed in the shell is not intercepted (shell is the shell) but a red banner stays visible |
-| S3 | read-only until **Allow Writes** for the tab: upload, new folder, save back, delete, tags, version restore and delete, and an uploading sync are refused (CR-0105); after it, delete of more than 10 objects or any prefix requires typing the bucket name; versioning status shown before delete |
+| SSH / SFTP | the file pane is read-only until **Allow Writes** for the tab: upload, paste, save back, rename, new folder, new file, permissions and delete are refused (CR-0105); Allow Writes - the toolbar's button or the palette's command - asks first, naming the environment (CR-0111); after it, delete and overwrite confirmations name the host; `rm -rf` typed in the shell is not intercepted (shell is the shell) but a red banner stays visible |
+| S3 | read-only until **Allow Writes** for the tab: upload, new folder, save back, delete, tags, version restore and delete, and an uploading sync are refused (CR-0105); Allow Writes - the toolbar's button or the palette's command - asks first, naming the environment (CR-0111); after it, delete of more than 10 objects or any prefix requires typing the bucket name; versioning status shown before delete |
 | Git | `push --force`, `branch -D`, `reset --hard` disabled on protected remotes (remote pattern configurable) |
 | Containers | stop/remove/prune require confirmation naming the context |
 | Queue | the tab is read-only: Publish, Purge and Delete are disabled with the reason, and the driver refuses them as well; the toolbar's unlock asks, naming the environment, before it allows them for that tab (CR-0110); after it Purge still asks and Delete still asks for the name to be typed (docs/tools/queue.md §6) |
+| Redis | the tab is read-only: every write is refused; the toolbar's unlock asks, naming the environment, before it allows them for that tab (CR-0111); after it a delete still asks, and `FLUSHALL`, `KEYS`, `CONFIG SET` and the like ask for the environment's name to be typed (docs/tools/redis.md §6) |
+| NoSQL | the tab is read-only: every write is refused; the toolbar's unlock asks, naming the environment, before it allows them for that tab (CR-0111); after it Delete Matching still asks for the environment's name to be typed, and Cassandra's `TRUNCATE` and `DROP` stay refused (docs/tools/nosql.md) |
+| Automation | the tab is read-only: Run and Cancel are disabled with the reason, and the driver refuses them as well; the toolbar's unlock asks, naming the environment, before it allows them for that tab (CR-0111); after it Cancel still asks (docs/tools/automation.md §6) |
+| Tracker | the tab is read-only: Change Status, Edit, Comment and New Item are disabled with the reason, and the driver refuses them as well; the toolbar's unlock asks, naming the environment, before it allows them for that tab (CR-0111) (docs/tools/tracker.md §6) |
 | Identity | the tab opens read-only: every write control is drawn disabled with the reason, and the provider refuses a write that reaches it anyway (`Guarded`); **Allow Writes** asks, naming the environment, and lasts until the tab reconnects or closes; delete, regenerate a secret and log out all sessions still ask for the name to be typed (docs/tools/idm.md §6) |
 
 The whole main area gets a 2 px frame in the environment colour, and the title
@@ -107,7 +111,11 @@ the active environment is switched, Protected is ticked in Settings →
 Environments, the profile is bound to another environment - the tab locks
 at once and **Allow Writes is taken back**: it was given for the
 environment it named. It is given for one connection too, and does not
-carry to another one opened in the same tab. Where the session itself
+carry to another one opened in the same tab. **Allow Writes is asked
+for, in every activity** (CR-0110, CR-0111): the unlock opens a question
+that names the environment, only its Allow Writes unlocks the tab, and a
+question still open when the environment changes is dropped
+(`hs_core::environments::AllowWritesAsk`). Where the session itself
 refuses on a flag it was opened with (Database, Queue, Automation, Tracker,
 a Cassandra session) it reconnects to match; Database never drops a running
 statement or an open transaction for that - it refuses writes at once and

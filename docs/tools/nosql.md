@@ -261,6 +261,14 @@ HS_COUCH=http://admin:…@127.0.0.1:5984 cargo test -p tool-nosql --test live`):
   protected environment until the tab unlocks writes, refuse every write.
   **Delete Matching** counts first and, on a protected environment, asks for
   the environment's name to be typed.
+- **Allow Writes asks first** (CR-0111). On a protected environment the
+  toolbar's unlock opens a question that names the environment and says
+  what it allows. Only its **Allow Writes** unlocks the tab (a Cassandra session reconnects
+  without its read-only flag); Cancel leaves
+  it read-only. A question still open when the tab's environment changes
+  is dropped, because it named another one, and the question is drawn
+  whatever the connection's state, as the button is. A read-only profile
+  has no unlock.
 - **Aggregation** (§6): a pipeline as a JSON array, run with the page limit
   appended. MongoDB only.
 - **Indexes**: name, definition and whether it is unique.

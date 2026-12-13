@@ -322,6 +322,8 @@ pub struct S3Tool {
     /// Allow Writes: the protected environment it was given for, by name
     /// (CR-0105). Another environment, or a new name, locks again.
     writes_unlocked_for: Option<String>,
+    /// The unlock's question, while it is open (CR-0111).
+    allow_ask: hs_core::environments::AllowWritesAsk,
     /// The profile's environment (drives the banner and the delete guard).
     env_id: Option<String>,
     assistant: hs_ui::ai_assistant::AssistantPanel,
@@ -455,6 +457,7 @@ impl S3Tool {
             listing: ListingKept::default(),
             dialog: None,
             writes_unlocked_for: None,
+            allow_ask: Default::default(),
             env_id: None,
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
             s3_client: None,
@@ -891,6 +894,12 @@ impl S3Tool {
     /// tab's environment is another one, or is renamed, or is no longer
     /// protected - asked where the tab is drawn or a command reaches it.
     fn follow_environment(&mut self, services: &Services) {
+        // A question that named another environment, or one that no
+        // longer locks the tab, is dropped (CR-0111).
+        if self.allow_ask.asked().is_some() {
+            let lock = self.write_lock(services);
+            self.allow_ask.follow(lock.as_deref());
+        }
         let Some(given) = self.writes_unlocked_for.as_deref() else {
             return;
         };
@@ -902,10 +911,44 @@ impl S3Tool {
         }
     }
 
-    /// Allow Writes for this tab, on the environment that locks it now.
-    fn allow_writes(&mut self, services: &Services) {
-        if let Some(env) = self.write_lock(services) {
+    /// The toolbar's unlock and the palette's command ask first
+    /// (CR-0111), for the environment that locks the tab now; asking
+    /// allows nothing.
+    fn ask_allow_writes(&mut self, services: &Services) {
+        let lock = self.write_lock(services);
+        self.allow_ask.ask(lock.as_deref());
+    }
+
+    /// Allow Writes on that question: the one place the tab is unlocked,
+    /// and only for the environment the question named while it still
+    /// locks the tab.
+    fn allow_writes_confirmed(&mut self, services: &Services) {
+        let lock = self.write_lock(services);
+        if let Some(env) = self.allow_ask.confirm(lock.as_deref()) {
             self.writes_unlocked_for = Some(env);
+        }
+    }
+
+    /// The unlock's question (CR-0111). Drawn with the toolbar, where its
+    /// button is, so it is there in every state the button is.
+    fn allow_writes_question(&mut self, ctx: &egui::Context, s: &Services) {
+        let Some(env) = self.allow_ask.asked().map(str::to_string) else {
+            return;
+        };
+        let theme = hs_ui::theme::Theme::from_settings(&s.settings.read().appearance);
+        match hs_ui::dialog::confirm(
+            ctx,
+            &theme,
+            "s3-allow-writes",
+            &s.t("s3-allow-writes-title"),
+            &s.i18n.t_args("s3-allow-writes-body", &[("env", &env)]),
+            &format!("{} {}", ph::LOCK_OPEN, s.t("s3-protected")),
+            &s.t("cancel"),
+            true,
+        ) {
+            hs_ui::dialog::DialogResult::Ok => self.allow_writes_confirmed(s),
+            hs_ui::dialog::DialogResult::Cancel => self.allow_ask.cancel(),
+            hs_ui::dialog::DialogResult::Open => {}
         }
     }
 
@@ -2988,9 +3031,10 @@ impl Tool for S3Tool {
                 .tip(s.i18n.t_args("s3-unlock-hint", &[("env", &env)]))
                 .clicked()
             {
-                self.writes_unlocked_for = Some(env);
+                self.ask_allow_writes(s);
             }
         }
+        self.allow_writes_question(ui.ctx(), s);
         hs_ui::toolbar::hard_right(ui, |ui| {
             // The assistant is the same control in every tool, so it sits in
             // the same place: hard right of the toolbar.
@@ -3356,7 +3400,7 @@ impl Tool for S3Tool {
             "s3.up" => self.up(s),
             "s3.upload" => self.upload(s),
             "s3.new_folder" => self.ask_new_folder(s),
-            "s3.allow_writes" => self.allow_writes(s),
+            "s3.allow_writes" => self.ask_allow_writes(s),
             "s3.delete" => self.ask_delete(s),
             "s3.presign" => self.ask_presign(),
             "s3.import_aws" => {
@@ -3539,6 +3583,27 @@ fn fill_column(ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CR-0111: the toolbar's unlock and the palette's command ask
+    /// first. The one place that unlocks is the question's answer, for
+    /// the environment the question named.
+    #[test]
+    fn the_unlock_asks_before_it_allows_writes() {
+        let code = include_str!("lib.rs");
+        let code = code.split("#[cfg(test)]").next().unwrap_or(code);
+        let unlock = "writes_unlocked_for = Some(";
+        assert_eq!(code.matches(unlock).count(), 1, "one place unlocks");
+        let answer = code
+            .split("fn allow_writes_confirmed(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n    }\n").next())
+            .unwrap_or_default();
+        assert!(answer.contains(unlock), "and it is the answer");
+        assert!(
+            code.contains("\"s3.allow_writes\" => self.ask_allow_writes("),
+            "the palette's command asks"
+        );
+    }
 
     fn object(key: &str, size: u64) -> Object {
         Object {

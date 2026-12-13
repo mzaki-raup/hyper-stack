@@ -171,6 +171,14 @@ again. Renaming or pinning the profile leaves the session as it is.
   read-only: the controls are disabled with the reason as their tooltip, and
   the driver refuses them as well, so a palette command cannot get round the
   disabled button (docs/06-security.md §3).
+- **Allow Writes asks first** (CR-0111). On a protected environment the
+  toolbar's unlock opens a question that names the environment and says
+  what it allows. Only its **Allow Writes** unlocks Run and Cancel for the tab (the session
+  reconnects without its read-only flag); Cancel leaves
+  it read-only. A question still open when the tab's environment changes
+  is dropped, because it named another one, and the question is drawn
+  whatever the connection's state, as the button is. A read-only profile
+  has no unlock.
 - **Run** always opens its form (the parameters, or a line saying the job has
   none) and is sent only from there; there is no one-click run.
 - **Cancel** asks first, naming the run.

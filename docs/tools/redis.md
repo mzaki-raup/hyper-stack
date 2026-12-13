@@ -92,9 +92,16 @@ Values over 1 MB load the first 256 KB with a "load full" button.
 - Output rendered per RESP type (arrays as tables, maps as key/value, errors
   red). "Open as key" on any string that is an existing key.
 - Guards: `FLUSHALL`, `FLUSHDB`, `KEYS`, `DEBUG`, `SHUTDOWN`, `CONFIG SET`
-  require confirmation and are refused on protected environments (override in
-  connection settings). `MONITOR` is allowed with a warning banner and a stop
-  button.
+  require confirmation, and on a protected environment the confirmation asks
+  for the environment's name to be typed. `MONITOR` is allowed with a warning
+  banner and a stop button.
+- **Allow Writes asks first** (CR-0111). On a protected environment the
+  toolbar's unlock opens a question that names the environment and says
+  what it allows. Only its **Allow Writes** unlocks the tab; Cancel leaves
+  it read-only. A question still open when the tab's environment changes
+  is dropped, because it named another one, and the question is drawn
+  whatever the connection's state, as the button is. A read-only profile
+  has no unlock.
 
 ## 7. Pub/Sub (P1)
 

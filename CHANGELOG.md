@@ -11,8 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Queue: unlocking a tab on a protected environment asks first. One click on the toolbar's Read-only button used to allow Publish, Purge and Delete at once; it now opens a question that names the environment, and only its Allow Writes unlocks the tab (CR-0110).
-- CI: the runner's build folder is pruned before each build. `scripts/prune-target.ps1`, run by `ci.yml` and `release.yml`, removes the workspace's build sets of the version before, and every set when the toolchain has moved; nothing removed them, and the folder reached 831 GB and failed a run for lack of space (BUG-0134).
+- (nothing yet)
+
+## 0.173.12 — 2026-12-13
+
+### Security
+
+- Ask before allowing writes on a protected environment (0d8cd90d)
 
 ## 0.173.11 — 2026-12-12
 

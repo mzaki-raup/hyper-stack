@@ -32,6 +32,8 @@ struct Tab<'s> {
     services: &'s Services,
     /// A palette command to run on the next frame.
     command: Option<String>,
+    /// Draw the tool's toolbar above its pane, as the shell does.
+    toolbar: bool,
     fonts_ready: bool,
 }
 
@@ -84,12 +86,16 @@ fn harness<'s>(
                 if let Some(c) = st.command.take() {
                     assert!(st.tool.run_command(&c, &mut cx), "{c} is a command");
                 }
+                if st.toolbar {
+                    ui.horizontal_wrapped(|ui| st.tool.toolbar(ui, &mut cx));
+                }
                 st.tool.ui(ui, &mut cx);
             },
             Tab {
                 tool,
                 services,
                 command: None,
+                toolbar: false,
                 fonts_ready: false,
             },
         )
@@ -338,7 +344,9 @@ fn the_s3_bucket_column_hides_and_shows() {
 /// CR-0105: on a protected environment S3's write verbs are refused until
 /// Allow Writes; New Folder is the one a test can see without a server -
 /// its dialog does not open. Allowed for this environment it opens, and
-/// it opens where nothing is protected.
+/// it opens where nothing is protected. CR-0111: Allow Writes asks first -
+/// the palette's command allows nothing, Cancel allows nothing, and only
+/// the question's own Allow Writes unlocks the tab.
 #[test]
 fn s3_refuses_a_write_on_a_protected_environment_until_allow_writes() {
     let tmp = tempfile::tempdir().unwrap();
@@ -357,6 +365,8 @@ fn s3_refuses_a_write_on_a_protected_environment_until_allow_writes() {
     s.environments.write().active = Some(prod_id.clone());
 
     let mut h = harness(s, &tool_s3::S3Factory, json!({ "conn_id": id }));
+    // The question is drawn with the toolbar, where its button is.
+    h.state_mut().toolbar = true;
     pump(&mut h, "the bucket column", |h| count(h, "Buckets") == 1);
     command(&mut h, "s3.new_folder");
     assert_eq!(
@@ -366,6 +376,35 @@ fn s3_refuses_a_write_on_a_protected_environment_until_allow_writes() {
     );
 
     command(&mut h, "s3.allow_writes");
+    assert_eq!(count(&h, "Allow Writes?"), 1, "the command asks");
+    assert!(
+        h.query_by_label_contains("protected environment PROD")
+            .is_some(),
+        "and the question names the environment"
+    );
+    h.get_by_label_contains("Cancel").click();
+    h.run_steps(3);
+    assert_eq!(count(&h, "Allow Writes?"), 0);
+    command(&mut h, "s3.new_folder");
+    assert_eq!(count(&h, "New Folder"), 0, "asking allowed nothing");
+
+    let allow_writes = |h: &Harness<'_, Tab<'_>>| {
+        h.query_all_by(|n| {
+            n.role() == egui::accesskit::Role::Button
+                && n.label().is_some_and(|l| l.contains("Allow Writes"))
+        })
+        .last()
+        .expect("an Allow Writes button")
+        .click();
+    };
+    // The toolbar's button asks too.
+    allow_writes(&h);
+    h.run_steps(3);
+    assert_eq!(count(&h, "Allow Writes?"), 1, "the button asks");
+    // The question's own button is drawn after the toolbar's.
+    allow_writes(&h);
+    h.run_steps(3);
+    assert_eq!(count(&h, "Allow Writes?"), 0);
     command(&mut h, "s3.new_folder");
     assert_eq!(count(&h, "New Folder"), 1, "allowed for this tab");
     h.get_by_label_contains("Cancel").click();

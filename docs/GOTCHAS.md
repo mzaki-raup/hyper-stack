@@ -57,6 +57,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 - **`git apply --unidiff-zero` places a hunk by its new-side line number.** Staging only some hunks of a `git diff -U0` (one commit per item) put every hunk after a dropped one a few lines off, silently: an added match arm landed one line late. Lower each kept hunk's new start by what the dropped hunks before it added (`scratchpad/stage.py` did this), then read `git diff` of what is left before committing.
 - **A backslash pair in a heredoc reaches the script as one backslash.** A Python patch script passed inline lost half its backslashes on the way (`'\\u{00A9}'` arrived as `'\u{00A9}'`, a Python escape error; a Windows path lost its separators). Write the script to a file with raw strings and run the file.
+- **Inserting an item above a function can split the function from its doc comment.** A patch that put a new struct before `fn builtin(` (CR-0111) landed between the function and the two `///` lines above it: the struct's rustdoc opened with the function's text and the function lost its own. Nothing fails - fmt, clippy and the tests are all green - so anchor an insertion on the blank line before the item's doc comment, not on the `fn` line, and read the diff around every insertion.
 - **Re-running a half-applied patch duplicates work** (two `LspStatus` definitions, two toolbar blocks). Make each step idempotent: test for a marker that exists only after that step. Don't test the first line of the replacement, since it usually appears in the anchor too. Write each step to disk as it succeeds.
 - **`grep -c` the markers after any re-run.** Checking "new text present" isn't enough when the new text starts with the old text.
 - **Unicode escapes in Python.** `\u{b7}` or `\u{2192}` in a Python string is an error ("truncated \uXXXX escape"). Put the character itself in the text, or build it with `chr()`. Doubling the backslash writes a literal `\\u` into Rust, which compiles to the wrong thing.
@@ -940,6 +941,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Security and Vault
 
+- **A palette command is a second door to whatever its button does.** S3 and SSH unlocked a protected tab from the toolbar and from `s3.allow_writes` / `ssh.allow_writes`; making only the button ask (CR-0111) would have left the command unlocking at once. When a control gains a question, grep `run_command` for the same verb - and expect an app-level test (`columns_tests`) to assert the old one-step behaviour.
 - **Secrets in test data.** Any test that writes a secret must grep the data folder afterwards.
 - **A new place that keeps a secret must reach Settings → Security.** The credentials table listed connection profiles only, so Git credentials, container registries, AI providers - and container, WebDAV and Nexus profiles, whose kinds `row` did not match - were stored in the vault but never shown (BUG-0036). Add the store to `crate::credentials::rows_from` and its write-back to `apply_secret_edit`.
 - **Vault-locked saves** must return an error (see Connection Forms).

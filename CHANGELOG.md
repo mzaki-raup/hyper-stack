@@ -11,7 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Redis, NoSQL, Automation, Tracker, S3 and SSH: unlocking a tab on a protected environment asks first. One click on the toolbar's unlock - and the palette's S3: Allow Writes and SSH: Allow Writes - used to allow writes at once; each now opens a question that names the environment, and only its Allow Writes unlocks the tab. A question still open when the environment changes is dropped. Redis and NoSQL no longer show the unlock on a read-only profile, where it allowed nothing (CR-0111).
+- (nothing yet)
+
+## 0.173.13 — 2026-12-13
+
+### Security
+
+- Ask before allowing writes on a protected environment in six more tools (419170f5)
 
 ## 0.173.12 — 2026-12-13
 

@@ -410,6 +410,10 @@ pub struct NoSqlTool {
     /// The Search tab, when the connection is an Elasticsearch cluster
     /// rather than a document store (docs/tools/elk.md §6).
     search: Option<SearchTab>,
+    /// The profile is an Elasticsearch cluster, known before the Search
+    /// tab connects: a tab waiting for the vault wears its mark and
+    /// header, not a document store's (BUG-0137).
+    is_search: bool,
     /// The dashboard's Elasticsearch cards' health (docs/tools/elk.md §8).
     health: crate::health::Board,
     /// This is the activity's home tab, the dashboard: only it lists
@@ -438,6 +442,7 @@ impl NoSqlTool {
             session_user: String::new(),
             conn_error: None,
             waiting_for_vault: false,
+            is_search: false,
             read_only_profile: false,
             protected: false,
             writes_unlocked: false,
@@ -578,7 +583,7 @@ impl NoSqlTool {
     /// The connection kind on screen, for its mark: the store's, or the
     /// Search tab's.
     fn conn_kind(&self) -> Option<&'static str> {
-        if self.search.is_some() {
+        if self.search.is_some() || self.is_search {
             Some(SEARCH_KIND)
         } else {
             self.kind.map(|k| k.connection_kind())
@@ -799,6 +804,7 @@ impl NoSqlTool {
         // Dropping the Search tab stops its session: what it still has on
         // its way is dropped with it.
         self.search = None;
+        self.is_search = false;
         self.kind = None;
         let Some(id) = self.state.conn_id.clone() else {
             return;
@@ -812,6 +818,7 @@ impl NoSqlTool {
             c.clone()
         };
         if profile.kind == SEARCH_KIND {
+            self.is_search = true;
             self.conn_name = profile.name.clone();
             self.session_user.clear();
             self.session_label = profile_place(&profile, false);
@@ -1129,6 +1136,10 @@ impl Tool for NoSqlTool {
         if let Some(tab) = &self.search {
             return Some(tab.header(&self.conn_name));
         }
+        // Not connected yet (a locked vault): the cluster's mark and name.
+        if self.is_search {
+            return Some(hs_ui::icons::conn_icon(SEARCH_KIND, "").header(self.conn_name.clone()));
+        }
         let (store, version) = match self.shared.lock().status.clone() {
             Some(Status::Ready { kind, version }) => (kind.label().to_string(), version),
             _ => (String::new(), String::new()),
@@ -1181,6 +1192,11 @@ impl Tool for NoSqlTool {
             // Cards that said the vault was locked are asked again.
             hs_core::events::Event::VaultUnlocked => {
                 self.health.unlocked();
+                // A tab that could not read its credential connects now,
+                // as the other activities' tabs do (BUG-0137).
+                if self.waiting_for_vault {
+                    self.connect(cx.services);
+                }
                 cx.services.runtime.waker().request_repaint();
             }
             _ => {}
@@ -1533,6 +1549,10 @@ impl Tool for NoSqlTool {
                 }
             });
             self.open_search_url(cx);
+            return;
+        }
+        // A Search tab not connected yet has none of a store's verbs.
+        if self.is_search {
             return;
         }
         // Show/hide toggles come first (CR-0073): the database column.

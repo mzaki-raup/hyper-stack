@@ -421,6 +421,106 @@ fn a_locked_vault_is_said_before_anything_is_read() {
     );
 }
 
+/// BUG-0137: a cluster's tab restored while the vault is locked wore the
+/// activity's plain glyph, a document store's sub-tabs and no header, and
+/// stayed on "Unlock the vault" after the unlock. It is the Search tab
+/// from the start, by the profile's kind, and the unlock connects it.
+#[test]
+fn a_cluster_tab_restored_with_the_vault_locked_is_a_search_tab_and_connects_on_unlock() {
+    struct Restored<'s> {
+        tool: Box<dyn Tool>,
+        services: &'s Services,
+        unlocked: bool,
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let s = &boot.services;
+    let master = secrecy::SecretString::from("master".to_string());
+    s.secrets.initialize(&master).unwrap();
+    let secret = s
+        .secrets
+        .create("elastic", &secrecy::SecretString::from("pw".to_string()))
+        .unwrap();
+    // A cluster that never answers: once connected, the tab is loading.
+    let url = cluster(|_| None);
+    let mut profile = ConnectionProfile {
+        name: "Restored".into(),
+        kind: "elasticsearch".into(),
+        ..Default::default()
+    };
+    ElasticFields {
+        url,
+        credential: hs_core::service_auth::Credential {
+            auth: "password".into(),
+            user: "elastic".into(),
+            secret: secret.to_string_ref(),
+            header: String::new(),
+        },
+        ..Default::default()
+    }
+    .write_into(&mut profile.fields);
+    let id = profile.id.clone();
+    s.connections.write().upsert(profile).unwrap();
+    s.secrets.lock();
+    let tool = tool_nosql::NoSqlFactory.create(s, Some(serde_json::json!({ "conn_id": id })));
+    let mark = hs_ui::icons::conn_icon("elasticsearch", "").uri();
+    assert!(mark.is_some(), "Elasticsearch has a logo");
+    assert_eq!(
+        tool.tab_icon_uri(),
+        mark,
+        "the tab wears the cluster's mark"
+    );
+    assert!(tool.header().is_some(), "the pane has its header band");
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1200.0, 600.0))
+        .build_ui_state(
+            |ui, st: &mut Restored| {
+                let mut actions = Vec::new();
+                let mut cx = ToolContext {
+                    services: st.services,
+                    tab_id: 1,
+                    env_id: None,
+                    actions: &mut actions,
+                    is_home: false,
+                };
+                if st.unlocked {
+                    st.unlocked = false;
+                    st.tool
+                        .on_event(&hs_core::events::Event::VaultUnlocked, &mut cx);
+                }
+                st.tool.toolbar(ui, &mut cx);
+                st.tool.ui(ui, &mut cx);
+            },
+            Restored {
+                tool,
+                services: s,
+                unlocked: false,
+            },
+        );
+    h.run();
+    let count =
+        |h: &Harness<'_, Restored>, key: &str| h.query_all_by_label_contains(&s.t(key)).count();
+    assert!(count(&h, "nosql-vault-locked") > 0, "it asks for the vault");
+    assert_eq!(
+        count(&h, "nosql-tab-find"),
+        0,
+        "no document store's sub-tabs"
+    );
+    // The vault is unlocked, and the shell says so.
+    s.secrets.unlock(&master).unwrap();
+    h.state_mut().unlocked = true;
+    h.run();
+    assert_eq!(
+        count(&h, "nosql-vault-locked"),
+        0,
+        "the unlock was not taken"
+    );
+    assert!(
+        count(&h, "nosql-search-loading") > 0,
+        "it reads the cluster"
+    );
+}
+
 /// The bench Kibana's data view and a dashboard beside it, as `_find`
 /// answers.
 const KIBANA_FIND: &str = r#"{"page":1,"per_page":1000,"total":2,"saved_objects":[{"type":"index-pattern","id":"eb7f55dc-945e-4fe3-8405-82687953be34","attributes":{"title":"hs-logs","name":"HyperStack logs"}},{"type":"dashboard","id":"d-1","attributes":{"title":"Orders Overview"}}]}"#;

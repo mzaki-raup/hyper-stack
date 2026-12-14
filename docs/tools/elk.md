@@ -311,6 +311,12 @@ through `hs_core::elastic` and opens the Search tab instead of a
   server's version and the cluster's health as facts; the AI Assistant
   is the hard-right toolbar item, told the index, the mapping's field
   names and the body on screen, never the hits.
+- **Before it connects** (a tab restored while the vault is locked) the
+  tab's shape still comes from the profile's kind: the Elasticsearch
+  mark on the tab and the header band with the connection's name, none
+  of a document store's sub-tabs, and the "unlock the vault" note with
+  Try Again. Unlocking the vault connects it, as it does the other
+  activities' tabs (BUG-0137).
 
 ## 7. Kibana
 

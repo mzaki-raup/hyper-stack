@@ -1027,8 +1027,10 @@ fn crowded_second_is_read_back_whole(pit: Option<PitApi>) {
 }
 
 /// A first read that finds nothing in its 24 hours leaves the window
-/// empty - after asking whether the pattern has the time field at all -
-/// and Load Older reads the documents before that window.
+/// empty - after asking the query alone, which the server parses only
+/// where a shard is searched (BUG-0135), and whether the pattern has the
+/// time field at all - and Load Older reads the documents before that
+/// window.
 #[test]
 fn an_empty_first_read_leaves_load_older_the_documents_before_it() {
     let (index, at) = (Index::default(), recent() - 2 * FIRST_WINDOW_MS);
@@ -1044,8 +1046,15 @@ fn an_empty_first_read_leaves_load_older_the_documents_before_it() {
         .expect("an empty read is not a failure");
     assert_eq!(
         mock.asked(),
-        ["POST /hs-logs/_search", "GET /hs-logs/_mapping"]
+        [
+            "POST /hs-logs/_search",
+            "POST /hs-logs/_search",
+            "GET /hs-logs/_mapping"
+        ]
     );
+    let probe = &mock.searches()[1];
+    assert_eq!(probe["size"], 0);
+    assert!(probe.pointer("/query/bool/filter").is_none(), "no range");
     let from = {
         let sh = shared.lock();
         assert!(sh.records.is_empty());
@@ -1116,6 +1125,48 @@ fn a_refusal_is_the_servers_sentence_and_what_it_does_not_refuse_is_named() {
     assert_eq!(read("hs-orders", "", "created"), Ok(()));
     // And where the mapping cannot be read, nothing is claimed.
     assert_eq!(read("hs-products", "", "nofield"), Ok(()));
+}
+
+/// BUG-0135: a shard with nothing in the first read's 24 hours is skipped
+/// before the query is parsed, so a bad query answered "no document
+/// matches" - as the bench answers `level:(error AND` on `hs-logs`, whose
+/// documents are all older. An empty first read asks the query alone, and
+/// the server's parse error is the tab's error.
+#[test]
+fn an_empty_first_read_with_a_bad_query_is_the_servers_refusal() {
+    let empty = r#"{"took":1,"timed_out":false,"_shards":{"total":1,"successful":1,"skipped":0,"failed":0},"hits":{"max_score":null,"hits":[]}}"#;
+    let mock = serve(Arc::new(move |r: &Seen| match r.path.as_str() {
+        "/hs-logs/_search" if r.body.pointer("/query/bool/filter").is_some() => {
+            (200, empty.to_string())
+        }
+        "/hs-logs/_search"
+            if r.body.pointer("/query/query_string/query") == Some(&Value::from("level:(")) =>
+        {
+            (400, BAD_QUERY.to_string())
+        }
+        "/hs-logs/_search" => (200, empty.to_string()),
+        "/hs-logs/_mapping" => (
+            200,
+            r#"{"hs-logs":{"mappings":{"properties":{"@timestamp":{"type":"date"}}}}}"#.to_string(),
+        ),
+        _ => (404, "{}".to_string()),
+    }));
+    let es = client(&mock.base);
+    let rt = runtime();
+    let read = |query: &str| {
+        let s = Search::new("hs-logs", query, "@timestamp", 100).expect("search");
+        let shared = Window::new(Shared::default());
+        let stop = AtomicBool::new(false);
+        rt.block_on(engine::follow_elastic(&es, &s, 0, &shared, &stop, &wake()))
+    };
+    assert_eq!(
+        read("level:("),
+        Err(Failure::Said(
+            "Failed to parse query [level:(] (query_shard_exception)".into()
+        ))
+    );
+    // A query the server takes is an empty window, as before.
+    assert_eq!(read("level:error"), Ok(()));
 }
 
 /// A query that starts with `{` is sent as Query DSL, as it is; one that

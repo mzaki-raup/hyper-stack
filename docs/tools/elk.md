@@ -589,6 +589,14 @@ Load Older needs. It follows §5, with these differences and additions:
   with Load Older. Test Connection says both figures for this reason:
   how many documents the query matches, and how many of them are in the
   last 24 hours.
+- **An empty first read asks the query alone** (BUG-0135). A shard with
+  nothing in the range is skipped before the query is parsed, so a
+  query the server cannot parse answered 0 hits and no error, and the
+  tab said no document matched. After an empty first read the source
+  sends the query without the range (`size` 0, `terminate_after` 1);
+  a refusal is the tab's error state, in the server's words. With the
+  first read failed, Load Older stays disabled, so it never meets the
+  bad query either.
 - **Follow is the lag window of §5** (`Tail`; review of 2026-12-03 -
   the first build read from a millisecond before the newest line, and
   so never showed a document that became searchable late, and stood

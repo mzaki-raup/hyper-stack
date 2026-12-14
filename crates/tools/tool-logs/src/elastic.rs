@@ -700,7 +700,18 @@ impl Tail {
         let body = search.body(Bound::From(first_from), true, search.size);
         let page = checked(client.search(&search.index, &body).await?)?;
         if page.hits.is_empty() {
-            // Nothing in the window. A time field no index of the pattern
+            // Nothing in the window. A shard with nothing in the range is
+            // skipped before the query is parsed, so a query the server
+            // cannot parse reads the same (BUG-0135): ask it alone, cheaply,
+            // and its refusal is the read's.
+            let probe = json!({
+                "size": 0,
+                "track_total_hits": false,
+                "terminate_after": 1,
+                "query": search.query,
+            });
+            checked(client.search(&search.index, &probe).await?)?;
+            // A time field no index of the pattern
             // has reads the same, since an index without it is not an
             // error (see `Search::body`): ask, and say so. A mapping that
             // cannot be read leaves the window simply empty.

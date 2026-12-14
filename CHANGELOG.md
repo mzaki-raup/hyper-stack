@@ -13,6 +13,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 - Fixed: a Logs Elasticsearch source with a query the server cannot parse shows the server's error on opening, rather than "no document matches" when nothing is in the last 24 hours (BUG-0135).
 - Fixed: Email's disabled write verbs show their reason on hover again; it was given to a tooltip that egui draws only on enabled buttons (BUG-0138).
+- Fixed: a dropdown in a dialog opened a second time (Logs' Add Source, and any like it) no longer opens hidden behind the dialog when the click's press and release arrive together, as a touchpad tap's do (BUG-0136).
+- Fixed: Logs' Add Source no longer reopens in the tall box of the last kind picked, with its buttons halfway down, after switching the source kind and cancelling (BUG-0136).
 
 ## 0.173.13 — 2026-12-13
 

@@ -396,6 +396,9 @@ pub struct HyperStackApp {
     pending_actions: Vec<Action>,
     fallback_notice_open: bool,
     first_frame_done: bool,
+    /// Input held back to the next frame: what followed a release whose
+    /// press came in the same batch (BUG-0136, [`split_click`]).
+    held_input: Vec<egui::Event>,
     /// The CJK fallback font has been installed, or there is none
     /// (BUG-0105).
     fallback_fonts_installed: bool,
@@ -565,6 +568,7 @@ impl HyperStackApp {
             meta_dirty: false,
             pending_actions: Vec::new(),
             first_frame_done: false,
+            held_input: Vec::new(),
             fallback_fonts_installed: false,
             confirm_revert: false,
             workspace_dialog: WorkspaceDialog::None,
@@ -4814,7 +4818,18 @@ impl eframe::App for HyperStackApp {
     /// While a native file dialog is up the window paints and takes no
     /// input, as when the dialog was waited for in the frame: the action
     /// that asked cannot be changed under its answer (BUG-0098).
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    ///
+    /// A click whose press and release arrive in one batch (a touchpad
+    /// tap, input posted by a tool) is given two frames, as a hand's click
+    /// gets (BUG-0136).
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        let mut events = std::mem::take(&mut self.held_input);
+        events.append(&mut raw_input.events);
+        self.held_input = split_click(&mut events);
+        raw_input.events = events;
+        if !self.held_input.is_empty() {
+            ctx.request_repaint();
+        }
         if hs_core::file_dialog::is_open() {
             raw_input.events.retain(dialog_lets_through);
         }
@@ -5679,6 +5694,30 @@ fn dialog_lets_through(event: &egui::Event) -> bool {
     )
 }
 
+/// Split a batch of input after its first press that is released in the
+/// same batch: the release and what follows it are returned, to be the
+/// next frame's (BUG-0136).
+///
+/// egui raises a modal on a press inside it, and a list that opens is
+/// raised because it was not shown last frame. When both happen in one
+/// frame, the stable sort of the layers keeps their old order, and a list
+/// that was shown in an earlier opening of the same dialog stays under the
+/// dialog: open, but hidden. A press in one frame and its release in the
+/// next raise the dialog first and the list after it.
+fn split_click(events: &mut Vec<egui::Event>) -> Vec<egui::Event> {
+    let mut pressed = false;
+    for (i, event) in events.iter().enumerate() {
+        if let egui::Event::PointerButton { pressed: down, .. } = event {
+            if *down {
+                pressed = true;
+            } else if pressed {
+                return events.split_off(i);
+            }
+        }
+    }
+    Vec::new()
+}
+
 /// Write an egui image as PNG.
 fn save_png(img: &egui::ColorImage, path: &std::path::Path) -> Result<(), String> {
     let [w, h] = img.size;
@@ -6112,8 +6151,43 @@ fn restore_saved(
 mod tests {
     use super::{
         loading_text, logo_bytes, next_on_rail, notification_popup_should_close, rail_order,
+        split_click,
     };
     use std::time::{Duration, Instant};
+
+    fn button(pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos: egui::pos2(10.0, 10.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// BUG-0136: a batch that presses and releases is cut at the release;
+    /// one that only presses, or only releases, is left whole.
+    #[test]
+    fn a_click_in_one_batch_is_given_two_frames() {
+        let moved = egui::Event::PointerMoved(egui::pos2(10.0, 10.0));
+        let key = egui::Event::Text("a".into());
+        let mut events = vec![moved.clone(), button(true), button(false), key.clone()];
+        let held = split_click(&mut events);
+        assert_eq!(events, [moved.clone(), button(true)]);
+        assert_eq!(held, [button(false), key.clone()]);
+        // The next frame's batch has no press before its release.
+        let mut next = held;
+        assert!(split_click(&mut next).is_empty());
+        for whole in [vec![moved.clone(), button(true)], vec![button(false), key]] {
+            let mut events = whole.clone();
+            assert!(split_click(&mut events).is_empty());
+            assert_eq!(events, whole);
+        }
+        // A double click in one batch: one click a frame.
+        let mut events = vec![button(true), button(false), button(true), button(false)];
+        let held = split_click(&mut events);
+        assert_eq!(events.len(), 1);
+        assert_eq!(held.len(), 3);
+    }
 
     /// BUG-0108: a restored tab's factory connects, so the saved active
     /// environment is set before any factory runs.

@@ -104,6 +104,20 @@ PrintWindow capture, quantised with `magick -colors 256 -depth 8`.
   had every mailbox empty and refused new mail. Its list column is drawn
   narrower at this size now.
 
+## 2026-12-14: Inbucket and Mailpit again (BUG-0124)
+
+Taken from the debug build of ba201c5 (v0.173.13) on a scratch data
+folder, the window at its minimum (1736 x 900), the bench's `mail` profile
+reseeded and reached through an SSH tunnel on 127.0.0.1, so no host
+address is in the pictures. PrintWindow capture, quantised with
+`magick -colors 256 -depth 8`.
+
+- `email-inbucket-mailbox.png` - retaken: Inbucket's `ada` mailbox picked
+  above the search field, "Your weekly report (HTML)" on its HTML tab.
+- `email-mailpit.png` - back, beside it in the README: Mailpit's tab on
+  the same message, with the unread and attachment marks, the HTML
+  preview and the action row inside the column.
+
 ## 2026-12-06: Allow Writes in S3 and SFTP (CR-0105)
 
 Taken by the coordinator from the debug build of

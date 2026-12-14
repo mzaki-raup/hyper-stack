@@ -678,8 +678,8 @@ One tab per **SMTP catcher** - the server a developer's application "sends" its 
 |---|---|
 | ![Email dashboard](docs/screenshots/email-dashboard.png) | ![A MailCatcher tab](docs/screenshots/email-mailcatcher.png) |
 | **Dashboard** - five saved servers, each with its product's coloured mark, and the messages and unread mail of the servers open in tabs | **A server's tab** - the list (subject first) beside the picked message, here MailCatcher's weekly report on its HTML tab: the sanitised preview in blocks (its links and its source scroll under it), with the action row below |
-| ![An Inbucket mailbox](docs/screenshots/email-inbucket-mailbox.png) | |
-| **Mailboxes** - Inbucket's `barbara` mailbox picked above the search field | |
+| ![An Inbucket mailbox](docs/screenshots/email-inbucket-mailbox.png) | ![A Mailpit tab](docs/screenshots/email-mailpit.png) |
+| **Mailboxes** - Inbucket's `ada` mailbox picked above the search field, the weekly report on its HTML tab | **Mailpit** - the unread and attachment marks beside the subject, the weekly report's HTML preview and the action row |
 
 - **The list** - the unread mark (where the server keeps the flag) and the attachment mark, then Subject, From, Received, Size and To, newest first, with the status line and paging. The search goes to the server where it searches (Mailpit's `from:`, `to:`, `subject:`, `is:unread`, `has:attachment` …; MailHog's sender, recipient or content; smtp4dev's terms) and is done in HyperStack elsewhere, which the status line says. Click, Ctrl+click and Shift+click select several; the arrow keys walk the list.
 - **Mailboxes** - smtp4dev's are listed by the server; Inbucket cannot list its own, so the connection names the ones to watch (Settings → Email → **Mailboxes**). The Mailbox field above the search picks or types one.

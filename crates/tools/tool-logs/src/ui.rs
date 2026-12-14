@@ -5865,7 +5865,7 @@ impl LogsTool {
                 ui.set_width(520.0);
                 ui.heading(s.t("logs-add-source-title"));
                 ui.add_space(6.0);
-                form::field_grid(ui, ("logs-add-grid", kind_was), |ui| {
+                let switched = form::field_grid(ui, ("logs-add-grid", kind_was), |ui| {
                     form::label(ui, &s.t("logs-kind"));
                     egui::ComboBox::from_id_salt("logs-add-kind")
                         .selected_text(s.t(kinds[a.kind]))
@@ -5876,6 +5876,12 @@ impl LogsTool {
                         });
                     ui.end_row();
                     a.kind_changed(kind_was);
+                    // The new kind's form is drawn next frame, in its own
+                    // modal and grid: drawn here it would be measured into
+                    // the old kind's, which then opened that tall (BUG-0136).
+                    if a.kind != kind_was {
+                        return true;
+                    }
                     match a.kind {
                         0 => {
                             form::label(ui, &s.t("logs-path"));
@@ -6391,7 +6397,12 @@ impl LogsTool {
                         ui.checkbox(&mut a.save, s.t("logs-save-to-workspace"));
                         ui.end_row();
                     }
+                    false
                 });
+                if switched {
+                    ui.ctx().request_repaint();
+                    return;
+                }
                 if a.kind == 4 {
                     form::hint(ui, theme, &s.t("logs-paste-hint"));
                     ui.add(

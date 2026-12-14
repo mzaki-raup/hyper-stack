@@ -437,19 +437,15 @@ pub fn toolbar(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
             "email.mark-unread",
         ),
     ] {
-        let why = tool.guard.why_not(verb, caps, picked);
-        let tip = match &why {
-            Some(w) => w.sentence(&s.i18n),
-            None => s.t(tip),
-        };
+        let why = tool
+            .guard
+            .why_not(verb, caps, picked)
+            .map(|w| w.sentence(&s.i18n));
         let mut text = s.t(label);
         if verb == Verb::DeleteAll {
             text.push('…');
         }
-        if hs_ui::toolbar::btn_enabled(ui, &theme, why.is_none(), icon, &text)
-            .tip(tip)
-            .clicked()
-        {
+        if verb_button(ui, &theme, icon, &text, s.t(tip), why).clicked() {
             run_command(tool, command, cx);
         }
     }
@@ -462,6 +458,24 @@ pub fn toolbar(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
             .clicked()
     {
         tool.dialog = Some(super::writes::Dialog::AllowWrites);
+    }
+}
+
+/// A write verb (§6): enabled with its own tip, or disabled with the reason
+/// it cannot be done now. The reason goes through `tip_disabled`, because
+/// `tip` is drawn only on an enabled button (BUG-0138).
+fn verb_button(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    icon: &str,
+    text: &str,
+    tip: String,
+    why: Option<String>,
+) -> egui::Response {
+    let r = hs_ui::toolbar::btn_enabled(ui, theme, why.is_none(), icon, text);
+    match why {
+        Some(why) => r.tip_disabled(why),
+        None => r.tip(tip),
     }
 }
 
@@ -597,5 +611,41 @@ mod tests {
         // keeps, the smallest window's 1378 px is.
         assert!(!fits_both(938.0, message_min));
         assert!(fits_both(1378.0, message_min));
+    }
+
+    /// BUG-0138: a refused verb's reason was passed to `tip`, which egui
+    /// draws only on an enabled button, so hovering it showed nothing.
+    /// The reason shows on the disabled verb, and an enabled verb keeps
+    /// its own tip.
+    #[test]
+    fn a_disabled_verb_shows_its_reason_on_hover() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        let why = "This server keeps no read flag";
+        let theme = Theme::dark();
+        let mut h = Harness::new_ui(move |ui| {
+            ui.ctx()
+                .global_style_mut(|s| s.interaction.tooltip_delay = 0.0);
+            ui.horizontal(|ui| {
+                verb_button(
+                    ui,
+                    &theme,
+                    "x",
+                    "Mark Read",
+                    "Mark it read".into(),
+                    Some(why.into()),
+                );
+                verb_button(ui, &theme, "x", "Delete", "Delete the picked".into(), None);
+            });
+        });
+        h.run();
+        h.get_by_label_contains("Mark Read").hover();
+        h.run_steps(3);
+        assert!(h.query_by_label_contains(why).is_some(), "the reason shows");
+        assert!(h.query_by_label_contains("Mark it read").is_none());
+        h.get_by_label_contains("Delete").hover();
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("Delete the picked").is_some());
+        assert!(h.query_by_label_contains(why).is_none());
     }
 }

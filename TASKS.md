@@ -746,40 +746,40 @@ Change Request : CR-0111
 - **Notes:** `fmt`, `clippy -D warnings` and the tests of `hs-ui`, `tool-nosql` and `hyperstack` ran first (2026-12-04); the whole gate ran later the same day (the Gate box), and what was seen on screen is in the App box. Docs: the spec's *As built*, docs/tools/nosql.md and CHANGELOG first; README and CHECKLIST followed the same day (the Docs box). Review of 2026-12-04, fixed the same day: locked cards asked again after an unlock, a read in flight waited for and the last answer kept while it refreshes, a 15 s read, lines worded per change not per frame, cards centred with the status as tooltip, one health colour mapping, "Refresh Cluster Health" for both; the unreachable case is now tested with a closed port through the real read path (`the_dashboard_shows_each_clusters_health_once_per_showing`).
 
 ### BUG-0135 · Logs: an Elasticsearch source with a bad query says no document matches
-- **State:** Pending · **Spec:** docs/tools/elk.md §5 (*Errors*), §4 (*The sentence of a refusal*)
+- **State:** Completed · **Spec:** docs/tools/elk.md §5 (*Errors*), §4 (*The sentence of a refusal*)
 - **Source:** seen on screen 2026-12-14 while checking FEAT-0168's App box (the debug build of ba201c5, the bench's `hs-logs`, every document of it dated 2026-11-01 to 2026-11-06)
 - **Scope:** §5 says a bad query lands in the tab's error state with the server's parse error. With the query `level:(error AND` the tab opened on "No document of the last 24 hours matches. Load Older reads the ones before them." Load Older then got "Failed to parse query [level:(error AND] (query_shard_exception)", but only as a toast, and the tab went on saying no document matched. The first read's search - the query inside a `bool` with a range on the time field from 24 hours back - answers `_shards: 1 successful, 0 failed`, 0 hits and no error on the bench: the shard holds nothing in the range, so the `query_string` is never parsed. Follow's polls have the same range. The source already asks the pattern's mapping after an empty first read to name an unmapped time field; a bad query needs the same kind of own question there (for instance `_validate/query` with the query alone), and a Load Older refusal of the query wants the tab's error state, not only a toast (`drain_older` toasts every failure, for every kind of source)
 - [x] Seen on screen (above)
-- [ ] Test: an empty first read with a query the server cannot parse ends in the tab's error state with the server's sentence (the mock: a range search that answers 0 hits, a validate that refuses)
-- [ ] Fix
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — `hs-logs` with `level:(error AND`: the error state on opening, and on Load Older
-- [ ] Docs: docs/tools/elk.md §5 *As built* · CHANGELOG · GOTCHAS
-- **Notes:** filed, not fixed, waiting for the owner's go-ahead.
+- [x] Test: an empty first read with a query the server cannot parse ends in the tab's error state with the server's sentence (`tool-logs/tests/elastic_source.rs` `an_empty_first_read_with_a_bad_query_is_the_servers_refusal`: a range search that answers 0 hits, the query asked alone refused with 400; failed before the fix, passes after)
+- [x] Fix: after an empty first read `Tail::first` asks the query alone (`size` 0, `track_total_hits` false, `terminate_after` 1) and a refusal is the read's error (dafe763)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2502 passed, 0 failed) · deny · --self-test, 2026-12-14 at 2666aec
+- [x] App: `--data-dir` on a scratch folder, 2026-12-14 — a source opened with `level:(` on a stand-in cluster that, as the bench does, refuses the query only without the range: the tab opens Failed with "Failed to parse query [level:(] (query_shard_exception)", and Load Older is disabled
+- [x] Docs: docs/tools/elk.md FEAT-0168 *As built* · CHANGELOG · GOTCHAS
+- **Notes:** the check is a size-0 search with the query alone rather than `_validate/query`, which needs another privilege on a read-only key and answers "valid: false" without the server's sentence. On the bench (2026-12-14, curl) the ranged search answered 0 hits with no error, the query alone 400 "Failed to parse query [level:(error AND]", a good query 200. Load Older cannot meet a bad query any more: after a failed first read it is disabled (`logs-elastic-older-wait`), so `drain_older` was left as it was; its toasts for other failures are unchanged. The App box's "and on Load Older" is therefore that it is disabled. The app check used a scratch stand-in cluster, not `hs-logs`, so no credential was typed into the app. `tool-logs --test elastic_live` passed against the bench (3 of 3, 2026-12-14, through an SSH tunnel).
 
 ### BUG-0136 · Logs: after an Elasticsearch source, Add Source's Source dropdown does not open
-- **State:** Pending · **Spec:** docs/tools/logs.md §4 (Add Source), docs/tools/elk.md §5
+- **State:** In-Progress · **Spec:** docs/tools/logs.md §4 (Add Source), docs/tools/elk.md §5
 - **Source:** seen on screen 2026-12-14 while checking FEAT-0168's App box, three times in two runs of the app (the debug build of ba201c5, the window at its minimum, 1736 x 900)
 - **Scope:** once an Elasticsearch source has been opened from Add Source, the next Add Source opens at the Elasticsearch form's height (its top at about y 130 instead of 315) with Local File chosen, and a click on the Source dropdown opens nothing - its arrow neither - while the Format dropdown in the same dialog opens its list. Cancel and Add Source again do not clear it; a restart of the app does. Not yet read in the code: whether the dialog's remembered size, the dropdown's id or its popup's place is the cause
 - [x] Seen on screen (above)
-- [ ] Test: Add Source opened again after an Elasticsearch source has been opened from it - the Source dropdown's list opens (`egui_kittest`)
-- [ ] Fix
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — an Elasticsearch source opened, then Add Source again: the Source list opens and another kind can be chosen
-- [ ] Docs: CHANGELOG · GOTCHAS
-- **Notes:** filed, not fixed, waiting for the owner's go-ahead. The driver that works the window from behind opened every other dropdown of the session, Format in the same dialog included, so the fault is the app's.
+- [x] Test: Add Source opened again after a switch to Elasticsearch and Cancel is its own size (`hyperstack` `logs_tests::add_source_opens_at_its_own_size_after_a_kind_switch`: without the fix the dialog's top was at 182 instead of 364; passes with it). The dropdown half has no test: see Notes
+- [x] Fix: the dialog's size. A kind picked in the dropdown drew the new kind's form in the same frame inside the old kind's modal, which kept that size; the switch frame now stops and the new kind is drawn next frame in its own modal (705dd3c, the input change in it taken out again before merge). The dropdown half is not changed in the app: see Notes
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2502 passed, 0 failed) · deny · --self-test, 2026-12-14 at 2666aec
+- [ ] App: `--data-dir` on a scratch folder — seen 2026-12-14: a switch to Elasticsearch, Cancel and Add Source again opens the dialog at its own size (top at y 315, as on first opening). Open: the Source list opening on a real mouse click after a kind switch and Cancel (the owner's hand; see Notes)
+- [x] Docs: CHANGELOG · GOTCHAS (the size; the existing *Headless and GUI Testing* entry on the hidden list, now naming this item)
+- **Notes:** the Test box is reworded from the one filed, which asked for an `egui_kittest` test that the Source list opens. **The dropdown half** is the one *docs/GOTCHAS.md → Headless and GUI Testing* recorded on 2026-12-08 ("A synthetic click can leave a dropdown under its dialog"): when a click's press and release reach egui in one frame, as the driver posts them, a list used in an earlier opening of the dialog opens under it (a log of the layer order in the running app showed the list's layer below the modal's). Five kittest models did not reproduce it. A fix that split such clicks over two frames in the app's input hook worked in the running app, but it changed how every click reaches egui for a case only seen with posted input, against that entry's "the app is not changed for it", so it was taken out before merge. Whether a real mouse or a touchpad tap hits it is not known: the driver's slow clicks (press, a wait, release) opened no list at all, a never-used one included, so they cannot stand in for a hand. If the owner sees the Source list not open with a mouse, the input split (two frames per click) is the fix to bring back.
 
 ### BUG-0137 · NoSQL: an Elasticsearch tab restored before the vault is unlocked comes back as a document-store tab
-- **State:** Pending · **Spec:** docs/tools/elk.md §6, .claude/rules/ui.md (*A product wears its real mark, everywhere*, *The work-pane header wears the tab's mark*)
+- **State:** Completed · **Spec:** docs/tools/elk.md §6, .claude/rules/ui.md (*A product wears its real mark, everywhere*, *The work-pane header wears the tab's mark*)
 - **Source:** seen on screen 2026-12-14 while checking FEAT-0169 and FEAT-0171 (the debug build of ba201c5, a scratch data folder with a vault, the app restarted with an Elasticsearch tab open)
 - **Scope:** at start-up the tab is restored while the vault is still locked. It comes back with the NoSQL activity's plain glyph instead of the Elasticsearch mark on its tab and Open Here card, with the document-store tab's sub-tabs (Databases, Find, Aggregate, Indexes) and no header band, and it keeps saying "Unlock the vault to use this connection." after the vault is unlocked. Try Again turns it into the Search tab with its mark, header and sub-tabs. The kind is known from the profile without the vault; the tab's shape should follow the kind before it connects, and an unlock should connect it as it does the dashboard's locked cards (FEAT-0171's review)
 - [x] Seen on screen (above)
-- [ ] Test: an `elasticsearch` tab restored with the vault locked is the Search tab with its mark, and connects once the vault is unlocked
-- [ ] Fix
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — restart with an Elasticsearch tab open and the vault locked: the mark and sub-tabs at once, the tab reading after the unlock
-- [ ] Docs: CHANGELOG · GOTCHAS
-- **Notes:** filed, not fixed, waiting for the owner's go-ahead.
+- [x] Test: an `elasticsearch` tab restored with the vault locked is the Search tab with its mark, and connects once the vault is unlocked (`hyperstack` `nosql_tests::a_cluster_tab_restored_with_the_vault_locked_is_a_search_tab_and_connects_on_unlock`: failed before the fix with no mark on the tab, passes after)
+- [x] Fix: the profile's kind is kept apart from the live session (`is_search`, set by `connect` before the vault is read); the tab's mark, header band and toolbar follow it, and `VaultUnlocked` connects a tab waiting for the vault (e4faa1c)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2502 passed, 0 failed) · deny · --self-test, 2026-12-14 at 2666aec
+- [x] App: `--data-dir` on a scratch folder with a new vault, 2026-12-14 — an Elasticsearch profile with a password, its tab open, the app restarted: before the fix the plain glyph, Databases / Find / Aggregate / Indexes and no header; with it the Elasticsearch mark on the tab, the header band with the name, no store sub-tabs and the unlock note; after Unlock the tab read the cluster (Indices, Overview, Search … and the three indices) with no Try Again; the restored tab keeps the AI Assistant hard right before the unlock (a later build, after review). The two test passwords were then searched for in the data folder (none found) and deleted
+- [x] Docs: docs/tools/elk.md §6 · CHANGELOG · GOTCHAS
+- **Notes:** the App box asked for "the mark and sub-tabs at once"; the Search tab's own sub-tabs (Indices, Overview, Search …) need the open session, so before the unlock the strip shows none and the header band and mark say what the tab is. The unlock reconnect also covers the document stores' tabs, which set the same `waiting_for_vault` and were not reconnected either.
 
 ## v0.17.0 — In-Progress
 
@@ -1463,16 +1463,16 @@ Change Request : CR-0111
 - **Notes:** `form::button` is drawn in 152 wrapping rows across the crates; they were not each looked at on screen after the change. **Fixed since by BUG-0126 (2026-12-11); as it stood here:** not fixed, the same trap elsewhere (the ui-auditor's reading of 2026-12-10, none of them seen overflowing on screen): single controls inside `add_enabled_ui` in a wrapping row, where the row can run out of width - API Client's New Folder in the collections sidebar (`tool-api/src/ui.rs` ~398), Git's six verb buttons (`tool-git/src/verbs.rs` ~245), NoSQL's Previous, Next and Delete Matching (`tool-nosql/src/ui.rs` ~2334 to 2377), Identity's Console buttons and its Enabled filter (`tool-idm/src/ui/groups.rs` ~463, `users.rs` ~523 and ~889); and unlikely to overflow - NoSQL's CQL paging (`cql_ui.rs` ~172), the Editor's Save (`tool-editor/src/lib.rs` ~3886), Analytics' Export and Save buttons (`question.rs` ~431, `view.rs` ~375), Git's Load More (`forge_lists.rs` ~447), Settings' Test and Connect (`settings_ui.rs` ~5892), Graphics' Export (`generator.rs` ~158), Devtools' `util::button_if`. No `ui.scope` around a single widget was found in a wrapping row; `form::field_row` and `form::slider` are scopes and would trap if a caller put them in one (callers not read). `toolbar::btn_enabled` is already `ui.add_enabled`.
 
 ### BUG-0138 · A disabled verb's reason is never shown on hover
-- **State:** Pending · **Spec:** docs/tools/email.md §6, .claude/rules/ui.md (a disabled control says why)
+- **State:** In-Progress · **Spec:** docs/tools/email.md §6, .claude/rules/ui.md (a disabled control says why)
 - **Source:** found 2026-12-14 while checking FEAT-0151's App box: the reason could not be hovered from behind, so the code was read to see whether the sentence the palette's refusal showed is the button's tooltip
 - **Scope:** Email's verbs are drawn with `toolbar::btn_enabled(…, why.is_none(), …).tip(tip)`, where `tip` is the reason when the verb is refused. `hs_ui::tip::TipExt::tip` shows its text through `Tooltip::for_enabled`, which egui 0.35 opens only while `response.enabled()`; the reason is meant for a disabled button, so it is never drawn. `tip_disabled` exists for this. The same `btn_enabled(…).tip(…)` shape is in `tool-db/src/lib.rs`, `tool-idm/src/ui/tab.rs` and `tool-queue/src/ui.rs`; other helpers that disable a widget and then call `.tip` were not looked for
 - [x] Found in the code (above)
-- [ ] Test: a disabled verb's reason is shown on hover (`egui_kittest`, the pointer over a disabled button), and an enabled verb keeps its own tip
-- [ ] Fix
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: a disabled verb's reason is shown on hover (`tool-email` `ui::tab` `a_disabled_verb_shows_its_reason_on_hover`, `egui_kittest` with the pointer over the disabled Mark Read), and an enabled verb keeps its own tip (Delete); failed with the old `.tip(why)`, passes after
+- [x] Fix: Email's verbs go through `verb_button`, which gives a refusal to `tip_disabled` and an enabled verb's own tip to `tip` (fb82ffc)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2502 passed, 0 failed) · deny · --self-test, 2026-12-14 at 2666aec
 - [ ] App: `--data-dir ./tmp-data` — MailHog's Mark Read hovered shows "This server keeps no read flag, so messages cannot be marked read or unread." (the driver cannot hover: the pointer)
-- [ ] Docs: CHANGELOG · GOTCHAS
-- **Notes:** filed, not fixed, waiting for the owner's go-ahead.
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** Email was the only place that passed a refusal to `.tip`. `tool-idm` (`common.rs` `write_button`, `ui/tab.rs`) and `tool-queue` already use `tip_disabled`; every call of `tool-db`'s `btn` helper (`lib.rs`, Run, Run Script, Cancel, Explain, Prettify, Commit, Rollback, Save Query) passes what the button does, not why it is off, so egui's not drawing it on a disabled Cancel is the usual case and was left. App stays open: the driver here works the window from behind and cannot hover, so the tooltip on screen needs the owner's pointer; the kittest hovers it.
 
 ## v0.11.0 — Done 2026-11-30
 

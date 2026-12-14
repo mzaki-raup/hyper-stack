@@ -311,6 +311,12 @@ through `hs_core::elastic` and opens the Search tab instead of a
   server's version and the cluster's health as facts; the AI Assistant
   is the hard-right toolbar item, told the index, the mapping's field
   names and the body on screen, never the hits.
+- **Before it connects** (a tab restored while the vault is locked) the
+  tab's shape still comes from the profile's kind: the Elasticsearch
+  mark on the tab and the header band with the connection's name, none
+  of a document store's sub-tabs, and the "unlock the vault" note with
+  Try Again. Unlocking the vault connects it, as it does the other
+  activities' tabs (BUG-0137).
 
 ## 7. Kibana
 
@@ -589,6 +595,14 @@ Load Older needs. It follows §5, with these differences and additions:
   with Load Older. Test Connection says both figures for this reason:
   how many documents the query matches, and how many of them are in the
   last 24 hours.
+- **An empty first read asks the query alone** (BUG-0135). A shard with
+  nothing in the range is skipped before the query is parsed, so a
+  query the server cannot parse answered 0 hits and no error, and the
+  tab said no document matched. After an empty first read the source
+  sends the query without the range (`size` 0, `terminate_after` 1);
+  a refusal is the tab's error state, in the server's words. With the
+  first read failed, Load Older stays disabled, so it never meets the
+  bad query either.
 - **Follow is the lag window of §5** (`Tail`; review of 2026-12-03 -
   the first build read from a millisecond before the newest line, and
   so never showed a document that became searchable late, and stood

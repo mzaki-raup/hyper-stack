@@ -461,7 +461,6 @@ pub fn toolbar(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
     }
 }
 
-/// The palette commands of §9 this item has.
 /// A write verb (§6): enabled with its own tip, or disabled with the reason
 /// it cannot be done now. The reason goes through `tip_disabled`, because
 /// `tip` is drawn only on an enabled button (BUG-0138).
@@ -480,6 +479,7 @@ fn verb_button(
     }
 }
 
+/// The palette commands of §9 this item has.
 pub fn commands() -> Vec<CommandDescriptor> {
     let c = |id: &str, title: &str, key: Option<&str>| CommandDescriptor {
         id: id.into(),

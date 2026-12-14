@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Fixed: Email's disabled write verbs show their reason on hover again; it was given to a tooltip that egui draws only on enabled buttons (BUG-0138).
 
 ## 0.173.13 — 2026-12-13
 

@@ -1551,8 +1551,17 @@ impl Tool for NoSqlTool {
             self.open_search_url(cx);
             return;
         }
-        // A Search tab not connected yet has none of a store's verbs.
+        // A Search tab not connected yet has none of a store's verbs, only
+        // the assistant, hard right as always.
         if self.is_search {
+            hs_ui::toolbar::hard_right(ui, |ui| {
+                if hs_ui::toolbar::btn(ui, &theme, ph::SPARKLE, &s.t("ai-assistant"))
+                    .tip(s.t("ai-shared-button-tip"))
+                    .clicked()
+                {
+                    self.assistant.toggle("NoSQL");
+                }
+            });
             return;
         }
         // Show/hide toggles come first (CR-0073): the database column.

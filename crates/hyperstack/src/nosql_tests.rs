@@ -506,6 +506,10 @@ fn a_cluster_tab_restored_with_the_vault_locked_is_a_search_tab_and_connects_on_
         0,
         "no document store's sub-tabs"
     );
+    assert!(
+        count(&h, "ai-assistant") > 0,
+        "the assistant stays hard right"
+    );
     // The vault is unlocked, and the shell says so.
     s.secrets.unlock(&master).unwrap();
     h.state_mut().unlocked = true;

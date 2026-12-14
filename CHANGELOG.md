@@ -11,10 +11,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Fixed: a Logs Elasticsearch source with a query the server cannot parse shows the server's error on opening, rather than "no document matches" when nothing is in the last 24 hours (BUG-0135).
-- Fixed: Email's disabled write verbs show their reason on hover again; it was given to a tooltip that egui draws only on enabled buttons (BUG-0138).
-- Fixed: a NoSQL Elasticsearch tab restored while the vault is locked wears the Elasticsearch mark and header from the start, with none of a document store's sub-tabs, and connects as soon as the vault is unlocked; MongoDB, CouchDB and Cassandra tabs waiting for the vault now connect on the unlock too, without Try Again (BUG-0137).
-- Fixed: Logs' Add Source no longer reopens in the tall box of the last kind picked, with its buttons halfway down, after switching the source kind and cancelling (BUG-0136).
+- (nothing yet)
+
+## 0.173.14 — 2026-12-14
+
+### Fixed
+
+- Keep the AI Assistant on a locked Search tab; leave click input as it was (73fb125c)
+- Restore an Elasticsearch tab as a Search tab while the vault is locked (e4faa1c0)
+- Keep Add Source's dropdown on top and its size its own (705dd3cf)
+- Report a bad Elasticsearch query when the window is empty (dafe7634)
+- Show a disabled verb's reason on hover (fb82ffc7)
 
 ## 0.173.13 — 2026-12-13
 

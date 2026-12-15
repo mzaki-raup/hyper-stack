@@ -11,11 +11,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Fixed: deleting a saved item closes the tabs showing it, as deleting a connection already did - a Logs saved source or investigation, an ETL project (from its sidebar or Settings), an API request, folder, collection or library, a Scratchpad note or folder, and a Git host's credential in Settings. A Logs tab opened by hand on the same file stays (BUG-0139).
-- Fixed: a Logs tab opened from a saved investigation is titled with the investigation's name, which it lost on opening (BUG-0139).
-- Fixed: a field's list opened from inside a dialog - a typed-or-chosen field, a list of names, a date's calendar, an icon's menu - is drawn above the dialog; it opened behind it (BUG-0141).
-- Changed: Logs' Add Source → Windows Event Log picks Application, System or Security from a dropdown on the log-name field, and still takes any other log's name typed; the three buttons are gone (CR-0112).
-- Fixed: dialogs in every activity are as tall as what they show. A dialog's buttons were centred in all the room left in its box, so a dialog that had once been tall - a long message, a hint, its first frame - kept that height with empty space around its buttons; Logs' Add Source → HTTP and Elasticsearch opened too tall this way. S3's and Database's dialogs also each get a box of their own rather than sharing one (BUG-0140).
+- (nothing yet)
+
+## 0.174.0 — 2026-12-15
+
+### Added
+
+- Pick the Windows Event Log from a dropdown (2ea5a388)
+
+### Fixed
+
+- Close the tabs of a saved item when it is deleted (f124ed74)
+- Draw a field's list above the dialog it opens from (2914a936)
+- Size every dialog to what it shows (f8169b38)
 
 ## 0.173.14 — 2026-12-14
 

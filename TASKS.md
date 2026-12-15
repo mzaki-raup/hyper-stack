@@ -196,8 +196,8 @@ Change Request : CR-0114
 - [x] Change: `hs_core::html` blocks; the preview draws text and images in order; inline parts read through `Ask::Part`; remote images fetched with a size cap as a Job
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [x] App: `--data-dir` on a scratch folder — a message with an embedded image and a remote one on the bench's Mailpit: the embedded image in place, the remote one after Load Remote Images
-- [ ] Docs: docs/tools/email.md · CHANGELOG · README (screenshot)
-- **Notes:** App, 2026-12-15, scratch `--data-dir`, the bench's Mailpit through an SSH tunnel on 127.0.0.1: a message with a `cid:` part, a `data:` image and a remote PNG showed the first two in place at once and the remote one as a placeholder under the note; Load Remote Images fetched and drew it. Docs: README screenshot `email-mailpit.png` still to retake.
+- [x] Docs: docs/tools/email.md · CHANGELOG · README (screenshot)
+- **Notes:** App, 2026-12-15, scratch `--data-dir`, the bench's Mailpit through an SSH tunnel on 127.0.0.1: a message with a `cid:` part, a `data:` image and a remote PNG showed the first two in place at once and the remote one as a placeholder under the note; Load Remote Images fetched and drew it. Docs: `email-mailpit.png` retaken at 1736x900. At that size the HTML tab's body has about 220 px, so the pictures sit below the note and the tab scrolls (BUG-0124's layout).
 
 ### BUG-0143 · The Editor's prompt buttons are not in Settings' list
 - **State:** In-Progress · **Spec:** docs/04-ui-design.md §9.2 (Prompt Buttons)
@@ -229,8 +229,8 @@ Change Request : CR-0114
 - [x] Change: `hs_ui::ai_assistant` draws the grid for every assistant, the Editor's included
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — the grid in several activities, wide and narrow
-- [ ] Docs: docs/04-ui-design.md · .claude/rules/ui.md · CHANGELOG · README (screenshot)
-- **Notes:** App, 2026-12-15: the two-column card grid in the Scratchpad's and Email's assistants, each card its own coloured picture, labels whole at the panel's narrowest width (the window cannot go below 1736 px, the panel below its minimum, so the one-column case is covered by the `quick_columns` test only). Docs: README screenshot `git-assistant.png` still to retake.
+- [x] Docs: docs/04-ui-design.md · .claude/rules/ui.md · CHANGELOG · README (screenshot)
+- **Notes:** App, 2026-12-15: the two-column card grid in the Scratchpad's and Email's assistants, each card its own coloured picture, labels whole at the panel's narrowest width (the window cannot go below 1736 px, the panel below its minimum, so the one-column case is covered by the `quick_columns` test only). Docs: `git-assistant.png` retaken with the Git grid.
 
 ### BUG-0144 · Some kinds have no colour in the Kind and Engine dropdowns
 - **State:** In-Progress · **Spec:** .claude/rules/ui.md (*Dropdown items wear their kind's mark*, CR-0081)

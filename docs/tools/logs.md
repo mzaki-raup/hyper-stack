@@ -838,8 +838,15 @@ delivered §4's journald and Event Log rows, §9 and §10:
   `powershell -NoProfile` one-liner that prints the last N records of
   the log as compact JSON (`t`, `level`, `provider`, `id`, `record`,
   `msg`) and then, every two seconds, whatever has a higher record id.
+  The script sets PowerShell's output to UTF-8 first; in the console's
+  code page any other character came through as `?` (BUG-0142). A
+  source saved before that keeps its old command, so
+  `parse::upgrade_eventlog_command` rebuilds it (same log, same
+  history) each time it starts.
   `parse_eventlog` is the JSON parser plus the Event Log's level words
-  (Information, Verbose, Critical). Local only: `Get-WinEvent` over SSH
+  (Information, Verbose, Critical), and drops the invisible direction
+  marks (U+200E, U+200F, U+202A-U+202E, U+2066-U+2069) Windows puts
+  around the parts of a date. Local only: `Get-WinEvent` over SSH
   to a Windows host is a plain remote command.
 - **Merge** (`SourceSpec::Merge { parts }`, `engine::merge_loop`): the
   sidebar's **Merge Saved Sources…** (and the palette) lists the saved

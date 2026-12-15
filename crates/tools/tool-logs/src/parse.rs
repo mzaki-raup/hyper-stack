@@ -512,6 +512,17 @@ fn parse_journal(rec: &mut Record, text: &str) {
 /// `Get-WinEvent` uses, which `Level::parse` does not all know.
 fn parse_eventlog(rec: &mut Record, text: &str) {
     parse_json(rec, text);
+    // Windows wraps the parts of a date in a message in left-to-right
+    // marks. They are invisible where bidi text is laid out and drew as
+    // "?" here, so the record drops them (BUG-0142).
+    let is_mark = |c: char| matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+    if rec.raw.contains(is_mark) || rec.message.contains(is_mark) {
+        rec.raw.retain(|c| !is_mark(c));
+        rec.message.retain(|c| !is_mark(c));
+        for (_, v) in &mut rec.fields {
+            v.retain(|c| !is_mark(c));
+        }
+    }
     if rec.level.is_none() {
         rec.level = match rec.field_ci("level").map(|l| l.to_ascii_lowercase()) {
             Some(l) if l == "information" => Some(Level::Info),
@@ -527,7 +538,9 @@ fn parse_eventlog(rec: &mut Record, text: &str) {
 /// The PowerShell that follows one Windows Event Log as JSON lines: the
 /// last `history` records, then every two seconds whatever is newer than
 /// the last record id. `Get-WinEvent` is the only portable reader; the
-/// output is the shape [`Format::EventLog`] parses. The script travels as
+/// output is the shape [`Format::EventLog`] parses, written as UTF-8 (in
+/// the console's code page anything outside it is a "?", BUG-0142). The
+/// script travels as
 /// `-EncodedCommand` (UTF-16LE base64): run through `cmd /C`, a quoted
 /// `-Command` string is handed to PowerShell with its quotes on, which
 /// makes it a string to print rather than a script to run.
@@ -535,7 +548,7 @@ pub fn eventlog_command(log_name: &str, history: u32) -> String {
     use base64::Engine;
     let log = log_name.trim().replace('\'', "''");
     let script = format!(
-        "$ProgressPreference='SilentlyContinue'; $log='{log}'; $last=0; function Emit($e) {{ $script:last=[Math]::Max($script:last,$e.RecordId);          [pscustomobject]@{{t=$e.TimeCreated.ToString('o');level=$e.LevelDisplayName;provider=$e.ProviderName;id=$e.Id;record=$e.RecordId;msg=$e.Message}} | ConvertTo-Json -Compress }};          Get-WinEvent -LogName $log -MaxEvents {history} -ErrorAction SilentlyContinue | Sort-Object RecordId | ForEach-Object {{ Emit $_ }};          while($true) {{ Start-Sleep -Seconds 2;          Get-WinEvent -LogName $log -MaxEvents 500 -ErrorAction SilentlyContinue | Where-Object {{ $_.RecordId -gt $last }} | Sort-Object RecordId | ForEach-Object {{ Emit $_ }} }}"
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; $log='{log}'; $last=0; function Emit($e) {{ $script:last=[Math]::Max($script:last,$e.RecordId);          [pscustomobject]@{{t=$e.TimeCreated.ToString('o');level=$e.LevelDisplayName;provider=$e.ProviderName;id=$e.Id;record=$e.RecordId;msg=$e.Message}} | ConvertTo-Json -Compress }};          Get-WinEvent -LogName $log -MaxEvents {history} -ErrorAction SilentlyContinue | Sort-Object RecordId | ForEach-Object {{ Emit $_ }};          while($true) {{ Start-Sleep -Seconds 2;          Get-WinEvent -LogName $log -MaxEvents 500 -ErrorAction SilentlyContinue | Where-Object {{ $_.RecordId -gt $last }} | Sort-Object RecordId | ForEach-Object {{ Emit $_ }} }}"
     );
     let utf16: Vec<u8> = script
         .encode_utf16()
@@ -548,6 +561,54 @@ pub fn eventlog_command(log_name: &str, history: u32) -> String {
 }
 
 /// The journalctl that follows one unit as JSON lines.
+/// A saved Event Log source keeps the command it was saved with. One saved
+/// before BUG-0142 wrote the console's code page; this gives back the same
+/// log and history as today's command, or `None` when `command` is not an
+/// older Event Log follower.
+pub fn upgrade_eventlog_command(command: &str) -> Option<String> {
+    use base64::Engine;
+    let b64 = command.strip_prefix("powershell -NoProfile -NonInteractive -EncodedCommand ")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .ok()?;
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect();
+    let script = String::from_utf16(&units).ok()?;
+    if script.contains("[Console]::OutputEncoding")
+        || !script.contains("Get-WinEvent -LogName $log")
+    {
+        return None;
+    }
+    let log = script.split("$log='").nth(1)?;
+    // The name was saved with each `'` doubled.
+    let mut name = String::new();
+    let mut rest = log.chars().peekable();
+    while let Some(c) = rest.next() {
+        if c == '\'' {
+            if rest.peek() == Some(&'\'') {
+                rest.next();
+                name.push('\'');
+            } else {
+                break;
+            }
+        } else {
+            name.push(c);
+        }
+    }
+    let history = script
+        .split("-MaxEvents ")
+        .nth(1)?
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse::<u32>()
+        .ok()?;
+    Some(eventlog_command(&name, history))
+}
+
 pub fn journal_command(unit: &str, history: u32) -> String {
     if unit.trim().is_empty() {
         format!("journalctl -o json -n {history} -f")
@@ -1478,6 +1539,52 @@ mod depth_tests {
     }
 
     #[test]
+    fn eventlog_direction_marks_are_dropped() {
+        // Windows wraps the parts of a date in left-to-right marks; they
+        // drew as "?" (BUG-0142).
+        let line = "{\"t\":\"2026-12-15T08:26:42Z\",\"level\":\"Information\",\"provider\":\"x\",\"id\":1,\"record\":2,\"msg\":\"Ending session 1 started \u{200E}2026\u{200E}-\u{200E}12\u{200E}-\u{200E}15T08:26:42Z.\"}";
+        let r = parse(Format::EventLog, 1, line);
+        assert_eq!(r.message, "Ending session 1 started 2026-12-15T08:26:42Z.");
+        assert_eq!(
+            r.field("msg"),
+            Some("Ending session 1 started 2026-12-15T08:26:42Z.")
+        );
+        assert!(!r.raw.contains('\u{200E}'));
+        let escaped = "{\"t\":\"2026-12-15T08:26:42Z\",\"level\":\"Information\",\"msg\":\"a\\u200fb\\u202ac\\u2066d\"}";
+        assert_eq!(parse(Format::EventLog, 1, escaped).message, "abcd");
+    }
+
+    #[test]
+    fn a_saved_eventlog_command_is_upgraded_to_utf8() {
+        use base64::Engine;
+        // What a source saved before BUG-0142 holds: today's script
+        // without the encoding line.
+        let new = eventlog_command("O'Brien Log", 250);
+        let b64 = new.rsplit(' ').next().unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap();
+        let units: Vec<u16> = bytes
+            .chunks(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        let script = String::from_utf16(&units).unwrap();
+        let old_script = script.replace("[Console]::OutputEncoding=[Text.Encoding]::UTF8; ", "");
+        let old_bytes: Vec<u8> = old_script
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        let old = format!(
+            "powershell -NoProfile -NonInteractive -EncodedCommand {}",
+            base64::engine::general_purpose::STANDARD.encode(old_bytes)
+        );
+        assert_eq!(upgrade_eventlog_command(&old), Some(new.clone()));
+        // Today's command, and anything else, is left alone.
+        assert_eq!(upgrade_eventlog_command(&new), None);
+        assert_eq!(upgrade_eventlog_command("tail -F /var/log/syslog"), None);
+    }
+
+    #[test]
     fn follower_commands_are_built() {
         assert_eq!(
             journal_command("nginx", 500),
@@ -1498,5 +1605,8 @@ mod depth_tests {
         let script = String::from_utf16(&units).unwrap();
         assert!(script.contains("$log='Application'"));
         assert!(script.contains("-MaxEvents 300"));
+        // In the console's code page every character outside it is a "?"
+        // (BUG-0142).
+        assert!(script.starts_with("[Console]::OutputEncoding=[Text.Encoding]::UTF8;"));
     }
 }

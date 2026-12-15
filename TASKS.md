@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.22.2
 Features : FEAT-0176
-Bugs : BUG-0141
+Bugs : BUG-0142
 Change Request : CR-0112
 ```
 
@@ -191,6 +191,18 @@ Change Request : CR-0112
 - [x] App: `--data-dir` on a scratch folder (debug build of the fix) — Add Source → Windows Event Log, the caret: Application, System and Security drawn whole over the dialog; System picked fills the field, and the saved source opens the System log (2000 lines)
 - [x] Docs: CHANGELOG · GOTCHAS
 - **Notes:** No headless test: in `egui_kittest` the list is drawn on top with the old code too, with an accessibility click and with a real press and release on separate frames, so a test there passed before the fix and was dropped rather than kept as false evidence. What in the running app lifts the modal over the list was not found; the sublayer holds whatever does. Test stays open for that reason.
+
+### BUG-0142 · Event Log messages show "?" for Windows' direction marks
+- **State:** In-Progress · **Spec:** docs/tools/logs.md (Windows Event Log)
+- **Source:** found 2026-12-15 checking CR-0112 in the running app; the owner asked for it to be filed and fixed the same day
+- **Scope:** a Windows Event Log message with a date in it read `?2026?-?12?-?15T…`. Windows puts left-to-right marks (U+200E) around the parts of a date; `powershell.exe` writes its output in the console's code page, which has no such character, so each mark arrived as a literal `?` - and so did any other character outside that code page. The follower writes UTF-8, and the record drops the invisible direction marks
+- [x] Found in the running app (above); the bytes were checked from `Get-WinEvent … | ConvertTo-Json` on this machine: `?` (0x3F) before, `E2 80 8E` with UTF-8 output
+- [x] Test: an Event Log line with direction marks parses to a message without them, and the follower's script sets UTF-8 output (`tool-logs` `parse::depth_tests::eventlog_direction_marks_are_dropped`, `follower_commands_are_built`; both failed before the fix); a source saved with the old command runs today's (`a_saved_eventlog_command_is_upgraded_to_utf8`)
+- [x] Fix: `[Console]::OutputEncoding` set to UTF-8 in `eventlog_command`; `parse_eventlog` strips the bidi formatting characters from the line, its fields and its message; a saved source keeps the command it was saved with, so `upgrade_eventlog_command` rebuilds an older one (same log, same history) when it starts
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder (release build of the fix) — the Application source saved on 2026-12-15 with the old command, opened: 2000 lines, `Ending session 0 started 2026-12-08T23:36:07.521951000Z.` whole, no `?`
+- [x] Docs: CHANGELOG · GOTCHAS · docs/tools/logs.md
+- **Notes:** Gate: the full gate passed on the first fix (fmt · clippy · test --workspace -j 4, 2509 passed, 0 failed · deny · --self-test, 2026-12-15); the saved-source upgrade came after it and ran fmt, clippy -p tool-logs and its 157 tests. The box waits for CI's full run on the branch.
 
 ### CR-0112 · Logs: the Windows Event Log channel is a dropdown
 - **State:** In-Progress · **Spec:** docs/tools/logs.md (Windows Event Log), .claude/rules/ui.md (*The right component for the value*: one of a fixed set is a dropdown)

@@ -985,3 +985,13 @@ Known mistakes and their fixes. Read the section for your area before starting w
   base64 (`parse::eventlog_command`) and set
   `$ProgressPreference='SilentlyContinue'` first, or a `#< CLIXML` line
   lands in the output.
+- **`powershell.exe` writes a pipe in the console's code page, not
+  UTF-8.** Every character outside that code page arrives as a literal
+  `?` (0x3F) - not a missing glyph, so stripping it on our side is too
+  late. The Event Log's messages wrap the parts of a date in U+200E marks,
+  which read `?2026?-?12?-?15T…` (BUG-0142). Start the script with
+  `[Console]::OutputEncoding=[Text.Encoding]::UTF8`, then drop the bidi
+  marks from the record. Check the bytes (`od -c`) before guessing at a
+  font. A saved source stores the command it was built with, so a fix to
+  a generated command does nothing for sources already saved: upgrade
+  them where they start (`parse::upgrade_eventlog_command`).

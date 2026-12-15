@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Fixed: Windows Event Log messages show their dates and any non-ASCII text whole, where they showed `?` for Windows' direction marks and every character outside the console's code page (BUG-0142)
 
 ## 0.174.0 — 2026-12-15
 

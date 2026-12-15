@@ -755,7 +755,10 @@ pub fn start(
             conn_id: None,
             command,
         } => {
-            let command = command.clone();
+            // An Event Log source saved before BUG-0142 runs as today's
+            // command, which writes UTF-8.
+            let command =
+                crate::parse::upgrade_eventlog_command(command).unwrap_or_else(|| command.clone());
             services.runtime.spawn(async move {
                 let r = tokio::task::spawn_blocking(move || {
                     run_local_command(&command, saved_format, &shared, &stop, &wake, &child_slot)

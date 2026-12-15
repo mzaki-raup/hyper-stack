@@ -257,6 +257,102 @@ pub fn unescape(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
+/// One piece of an HTML text in reading order (FEAT-0178): a run of its
+/// text, as [`to_text`] gives it, or a picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Block {
+    Text(String),
+    /// An `<img>`: its `src` decoded (`cid:…`, `data:…` or an address)
+    /// and its `alt`. Nothing is fetched here.
+    Image {
+        src: String,
+        alt: String,
+    },
+}
+
+/// An HTML text as text and pictures in order: what an email's preview
+/// shows, its images where the sender put them. Text runs that hold
+/// nothing are left out.
+pub fn blocks(html: &str) -> Vec<Block> {
+    let lower = html.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut text_from = 0;
+    let mut from = 0;
+    let text_run = |out: &mut Vec<Block>, piece: &str| {
+        let text = to_text(piece);
+        if !text.trim().is_empty() {
+            out.push(Block::Text(text));
+        }
+    };
+    while let Some(at) = lower[from..].find("<img") {
+        let start = from + at;
+        let Some(end) = lower[start..].find('>').map(|e| start + e) else {
+            break;
+        };
+        from = end + 1;
+        // `<img` must be the tag's name, not `<imgx`.
+        if !lower[start + 4..]
+            .starts_with(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+        {
+            continue;
+        }
+        let tag = &html[start..end];
+        let Some(src) = attr(tag, "src").filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        text_run(&mut out, &html[text_from..start]);
+        out.push(Block::Image {
+            src,
+            alt: attr(tag, "alt").unwrap_or_default(),
+        });
+        text_from = from;
+    }
+    text_run(&mut out, &html[text_from..]);
+    out
+}
+
+/// One attribute's value in a tag (`<img src="…" alt=…>`), decoded.
+fn attr(tag: &str, name: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find(name) {
+        let start = from + at;
+        from = start + name.len();
+        // The whole name, not the end of another (`data-src`).
+        let before = lower[..start].chars().next_back();
+        if !before.is_some_and(|c| c.is_ascii_whitespace()) {
+            continue;
+        }
+        let Some(rest) = tag[from..].trim_start().strip_prefix('=') else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let value = match rest.chars().next() {
+            Some(q @ ('"' | '\'')) => rest[1..].split(q).next().unwrap_or(""),
+            _ => rest
+                .split(|c: char| c.is_ascii_whitespace() || c == '>')
+                .next()
+                .unwrap_or(""),
+        };
+        return Some(unescape(value.trim()));
+    }
+    None
+}
+
+/// The bytes of a `data:image/…;base64,…` address, decoded here with no
+/// fetch; `None` for any other address.
+pub fn data_image(src: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let rest = src.trim().strip_prefix("data:")?;
+    let (head, body) = rest.split_once(',')?;
+    let head = head.to_ascii_lowercase();
+    if !head.starts_with("image/") || !head.ends_with(";base64") {
+        return None;
+    }
+    let body: String = body.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    base64::engine::general_purpose::STANDARD.decode(body).ok()
+}
+
 /// The links an HTML text holds: every `href` of an `<a>` that is an
 /// `http`, `https` or `mailto` address, decoded, in order, each once.
 /// Nothing is fetched.
@@ -307,6 +403,49 @@ pub fn links(html: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FEAT-0178: an email's HTML reads as its text and its pictures in
+    /// the order the sender put them; `data-src` is not `src`, an `<img>`
+    /// with no `src` is no picture, and nothing is fetched.
+    #[test]
+    fn html_reads_as_text_and_pictures_in_order() {
+        let html = r#"<style>p{color:red}</style><h1>Weekly report</h1>
+            <img src="cid:chart@bench.test" alt="Chart"><p>Sales &amp; costs</p>
+            <IMG data-src="x" SRC='https://cdn.example.com/logo.png?a=1&amp;b=2'>
+            <img alt="no source"><p>Bye</p>"#;
+        assert_eq!(
+            blocks(html),
+            vec![
+                Block::Text("Weekly report".into()),
+                Block::Image {
+                    src: "cid:chart@bench.test".into(),
+                    alt: "Chart".into()
+                },
+                Block::Text("Sales & costs".into()),
+                Block::Image {
+                    src: "https://cdn.example.com/logo.png?a=1&b=2".into(),
+                    alt: String::new()
+                },
+                Block::Text("Bye".into()),
+            ]
+        );
+        assert_eq!(
+            blocks("<p>Only text</p>"),
+            vec![Block::Text("Only text".into())]
+        );
+        assert!(blocks("").is_empty());
+    }
+
+    #[test]
+    fn a_data_image_is_decoded_here_and_nothing_else_is() {
+        assert_eq!(
+            data_image("data:image/png;base64,iVBO Rw0K"),
+            Some(vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a])
+        );
+        assert_eq!(data_image("data:text/html;base64,PGI+"), None);
+        assert_eq!(data_image("https://example.com/a.png"), None);
+        assert_eq!(data_image("cid:chart"), None);
+    }
 
     #[test]
     fn preview_strips_tags_and_scripts() {

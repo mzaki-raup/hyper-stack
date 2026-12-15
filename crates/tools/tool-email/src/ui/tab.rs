@@ -216,6 +216,15 @@ fn message(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme:
                 view.image = None;
             }
         }
+        Some(Ask::InlinePart(part)) => {
+            if !session.send(Cmd::Part(id, part.clone())) {
+                // Asked again next frame.
+                view.inline_unsent(&part);
+            }
+        }
+        Some(Ask::RemoteImages(urls)) => {
+            fetch_remote_images(s, urls, limit, view.remote_done.clone());
+        }
         Some(Ask::Browser) => {
             // The server's own address; a credential is never in it, so a
             // server with basic auth is answered by the Browser's sign-in.
@@ -249,6 +258,75 @@ fn message(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme:
         }
         None => {}
     }
+}
+
+/// Fetch a message's remote pictures, once the user pressed Load Remote
+/// Images (FEAT-0178): a Job, cancellable, each picture capped at the
+/// largest attachment previewed. The addresses are never logged (§6).
+fn fetch_remote_images(
+    s: &hs_core::Services,
+    mut urls: Vec<String>,
+    limit: u64,
+    done: super::message::RemoteDone,
+) {
+    urls.sort();
+    urls.dedup();
+    let waker = s.runtime.waker();
+    let cancelled = s.t("email-job-cancelled");
+    let too_large = s.t("email-html-image-too-large");
+    tracing::info!("email: loading {} remote picture(s)", urls.len());
+    s.jobs.spawn(
+        s.t("email-job-remote-images"),
+        "email",
+        move |h| async move {
+            let token = h.cancel_token();
+            let client = hs_core::ai::http_client();
+            let total = urls.len().max(1) as f32;
+            let mut left = urls.into_iter().enumerate();
+            while let Some((i, url)) = left.next() {
+                let r = tokio::select! {
+                    r = fetch_picture(&client, &url, limit, &too_large) => r,
+                    () = token.cancelled() => {
+                        // What was not fetched says so rather than spin.
+                        let mut d = done.lock();
+                        d.push((url, Err(cancelled.clone())));
+                        d.extend(left.map(|(_, u)| (u, Err(cancelled.clone()))));
+                        drop(d);
+                        waker.request_repaint();
+                        return Err(cancelled);
+                    }
+                };
+                done.lock().push((url, r));
+                h.set_progress(hs_core::jobs::Progress::Fraction((i + 1) as f32 / total));
+                waker.request_repaint();
+            }
+            Ok(())
+        },
+    );
+}
+
+/// One remote picture's bytes, refused past `limit`.
+async fn fetch_picture(
+    client: &reqwest::Client,
+    url: &str,
+    limit: u64,
+    too_large: &str,
+) -> Result<Vec<u8>, String> {
+    let mut resp = client
+        .get(url)
+        .timeout(std::time::Duration::from_secs(30))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        if (out.len() + chunk.len()) as u64 > limit {
+            return Err(too_large.to_string());
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
 }
 
 /// The `.eml`'s suggested name: the subject, made safe by the save
@@ -317,6 +395,10 @@ pub fn assistant_column(
     let s = cx.services;
     let theme = Theme::from_settings(&s.settings.read().appearance);
     tool.assistant.set_context("Email", context(tool));
+    // Settings → Prompt Buttons → Email (FEAT-0179).
+    if tool.assistant.quick_actions.is_empty() {
+        tool.assistant.quick_actions = hs_ui::ai_assistant::QuickAction::for_activity(s, "email");
+    }
     let Some(panel) = panel else {
         return;
     };

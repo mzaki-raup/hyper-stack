@@ -2978,7 +2978,7 @@ impl NoSqlTool {
                     ui.add_space(6.0);
                     ui.label(s.i18n.t_args("nosql-delete-body", &[("id", &doc.id)]));
                     ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         if form::danger_button(
                             ui,
                             &theme,
@@ -3036,7 +3036,7 @@ impl NoSqlTool {
                         );
                     });
                     ui.add_space(form::ROW_GAP);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         let run = if review.what == WriteKind::Delete {
                             form::danger_button(
                                 ui,
@@ -3113,7 +3113,7 @@ impl NoSqlTool {
                         ui.add(form::line_edit(typed));
                     }
                     ui.add_space(form::ROW_GAP);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         let allowed = need.as_deref().is_none_or(|n| typed.trim() == n);
                         let label = format!("{} {}", ph::PLAY, s.t("nosql-cql-run"));
                         let run = ui.add_enabled_ui(allowed, |ui| {
@@ -3205,7 +3205,7 @@ impl NoSqlTool {
                         ui.add(form::line_edit(typed));
                     }
                     ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         let allowed = bulk.as_ref().is_some_and(|b| b.matched > 0)
                             && (!self.protected || typed.as_str() == self.env_name);
                         if ui

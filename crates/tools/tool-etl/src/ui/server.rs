@@ -220,7 +220,7 @@ pub(crate) fn run_dialog(
             form::note(ui, theme, ph::LOCK, why);
         }
         ui.add_space(form::ROW_GAP);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        hs_ui::dialog::button_row(ui, |ui| {
             let ready = why_not.is_none() && !d.file.trim().is_empty();
             ui.add_enabled_ui(ready, |ui| {
                 if form::primary_button(

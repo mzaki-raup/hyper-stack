@@ -2523,7 +2523,7 @@ fn dialogs(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &The
                 done = Some(true);
             }
             ui.add_space(10.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            hs_ui::dialog::button_row(ui, |ui| {
                 if form::primary_button(ui, theme, &format!("{} {}", ph::PLUS, s.t("create")))
                     .clicked()
                 {
@@ -2630,7 +2630,7 @@ fn dialogs(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &The
                 ui.end_row();
             });
             ui.add_space(10.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            hs_ui::dialog::button_row(ui, |ui| {
                 if form::primary_button(ui, theme, &format!("{} {}", ph::FLOPPY_DISK, s.t("save")))
                     .clicked()
                 {
@@ -2669,7 +2669,7 @@ fn dialogs(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &The
                 done = Some(true);
             }
             ui.add_space(10.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            hs_ui::dialog::button_row(ui, |ui| {
                 if form::primary_button(ui, theme, &format!("{} {}", ph::FLOPPY_DISK, s.t("save")))
                     .clicked()
                 {
@@ -2767,7 +2767,7 @@ fn dialogs(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &The
                     .desired_rows(6),
             );
             ui.add_space(10.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            hs_ui::dialog::button_row(ui, |ui| {
                 if form::primary_button(
                     ui,
                     theme,

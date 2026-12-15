@@ -703,7 +703,7 @@ impl FilesView {
             }
             r.request_focus();
             ui.add_space(10.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            hs_ui::dialog::button_row(ui, |ui| {
                 if form::primary_button(ui, theme, &ok_label).clicked() {
                     done = true;
                 }
@@ -876,7 +876,7 @@ impl FilesView {
                 r.request_focus();
             }
             ui.add_space(12.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            hs_ui::dialog::button_row(ui, |ui| {
                 let ok = egui::Button::new(
                     egui::RichText::new(s.t("git-files-delete")).color(egui::Color32::WHITE),
                 )

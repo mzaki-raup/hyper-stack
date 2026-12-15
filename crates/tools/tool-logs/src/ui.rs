@@ -6430,7 +6430,7 @@ impl LogsTool {
                     form::hint(ui, theme, &s.t(key));
                 }
                 ui.add_space(10.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                hs_ui::dialog::button_row(ui, |ui| {
                     let ready = missing.is_none();
                     if ui
                         .add_enabled(
@@ -6634,7 +6634,7 @@ impl LogsTool {
                     });
                 ui.add_space(10.0);
                 let n = picks.iter().filter(|(_, on)| *on).count();
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                hs_ui::dialog::button_row(ui, |ui| {
                     if ui
                         .add_enabled(
                             n >= 2,
@@ -6772,7 +6772,7 @@ impl LogsTool {
                     ui.end_row();
                 });
                 ui.add_space(10.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                hs_ui::dialog::button_row(ui, |ui| {
                     if form::primary_button(
                         ui,
                         theme,
@@ -6832,7 +6832,7 @@ impl LogsTool {
                     done = true;
                 }
                 ui.add_space(8.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                hs_ui::dialog::button_row(ui, |ui| {
                     if form::primary_button(
                         ui,
                         theme,
@@ -6875,7 +6875,7 @@ impl LogsTool {
                     done = true;
                 }
                 ui.add_space(8.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                hs_ui::dialog::button_row(ui, |ui| {
                     if form::primary_button(
                         ui,
                         theme,

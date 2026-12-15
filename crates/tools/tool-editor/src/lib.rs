@@ -2804,7 +2804,7 @@ impl EditorTool {
                 }
             });
             ui.add_space(10.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            hs_ui::dialog::button_row(ui, |ui| {
                 if ui
                     .button(format!("{} {}", hs_ui::icons::ph::CHECK, s.t("ok")))
                     .clicked()

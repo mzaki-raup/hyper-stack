@@ -3192,7 +3192,7 @@ fn collection_copy_dialog(
                 });
         }
         ui.add_space(10.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        hs_ui::dialog::button_row(ui, |ui| {
             let n = cp.selected.len();
             let label = s.i18n.t_args("env-copy-apply", &[("n", &n.to_string())]);
             if ui
@@ -3482,7 +3482,7 @@ fn env_copy_dialog(
                 });
         }
         ui.add_space(10.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        hs_ui::dialog::button_row(ui, |ui| {
             let n = cp.selected.len();
             let label = s.i18n.t_args("env-copy-apply", &[("n", &n.to_string())]);
             let enabled = n > 0;
@@ -6627,7 +6627,7 @@ fn reveal_dialog(
             }
             // Right-aligned with the action outermost, as every other dialog
             // in the app lays its buttons out.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            hs_ui::dialog::button_row(ui, |ui| {
                 let go = if ask.edit {
                     "settings-cred-edit-go"
                 } else {
@@ -6740,7 +6740,7 @@ fn edit_secret_dialog(
             ui.colored_label(theme.error, e);
         }
         ui.add_space(10.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        hs_ui::dialog::button_row(ui, |ui| {
             if form::primary_button(
                 ui,
                 theme,

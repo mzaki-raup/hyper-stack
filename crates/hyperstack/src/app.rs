@@ -2856,7 +2856,7 @@ impl HyperStackApp {
                     ui.add_space(2.0);
                     hs_ui::form::hint(ui, &theme, &s.t("workspace-copy-from-hint"));
                     ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         if hs_ui::form::primary_button(
                             ui,
                             &theme,
@@ -2898,7 +2898,7 @@ impl HyperStackApp {
                     ui.add_space(6.0);
                     ui.checkbox(&mut files, s.t("workspace-delete-files"));
                     ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         if hs_ui::form::danger_button(
                             ui,
                             &theme,

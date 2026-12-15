@@ -1159,7 +1159,7 @@ impl DiagramState {
                     }
                 });
             ui.add_space(10.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            hs_ui::dialog::button_row(ui, |ui| {
                 if form::primary_button(
                     ui,
                     &theme,
@@ -1266,7 +1266,7 @@ impl DiagramState {
                 ui.colored_label(egui::Color32::from_rgb(220, 90, 90), error);
             }
             ui.add_space(8.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            hs_ui::dialog::button_row(ui, |ui| {
                 if form::primary_button(
                     ui,
                     &theme,

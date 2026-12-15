@@ -181,78 +181,78 @@ Change Request : CR-0114
 - **State:** In-Progress · **Spec:** docs/tools/containers.md (§10.3a, over SSH), docs/06-security.md
 - **Source:** owner, 2026-12-15 (above), item 1
 - **Scope:** an engine reached over SSH runs `docker …` as the SSH login user; a host where that user may only reach the engine through sudo cannot be used. The connection gains *Run with Sudo* and an optional *Sudo Password* (`secret:<ulid>`). With a password every command is `sudo -k -S -p '' …` with the password on the channel's standard input, never on the command line; without one `sudo -n …`. Follow Logs over SSH does the same; Open Shell types `sudo` before its command in the user's terminal. sudo's own refusals ("a password is required", a wrong password) say what to set
-- [ ] Test: the remote line and its input for each mode; the password never appears in the line; a sudo refusal names the setting to change; a Logs command source sends its secret as input
-- [ ] Change: `ContainerFields` `sudo` and `sudo_password`; `Invocation` carries the sudo mode; the SSH runner and `SshClient` gain standard input; the Settings form shows both fields for the SSH transport
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: the remote line and its input for each mode; the password never appears in the line; a sudo refusal names the setting to change; a Logs command source sends its secret as input
+- [x] Change: `ContainerFields` `sudo` and `sudo_password`; `Invocation` carries the sudo mode; the SSH runner and `SshClient` gain standard input; the Settings form shows both fields for the SSH transport
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — a Docker host over SSH whose user needs sudo: lists its containers with Run with Sudo and the password, and says why without them
-- [ ] Docs: docs/tools/containers.md · docs/06-security.md · CHANGELOG · README
-- **Notes:**
+- [x] Docs: docs/tools/containers.md · docs/06-security.md · CHANGELOG · README
+- **Notes:** App, 2026-12-15, scratch `--data-dir`: Settings → Connections → Docker → Over SSH shows Run with Sudo and, when on, the indented Sudo Password; Save wrote `sudo = true` and a `secret:` reference, and a grep of the data folder found the typed password nowhere. Still open: listing containers on a host whose user needs sudo - the bench's user reaches Docker without it, so no such host was at hand.
 
 ### FEAT-0178 · Email: the HTML tab shows the message's images
 - **State:** In-Progress · **Spec:** docs/tools/email.md (§4.3, §6, decision 3)
 - **Source:** owner, 2026-12-15 (above), item 2
 - **Scope:** the HTML tab's preview drops every `<img>`. It shows each image where the message places it: an embedded one (`cid:` part, `data:` URI) always, read from the message with no network; a remote one (`http(s)://`) as a placeholder with its address until **Load Remote Images** is pressed for that message, never remembered - so reading a message still tells no tracking server it was opened until the user asks. Every provider (Mailpit, MailCatcher, MailHog, smtp4dev, Inbucket)
-- [ ] Test: the HTML is split into text and image blocks in order; `cid:` maps to its part, `data:` decodes, `http(s)` waits for the button; nothing is fetched before it
-- [ ] Change: `hs_core::html` blocks; the preview draws text and images in order; inline parts read through `Ask::Part`; remote images fetched with a size cap as a Job
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a message with an embedded image and a remote one on the bench's Mailpit: the embedded image in place, the remote one after Load Remote Images
+- [x] Test: the HTML is split into text and image blocks in order; `cid:` maps to its part, `data:` decodes, `http(s)` waits for the button; nothing is fetched before it
+- [x] Change: `hs_core::html` blocks; the preview draws text and images in order; inline parts read through `Ask::Part`; remote images fetched with a size cap as a Job
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a message with an embedded image and a remote one on the bench's Mailpit: the embedded image in place, the remote one after Load Remote Images
 - [ ] Docs: docs/tools/email.md · CHANGELOG · README (screenshot)
-- **Notes:**
+- **Notes:** App, 2026-12-15, scratch `--data-dir`, the bench's Mailpit through an SSH tunnel on 127.0.0.1: a message with a `cid:` part, a `data:` image and a remote PNG showed the first two in place at once and the remote one as a placeholder under the note; Load Remote Images fetched and drew it. Docs: README screenshot `email-mailpit.png` still to retake.
 
 ### BUG-0143 · The Editor's prompt buttons are not in Settings' list
 - **State:** In-Progress · **Spec:** docs/04-ui-design.md §9.2 (Prompt Buttons)
 - **Source:** owner, 2026-12-15 (above), item 3
 - **Scope:** the Editor's assistant draws Explain, Review, Improve and Add Comments from a list written into its own code, so Settings → AI Assistant → Prompt Buttons does not list the Editor and they cannot be renamed, rewritten, hidden or reordered. The Editor's buttons come from `hs_core::prompts` like every other activity's
-- [ ] Test: Settings lists the Editor with its four buttons; the Editor's assistant draws what `QuickAction::for_activity(s, "editor")` gives
-- [ ] Fix: `editor` in `prompts::ACTIVITIES` and `DEFAULTS`; `ai_panel` reads them
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: Settings lists the Editor with its four buttons; the Editor's assistant draws what `QuickAction::for_activity(s, "editor")` gives
+- [x] Fix: `editor` in `prompts::ACTIVITIES` and `DEFAULTS`; `ai_panel` reads them
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — Settings → Prompt Buttons → Editor: a button renamed there shows renamed in the Editor's assistant
-- [ ] Docs: docs/04-ui-design.md · docs/tools/editor.md · CHANGELOG
-- **Notes:**
+- [x] Docs: docs/04-ui-design.md · docs/tools/editor.md · CHANGELOG
+- **Notes:** App, 2026-12-15: Settings → AI Assistant → Prompt Buttons lists Editor with Explain, Review, Improve, Add Comments. Still open: a rename shown in the Editor's own assistant (needs an open file).
 
 ### FEAT-0179 · Prompt buttons for Email, ETL, Analytics and the Scratchpad
 - **State:** In-Progress · **Spec:** docs/04-ui-design.md §9.2
 - **Source:** owner, 2026-12-15 (above), item 3 ("check also for other activities that missing the pre-prompt button")
 - **Scope:** Email, ETL, Analytics and the Scratchpad have an assistant with no prompt buttons. Each gets a set fitting what it shows, listed in Settings like the others
-- [ ] Test: every activity with an assistant has at least one shipped prompt button and is listed in Settings
-- [ ] Change: rows in `prompts::DEFAULTS` and their Fluent messages; each tool fills its panel's quick actions
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: every activity with an assistant has at least one shipped prompt button and is listed in Settings
+- [x] Change: rows in `prompts::DEFAULTS` and their Fluent messages; each tool fills its panel's quick actions
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — each of the four assistants shows its buttons, and one sends its prompt
-- [ ] Docs: docs/04-ui-design.md · the four tools' specs · CHANGELOG · README
-- **Notes:**
+- [x] Docs: docs/04-ui-design.md · the four tools' specs · CHANGELOG · README
+- **Notes:** App, 2026-12-15: the Activity list in Settings holds Email, ETL, Analytics and Scratchpad; Email's assistant shows Summarise, Draft a Reply, Check Before Sending, Review the HTML and the Scratchpad's Summarise, Tidy Up, List Action Items, Expand It. Still open: ETL and Analytics opened, and one prompt sent (needs a live model).
 
 ### CR-0113 · Prompt buttons are a two-column grid of icon cards
 - **State:** In-Progress · **Spec:** docs/04-ui-design.md §9.2, .claude/rules/ui.md
 - **Source:** owner, 2026-12-15 (above), item 4
 - **Scope:** the assistant's prompt buttons were small text buttons wrapped in a row (the Editor's its own styled copy). In every activity they are one shared grid: two equal columns of field-height cards, each a coloured picture and its label, `ROW_GAP` apart; one column when the panel is narrow
-- [ ] Test: the grid's column count by width; every shipped button has its own picture; the old row is gone
-- [ ] Change: `hs_ui::ai_assistant` draws the grid for every assistant, the Editor's included
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: the grid's column count by width; every shipped button has its own picture; the old row is gone
+- [x] Change: `hs_ui::ai_assistant` draws the grid for every assistant, the Editor's included
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — the grid in several activities, wide and narrow
 - [ ] Docs: docs/04-ui-design.md · .claude/rules/ui.md · CHANGELOG · README (screenshot)
-- **Notes:**
+- **Notes:** App, 2026-12-15: the two-column card grid in the Scratchpad's and Email's assistants, each card its own coloured picture, labels whole at the panel's narrowest width (the window cannot go below 1736 px, the panel below its minimum, so the one-column case is covered by the `quick_columns` test only). Docs: README screenshot `git-assistant.png` still to retake.
 
 ### BUG-0144 · Some kinds have no colour in the Kind and Engine dropdowns
 - **State:** In-Progress · **Spec:** .claude/rules/ui.md (*Dropdown items wear their kind's mark*, CR-0081)
 - **Source:** owner, 2026-12-15 (above), item 5
 - **Scope:** Settings → Connections → New Connection's Kind list drew Database, SSH, API and Valkey as plain glyphs, and the Engine list Db2. Each wears the colour Home's connection pills already give it (`launcher::kind_colour`), in the dropdown, the closed box, the sidebar and the tabs
-- [ ] Test: every kind in `connections::KINDS` and every database engine has a logo or a brand colour
-- [ ] Fix: `icons::conn_icon` colours them
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: every kind in `connections::KINDS` and every database engine has a logo or a brand colour
+- [x] Fix: `icons::conn_icon` colours them
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — New Connection's Kind and Engine lists, every item coloured
-- [ ] Docs: CHANGELOG
-- **Notes:**
+- [x] Docs: CHANGELOG
+- **Notes:** App, 2026-12-15: New Connection's Kind list draws DB, SSH, API and Valkey in their colours, and the closed box too. Still open: the Engine list opened to see Db2.
 
 ### CR-0114 · Every kind dropdown wears its kinds' marks
 - **State:** In-Progress · **Spec:** .claude/rules/ui.md (CR-0081)
 - **Source:** owner, 2026-12-15 (above), item 5 ("Check for other dropdown menu that display kind")
 - **Scope:** some dropdowns list kinds as text alone: Logs' Add Source kind and its filter chip kind, Redis' new key type, Tracker's new item type, ETL's run kind. Each item and the closed box wear the picture and colour that kind has where it is drawn elsewhere
-- [ ] Test: each of these dropdowns gives every item a mark
-- [ ] Change: `form::mark_combo` / `mark_selectable_value` in each
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: each of these dropdowns gives every item a mark
+- [x] Change: `form::mark_combo` / `mark_selectable_value` in each
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — each dropdown opened
-- [ ] Docs: .claude/rules/ui.md · CHANGELOG
-- **Notes:**
+- [x] Docs: .claude/rules/ui.md · CHANGELOG
+- **Notes:** App, 2026-12-15: Logs → Add Source's list shows all ten kinds each with its coloured mark, none cut off. Still open: the Logs filter chip, Redis, Tracker and ETL lists opened in the app (the layout test checks each source).
 
 ## v0.22.2 — In-Progress
 
@@ -289,16 +289,16 @@ Change Request : CR-0114
 - **Notes:** No headless test: in `egui_kittest` the list is drawn on top with the old code too, with an accessibility click and with a real press and release on separate frames, so a test there passed before the fix and was dropped rather than kept as false evidence. What in the running app lifts the modal over the list was not found; the sublayer holds whatever does. Test stays open for that reason.
 
 ### BUG-0142 · Event Log messages show "?" for Windows' direction marks
-- **State:** In-Progress · **Spec:** docs/tools/logs.md (Windows Event Log)
+- **State:** Completed · **Spec:** docs/tools/logs.md (Windows Event Log)
 - **Source:** found 2026-12-15 checking CR-0112 in the running app; the owner asked for it to be filed and fixed the same day
 - **Scope:** a Windows Event Log message with a date in it read `?2026?-?12?-?15T…`. Windows puts left-to-right marks (U+200E) around the parts of a date; `powershell.exe` writes its output in the console's code page, which has no such character, so each mark arrived as a literal `?` - and so did any other character outside that code page. The follower writes UTF-8, and the record drops the invisible direction marks
 - [x] Found in the running app (above); the bytes were checked from `Get-WinEvent … | ConvertTo-Json` on this machine: `?` (0x3F) before, `E2 80 8E` with UTF-8 output
 - [x] Test: an Event Log line with direction marks parses to a message without them, and the follower's script sets UTF-8 output (`tool-logs` `parse::depth_tests::eventlog_direction_marks_are_dropped`, `follower_commands_are_built`; both failed before the fix); a source saved with the old command runs today's (`a_saved_eventlog_command_is_upgraded_to_utf8`)
 - [x] Fix: `[Console]::OutputEncoding` set to UTF-8 in `eventlog_command`; `parse_eventlog` strips the bidi formatting characters from the line, its fields and its message; a saved source keeps the command it was saved with, so `upgrade_eventlog_command` rebuilds an older one (same log, same history) when it starts
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (CI run 817 on 4ef05d4, green; merged to main 2026-12-15)
 - [x] App: `--data-dir` on a scratch folder (release build of the fix) — the Application source saved on 2026-12-15 with the old command, opened: 2000 lines, `Ending session 0 started 2026-12-08T23:36:07.521951000Z.` whole, no `?`
 - [x] Docs: CHANGELOG · GOTCHAS · docs/tools/logs.md
-- **Notes:** Gate: the full gate passed on the first fix (fmt · clippy · test --workspace -j 4, 2509 passed, 0 failed · deny · --self-test, 2026-12-15); the saved-source upgrade came after it and ran fmt, clippy -p tool-logs and its 157 tests. The box waits for CI's full run on the branch.
+- **Notes:** Gate: the full gate passed on the first fix (fmt · clippy · test --workspace -j 4, 2509 passed, 0 failed · deny · --self-test, 2026-12-15); the saved-source upgrade came after it and ran fmt, clippy -p tool-logs and its 157 tests. CI run 817 then ran the whole gate on the branch, green.
 
 ### CR-0112 · Logs: the Windows Event Log channel is a dropdown
 - **State:** In-Progress · **Spec:** docs/tools/logs.md (Windows Event Log), .claude/rules/ui.md (*The right component for the value*: one of a fixed set is a dropdown)

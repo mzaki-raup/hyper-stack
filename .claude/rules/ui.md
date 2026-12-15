@@ -184,6 +184,21 @@ look for it in `crates/hs-ui/src/` first.
   Material icons are on, an activity's rail colour - and the selected
   value in the closed box wears the same mark (owner, 2026-11-07)
   (CR-0081).
+  **Every kind dropdown wears marks, the text-only ones too:** a
+  dropdown that picks a kind of thing - a connection's Kind and Engine,
+  a Logs source kind, a filter chip kind, a Redis key type, a Tracker
+  item type, an ETL run kind - is a `form::mark_combo` with
+  `form::mark_selectable_value` rows, each kind in the colour it wears
+  elsewhere (a connection kind's Home pill colour, `launcher::kind_colour`;
+  a product's logo), else a fitting glyph in the rotating palette
+  (owner, 2026-12-15) (BUG-0144, CR-0114).
+- **Prompt buttons are a grid of cards:** every assistant's prompt
+  buttons - every activity, the Editor's too - are drawn by
+  `ai_assistant::quick_grid`: cards of one width in two columns (one
+  where two do not fit), each with its own coloured picture and its
+  label whole, `BUTTON_GAP` between columns and `ROW_GAP` between rows;
+  and they come from Settings → Prompt Buttons, never a list in the tool
+  (owner, 2026-12-15) (BUG-0143, CR-0113).
 - **An environment wears its tier's mark:** every environment shows the
   icon and colour of its tier - set by hand, else matched from its name
   (LOCAL/LOCALHOST, DEV/LOWER, SIT, TEST/QA, TRAINING, UAT, STAGING,

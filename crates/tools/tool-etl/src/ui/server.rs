@@ -160,16 +160,21 @@ pub(crate) fn run_dialog(
                 ui.end_row();
             }
             form::label(ui, &s.t("etl-server-run-kind"));
-            egui::ComboBox::from_id_salt("etl-server-run-kind")
-                .width(form::FIELD_MIN_WIDTH)
-                .selected_text(kind_word(s, d.kind))
-                .show_ui(ui, |ui| {
+            // Each kind wears the picture its files wear in the project
+            // tree (CR-0114).
+            let material = s.settings.read().appearance.material_icons("etl");
+            form::mark_combo(
+                ui,
+                egui::ComboBox::from_id_salt("etl-server-run-kind").width(form::FIELD_MIN_WIDTH),
+                super::file_art(d.kind, material, theme).mark(),
+                kind_word(s, d.kind),
+                |ui| {
                     for k in [Kind::Pipeline, Kind::Workflow] {
-                        if form::selectable_label(ui, d.kind == k, kind_word(s, k)).clicked() {
-                            d.kind = k;
-                        }
+                        let mark = super::file_art(k, material, theme).mark();
+                        form::mark_selectable_value(ui, &mut d.kind, k, mark, kind_word(s, k));
                     }
-                });
+                },
+            );
             ui.end_row();
             form::label(ui, &s.t("etl-server-run-file"));
             if form::text_field(ui, &mut d.file, "transforms/add-constants.hpl").changed()

@@ -11,13 +11,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Added: a Docker or Podman connection over SSH can **Run with Sudo**, with an optional Sudo Password kept in the vault and handed to `sudo -S` on standard input, never on the command line; container logs follow through it, a container shell asks in the terminal, and sudo's refusals and a denied socket say what to change (FEAT-0177)
-- Added: Email's HTML tab shows the message's pictures where the sender put them - inline (`cid:`) and embedded (`data:`) ones at once, remote ones only after a per-message **Load Remote Images**, fetched as a cancellable Job capped at Largest Attachment Previewed and never remembered (FEAT-0178)
-- Fixed: the Editor's AI prompt buttons come from Settings → Prompt Buttons, which now lists the Editor, so renaming, rewriting, hiding or adding one there shows in its panel and its palette commands (BUG-0143)
-- Added: prompt buttons for the Email, ETL, Analytics and Scratchpad assistants, four each, editable in Settings → Prompt Buttons (FEAT-0179)
-- Changed: every assistant's prompt buttons are a two-column grid of same-size cards, each with its own coloured picture, one column where two do not fit (CR-0113)
-- Fixed: the New Connection Kind dropdown colours Database, SSH, API and Valkey (and the Db2 engine) as the Home pills do, where they were drawn in the plain text colour (BUG-0144)
-- Changed: the Logs source and filter-chip kinds, Redis key types, Tracker item types and ETL run kinds dropdowns show each kind's coloured mark (CR-0114)
+- (nothing yet)
+
+## 0.175.0 — 2026-12-15
+
+### Added
+
+- Prompt buttons in every assistant, as a two-column grid (fba55876)
+- Show a message's images in the HTML tab (f71bcaeb)
+- Run a remote engine's commands with sudo (bb828be2)
+
+### Fixed
+
+- Colour the Database, SSH, API and Valkey kinds and Db2 (7dd35991)
 
 ## 0.174.1 — 2026-12-15
 

@@ -4655,9 +4655,9 @@ impl Tool for EditorTool {
             "git.refresh" => self.git.refresh_all(),
             "editor.ai_explain" | "editor.ai_review" | "editor.ai_improve" => {
                 let prompt = match id {
-                    "editor.ai_explain" => "ai-explain-prompt",
-                    "editor.ai_review" => "ai-review-prompt",
-                    _ => "ai-improve-prompt",
+                    "editor.ai_explain" => "ai-explain",
+                    "editor.ai_review" => "ai-review",
+                    _ => "ai-improve",
                 };
                 let file_label = self.ai_file_label();
                 let pa = self.active;

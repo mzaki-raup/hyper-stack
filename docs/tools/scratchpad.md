@@ -131,7 +131,9 @@ as context. Its system prompt asks for note content in a fenced
 block, each with **Insert**: Markdown goes in as it is, any other language
 is inserted as a fenced block of that language, at the editor's cursor
 (or at the end as its own paragraph). Nothing is written to the file by
-the assistant; the autosave picks the edit up like any other.
+the assistant; the autosave picks the edit up like any other. Its prompt
+buttons (docs/04 §9.2) are **Summarise**, **Tidy Up**, **List Action
+Items** and **Expand It** (FEAT-0179).
 
 ## 5. Other surfaces
 

@@ -297,6 +297,11 @@ pub fn assistant_column(
         info.version_text,
     );
     tool.assistant.set_context("Analytics", context);
+    // Settings → Prompt Buttons → Analytics (FEAT-0179).
+    if tool.assistant.quick_actions.is_empty() {
+        tool.assistant.quick_actions =
+            hs_ui::ai_assistant::QuickAction::for_activity(s, "analytics");
+    }
     let Some(panel) = panel else {
         return;
     };

@@ -2122,6 +2122,22 @@ fn lists_version() -> u64 {
     LISTS_VERSION.load(std::sync::atomic::Ordering::Acquire)
 }
 
+/// The Windows Event Logs Add Source offers in its channel list; any
+/// other log's name can be typed (CR-0112).
+const EVENT_LOGS: [&str; 3] = ["Application", "System", "Security"];
+
+/// The key a tab opened from the saved source `name` answers in
+/// `saved_item`: the name and where it reads from, as `tab_icon_colour`
+/// matches a saved source (BUG-0139).
+fn source_item(name: &str, spec: &SourceSpec) -> String {
+    format!("logs-source:{name}\u{1f}{}", spec.saved_uri())
+}
+
+/// The key of a tab opened from the saved investigation `name`.
+fn view_item(name: &str) -> String {
+    format!("logs-view:{name}")
+}
+
 /// A running service's glyph: what the thing **is** before where it was
 /// found, so a row reads "a database" rather than "a container"
 /// (owner's request, 2026-10-24). The host's own glyph is the fallback
@@ -6339,15 +6355,11 @@ impl LogsTool {
                             }
                         }
                         6 => {
+                            // Typed or chosen (CR-0112): the usual three in
+                            // the list, any other log's name typed.
                             form::label(ui, &s.t("logs-eventlog-name"));
-                            form::centred_row_wrapped(ui, |ui| {
-                                form::text_field_width(ui, &mut a.log_name, "Application", 200.0);
-                                for name in ["Application", "System", "Security"] {
-                                    if ui.button(format!("{} {name}", ph::NOTEBOOK)).clicked() {
-                                        a.log_name = name.into();
-                                    }
-                                }
-                            });
+                            let channels = EVENT_LOGS.map(String::from);
+                            form::pick_field(ui, theme, &mut a.log_name, &channels, "Application");
                             ui.end_row();
                             form::label(ui, &s.t("logs-tail-lines"));
                             ui.add(egui::DragValue::new(&mut a.tail_lines).range(0..=100_000));

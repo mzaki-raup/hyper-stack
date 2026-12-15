@@ -832,8 +832,9 @@ delivered §4's journald and Event Log rows, §9 and §10:
   timestamp key. On Windows the same output arrives through `wsl.exe -d
   <distro> -- journalctl -o json …` as a plain command source.
 - **Windows Event Log** (`Format::EventLog`): Add Source → *Windows
-  Event Log* takes a log name (Application / System / Security buttons)
-  and saves a `Command` source running `parse::eventlog_command`: a
+  Event Log* takes a log name, typed or chosen from a dropdown of
+  Application, System and Security (`form::pick_field`; buttons until
+  CR-0112), and saves a `Command` source running `parse::eventlog_command`: a
   `powershell -NoProfile` one-liner that prints the last N records of
   the log as compact JSON (`t`, `level`, `provider`, `id`, `record`,
   `msg`) and then, every two seconds, whatever has a higher record id.

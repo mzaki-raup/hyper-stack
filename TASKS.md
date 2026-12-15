@@ -150,13 +150,109 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.22.2
-Features : FEAT-0176
-Bugs : BUG-0142
-Change Request : CR-0112
+Version : v0.22.3
+Features : FEAT-0179
+Bugs : BUG-0144
+Change Request : CR-0114
 ```
 
 ---
+
+## v0.22.3 — In-Progress
+
+> The owner, 2026-12-15: "1. I cannot access my remote docker via ssh. I
+> suspect it is because it need sudo to run with my account. 2. For all
+> email activity, All email that have image, please display it in the
+> HTML tab, same with in browser. 3. Why is prompt button list for editor
+> is not in the list. Please check also for other activities that missing
+> the pre-prompt button. 4. If possible, please rearrange beautifully and
+> professionally all the prompt button in AI Assistant in all activities.
+> 5. Why in creating new connection, the Kind drop down menu didn't
+> display color for some few kind. Please follow the color that been set
+> before. Check for other dropdown menu that display kind in all other
+> activities also."
+>
+> The owner's choices the same day: a Run with Sudo option with an
+> optional sudo password from the vault; embedded images always and
+> remote images on a click; a two-column grid of icon cards; every kind
+> dropdown, text-only ones included, wears its kinds' marks.
+
+### FEAT-0177 · Containers: a remote engine can run its commands with sudo
+- **State:** In-Progress · **Spec:** docs/tools/containers.md (§10.3a, over SSH), docs/06-security.md
+- **Source:** owner, 2026-12-15 (above), item 1
+- **Scope:** an engine reached over SSH runs `docker …` as the SSH login user; a host where that user may only reach the engine through sudo cannot be used. The connection gains *Run with Sudo* and an optional *Sudo Password* (`secret:<ulid>`). With a password every command is `sudo -k -S -p '' …` with the password on the channel's standard input, never on the command line; without one `sudo -n …`. Follow Logs over SSH does the same; Open Shell types `sudo` before its command in the user's terminal. sudo's own refusals ("a password is required", a wrong password) say what to set
+- [ ] Test: the remote line and its input for each mode; the password never appears in the line; a sudo refusal names the setting to change; a Logs command source sends its secret as input
+- [ ] Change: `ContainerFields` `sudo` and `sudo_password`; `Invocation` carries the sudo mode; the SSH runner and `SshClient` gain standard input; the Settings form shows both fields for the SSH transport
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a Docker host over SSH whose user needs sudo: lists its containers with Run with Sudo and the password, and says why without them
+- [ ] Docs: docs/tools/containers.md · docs/06-security.md · CHANGELOG · README
+- **Notes:**
+
+### FEAT-0178 · Email: the HTML tab shows the message's images
+- **State:** In-Progress · **Spec:** docs/tools/email.md (§4.3, §6, decision 3)
+- **Source:** owner, 2026-12-15 (above), item 2
+- **Scope:** the HTML tab's preview drops every `<img>`. It shows each image where the message places it: an embedded one (`cid:` part, `data:` URI) always, read from the message with no network; a remote one (`http(s)://`) as a placeholder with its address until **Load Remote Images** is pressed for that message, never remembered - so reading a message still tells no tracking server it was opened until the user asks. Every provider (Mailpit, MailCatcher, MailHog, smtp4dev, Inbucket)
+- [ ] Test: the HTML is split into text and image blocks in order; `cid:` maps to its part, `data:` decodes, `http(s)` waits for the button; nothing is fetched before it
+- [ ] Change: `hs_core::html` blocks; the preview draws text and images in order; inline parts read through `Ask::Part`; remote images fetched with a size cap as a Job
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a message with an embedded image and a remote one on the bench's Mailpit: the embedded image in place, the remote one after Load Remote Images
+- [ ] Docs: docs/tools/email.md · CHANGELOG · README (screenshot)
+- **Notes:**
+
+### BUG-0143 · The Editor's prompt buttons are not in Settings' list
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md §9.2 (Prompt Buttons)
+- **Source:** owner, 2026-12-15 (above), item 3
+- **Scope:** the Editor's assistant draws Explain, Review, Improve and Add Comments from a list written into its own code, so Settings → AI Assistant → Prompt Buttons does not list the Editor and they cannot be renamed, rewritten, hidden or reordered. The Editor's buttons come from `hs_core::prompts` like every other activity's
+- [ ] Test: Settings lists the Editor with its four buttons; the Editor's assistant draws what `QuickAction::for_activity(s, "editor")` gives
+- [ ] Fix: `editor` in `prompts::ACTIVITIES` and `DEFAULTS`; `ai_panel` reads them
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — Settings → Prompt Buttons → Editor: a button renamed there shows renamed in the Editor's assistant
+- [ ] Docs: docs/04-ui-design.md · docs/tools/editor.md · CHANGELOG
+- **Notes:**
+
+### FEAT-0179 · Prompt buttons for Email, ETL, Analytics and the Scratchpad
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md §9.2
+- **Source:** owner, 2026-12-15 (above), item 3 ("check also for other activities that missing the pre-prompt button")
+- **Scope:** Email, ETL, Analytics and the Scratchpad have an assistant with no prompt buttons. Each gets a set fitting what it shows, listed in Settings like the others
+- [ ] Test: every activity with an assistant has at least one shipped prompt button and is listed in Settings
+- [ ] Change: rows in `prompts::DEFAULTS` and their Fluent messages; each tool fills its panel's quick actions
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — each of the four assistants shows its buttons, and one sends its prompt
+- [ ] Docs: docs/04-ui-design.md · the four tools' specs · CHANGELOG · README
+- **Notes:**
+
+### CR-0113 · Prompt buttons are a two-column grid of icon cards
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md §9.2, .claude/rules/ui.md
+- **Source:** owner, 2026-12-15 (above), item 4
+- **Scope:** the assistant's prompt buttons were small text buttons wrapped in a row (the Editor's its own styled copy). In every activity they are one shared grid: two equal columns of field-height cards, each a coloured picture and its label, `ROW_GAP` apart; one column when the panel is narrow
+- [ ] Test: the grid's column count by width; every shipped button has its own picture; the old row is gone
+- [ ] Change: `hs_ui::ai_assistant` draws the grid for every assistant, the Editor's included
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — the grid in several activities, wide and narrow
+- [ ] Docs: docs/04-ui-design.md · .claude/rules/ui.md · CHANGELOG · README (screenshot)
+- **Notes:**
+
+### BUG-0144 · Some kinds have no colour in the Kind and Engine dropdowns
+- **State:** In-Progress · **Spec:** .claude/rules/ui.md (*Dropdown items wear their kind's mark*, CR-0081)
+- **Source:** owner, 2026-12-15 (above), item 5
+- **Scope:** Settings → Connections → New Connection's Kind list drew Database, SSH, API and Valkey as plain glyphs, and the Engine list Db2. Each wears the colour Home's connection pills already give it (`launcher::kind_colour`), in the dropdown, the closed box, the sidebar and the tabs
+- [ ] Test: every kind in `connections::KINDS` and every database engine has a logo or a brand colour
+- [ ] Fix: `icons::conn_icon` colours them
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — New Connection's Kind and Engine lists, every item coloured
+- [ ] Docs: CHANGELOG
+- **Notes:**
+
+### CR-0114 · Every kind dropdown wears its kinds' marks
+- **State:** In-Progress · **Spec:** .claude/rules/ui.md (CR-0081)
+- **Source:** owner, 2026-12-15 (above), item 5 ("Check for other dropdown menu that display kind")
+- **Scope:** some dropdowns list kinds as text alone: Logs' Add Source kind and its filter chip kind, Redis' new key type, Tracker's new item type, ETL's run kind. Each item and the closed box wear the picture and colour that kind has where it is drawn elsewhere
+- [ ] Test: each of these dropdowns gives every item a mark
+- [ ] Change: `form::mark_combo` / `mark_selectable_value` in each
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — each dropdown opened
+- [ ] Docs: .claude/rules/ui.md · CHANGELOG
+- **Notes:**
 
 ## v0.22.2 — In-Progress
 

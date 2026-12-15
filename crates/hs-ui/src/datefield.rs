@@ -46,9 +46,10 @@ pub fn date_field(
         let mut picked = false;
         // As wide as the month grid, no wider: a menu popup otherwise
         // takes the justified width of the form it opens from (CR-0046).
-        egui::Popup::menu(&button).width(CALENDAR_WIDTH).show(|ui| {
+        let shown = egui::Popup::menu(&button).width(CALENDAR_WIDTH).show(|ui| {
             picked = calendar(ui, theme, id, value, labels);
         });
+        form::popup_above(ui, shown);
         if picked {
             r.mark_changed();
         }

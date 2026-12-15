@@ -175,7 +175,7 @@ Change Request : CR-0112
 - **Scope:** in Logs, deleting a saved source leaves the tab opened from it; in every other activity, deleting a connection leaves its tabs open on a connection that no longer exists. A deleted source or connection closes the tabs bound to it, in every activity
 - [x] Test: a tab opened from a saved source or connection is closed when that source or connection is deleted (`hyperstack` `logs_tests::deleting_a_saved_source_closes_the_tab_opened_from_it`: the sidebar's Delete Source asks the shell to close the tab's key, and a tab opened by hand on the same file answers none; `app::tests::a_deleted_saved_item_closes_its_tabs_and_those_under_it` for the key match)
 - [x] Fix: `Tool::saved_item` names what a tab shows and `Action::CloseTabsShowing` closes every tab showing it or something under it - Logs sources and investigations, ETL projects (sidebar and Settings), API requests, folders, collections and libraries, Scratchpad notes and folders, Git host credentials in Settings
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2508 passed, 0 failed) · deny · --self-test, 2026-12-15; CI run 2975 green at a4c42f6
 - [ ] App: `--data-dir` on a scratch folder — a Logs saved source and a connection in another activity, each with its tab open, deleted: the tab closes
 - [x] Docs: CHANGELOG · GOTCHAS · docs/04 · .claude/rules/ui.md
 - **Notes:** Connections already closed their tabs: every sidebar's Remove From List and Settings go through the shell's `close_tabs_for_connection`. The gaps were saved things a tool deletes itself, which had no way to reach another tab (`CloseSelf` closes the active one). A Database saved query is a sub-tab of a query tab and is renamed Untitled in place, so it was left; Containers configs, CLI profiles, snippets, favourites and Graphics recents have no tab of their own. Found with it: a Logs tab opened from an investigation lost the investigation's name (`open_spec` cleared it after it was set), fixed. App (2026-12-15, release build of the fix): Add Source → Windows Event Log saved as a source opened its tab and its sidebar row; the background driver here cannot open an egui right-click menu, so Delete Source from the sidebar was not clicked in the app - the kittest above clicks it through the real sidebar and confirmation. App stays open for the owner's mouse.
@@ -187,7 +187,7 @@ Change Request : CR-0112
 - [x] Found in the running app (above)
 - [ ] Test: a list opened from a field in a dialog is drawn above the dialog
 - [x] Fix: `form::popup_above` makes the popup a sublayer of the layer it opened from when both share an order (a modal and its popup), so egui draws it straight above its parent every frame; used by the four helpers
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2508 passed, 0 failed) · deny · --self-test, 2026-12-15; CI run 2975 green at a4c42f6
 - [x] App: `--data-dir` on a scratch folder (debug build of the fix) — Add Source → Windows Event Log, the caret: Application, System and Security drawn whole over the dialog; System picked fills the field, and the saved source opens the System log (2000 lines)
 - [x] Docs: CHANGELOG · GOTCHAS
 - **Notes:** No headless test: in `egui_kittest` the list is drawn on top with the old code too, with an accessibility click and with a real press and release on separate frames, so a test there passed before the fix and was dropped rather than kept as false evidence. What in the running app lifts the modal over the list was not found; the sublayer holds whatever does. Test stays open for that reason.
@@ -198,7 +198,7 @@ Change Request : CR-0112
 - **Scope:** the Windows Event Log form picks Application, System or Security with buttons; it becomes a dropdown
 - [x] Test: the form offers the channels in a dropdown and no channel buttons (`hyperstack` `logs_tests::the_event_log_channel_is_a_dropdown`)
 - [x] Change: the log-name field is a `form::pick_field` of Application, System and Security, still typed for any other log
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2508 passed, 0 failed) · deny · --self-test, 2026-12-15; CI run 2975 green at a4c42f6
 - [ ] App: `--data-dir` on a scratch folder — Add Source → Windows Event Log: the channel dropdown, each channel opens
 - [x] Docs: docs/tools/logs.md · CHANGELOG
 - **Notes:** A `pick_field`, not a plain dropdown: Windows has many more logs than the three (Setup, Forwarded Events, every application's own), and the field took any name before. App (2026-12-15): the field and its caret, the three in the list (drawn behind the dialog until BUG-0141), System picked fills the field, and the saved source opens the System log, 2000 lines. Application and Security were not opened, so App stays open.
@@ -209,7 +209,7 @@ Change Request : CR-0112
 - **Scope:** Logs' Add Source with Local File is taller than the other kinds' forms, with empty space under its rows; the same excess height in any other activity's popup dialog is fixed with it
 - [x] Test: Add Source's Local File dialog is no taller than its content needs (`hyperstack` `logs_tests::every_add_source_kind_is_as_tall_as_its_form`: HTTP and Elasticsearch opened 15 and 36 px too tall before the fix; `hs-ui` `layout_standard::a_dialog_that_shrinks_is_as_tall_as_what_it_shows`: 224 px under the buttons against 7 over the title before, even after; `no_modal_centres_its_buttons_in_the_room_left` reads every modal)
 - [x] Fix: every modal's button row (65, in 21 files) goes through `hs_ui::dialog::button_row`, one field high; S3 and Database key their one modal by the dialog it shows
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2508 passed, 0 failed) · deny · --self-test, 2026-12-15; CI run 2975 green at a4c42f6
 - [ ] App: `--data-dir` on a scratch folder — Add Source with each kind, and the other activities' dialogs found: each as tall as its content
 - [x] Docs: CHANGELOG · GOTCHAS · .claude/rules/ui.md
 - **Notes:** Two causes. A modal lays out in last frame's size and a bare right-to-left button row took all of it, so a dialog that had been tall for one frame stayed so - the excess the owner saw, in every activity's dialogs. And S3 and Database drew all their dialogs in one modal each, so each opened at the size of the one before. The Local File height the owner saw on v0.173.13 also had BUG-0136's half in it (each kind keeping the last kind's box), fixed in eefe215, after that build. App (2026-12-15, release build): Add Source with Local File, HTTP Server and Windows Event Log each ends just under its buttons, and shrinks when its hint goes; the vault's Create dialog too. The other seven kinds were not opened in the app (the kittest measures all ten), so App stays open.

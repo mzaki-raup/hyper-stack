@@ -150,13 +150,69 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.22.1
+Version : v0.22.2
 Features : FEAT-0176
-Bugs : BUG-0138
-Change Request : CR-0111
+Bugs : BUG-0141
+Change Request : CR-0112
 ```
 
 ---
+
+## v0.22.2 — In-Progress
+
+> The owner, 2026-12-14: "In logs Activity, when delete source, why it not
+> delete tab for that source? Please fix it and fix all other activities
+> when delete the connection, it still open the tab of that connection.
+> Another thing, for windows event log, use drop down menu for
+> application, System, security instead of button. … In Logs Activity, why
+> is the popup dialog for add Source -> Local File is higher than other
+> source type form? Please fix it and all other activities that have
+> excessive popup dialog height."
+
+### BUG-0139 · Deleting a saved source or connection leaves its open tabs
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md (tabs), .claude/rules/ui.md
+- **Source:** owner, 2026-12-14 (above)
+- **Scope:** in Logs, deleting a saved source leaves the tab opened from it; in every other activity, deleting a connection leaves its tabs open on a connection that no longer exists. A deleted source or connection closes the tabs bound to it, in every activity
+- [x] Test: a tab opened from a saved source or connection is closed when that source or connection is deleted (`hyperstack` `logs_tests::deleting_a_saved_source_closes_the_tab_opened_from_it`: the sidebar's Delete Source asks the shell to close the tab's key, and a tab opened by hand on the same file answers none; `app::tests::a_deleted_saved_item_closes_its_tabs_and_those_under_it` for the key match)
+- [x] Fix: `Tool::saved_item` names what a tab shows and `Action::CloseTabsShowing` closes every tab showing it or something under it - Logs sources and investigations, ETL projects (sidebar and Settings), API requests, folders, collections and libraries, Scratchpad notes and folders, Git host credentials in Settings
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a Logs saved source and a connection in another activity, each with its tab open, deleted: the tab closes
+- [x] Docs: CHANGELOG · GOTCHAS · docs/04 · .claude/rules/ui.md
+- **Notes:** Connections already closed their tabs: every sidebar's Remove From List and Settings go through the shell's `close_tabs_for_connection`. The gaps were saved things a tool deletes itself, which had no way to reach another tab (`CloseSelf` closes the active one). A Database saved query is a sub-tab of a query tab and is renamed Untitled in place, so it was left; Containers configs, CLI profiles, snippets, favourites and Graphics recents have no tab of their own. Found with it: a Logs tab opened from an investigation lost the investigation's name (`open_spec` cleared it after it was set), fixed. App (2026-12-15, release build of the fix): Add Source → Windows Event Log saved as a source opened its tab and its sidebar row; the background driver here cannot open an egui right-click menu, so Delete Source from the sidebar was not clicked in the app - the kittest above clicks it through the real sidebar and confirmation. App stays open for the owner's mouse.
+
+### BUG-0141 · A field's list opens behind the dialog it is in
+- **State:** In-Progress · **Spec:** .claude/rules/ui.md (*Fields, lists and cards*: `form::pick_field`)
+- **Source:** found 2026-12-15 checking CR-0112 in the running app: Add Source → Windows Event Log, the Log field's caret opened Application, System and Security behind the dialog, only the ends of the words showing past its right edge
+- **Scope:** the lists of `form::pick_field`, `form::pick_list`, `datefield::date_field` and `form::icon_menu` are popups on the same layer order as a modal; opened from inside one, the modal was drawn over them. Every such list opened from a dialog is drawn above it
+- [x] Found in the running app (above)
+- [ ] Test: a list opened from a field in a dialog is drawn above the dialog
+- [x] Fix: `form::popup_above` makes the popup a sublayer of the layer it opened from when both share an order (a modal and its popup), so egui draws it straight above its parent every frame; used by the four helpers
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder (debug build of the fix) — Add Source → Windows Event Log, the caret: Application, System and Security drawn whole over the dialog; System picked fills the field, and the saved source opens the System log (2000 lines)
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** No headless test: in `egui_kittest` the list is drawn on top with the old code too, with an accessibility click and with a real press and release on separate frames, so a test there passed before the fix and was dropped rather than kept as false evidence. What in the running app lifts the modal over the list was not found; the sublayer holds whatever does. Test stays open for that reason.
+
+### CR-0112 · Logs: the Windows Event Log channel is a dropdown
+- **State:** In-Progress · **Spec:** docs/tools/logs.md (Windows Event Log), .claude/rules/ui.md (*The right component for the value*: one of a fixed set is a dropdown)
+- **Source:** owner, 2026-12-14 (above)
+- **Scope:** the Windows Event Log form picks Application, System or Security with buttons; it becomes a dropdown
+- [x] Test: the form offers the channels in a dropdown and no channel buttons (`hyperstack` `logs_tests::the_event_log_channel_is_a_dropdown`)
+- [x] Change: the log-name field is a `form::pick_field` of Application, System and Security, still typed for any other log
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — Add Source → Windows Event Log: the channel dropdown, each channel opens
+- [x] Docs: docs/tools/logs.md · CHANGELOG
+- **Notes:** A `pick_field`, not a plain dropdown: Windows has many more logs than the three (Setup, Forwarded Events, every application's own), and the field took any name before. App (2026-12-15): the field and its caret, the three in the list (drawn behind the dialog until BUG-0141), System picked fills the field, and the saved source opens the System log, 2000 lines. Application and Security were not opened, so App stays open.
+
+### BUG-0140 · Dialogs taller than their content (Logs Add Source → Local File, and others)
+- **State:** In-Progress · **Spec:** .claude/rules/ui.md (Layout and controls standard)
+- **Source:** owner, 2026-12-14 (above)
+- **Scope:** Logs' Add Source with Local File is taller than the other kinds' forms, with empty space under its rows; the same excess height in any other activity's popup dialog is fixed with it
+- [x] Test: Add Source's Local File dialog is no taller than its content needs (`hyperstack` `logs_tests::every_add_source_kind_is_as_tall_as_its_form`: HTTP and Elasticsearch opened 15 and 36 px too tall before the fix; `hs-ui` `layout_standard::a_dialog_that_shrinks_is_as_tall_as_what_it_shows`: 224 px under the buttons against 7 over the title before, even after; `no_modal_centres_its_buttons_in_the_room_left` reads every modal)
+- [x] Fix: every modal's button row (65, in 21 files) goes through `hs_ui::dialog::button_row`, one field high; S3 and Database key their one modal by the dialog it shows
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — Add Source with each kind, and the other activities' dialogs found: each as tall as its content
+- [x] Docs: CHANGELOG · GOTCHAS · .claude/rules/ui.md
+- **Notes:** Two causes. A modal lays out in last frame's size and a bare right-to-left button row took all of it, so a dialog that had been tall for one frame stayed so - the excess the owner saw, in every activity's dialogs. And S3 and Database drew all their dialogs in one modal each, so each opened at the size of the one before. The Local File height the owner saw on v0.173.13 also had BUG-0136's half in it (each kind keeping the last kind's box), fixed in eefe215, after that build. App (2026-12-15, release build): Add Source with Local File, HTTP Server and Windows Event Log each ends just under its buttons, and shrinks when its hint goes; the vault's Create dialog too. The other seven kinds were not opened in the app (the kittest measures all ten), so App stays open.
 
 ## v0.22.1 — Done 2026-12-10
 
@@ -758,16 +814,16 @@ Change Request : CR-0111
 - **Notes:** the check is a size-0 search with the query alone rather than `_validate/query`, which needs another privilege on a read-only key and answers "valid: false" without the server's sentence. On the bench (2026-12-14, curl) the ranged search answered 0 hits with no error, the query alone 400 "Failed to parse query [level:(error AND]", a good query 200. Load Older cannot meet a bad query any more: after a failed first read it is disabled (`logs-elastic-older-wait`), so `drain_older` was left as it was; its toasts for other failures are unchanged. The App box's "and on Load Older" is therefore that it is disabled. The app check used a scratch stand-in cluster, not `hs-logs`, so no credential was typed into the app. `tool-logs --test elastic_live` passed against the bench (3 of 3, 2026-12-14, through an SSH tunnel).
 
 ### BUG-0136 · Logs: after an Elasticsearch source, Add Source's Source dropdown does not open
-- **State:** In-Progress · **Spec:** docs/tools/logs.md §4 (Add Source), docs/tools/elk.md §5
+- **State:** Completed · **Spec:** docs/tools/logs.md §4 (Add Source), docs/tools/elk.md §5
 - **Source:** seen on screen 2026-12-14 while checking FEAT-0168's App box, three times in two runs of the app (the debug build of ba201c5, the window at its minimum, 1736 x 900)
 - **Scope:** once an Elasticsearch source has been opened from Add Source, the next Add Source opens at the Elasticsearch form's height (its top at about y 130 instead of 315) with Local File chosen, and a click on the Source dropdown opens nothing - its arrow neither - while the Format dropdown in the same dialog opens its list. Cancel and Add Source again do not clear it; a restart of the app does. Not yet read in the code: whether the dialog's remembered size, the dropdown's id or its popup's place is the cause
 - [x] Seen on screen (above)
 - [x] Test: Add Source opened again after a switch to Elasticsearch and Cancel is its own size (`hyperstack` `logs_tests::add_source_opens_at_its_own_size_after_a_kind_switch`: without the fix the dialog's top was at 182 instead of 364; passes with it). The dropdown half has no test: see Notes
 - [x] Fix: the dialog's size. A kind picked in the dropdown drew the new kind's form in the same frame inside the old kind's modal, which kept that size; the switch frame now stops and the new kind is drawn next frame in its own modal (705dd3c, the input change in it taken out again before merge). The dropdown half is not changed in the app: see Notes
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2502 passed, 0 failed) · deny · --self-test, 2026-12-14 at 2666aec
-- [ ] App: `--data-dir` on a scratch folder — seen 2026-12-14: a switch to Elasticsearch, Cancel and Add Source again opens the dialog at its own size (top at y 315, as on first opening). Open: the Source list opening on a real mouse click after a kind switch and Cancel (the owner's hand; see Notes)
+- [x] App: `--data-dir` on a scratch folder — seen 2026-12-14: a switch to Elasticsearch, Cancel and Add Source again opens the dialog at its own size (top at y 315, as on first opening); and the owner, 2026-12-14, with a real mouse after a kind switch and Cancel: "The list show."
 - [x] Docs: CHANGELOG · GOTCHAS (the size; the existing *Headless and GUI Testing* entry on the hidden list, now naming this item)
-- **Notes:** the Test box is reworded from the one filed, which asked for an `egui_kittest` test that the Source list opens. **The dropdown half** is the one *docs/GOTCHAS.md → Headless and GUI Testing* recorded on 2026-12-08 ("A synthetic click can leave a dropdown under its dialog"): when a click's press and release reach egui in one frame, as the driver posts them, a list used in an earlier opening of the dialog opens under it (a log of the layer order in the running app showed the list's layer below the modal's). Five kittest models did not reproduce it. A fix that split such clicks over two frames in the app's input hook worked in the running app, but it changed how every click reaches egui for a case only seen with posted input, against that entry's "the app is not changed for it", so it was taken out before merge. Whether a real mouse or a touchpad tap hits it is not known: the driver's slow clicks (press, a wait, release) opened no list at all, a never-used one included, so they cannot stand in for a hand. If the owner sees the Source list not open with a mouse, the input split (two frames per click) is the fix to bring back.
+- **Notes:** the Test box is reworded from the one filed, which asked for an `egui_kittest` test that the Source list opens. **The dropdown half** is the one *docs/GOTCHAS.md → Headless and GUI Testing* recorded on 2026-12-08 ("A synthetic click can leave a dropdown under its dialog"): when a click's press and release reach egui in one frame, as the driver posts them, a list used in an earlier opening of the dialog opens under it (a log of the layer order in the running app showed the list's layer below the modal's). Five kittest models did not reproduce it. A fix that split such clicks over two frames in the app's input hook worked in the running app, but it changed how every click reaches egui for a case only seen with posted input, against that entry's "the app is not changed for it", so it was taken out before merge. Whether a real mouse or a touchpad tap hits it is not known: the driver's slow clicks (press, a wait, release) opened no list at all, a never-used one included, so they cannot stand in for a hand. The owner's mouse opened the list (2026-12-14), so the app stays as it is; the input split (two frames per click) is the fix to bring back if a touchpad or other input ever shows it.
 
 ### BUG-0137 · NoSQL: an Elasticsearch tab restored before the vault is unlocked comes back as a document-store tab
 - **State:** Completed · **Spec:** docs/tools/elk.md §6, .claude/rules/ui.md (*A product wears its real mark, everywhere*, *The work-pane header wears the tab's mark*)
@@ -1472,7 +1528,7 @@ Change Request : CR-0111
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2502 passed, 0 failed) · deny · --self-test, 2026-12-14 at 2666aec
 - [ ] App: `--data-dir ./tmp-data` — MailHog's Mark Read hovered shows "This server keeps no read flag, so messages cannot be marked read or unread." (the driver cannot hover: the pointer)
 - [x] Docs: CHANGELOG · GOTCHAS
-- **Notes:** Email was the only place that passed a refusal to `.tip`. `tool-idm` (`common.rs` `write_button`, `ui/tab.rs`) and `tool-queue` already use `tip_disabled`; every call of `tool-db`'s `btn` helper (`lib.rs`, Run, Run Script, Cancel, Explain, Prettify, Commit, Rollback, Save Query) passes what the button does, not why it is off, so egui's not drawing it on a disabled Cancel is the usual case and was left. App stays open: the driver here works the window from behind and cannot hover, so the tooltip on screen needs the owner's pointer; the kittest hovers it.
+- **Notes:** Email was the only place that passed a refusal to `.tip`. `tool-idm` (`common.rs` `write_button`, `ui/tab.rs`) and `tool-queue` already use `tip_disabled`; every call of `tool-db`'s `btn` helper (`lib.rs`, Run, Run Script, Cancel, Explain, Prettify, Commit, Rollback, Save Query) passes what the button does, not why it is off, so egui's not drawing it on a disabled Cancel is the usual case and was left. App stays open: the driver here works the window from behind and cannot hover, so the tooltip on screen needs the owner's pointer; the kittest hovers it. The owner's hover (2026-12-14, "there is no tooltip") was on the installed v0.173.13, built from 381f754, before the fix (fb82ffc); it waits for a hover on the release built from eefe215 or later.
 
 ## v0.11.0 — Done 2026-11-30
 

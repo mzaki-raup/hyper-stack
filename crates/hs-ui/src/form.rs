@@ -540,7 +540,7 @@ pub fn pick_field_width(
         let mut r = text_field_width(ui, value, hint, w);
         let caret = icon_button(ui, theme, crate::icons::CARET_DOWN, 14.0, false);
         let mut chosen = false;
-        egui::Popup::menu(&caret).show(|ui| {
+        let list = egui::Popup::menu(&caret).show(|ui| {
             ui.set_min_width(w);
             egui::ScrollArea::vertical()
                 .max_height(240.0)
@@ -554,6 +554,7 @@ pub fn pick_field_width(
                     }
                 });
         });
+        popup_above(ui, list);
         if chosen {
             r.mark_changed();
         }
@@ -585,7 +586,7 @@ pub fn multi_pick_field_width(
         let mut r = text_field_width(ui, value, hint, w);
         let caret = icon_button(ui, theme, crate::icons::CARET_DOWN, 14.0, false);
         let mut changed = false;
-        egui::Popup::menu(&caret)
+        let list = egui::Popup::menu(&caret)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 ui.set_min_width(w);
@@ -603,6 +604,7 @@ pub fn multi_pick_field_width(
                         }
                     });
             });
+        popup_above(ui, list);
         if changed {
             r.mark_changed();
         }
@@ -1330,8 +1332,24 @@ pub fn icon_menu(
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
     let r = icon_button(ui, theme, icon, size, active);
-    egui::Popup::menu(&r).show(add_contents);
+    let menu = egui::Popup::menu(&r).show(add_contents);
+    popup_above(ui, menu);
     r
+}
+
+/// Keeps a popup opened from `ui` drawn above it. A list opened from a
+/// field inside a modal was drawn behind the modal - in the running app,
+/// the press on the caret lifted the modal over the list it opened
+/// (BUG-0141). A sublayer is drawn straight above its parent every frame;
+/// egui allows one only between layers of the same order, so outside a
+/// modal (a panel under a popup) nothing changes.
+pub fn popup_above<R>(ui: &egui::Ui, shown: Option<egui::InnerResponse<R>>) {
+    if let Some(r) = shown {
+        let (parent, child) = (ui.layer_id(), r.response.layer_id);
+        if parent != child && parent.order == child.order {
+            ui.ctx().set_sublayer(parent, child);
+        }
+    }
 }
 
 /// A toggle that is always visibly a button.

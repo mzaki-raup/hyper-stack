@@ -1945,7 +1945,7 @@ pub(crate) fn confirm_ui(
         ui.add_space(6.0);
         ui.label(body);
         ui.add_space(10.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        hs_ui::dialog::button_row(ui, |ui| {
             let yes = if danger {
                 hs_ui::form::danger_button(
                     ui,

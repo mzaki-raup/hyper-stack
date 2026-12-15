@@ -30,6 +30,23 @@ look for it in `crates/hs-ui/src/` first.
 - **Saved items can be deleted from their list:** a saved query, request,
   command, source or any saved thing has Delete in its right-click menu,
   behind a confirmation, in every activity (CR-0067).
+- **A deleted thing takes its tabs with it:** deleting a connection or
+  any saved item that opens in a tab of its own - a Logs source or
+  investigation, an ETL project, an API request, folder, collection or
+  library, a note, a Git host's credential - closes every tab showing it
+  (and those under it: a collection's requests, a folder's notes), from
+  wherever it was deleted, sidebar or Settings. A tool names the item its
+  tab shows in `Tool::saved_item` and deletes with
+  `Action::CloseTabsShowing`; a tab opened by hand on the same file is
+  not the saved item and stays (owner, 2026-12-14) (BUG-0139).
+- **A dialog is as tall as what it shows:** a modal remembers its size,
+  so a dialog whose content changes - a kind picker, one modal for
+  several dialogs - keys each content to a modal of its own (the kind in
+  its `Id`); a short form never opens in the box of a taller one. A
+  dialog's row of buttons is `hs_ui::dialog::button_row`, one field high,
+  never a bare right-to-left `with_layout`, which fills the modal's
+  leftover room and holds it at its tallest (owner, 2026-12-14)
+  (BUG-0136, BUG-0140).
 - **A label is shown whole:** a button or card that shrinks to fit a row
   never goes narrower than its longest label; past that the row wraps.
   An ellipsis is only for user data that can be any length, never for

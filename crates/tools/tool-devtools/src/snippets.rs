@@ -398,7 +398,7 @@ pub fn ui(state: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
             );
             form::hint(ui, theme, &s.t("dt-snippets-placeholder-hint"));
             ui.add_space(10.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            hs_ui::dialog::button_row(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = form::BUTTON_GAP;
                 let ready = !draft.name.trim().is_empty() && !draft.body.trim().is_empty();
                 if ui

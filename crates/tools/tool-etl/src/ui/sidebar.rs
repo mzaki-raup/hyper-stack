@@ -108,6 +108,10 @@ pub fn show(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) -> bool
                         super::dashboard::FIGURES.lock().remove(&id);
                         crate::recent::forget_project(s, &id);
                         project::notify_changed(s);
+                        // Its tabs go with it (BUG-0139).
+                        cx.actions.push(Action::CloseTabsShowing {
+                            item: super::project_uri(&id),
+                        });
                     }
                     Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
                 }

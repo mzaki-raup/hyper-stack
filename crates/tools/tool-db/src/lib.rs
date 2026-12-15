@@ -2471,13 +2471,17 @@ impl DbTool {
         let manual_tx = self.state.manual_tx;
         let read_only = self.read_only_profile || (self.protected && !self.writes_unlocked);
         // A modal keeps the size it had: the schema and database dialogs
-        // differ in height, so each kind is a modal of its own.
+        // differ in height, so each kind is a modal of its own - and so is
+        // every other dialog, which shared one and opened at the tallest
+        // one's size (BUG-0140).
         let salt: u8 = match dialog {
             Dialog::Container { kind, .. } => 1 + *kind as u8,
             _ => 0,
         };
-        let modal =
-            egui::Modal::new(egui::Id::new(("db-dialog", self.id, salt))).show(ui.ctx(), |ui| {
+        let kind = std::mem::discriminant(&*dialog);
+        let modal = egui::Modal::new(egui::Id::new(("db-dialog", self.id, kind, salt))).show(
+            ui.ctx(),
+            |ui| {
                 ui.set_width(520.0);
                 match dialog {
                     Dialog::Confirm {
@@ -2521,7 +2525,7 @@ impl DbTool {
                         }
                         ui.add_space(10.0);
                         let allowed = need.as_ref().is_none_or(|n| typed.trim() == n);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        hs_ui::dialog::button_row(ui, |ui| {
                             if ui
                                 .add_enabled(
                                     allowed,
@@ -2851,7 +2855,7 @@ impl DbTool {
                         let can = imp.columns.is_some()
                             && imp.preview.is_ok()
                             && imp.mapping.iter().any(Option::is_some);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        hs_ui::dialog::button_row(ui, |ui| {
                             if ui
                                 .add_enabled(
                                     can,
@@ -2897,7 +2901,7 @@ impl DbTool {
                         );
                         ui.checkbox(null, s.t("db-edit-null"));
                         ui.add_space(12.0);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        hs_ui::dialog::button_row(ui, |ui| {
                             if form::primary_button(
                                 ui,
                                 theme,
@@ -2935,7 +2939,7 @@ impl DbTool {
                                 );
                             });
                         ui.add_space(12.0);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        hs_ui::dialog::button_row(ui, |ui| {
                             if form::primary_button(
                                 ui,
                                 theme,
@@ -3074,7 +3078,7 @@ impl DbTool {
                         let ready = runnable
                             && !read_only
                             && (kind != ContainerKind::Drop || name.trim() == target.as_str());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        hs_ui::dialog::button_row(ui, |ui| {
                             let label = format!("{} {}", ph::CHECK, s.t("db-designer-apply"));
                             let apply = ui
                                 .add_enabled_ui(ready, |ui| {
@@ -3121,7 +3125,7 @@ impl DbTool {
                         }
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         ui.add_space(10.0);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        hs_ui::dialog::button_row(ui, |ui| {
                             if (form::primary_button(
                                 ui,
                                 theme,
@@ -3221,7 +3225,7 @@ impl DbTool {
                                 );
                             });
                         ui.add_space(12.0);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        hs_ui::dialog::button_row(ui, |ui| {
                             if form::primary_button(
                                 ui,
                                 theme,
@@ -3328,7 +3332,7 @@ impl DbTool {
                             ui.colored_label(theme.error, e);
                         }
                         ui.add_space(12.0);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        hs_ui::dialog::button_row(ui, |ui| {
                             let ready = !conn_id.is_empty();
                             // The form button: its accessible name is the
                             // label alone, without the glyph.
@@ -3444,7 +3448,7 @@ impl DbTool {
                                 });
                         }
                         ui.add_space(12.0);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        hs_ui::dialog::button_row(ui, |ui| {
                             if !diffs.is_empty()
                                 && migration.is_none()
                                 && form::primary_button(
@@ -3562,7 +3566,7 @@ impl DbTool {
                                 });
                         }
                         ui.add_space(12.0);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        hs_ui::dialog::button_row(ui, |ui| {
                             if !diffs.is_empty()
                                 && migration.is_none()
                                 && form::primary_button(
@@ -3598,7 +3602,8 @@ impl DbTool {
                         });
                     }
                 }
-            });
+            },
+        );
         if modal.should_close() {
             close = true;
         }

@@ -209,6 +209,15 @@ impl Item {
             Item::Folder(f) => f.name = name.to_string(),
         }
     }
+
+    /// The ids of every request this item is or holds, so deleting a
+    /// folder can close each of its requests' tabs (BUG-0139).
+    pub fn request_ids(&self) -> Vec<String> {
+        match self {
+            Item::Request(r) => vec![r.id.clone()],
+            Item::Folder(f) => f.items.iter().flat_map(Item::request_ids).collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

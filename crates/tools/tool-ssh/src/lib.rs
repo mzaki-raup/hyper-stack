@@ -929,7 +929,7 @@ impl SshTool {
             ui.add_space(4.0);
             ui.monospace(format!("{} {}", p.algorithm, p.fingerprint));
             ui.add_space(12.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            hs_ui::dialog::button_row(ui, |ui| {
                 let trust_label = if p.changed.is_some() {
                     format!("{} {}", ph::SHIELD_WARNING, s.t("ssh-hostkey-retrust"))
                 } else {
@@ -973,7 +973,7 @@ impl SshTool {
                     done = true;
                 }
                 ui.add_space(10.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                hs_ui::dialog::button_row(ui, |ui| {
                     if form::primary_button(ui, theme, &format!("{} {}", ph::CHECK, s.t("ok")))
                         .clicked()
                     {
@@ -1018,7 +1018,7 @@ impl SshTool {
                     done = true;
                 }
                 ui.add_space(10.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                hs_ui::dialog::button_row(ui, |ui| {
                     if form::primary_button(ui, theme, &format!("{} {}", ph::CHECK, s.t("ok")))
                         .clicked()
                     {
@@ -1060,7 +1060,7 @@ impl SshTool {
                     done = true;
                 }
                 ui.add_space(10.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                hs_ui::dialog::button_row(ui, |ui| {
                     if form::primary_button(ui, theme, &format!("{} {}", ph::CHECK, s.t("ok")))
                         .clicked()
                     {
@@ -1484,7 +1484,7 @@ impl SshTool {
                 .color(theme.text_muted),
             );
             ui.add_space(12.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            hs_ui::dialog::button_row(ui, |ui| {
                 if form::primary_button(ui, theme, &format!("{} {}", ph::FLOPPY_DISK, s.t("save")))
                     .clicked()
                 {

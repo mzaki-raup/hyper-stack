@@ -529,6 +529,14 @@ impl Tool for EtlTool {
         self.server.as_ref().map(|v| v.conn_id.as_str())
     }
 
+    /// A project's tab, so deleting the project closes it (BUG-0139).
+    fn saved_item(&self) -> Option<String> {
+        if self.server.is_some() {
+            return None;
+        }
+        self.state.project_id.as_deref().map(project_uri)
+    }
+
     fn header(&self) -> Option<hs_core::tool::ToolHeader> {
         if let Some(server) = &self.server {
             return server.header();

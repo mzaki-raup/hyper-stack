@@ -2099,7 +2099,7 @@ impl RedisTool {
                         ui.add(form::line_edit(typed));
                     }
                     ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         let allowed = n > 0
                             && (!need_typed || typed.as_str() == prefix.as_deref().unwrap_or(""));
                         if ui
@@ -2185,7 +2185,7 @@ impl RedisTool {
                         ui.add(form::line_edit(typed));
                     }
                     ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         let allowed = n > 0 && (!need_typed || typed.as_str() == pattern.as_str());
                         if ui
                             .add_enabled(allowed, egui::Button::new(format!("{verb_glyph} {verb}")))
@@ -2228,7 +2228,7 @@ impl RedisTool {
                     ui.add_space(6.0);
                     ui.label(s.i18n.t_args("redis-kill-body", &[("id", id.as_str())]));
                     ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         if ui
                             .button(format!("{} {}", ph::SKULL, s.t("redis-client-kill")))
                             .clicked()
@@ -2265,7 +2265,7 @@ impl RedisTool {
                     ui.add_space(6.0);
                     ui.add(form::line_edit(to));
                     ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         if form::primary_button(
                             ui,
                             &theme,
@@ -2303,7 +2303,7 @@ impl RedisTool {
                     form::hint(ui, &theme, &s.t("redis-ttl-body"));
                     ui.add(form::line_edit(text));
                     ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         if form::primary_button(
                             ui,
                             &theme,
@@ -2367,7 +2367,7 @@ impl RedisTool {
                         ui.end_row();
                     });
                     ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         if form::primary_button(
                             ui,
                             &theme,
@@ -2457,7 +2457,7 @@ impl RedisTool {
                         ui.end_row();
                     });
                     ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         if form::primary_button(
                             ui,
                             &theme,
@@ -2569,7 +2569,7 @@ impl RedisTool {
                         ui.add(form::line_edit(typed));
                     }
                     ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         let allowed = !self.protected || typed.as_str() == self.env_name;
                         if ui
                             .add_enabled(

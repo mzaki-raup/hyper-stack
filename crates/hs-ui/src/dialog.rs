@@ -51,6 +51,20 @@ impl<'a> ConfirmLabels<'a> {
     }
 }
 
+/// A dialog's button row: right to left, one field high. A modal lays out
+/// in last frame's size, and a bare right-to-left `with_layout` takes all
+/// the height left in it and centres its buttons there - so a dialog that
+/// was once tall (a long message, a hint, its first sizing frame) never
+/// shrank back, its buttons floating in empty room (BUG-0140). Every
+/// modal's row of buttons goes through here.
+pub fn button_row<R>(
+    ui: &mut egui::Ui,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let size = egui::vec2(ui.available_width(), crate::form::field_height(ui));
+    ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), add)
+}
+
 /// A yes/no modal. Returns `Ok`/`Cancel` on the frame the user decides.
 /// Pass plain labels; the dialog adds the glyphs ([`ConfirmLabels`]).
 // Eight labelled arguments read better than a struct for a one-call helper.
@@ -72,7 +86,7 @@ pub fn confirm(
         ui.add_space(6.0);
         ui.label(body);
         ui.add_space(12.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        crate::dialog::button_row(ui, |ui| {
             // Both buttons an icon and a label at the standard size; the
             // accessible name stays the label alone (CR-0063).
             let labels = ConfirmLabels::new(ok_label, cancel_label, danger);
@@ -120,7 +134,7 @@ pub fn three_way(
         ui.add_space(6.0);
         ui.label(body);
         ui.add_space(12.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        crate::dialog::button_row(ui, |ui| {
             let primary =
                 egui::Button::new(egui::RichText::new(primary_label).color(egui::Color32::WHITE))
                     .fill(theme.accent)
@@ -226,7 +240,7 @@ pub fn password(
             });
             return;
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        crate::dialog::button_row(ui, |ui| {
             let ok = egui::Button::new(egui::RichText::new(labels.ok).color(egui::Color32::WHITE))
                 .fill(theme.accent)
                 .corner_radius(CornerRadius::same(4));
@@ -299,7 +313,7 @@ pub fn typed_confirm(
         r.request_focus();
         ui.add_space(12.0);
         let matches = typed_matches(typed, text.name);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        crate::dialog::button_row(ui, |ui| {
             let labels = ConfirmLabels::new(text.ok_label, text.cancel_label, true);
             let ok = egui::Button::new(
                 egui::RichText::new(format!("{} {}", labels.ok_glyph, labels.ok))

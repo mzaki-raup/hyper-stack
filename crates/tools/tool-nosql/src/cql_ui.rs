@@ -380,7 +380,7 @@ impl CqlConsole {
             ui.add_space(form::ROW_GAP);
             ui.label(s.t("nosql-cql-history-clear-body"));
             ui.add_space(form::ROW_GAP);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            hs_ui::dialog::button_row(ui, |ui| {
                 if form::danger_button(
                     ui,
                     theme,

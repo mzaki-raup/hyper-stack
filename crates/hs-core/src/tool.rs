@@ -165,6 +165,13 @@ pub enum Action {
         tab_id: u64,
     },
     CloseSelf,
+    /// A saved item was deleted: close every tab whose
+    /// [`Tool::saved_item`] is `item`, or lies under it (`item` followed
+    /// by `/`, so a deleted collection takes its requests' tabs). Any
+    /// tab, not only the active one (BUG-0139).
+    CloseTabsShowing {
+        item: String,
+    },
     Toast {
         level: ToastLevel,
         text: String,
@@ -459,6 +466,15 @@ pub trait Tool: Send {
     /// that connection (launcher chip, palette) focuses this tab instead of
     /// opening another one.
     fn current_connection(&self) -> Option<&str> {
+        None
+    }
+
+    /// The saved item (not a connection) this tab was opened from - a
+    /// saved log source, an ETL project, an API request, a note - as a
+    /// key its tool also uses in [`Action::CloseTabsShowing`] when the
+    /// item is deleted, so the tab goes with it (BUG-0139). `None` for a
+    /// tab that shows nothing saved.
+    fn saved_item(&self) -> Option<String> {
         None
     }
 

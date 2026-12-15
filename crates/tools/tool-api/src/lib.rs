@@ -366,6 +366,10 @@ impl ApiTool {
             c.library_refs.retain(|r| r != id);
         }
         self.announce(cx);
+        // Its tab goes with it (BUG-0139).
+        cx.actions.push(hs_core::tool::Action::CloseTabsShowing {
+            item: library_item(id),
+        });
     }
 
     /// The code of the library called `name` (or with that id), when it is
@@ -1865,6 +1869,19 @@ impl Tool for ApiTool {
             .collect()
     }
 
+    /// The request, collection or library this tab shows, so deleting it
+    /// closes the tab; a collection's key holds its requests' (BUG-0139).
+    fn saved_item(&self) -> Option<String> {
+        match &self.state.mode {
+            TabMode::Library(id) => Some(library_item(id)),
+            TabMode::Manage(cid) => Some(collection_item(cid)),
+            TabMode::Request => match (&self.state.collection, &self.state.request_id) {
+                (Some(c), Some(r)) => Some(request_item(c, r)),
+                _ => None,
+            },
+        }
+    }
+
     fn current_uri(&self) -> Option<String> {
         match &self.state.mode {
             TabMode::Library(id) => return Some(format!("api://library/{id}")),
@@ -2142,6 +2159,22 @@ fn libraries_after_change(
         *slot = own.clone();
     }
     on_disk
+}
+
+/// The saved-item key of a collection (its Manage tab), under which its
+/// requests' keys lie, so deleting it closes them all (BUG-0139).
+fn collection_item(c: &str) -> String {
+    format!("api://{c}")
+}
+
+/// The saved-item key of the request `r` of collection `c`.
+fn request_item(c: &str, r: &str) -> String {
+    format!("{}/{r}", collection_item(c))
+}
+
+/// The saved-item key of a package library's tab.
+fn library_item(id: &str) -> String {
+    format!("api://library/{id}")
 }
 
 #[cfg(test)]

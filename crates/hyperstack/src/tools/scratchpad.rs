@@ -199,6 +199,11 @@ fn notes_dir(s: &Services) -> PathBuf {
     s.workspace.read().root().join("notes")
 }
 
+/// The saved-item key of the tab showing note `id` (BUG-0139).
+fn note_item(id: &str) -> String {
+    format!("note://{id}")
+}
+
 fn note_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.md"))
 }
@@ -1427,6 +1432,12 @@ impl Scratchpad {
         if self.pins.len() != pins {
             let _ = save_pins(&root, &self.pins);
         }
+        // Every note's tab goes with the folder (BUG-0139).
+        for id in &inside {
+            cx.actions.push(hs_core::tool::Action::CloseTabsShowing {
+                item: note_item(id),
+            });
+        }
         self.forget(&root, parent_of(folder), &format!("/{}", leaf_of(folder)));
         self.collapsed.retain(|c| !is_within(folder, c));
         let _ = save_collapsed(&root, &self.collapsed);
@@ -1529,6 +1540,11 @@ impl Scratchpad {
             cx.toast(ToastLevel::Error, e.to_string());
             return;
         }
+        // Its tabs go with it, this one included (BUG-0139). The shell
+        // closes them after this returns, by which time its pin is gone.
+        cx.actions.push(hs_core::tool::Action::CloseTabsShowing {
+            item: note_item(id),
+        });
         if self.state.id.as_deref() == Some(id) {
             self.state.id = None;
             self.state.text.clear();
@@ -2272,6 +2288,11 @@ impl Tool for Scratchpad {
 
     fn current_uri(&self) -> Option<String> {
         self.state.id.as_ref().map(|id| format!("note://{id}"))
+    }
+
+    /// The note this tab shows, so deleting it closes the tab (BUG-0139).
+    fn saved_item(&self) -> Option<String> {
+        self.state.id.as_deref().map(note_item)
     }
 
     /// Every note, for Ctrl+P, with the folder it sits in as the subtitle.

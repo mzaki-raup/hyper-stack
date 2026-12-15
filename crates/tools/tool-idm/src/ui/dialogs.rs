@@ -240,7 +240,7 @@ fn review(
                 });
         }
         ui.add_space(form::ROW_GAP);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        hs_ui::dialog::button_row(ui, |ui| {
             if ui
                 .add_enabled_ui(!rows.is_empty(), |ui| {
                     form::primary_button(
@@ -322,7 +322,7 @@ fn reset_password(ctx: &egui::Context, theme: &Theme, s: &Services, mut r: Reset
             ui.colored_label(theme.error, s.t("idm-reset-mismatch"));
         }
         ui.add_space(form::ROW_GAP);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        hs_ui::dialog::button_row(ui, |ui| {
             if ui
                 .add_enabled_ui(!r.first.is_empty(), |ui| {
                     form::primary_button(
@@ -495,7 +495,7 @@ fn create(ctx: &egui::Context, theme: &Theme, s: &Services, mut c: Create) -> An
             Create::Role { form: f, .. } => !f.name.trim().is_empty(),
             Create::Client { form: f, .. } => !f.client_id.trim().is_empty(),
         };
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        hs_ui::dialog::button_row(ui, |ui| {
             if ui
                 .add_enabled_ui(ready, |ui| {
                     form::primary_button(ui, theme, &format!("{} {}", ph::PLUS, s.t("idm-create")))

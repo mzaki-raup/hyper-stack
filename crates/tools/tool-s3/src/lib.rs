@@ -296,6 +296,12 @@ enum DialogState {
     Policy,
 }
 
+/// The modal id of `dialog` on connection `conn`: one per kind of
+/// dialog, because a modal remembers its size (BUG-0140).
+fn dialog_id(conn: &Option<String>, dialog: &DialogState) -> egui::Id {
+    egui::Id::new(("s3-dialog", conn, std::mem::discriminant(dialog)))
+}
+
 /// What a native file dialog was asked for.
 enum S3Ask {
     /// Files to upload into this bucket.
@@ -1892,434 +1898,416 @@ impl S3Tool {
         let mut close = false;
         let mut keep_open = false;
         let mut action: Option<DialogAction> = None;
-        let modal = egui::Modal::new(egui::Id::new(("s3-dialog", self.state.conn_id.clone())))
-            .show(ui.ctx(), |ui| {
-                ui.set_width(460.0);
-                match dialog {
-                    DialogState::NewFolder(name) => {
-                        ui.heading(s.t("s3-new-folder"));
+        // Each kind of dialog is a modal of its own: a modal keeps the
+        // size it had, so a short one after a tall one opened as a few
+        // rows in a large empty box (BUG-0140).
+        let modal = egui::Modal::new(dialog_id(&self.state.conn_id, dialog)).show(ui.ctx(), |ui| {
+            ui.set_width(460.0);
+            match dialog {
+                DialogState::NewFolder(name) => {
+                    ui.heading(s.t("s3-new-folder"));
+                    ui.add_space(6.0);
+                    let r = ui.add(
+                        hs_ui::form::line_edit(name)
+                            .hint_text(s.t("s3-folder-name"))
+                            .desired_width(f32::INFINITY),
+                    );
+                    // Focus once when the dialog opens; Enter (which drops
+                    // the focus) creates.
+                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if name.is_empty() && !r.has_focus() {
+                        r.request_focus();
+                    }
+                    ui.add_space(10.0);
+                    hs_ui::dialog::button_row(ui, |ui| {
+                        if form::primary_button(
+                            ui,
+                            theme,
+                            &format!("{} {}", ph::PLUS, s.t("s3-create")),
+                        )
+                        .clicked()
+                            || enter
+                        {
+                            let n = name.clone();
+                            action = Some(Box::new(move |t, s| t.create_folder(s, &n)));
+                        }
+                        if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                DialogState::Delete {
+                    target,
+                    typed,
+                    guarded,
+                } => {
+                    let what = match target {
+                        Row::Folder(p) => p.clone(),
+                        Row::Object(o) => o.key.clone(),
+                    };
+                    ui.heading(s.t("s3-delete-title"));
+                    ui.add_space(6.0);
+                    let body = match target {
+                        Row::Folder(_) => "s3-delete-prefix-body",
+                        Row::Object(_) => "s3-delete-object-body",
+                    };
+                    ui.label(s.i18n.t_args(body, &[("name", &what), ("bucket", &bucket)]));
+                    let versioning = self.shared.lock().versioning;
+                    ui.label(
+                        egui::RichText::new(s.t(match versioning {
+                            Some(Versioning::Enabled) => "s3-versioning-on",
+                            Some(Versioning::Suspended) => "s3-versioning-suspended",
+                            _ => "s3-versioning-off",
+                        }))
+                        .color(theme.text_muted),
+                    );
+                    if *guarded {
                         ui.add_space(6.0);
-                        let r = ui.add(
-                            hs_ui::form::line_edit(name)
-                                .hint_text(s.t("s3-folder-name"))
+                        ui.label(s.i18n.t_args("s3-type-bucket", &[("bucket", &bucket)]));
+                        ui.add(
+                            hs_ui::form::line_edit(typed)
+                                .hint_text(&bucket)
                                 .desired_width(f32::INFINITY),
                         );
-                        // Focus once when the dialog opens; Enter (which drops
-                        // the focus) creates.
-                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        if name.is_empty() && !r.has_focus() {
-                            r.request_focus();
-                        }
-                        ui.add_space(10.0);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if form::primary_button(
-                                ui,
-                                theme,
-                                &format!("{} {}", ph::PLUS, s.t("s3-create")),
+                    }
+                    ui.add_space(10.0);
+                    let allowed = !*guarded || typed.trim() == bucket;
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                allowed,
+                                egui::Button::new(
+                                    egui::RichText::new(format!(
+                                        "{} {}",
+                                        ph::TRASH,
+                                        s.t("s3-delete")
+                                    ))
+                                    .color(egui::Color32::WHITE),
+                                )
+                                .fill(theme.error),
                             )
                             .clicked()
-                                || enter
-                            {
-                                let n = name.clone();
-                                action = Some(Box::new(move |t, s| t.create_folder(s, &n)));
-                            }
-                            if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
-                                close = true;
-                            }
-                        });
-                    }
-                    DialogState::Delete {
-                        target,
-                        typed,
-                        guarded,
-                    } => {
-                        let what = match target {
-                            Row::Folder(p) => p.clone(),
-                            Row::Object(o) => o.key.clone(),
-                        };
-                        ui.heading(s.t("s3-delete-title"));
-                        ui.add_space(6.0);
-                        let body = match target {
-                            Row::Folder(_) => "s3-delete-prefix-body",
-                            Row::Object(_) => "s3-delete-object-body",
-                        };
-                        ui.label(s.i18n.t_args(body, &[("name", &what), ("bucket", &bucket)]));
-                        let versioning = self.shared.lock().versioning;
-                        ui.label(
-                            egui::RichText::new(s.t(match versioning {
-                                Some(Versioning::Enabled) => "s3-versioning-on",
-                                Some(Versioning::Suspended) => "s3-versioning-suspended",
-                                _ => "s3-versioning-off",
-                            }))
-                            .color(theme.text_muted),
-                        );
-                        if *guarded {
-                            ui.add_space(6.0);
-                            ui.label(s.i18n.t_args("s3-type-bucket", &[("bucket", &bucket)]));
-                            ui.add(
-                                hs_ui::form::line_edit(typed)
-                                    .hint_text(&bucket)
-                                    .desired_width(f32::INFINITY),
-                            );
-                        }
-                        ui.add_space(10.0);
-                        let allowed = !*guarded || typed.trim() == bucket;
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(
-                                    allowed,
-                                    egui::Button::new(
-                                        egui::RichText::new(format!(
-                                            "{} {}",
-                                            ph::TRASH,
-                                            s.t("s3-delete")
-                                        ))
-                                        .color(egui::Color32::WHITE),
-                                    )
-                                    .fill(theme.error),
-                                )
-                                .clicked()
-                            {
-                                let t = target.clone();
-                                action = Some(Box::new(move |me, s| me.delete(s, t)));
-                            }
-                            if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
-                                close = true;
-                            }
-                        });
-                    }
-                    DialogState::Presign {
-                        key,
-                        put,
-                        expires,
-                        url,
-                    } => {
-                        ui.heading(s.t("s3-presign-title"));
-                        ui.add_space(4.0);
-                        ui.label(egui::RichText::new(format!("s3://{bucket}/{key}")).monospace());
-                        ui.add_space(6.0);
-                        let before = (*put, *expires);
-                        ui.horizontal(|ui| {
-                            hs_ui::form::selectable_value(ui, put, false, "GET");
-                            hs_ui::form::selectable_value(ui, put, true, "PUT");
-                            ui.separator();
-                            for (secs, label) in [
-                                (900u64, "15 min"),
-                                (3600, "1 h"),
-                                (86_400, "24 h"),
-                                (604_800, "7 days"),
-                            ] {
-                                hs_ui::form::selectable_value(ui, expires, secs, label);
-                            }
-                        });
-                        // Signed once per choice: the signature carries the
-                        // time, so re-signing every frame would flicker.
-                        if (url.is_empty() || before != (*put, *expires))
-                            && let Some(c) = &self.client
                         {
-                            *url =
-                                c.presign(if *put { "PUT" } else { "GET" }, &bucket, key, *expires);
+                            let t = target.clone();
+                            action = Some(Box::new(move |me, s| me.delete(s, t)));
                         }
-                        ui.add_space(6.0);
-                        let mut shown = url.clone();
+                        if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                DialogState::Presign {
+                    key,
+                    put,
+                    expires,
+                    url,
+                } => {
+                    ui.heading(s.t("s3-presign-title"));
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(format!("s3://{bucket}/{key}")).monospace());
+                    ui.add_space(6.0);
+                    let before = (*put, *expires);
+                    ui.horizontal(|ui| {
+                        hs_ui::form::selectable_value(ui, put, false, "GET");
+                        hs_ui::form::selectable_value(ui, put, true, "PUT");
+                        ui.separator();
+                        for (secs, label) in [
+                            (900u64, "15 min"),
+                            (3600, "1 h"),
+                            (86_400, "24 h"),
+                            (604_800, "7 days"),
+                        ] {
+                            hs_ui::form::selectable_value(ui, expires, secs, label);
+                        }
+                    });
+                    // Signed once per choice: the signature carries the
+                    // time, so re-signing every frame would flicker.
+                    if (url.is_empty() || before != (*put, *expires))
+                        && let Some(c) = &self.client
+                    {
+                        *url = c.presign(if *put { "PUT" } else { "GET" }, &bucket, key, *expires);
+                    }
+                    ui.add_space(6.0);
+                    let mut shown = url.clone();
+                    ui.add(
+                        egui::TextEdit::multiline(&mut shown)
+                            .desired_rows(4)
+                            .desired_width(f32::INFINITY)
+                            .font(egui::TextStyle::Monospace),
+                    );
+                    ui.label(egui::RichText::new(s.t("s3-presign-hint")).color(theme.text_muted));
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if form::primary_button(
+                            ui,
+                            theme,
+                            &format!("{} {}", ph::COPY, s.t("s3-copy-url")),
+                        )
+                        .clicked()
+                        {
+                            ui.ctx().copy_text(url.clone());
+                            action = Some(Box::new(|t, s| {
+                                t.shared
+                                    .lock()
+                                    .toasts
+                                    .push((ToastLevel::Success, s.t("s3-url-copied")))
+                            }));
+                        }
+                        if ui.button(format!("{} {}", ph::X, s.t("close"))).clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                DialogState::ImportAws { profiles } => {
+                    ui.heading(s.t("s3-import-title"));
+                    ui.add_space(6.0);
+                    if profiles.is_empty() {
+                        ui.label(s.t("s3-import-none"));
+                    } else {
+                        ui.label(s.t("s3-import-body"));
+                        ui.add_space(4.0);
+                        for (p, on) in profiles.iter_mut() {
+                            let region = if p.region.is_empty() {
+                                "—"
+                            } else {
+                                &p.region
+                            };
+                            ui.checkbox(on, format!("{} · {} · {region}", p.name, p.access_key));
+                        }
+                    }
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        let chosen: Vec<AwsProfile> = profiles
+                            .iter()
+                            .filter(|(_, on)| *on)
+                            .map(|(p, _)| p.clone())
+                            .collect();
+                        if ui
+                            .add_enabled(
+                                !chosen.is_empty(),
+                                egui::Button::new(format!(
+                                    "{} {}",
+                                    ph::DOWNLOAD_SIMPLE,
+                                    s.t("s3-import")
+                                )),
+                            )
+                            .clicked()
+                        {
+                            action = Some(Box::new(move |t, s| t.import_aws(s, chosen)));
+                        }
+                        if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                DialogState::Sync {
+                    folder,
+                    direction,
+                    delete_extra,
+                } => {
+                    ui.heading(s.t("s3-sync-title"));
+                    ui.add_space(4.0);
+                    form::hint(ui, theme, &s.t("s3-sync-hint"));
+                    ui.horizontal(|ui| {
+                        ui.label(s.t("s3-sync-folder"));
                         ui.add(
-                            egui::TextEdit::multiline(&mut shown)
-                                .desired_rows(4)
-                                .desired_width(f32::INFINITY)
-                                .font(egui::TextStyle::Monospace),
+                            egui::Label::new(
+                                egui::RichText::new(folder.to_string_lossy()).monospace(),
+                            )
+                            .truncate(),
                         );
-                        ui.label(
-                            egui::RichText::new(s.t("s3-presign-hint")).color(theme.text_muted),
-                        );
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            if form::primary_button(
-                                ui,
-                                theme,
-                                &format!("{} {}", ph::COPY, s.t("s3-copy-url")),
-                            )
-                            .clicked()
-                            {
-                                ui.ctx().copy_text(url.clone());
-                                action = Some(Box::new(|t, s| {
-                                    t.shared
-                                        .lock()
-                                        .toasts
-                                        .push((ToastLevel::Success, s.t("s3-url-copied")))
-                                }));
-                            }
-                            if ui.button(format!("{} {}", ph::X, s.t("close"))).clicked() {
-                                close = true;
-                            }
-                        });
-                    }
-                    DialogState::ImportAws { profiles } => {
-                        ui.heading(s.t("s3-import-title"));
-                        ui.add_space(6.0);
-                        if profiles.is_empty() {
-                            ui.label(s.t("s3-import-none"));
-                        } else {
-                            ui.label(s.t("s3-import-body"));
-                            ui.add_space(4.0);
-                            for (p, on) in profiles.iter_mut() {
-                                let region = if p.region.is_empty() {
-                                    "—"
-                                } else {
-                                    &p.region
-                                };
-                                ui.checkbox(
-                                    on,
-                                    format!("{} · {} · {region}", p.name, p.access_key),
-                                );
-                            }
+                        let browse = ui
+                            .button(format!("{} {}", ph::FOLDER_OPEN, s.t("s3-sync-browse")))
+                            .clicked();
+                        if let Some(p) = hs_core::file_dialog::one("s3-sync-browse", browse, || {
+                            hs_core::file_dialog::Dialog::new().pick_folder()
+                        }) {
+                            *folder = p;
                         }
-                        ui.add_space(10.0);
-                        ui.horizontal(|ui| {
-                            let chosen: Vec<AwsProfile> = profiles
-                                .iter()
-                                .filter(|(_, on)| *on)
-                                .map(|(p, _)| p.clone())
-                                .collect();
-                            if ui
-                                .add_enabled(
-                                    !chosen.is_empty(),
-                                    egui::Button::new(format!(
-                                        "{} {}",
-                                        ph::DOWNLOAD_SIMPLE,
-                                        s.t("s3-import")
-                                    )),
-                                )
-                                .clicked()
-                            {
-                                action = Some(Box::new(move |t, s| t.import_aws(s, chosen)));
-                            }
-                            if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
-                                close = true;
-                            }
-                        });
-                    }
-                    DialogState::Sync {
-                        folder,
-                        direction,
-                        delete_extra,
-                    } => {
-                        ui.heading(s.t("s3-sync-title"));
-                        ui.add_space(4.0);
-                        form::hint(ui, theme, &s.t("s3-sync-hint"));
-                        ui.horizontal(|ui| {
-                            ui.label(s.t("s3-sync-folder"));
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(folder.to_string_lossy()).monospace(),
-                                )
-                                .truncate(),
-                            );
-                            let browse = ui
-                                .button(format!("{} {}", ph::FOLDER_OPEN, s.t("s3-sync-browse")))
-                                .clicked();
-                            if let Some(p) =
-                                hs_core::file_dialog::one("s3-sync-browse", browse, || {
-                                    hs_core::file_dialog::Dialog::new().pick_folder()
-                                })
-                            {
-                                *folder = p;
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(s.t("s3-sync-direction"));
-                            if hs_ui::form::add_selectable(
-                                ui,
-                                egui::Button::selectable(
-                                    *direction == sync::Direction::Up,
-                                    s.t("s3-sync-up"),
-                                ),
-                            )
-                            .clicked()
-                            {
-                                *direction = sync::Direction::Up;
-                            }
-                            if hs_ui::form::add_selectable(
-                                ui,
-                                egui::Button::selectable(
-                                    *direction == sync::Direction::Down,
-                                    s.t("s3-sync-down"),
-                                ),
-                            )
-                            .clicked()
-                            {
-                                *direction = sync::Direction::Down;
-                            }
-                            ui.separator();
-                            ui.checkbox(delete_extra, s.t("s3-sync-delete-extra"));
-                        });
-                        let (folder2, dir2, del2) = (folder.clone(), *direction, *delete_extra);
-                        ui.add_space(6.0);
-                        let plan = {
-                            let sh = self.shared.lock();
-                            match &sh.sync_plan {
-                                Load::Ready(p) => Some(p.clone()),
-                                Load::Failed(e) => {
-                                    let e = e.clone();
-                                    drop(sh);
-                                    ui.colored_label(theme.error, e);
-                                    None
-                                }
-                                Load::Loading => {
-                                    drop(sh);
-                                    ui.horizontal(|ui| {
-                                        ui.spinner();
-                                        ui.label(s.t("s3-sync-comparing"));
-                                    });
-                                    None
-                                }
-                                Load::Idle => None,
-                            }
-                        };
-                        if let Some((diffs, _)) = &plan {
-                            ui.label(
-                                egui::RichText::new(s.i18n.t_args(
-                                    "s3-sync-found",
-                                    &[
-                                        ("n", &diffs.len().to_string()),
-                                        ("bytes", &human_size(sync::total_bytes(diffs))),
-                                    ],
-                                ))
-                                .strong(),
-                            );
-                            egui::ScrollArea::vertical()
-                                .id_salt("s3-sync-plan")
-                                .max_height(240.0)
-                                .show(ui, |ui| {
-                                    for d in diffs.iter().take(500) {
-                                        let (mark, colour) = match d.action {
-                                            sync::Action::Added => ("+", theme.success),
-                                            sync::Action::Changed => ("~", theme.warning),
-                                            sync::Action::Extra => ("−", theme.error),
-                                        };
-                                        ui.horizontal(|ui| {
-                                            ui.colored_label(colour, mark);
-                                            ui.label(
-                                                egui::RichText::new(&d.rel).small().monospace(),
-                                            );
-                                        });
-                                    }
-                                });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(s.t("s3-sync-direction"));
+                        if hs_ui::form::add_selectable(
+                            ui,
+                            egui::Button::selectable(
+                                *direction == sync::Direction::Up,
+                                s.t("s3-sync-up"),
+                            ),
+                        )
+                        .clicked()
+                        {
+                            *direction = sync::Direction::Up;
                         }
-                        ui.add_space(10.0);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let ready = plan.as_ref().is_some_and(|(d, _)| !d.is_empty());
-                            if ui
-                                .add_enabled(
-                                    ready,
-                                    egui::Button::new(format!(
-                                        "{} {}",
-                                        ph::CHECK,
-                                        s.t("s3-sync-apply")
-                                    )),
-                                )
-                                .clicked()
-                                && let Some((diffs, local)) = plan.clone()
-                            {
-                                let folder = folder2.clone();
-                                action = Some(Box::new(move |t: &mut S3Tool, s: &Services| {
-                                    t.sync_apply(s, folder, dir2, diffs, local);
-                                }));
+                        if hs_ui::form::add_selectable(
+                            ui,
+                            egui::Button::selectable(
+                                *direction == sync::Direction::Down,
+                                s.t("s3-sync-down"),
+                            ),
+                        )
+                        .clicked()
+                        {
+                            *direction = sync::Direction::Down;
+                        }
+                        ui.separator();
+                        ui.checkbox(delete_extra, s.t("s3-sync-delete-extra"));
+                    });
+                    let (folder2, dir2, del2) = (folder.clone(), *direction, *delete_extra);
+                    ui.add_space(6.0);
+                    let plan = {
+                        let sh = self.shared.lock();
+                        match &sh.sync_plan {
+                            Load::Ready(p) => Some(p.clone()),
+                            Load::Failed(e) => {
+                                let e = e.clone();
+                                drop(sh);
+                                ui.colored_label(theme.error, e);
+                                None
                             }
-                            if ui
-                                .button(format!("{} {}", ph::EYE, s.t("s3-sync-preview")))
-                                .clicked()
-                            {
-                                let folder = folder2.clone();
-                                keep_open = true;
-                                action = Some(Box::new(move |t: &mut S3Tool, s: &Services| {
-                                    t.sync_preview(s, folder, dir2, del2);
-                                }));
-                            }
-                            if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
-                                close = true;
-                            }
-                        });
-                    }
-                    DialogState::Policy => {
-                        ui.heading(s.t("s3-policy-title"));
-                        ui.add_space(4.0);
-                        form::hint(ui, theme, &s.t("s3-policy-hint"));
-                        let state = {
-                            let sh = self.shared.lock();
-                            match &sh.policy {
-                                Load::Ready(p) => Some(p.clone()),
-                                _ => None,
-                            }
-                        };
-                        match state {
-                            None => {
+                            Load::Loading => {
+                                drop(sh);
                                 ui.horizontal(|ui| {
                                     ui.spinner();
-                                    ui.label(s.t("s3-loading"));
+                                    ui.label(s.t("s3-sync-comparing"));
                                 });
+                                None
                             }
-                            Some((policy, cors)) => {
-                                egui::ScrollArea::vertical()
-                                    .id_salt("s3-policy-scroll")
-                                    .max_height(380.0)
-                                    .show(ui, |ui| {
-                                        ui.label(
-                                            egui::RichText::new(s.t("s3-policy-section")).strong(),
-                                        );
-                                        match &policy {
-                                            Some(text) => {
-                                                let mut t = text.clone();
-                                                ui.add(
-                                                    egui::TextEdit::multiline(&mut t)
-                                                        .code_editor()
-                                                        .desired_width(f32::INFINITY)
-                                                        .interactive(false),
-                                                );
-                                            }
-                                            None => form::hint(ui, theme, &s.t("s3-policy-none")),
-                                        }
-                                        ui.add_space(6.0);
-                                        ui.label(egui::RichText::new(s.t("s3-cors")).strong());
-                                        match &cors {
-                                            Some(text) => {
-                                                let mut t = text.clone();
-                                                ui.add(
-                                                    egui::TextEdit::multiline(&mut t)
-                                                        .code_editor()
-                                                        .desired_width(f32::INFINITY)
-                                                        .interactive(false),
-                                                );
-                                            }
-                                            None => form::hint(ui, theme, &s.t("s3-cors-none")),
-                                        }
+                            Load::Idle => None,
+                        }
+                    };
+                    if let Some((diffs, _)) = &plan {
+                        ui.label(
+                            egui::RichText::new(s.i18n.t_args(
+                                "s3-sync-found",
+                                &[
+                                    ("n", &diffs.len().to_string()),
+                                    ("bytes", &human_size(sync::total_bytes(diffs))),
+                                ],
+                            ))
+                            .strong(),
+                        );
+                        egui::ScrollArea::vertical()
+                            .id_salt("s3-sync-plan")
+                            .max_height(240.0)
+                            .show(ui, |ui| {
+                                for d in diffs.iter().take(500) {
+                                    let (mark, colour) = match d.action {
+                                        sync::Action::Added => ("+", theme.success),
+                                        sync::Action::Changed => ("~", theme.warning),
+                                        sync::Action::Extra => ("−", theme.error),
+                                    };
+                                    ui.horizontal(|ui| {
+                                        ui.colored_label(colour, mark);
+                                        ui.label(egui::RichText::new(&d.rel).small().monospace());
                                     });
-                                ui.add_space(8.0);
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui
-                                            .button(format!("{} {}", ph::X, s.t("close")))
-                                            .clicked()
-                                        {
-                                            close = true;
+                                }
+                            });
+                    }
+                    ui.add_space(10.0);
+                    hs_ui::dialog::button_row(ui, |ui| {
+                        let ready = plan.as_ref().is_some_and(|(d, _)| !d.is_empty());
+                        if ui
+                            .add_enabled(
+                                ready,
+                                egui::Button::new(format!(
+                                    "{} {}",
+                                    ph::CHECK,
+                                    s.t("s3-sync-apply")
+                                )),
+                            )
+                            .clicked()
+                            && let Some((diffs, local)) = plan.clone()
+                        {
+                            let folder = folder2.clone();
+                            action = Some(Box::new(move |t: &mut S3Tool, s: &Services| {
+                                t.sync_apply(s, folder, dir2, diffs, local);
+                            }));
+                        }
+                        if ui
+                            .button(format!("{} {}", ph::EYE, s.t("s3-sync-preview")))
+                            .clicked()
+                        {
+                            let folder = folder2.clone();
+                            keep_open = true;
+                            action = Some(Box::new(move |t: &mut S3Tool, s: &Services| {
+                                t.sync_preview(s, folder, dir2, del2);
+                            }));
+                        }
+                        if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                DialogState::Policy => {
+                    ui.heading(s.t("s3-policy-title"));
+                    ui.add_space(4.0);
+                    form::hint(ui, theme, &s.t("s3-policy-hint"));
+                    let state = {
+                        let sh = self.shared.lock();
+                        match &sh.policy {
+                            Load::Ready(p) => Some(p.clone()),
+                            _ => None,
+                        }
+                    };
+                    match state {
+                        None => {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(s.t("s3-loading"));
+                            });
+                        }
+                        Some((policy, cors)) => {
+                            egui::ScrollArea::vertical()
+                                .id_salt("s3-policy-scroll")
+                                .max_height(380.0)
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        egui::RichText::new(s.t("s3-policy-section")).strong(),
+                                    );
+                                    match &policy {
+                                        Some(text) => {
+                                            let mut t = text.clone();
+                                            ui.add(
+                                                egui::TextEdit::multiline(&mut t)
+                                                    .code_editor()
+                                                    .desired_width(f32::INFINITY)
+                                                    .interactive(false),
+                                            );
                                         }
-                                        if ui
-                                            .button(format!(
-                                                "{} {}",
-                                                ph::COPY,
-                                                s.t("s3-policy-copy")
-                                            ))
-                                            .clicked()
-                                        {
-                                            ui.ctx().copy_text(policy.clone().unwrap_or_default());
+                                        None => form::hint(ui, theme, &s.t("s3-policy-none")),
+                                    }
+                                    ui.add_space(6.0);
+                                    ui.label(egui::RichText::new(s.t("s3-cors")).strong());
+                                    match &cors {
+                                        Some(text) => {
+                                            let mut t = text.clone();
+                                            ui.add(
+                                                egui::TextEdit::multiline(&mut t)
+                                                    .code_editor()
+                                                    .desired_width(f32::INFINITY)
+                                                    .interactive(false),
+                                            );
                                         }
-                                    },
-                                );
-                            }
+                                        None => form::hint(ui, theme, &s.t("s3-cors-none")),
+                                    }
+                                });
+                            ui.add_space(8.0);
+                            hs_ui::dialog::button_row(ui, |ui| {
+                                if ui.button(format!("{} {}", ph::X, s.t("close"))).clicked() {
+                                    close = true;
+                                }
+                                if ui
+                                    .button(format!("{} {}", ph::COPY, s.t("s3-policy-copy")))
+                                    .clicked()
+                                {
+                                    ui.ctx().copy_text(policy.clone().unwrap_or_default());
+                                }
+                            });
                         }
                     }
                 }
-            });
+            }
+        });
         if modal.should_close() {
             close = true;
         }

@@ -1234,7 +1234,7 @@ pub fn add_favorite_dialog(
             );
         }
         ui.add_space(12.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        hs_ui::dialog::button_row(ui, |ui| {
             if form::primary_button(ui, theme, &format!("{} {}", ph::PLUS, s.t("browser-add")))
                 .clicked()
             {
@@ -1339,7 +1339,7 @@ pub fn fill_password_dialog(
             ui.colored_label(theme.warning, s.t("browser-vault-locked"));
         }
         ui.add_space(12.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        hs_ui::dialog::button_row(ui, |ui| {
             if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
                 close = true;
             }

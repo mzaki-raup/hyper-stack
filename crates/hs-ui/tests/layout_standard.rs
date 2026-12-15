@@ -4,6 +4,7 @@
 //! Measured headlessly with egui_kittest.
 
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use std::cell::Cell;
 
 #[test]
@@ -192,6 +193,108 @@ fn no_control_is_shut_in_a_ui_of_its_own_inside_a_wrapping_row() {
     );
 }
 
+/// BUG-0140: a modal's buttons in a bare right-to-left `with_layout` were
+/// centred in all the height the modal had left, so the box was drawn
+/// taller than its form - the more so the taller the form. Every row in a
+/// `Modal::new(..).show(..)` closure goes through `dialog::button_row`.
+#[test]
+fn no_modal_centres_its_buttons_in_the_room_left() {
+    let needle = concat!("with_layout(egui::Layout::", "right_to_left(");
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    rust_sources(&crates, &mut files);
+    assert!(files.len() > 100, "the workspace's sources were not found");
+    let mut found = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("a source file reads");
+        let mut from = 0;
+        while let Some(at) = text[from..].find("Modal::new(").map(|i| i + from) {
+            from = at + 1;
+            let Some(show) = text[at..].find(".show(").map(|i| i + at) else {
+                continue;
+            };
+            let Some(open) = text[show..].find('{').map(|i| i + show) else {
+                continue;
+            };
+            // The closure's body, by its braces.
+            let mut depth = 0usize;
+            let mut end = text.len();
+            for (i, c) in text[open..].char_indices() {
+                match c {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = open + i;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let body = &text[open..end];
+            let squeezed: String = body.split_whitespace().collect();
+            if squeezed.contains(needle) {
+                let line = text[..open].lines().count();
+                found.push(format!("{}: the modal from line {line}", file.display()));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "a modal's buttons belong in dialog::button_row: {found:#?}"
+    );
+}
+
+/// BUG-0140: a modal lays out in last frame's size, and a bare
+/// right-to-left row filled it: once a dialog had been tall (a long
+/// message, a hint, a sizing frame) it stayed that tall with its buttons
+/// floating in the middle of the empty room. A dialog that grows and
+/// shrinks back is as tall as what it shows.
+#[test]
+fn a_dialog_that_shrinks_is_as_tall_as_what_it_shows() {
+    let theme = hs_ui::theme::Theme::dark();
+    let long = vec!["A line of what goes."; 30].join("\n");
+    let tall = Cell::new(true);
+    let mut harness = Harness::builder()
+        .with_size(hs_ui::egui::vec2(900.0, 1000.0))
+        .build_ui(|ui| {
+            let body = if tall.get() {
+                long.as_str()
+            } else {
+                "One line."
+            };
+            hs_ui::dialog::confirm(
+                ui.ctx(),
+                &theme,
+                "bug-0140",
+                "Delete Everything",
+                body,
+                "Delete",
+                "Cancel",
+                true,
+            );
+        });
+    harness.run();
+    tall.set(false);
+    harness.run();
+    let top = harness.get_by_label("Delete Everything").rect().min.y;
+    let bottom = harness.get_by_label("Cancel").rect().max.y;
+    let id = hs_ui::egui::Id::new(("hs-confirm", "bug-0140"));
+    let area = harness
+        .ctx
+        .memory(|m| m.area_rect(id))
+        .expect("the dialog was drawn");
+    // The box's margin over its title and under its buttons is the same
+    // when the box fits what it shows.
+    let over = top - area.min.y;
+    let under = area.max.y - bottom;
+    assert!(
+        (under - over).abs() < 4.0,
+        "{under:.0} px under the buttons against {over:.0} over the title"
+    );
+}
+
 /// Every `.rs` file under `dir`, build output left out.
 fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     for entry in std::fs::read_dir(dir)
@@ -231,8 +334,9 @@ fn row_of(lines: &[&str], at: usize) -> Row {
         "sub_strip(",
         "whole_row(",
     ];
-    const HOLDS: [&str; 19] = [
+    const HOLDS: [&str; 20] = [
         "ui.horizontal(",
+        "button_row(",
         "centred_row(",
         "ui.vertical(",
         "Grid::new",

@@ -886,9 +886,21 @@ Three rules keep an upgrade from losing anything:
 - **A button the user added is marked as theirs** and is the only kind
   that can be deleted; a shipped one is hidden instead.
 
-The editor and the Scratchpad are deliberately absent from the activity
-list: their assistants have no prompt buttons, and listing an activity
-whose edits would do nothing is worse than not listing it.
+Every activity with an assistant is in the list (BUG-0143, FEAT-0179,
+2026-12-15): the Editor - whose four buttons had been written into its
+own panel, out of reach of Settings - Email, ETL, Analytics and the
+Scratchpad too. Each ships four buttons; Browser and Devtools have no
+assistant and so no list.
+
+**The grid (CR-0113).** Every assistant draws its buttons the same way,
+through `hs_ui::ai_assistant::quick_grid`: cards of one size in two
+columns, each led by its own coloured picture (`quick_glyph`, by the
+button's id; a button the user added wears a sparkle) in the rotating
+palette, its label whole. The card width is the longest label's; where
+two such cards do not fit the panel, it is one column. A card is a
+field's height, `form::BUTTON_GAP` between columns and `form::ROW_GAP`
+between rows, and a disabled card (an answer is running) keeps its place
+with muted colours.
 
 ## 10. Accessibility and ergonomics
 

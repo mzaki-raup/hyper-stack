@@ -351,7 +351,9 @@ Open in Browser for the item; Copy Link; the item's facts (collection
 path, creator, last edited, database, Metabase id) in a
 `form::detail_table` under a disclosure; the AI assistant's context is
 the item's name, kind, SQL and the first 50 rows (values never sent for
-a column whose name the secret-word rule masks).
+a column whose name the secret-word rule masks). Its prompt buttons
+(docs/04 §9.2) are **Explain This**, **Write a Query**, **Find Insights**
+and **Suggest a Chart** (FEAT-0179).
 
 ### 4.8 Tableau (phase 2, specified, not built now)
 

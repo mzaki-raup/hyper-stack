@@ -668,6 +668,10 @@ pub fn assistant_column(
         tool.assistant.set_context("ETL", context);
         tool.context_for = Some(key);
     }
+    // Settings → Prompt Buttons → ETL (FEAT-0179).
+    if tool.assistant.quick_actions.is_empty() {
+        tool.assistant.quick_actions = hs_ui::ai_assistant::QuickAction::for_activity(s, "etl");
+    }
     let Some(panel) = panel else {
         return;
     };

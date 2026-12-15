@@ -334,7 +334,12 @@ format on save, file exclusions for search, large-file threshold.
   code; earlier ones are reduced to their text. Files over 120 000
   characters are cut with a note.
 - **Quick actions**: Explain, Review, Improve, Add Comments (also palette
-  commands `AI: Explain/Review/Improve Selection or File`).
+  commands `AI: Explain/Review/Improve Selection or File`). They are the
+  Editor's prompt buttons in Settings → AI Assistant → Prompt Buttons
+  (BUG-0143): renamed, rewritten, hidden, reordered or added to there,
+  read again when the panel opens, and drawn in the shared two-column
+  grid of cards (`ai_assistant::quick_grid`, CR-0113). A palette command
+  sends its button's prompt as Settings has it.
 - **Edits**: the system prompt asks for SEARCH/REPLACE blocks. Each block
   is drawn as a diff (red removed, green added) with Apply / Reject and
   Apply All. The block is located exactly (once) or line by line ignoring

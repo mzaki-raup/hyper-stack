@@ -2191,6 +2191,11 @@ impl Tool for Scratchpad {
                 .set_context("the open note", self.state.text.clone());
             self.assistant.extra_system = s.t("scratchpad-ai-system");
             self.assistant.can_insert = true;
+            // Settings → Prompt Buttons → Scratchpad (FEAT-0179).
+            if self.assistant.quick_actions.is_empty() {
+                self.assistant.quick_actions =
+                    hs_ui::ai_assistant::QuickAction::for_activity(s, "scratchpad");
+            }
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
                     .max_rect(panel)

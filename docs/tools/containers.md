@@ -213,6 +213,22 @@ in Settings governs, which is honest for a list of containers.
   the same path. A host key not yet trusted says to open the host once
   in the SSH activity. Until 2026-11-20 nothing was installed and every
   SSH host failed with the connection's id.
+- *Over SSH through sudo (FEAT-0177, 2026-12-15).* A host where the
+  login user may reach the engine only as root (not in the `docker`
+  group) is reached with **Run with Sudo** on the connection, and an
+  optional **Sudo Password** kept in the vault as a `secret:<ulid>`.
+  With a password every line runs as `sudo -k -S -p '' env NAME=value
+  docker …`, and the runner reads the password from the vault on its
+  worker and writes it to the command's standard input, then closes it:
+  the password is never in the line, a log, `Invocation`'s `Debug`, or
+  the host's `ps`. With none, `sudo -n …`, for a NOPASSWD rule. A
+  container's log follows the same way (the Logs command source carries
+  the password's reference as `stdin_secret`, and is not editable in the
+  Logs form); a container shell is typed into the terminal as `sudo
+  docker exec …`, where sudo asks and the user answers. sudo's refusals
+  read as what to change ("asks this user for a password", "did not
+  accept"), and a plain "permission denied" on the socket names both
+  ways out: Run with Sudo, or the `docker` group.
 - *Over TCP the client is local.* `docker -H tcp://…` runs the `docker`
   on this computer, so the TCP form says the client must be installed
   here and warns when it is not on PATH. Reaching a TCP engine with no

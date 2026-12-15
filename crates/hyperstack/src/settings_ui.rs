@@ -10741,6 +10741,23 @@ fn container_form(
                         form::label(ui, &s.t("conn-container-over-ssh"));
                         changed |= ssh_profile_picker(ui, theme, s, &mut f.tunnel_ssh);
                         ui.end_row();
+                        // A host where this user reaches the engine only
+                        // as root (FEAT-0177).
+                        form::label(ui, &s.t("conn-container-sudo"));
+                        changed |= ui.checkbox(&mut f.sudo, "").changed();
+                        ui.end_row();
+                        if f.sudo {
+                            form::sub_label(ui, &s.t("conn-container-sudo-password"));
+                            changed |= form::secret_field(
+                                ui,
+                                &mut f.sudo_password,
+                                "",
+                                form::FIELD_MIN_WIDTH,
+                            )
+                            .changed();
+                            ui.end_row();
+                        }
+                        form::row_hint(ui, theme, &s.t("conn-container-sudo-hint"));
                     }
                     Transport::Wsl => {
                         form::label(ui, &s.t("conn-container-distro"));

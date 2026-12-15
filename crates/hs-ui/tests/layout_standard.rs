@@ -162,6 +162,43 @@ fn button_width_is_the_width_the_button_draws() {
 /// `ui.add_enabled(on, |ui: &mut egui::Ui| ..)`. The needle is split so
 /// this file does not match itself.
 #[test]
+fn every_kind_dropdown_wears_its_kinds_marks() {
+    // CR-0114: these listed kinds as text alone. Each is opened with
+    // `form::mark_combo`, whose closed box and rows carry a mark.
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for (file, id) in [
+        ("tools/tool-logs/src/ui.rs", "logs-add-kind"),
+        ("tools/tool-logs/src/ui.rs", "logs-chip-kind"),
+        ("tools/tool-redis/src/ui.rs", "redis-new-kind"),
+        ("tools/tool-tracker/src/ui.rs", "tracker-new-kind"),
+        ("tools/tool-etl/src/ui/server.rs", "etl-server-run-kind"),
+    ] {
+        let text = std::fs::read_to_string(crates.join(file)).expect("a source file reads");
+        let at = text
+            .find(&format!("ComboBox::from_id_salt(\"{id}\")"))
+            .unwrap_or_else(|| panic!("{id} not found in {file}"));
+        let before = &text[..at];
+        let opened = before.rfind("mark_combo(").unwrap_or(0);
+        assert!(
+            opened > 0
+                && before[opened..]
+                    .lines()
+                    .filter(|l| !l.trim_start().starts_with("//"))
+                    .count()
+                    <= 3,
+            "{id} in {file} is not a mark_combo"
+        );
+        // Its rows: up to the next dropdown.
+        let after = &text[at + 1..];
+        let rows = &after[..after.find("ComboBox::").unwrap_or(after.len())];
+        assert!(
+            rows.contains("mark_selectable_value(") && !rows.contains("form::selectable_value("),
+            "{id}'s rows in {file} carry no mark"
+        );
+    }
+}
+
+#[test]
 fn no_control_is_shut_in_a_ui_of_its_own_inside_a_wrapping_row() {
     let needle = concat!("add_enabled", "_ui(");
     let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");

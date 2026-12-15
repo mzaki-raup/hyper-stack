@@ -107,9 +107,16 @@ pub trait Tunnels: Send + Sync {
     /// Run one shell line on `ssh_id` over the session forwards share, and
     /// answer with all of its output once it ends (a remote container
     /// engine's commands, BUG-0070). A host key not yet trusted fails as a
-    /// forward does.
-    fn exec(&self, ssh_id: &str, command: &str) -> oneshot::Receiver<ExecResult> {
-        let _ = (ssh_id, command);
+    /// forward does. `input`, when given, is written to the command's
+    /// standard input with a newline and then closed - a sudo password
+    /// (FEAT-0177), so it is never part of the line.
+    fn exec(
+        &self,
+        ssh_id: &str,
+        command: &str,
+        input: Option<secrecy::SecretString>,
+    ) -> oneshot::Receiver<ExecResult> {
+        let _ = (ssh_id, command, input);
         let (tx, rx) = oneshot::channel();
         let _ = tx.send(Err(TunnelError::Other("SSH is not available".into())));
         rx

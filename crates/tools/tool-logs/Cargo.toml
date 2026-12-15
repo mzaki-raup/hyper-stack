@@ -20,6 +20,9 @@ hs-ssh = { workspace = true }
 hs-container = { workspace = true }
 futures-util = { workspace = true }
 reqwest = { workspace = true }
+# A container log's sudo password is written to the command's input
+# (FEAT-0177) and must stay a SecretString until then.
+secrecy = { workspace = true }
 egui = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

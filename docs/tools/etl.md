@@ -390,7 +390,9 @@ the item's facts (path, size, when it changed, transform or action
 count, hops) in a `form::detail_table` under a **File Facts**
 disclosure, closed at first. The AI assistant's context is the file's name, kind, the node
 names and types, and the selected node's fields — never a masked value
-and never an encoded password.
+and never an encoded password. Its prompt buttons (docs/04 §9.2) are
+**Explain This**, **Why Did It Fail**, **Improve It** and **Document It**
+(FEAT-0179).
 
 ### 4.8 Phase 1 needs no server
 

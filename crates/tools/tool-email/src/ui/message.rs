@@ -51,6 +51,11 @@ pub enum Ask {
     SaveRaw,
     /// Save the attachment at this index of `Message::attachments`.
     SavePart(usize),
+    /// Read an inline part (a `cid:` picture of the HTML tab, FEAT-0178).
+    InlinePart(String),
+    /// Fetch the HTML's remote pictures: the user pressed Load Remote
+    /// Images for this message (FEAT-0178).
+    RemoteImages(Vec<String>),
     /// The server's rendering, in the Browser activity.
     Browser,
     /// One of the message's links, in the Browser activity.
@@ -88,6 +93,28 @@ impl Source {
     }
 }
 
+/// One piece of the HTML tab's preview, in the sender's order (FEAT-0178).
+enum Piece {
+    Text(String),
+    Image { src: Src, alt: String },
+}
+
+/// Where a preview picture's bytes come from.
+enum Src {
+    /// An inline part, by its id: read from the server when shown.
+    Part(String),
+    /// A `data:` picture, decoded when the message arrived.
+    Data(String, egui::load::Bytes),
+    /// An address on the web: fetched only after Load Remote Images.
+    Remote(String),
+    /// A `cid:` no part of the message answers.
+    Missing,
+}
+
+/// What remote pictures the fetch Job has answered: the address and the
+/// bytes, or why not. Drained by the view on its next frame.
+pub type RemoteDone = std::sync::Arc<parking_lot::Mutex<Vec<(String, Result<Vec<u8>, String>)>>>;
+
 /// Something read on demand.
 pub enum Lazy<T> {
     Idle,
@@ -118,6 +145,17 @@ pub struct MessageView {
     pub links: Vec<String>,
     pub picked_link: Option<usize>,
     html_source: Option<Source>,
+    /// The preview's text and pictures (FEAT-0178), built on arrival.
+    pieces: Vec<Piece>,
+    /// Inline parts the preview shows, by part id: their image URI once
+    /// read. Read one at a time, since the session holds one part answer.
+    inline: std::collections::HashMap<String, Lazy<String>>,
+    /// Load Remote Images was pressed for this message. Off for every
+    /// message when it is opened, and never remembered (§6).
+    remote_on: bool,
+    /// Remote pictures by address: their image URI, or why not.
+    remote: std::collections::HashMap<String, Result<String, String>>,
+    pub remote_done: RemoteDone,
     header_rows: Vec<Vec<String>>,
     header_table: TableState,
     pub raw: Lazy<Source>,
@@ -145,6 +183,11 @@ impl MessageView {
             links: Vec::new(),
             picked_link: None,
             html_source: None,
+            pieces: Vec::new(),
+            inline: std::collections::HashMap::new(),
+            remote_on: false,
+            remote: std::collections::HashMap::new(),
+            remote_done: RemoteDone::default(),
             header_rows: Vec::new(),
             header_table: TableState::default(),
             raw: Lazy::Idle,
@@ -179,6 +222,18 @@ impl MessageView {
         self.picked_link = None;
         self.html_source = (!m.html.trim().is_empty())
             .then(|| Source::new(&m.id, "message.html", &m.html, self.dark, self.font_size));
+        self.pieces = pieces(&m);
+        self.inline = self
+            .pieces
+            .iter()
+            .filter_map(|p| match p {
+                Piece::Image {
+                    src: Src::Part(part),
+                    ..
+                } => Some((part.clone(), Lazy::Idle)),
+                _ => None,
+            })
+            .collect();
         self.header_rows = headers.into_iter().map(|(k, v)| vec![k, v]).collect();
         self.attach_rows = m
             .attachments
@@ -229,6 +284,16 @@ impl MessageView {
         if id != self.id {
             return;
         }
+        let uri = format!("bytes://email/{id}/{part}");
+        let r = r.map(|bytes| ctx.include_bytes(uri.clone(), bytes));
+        // The HTML tab's inline picture and the attachment preview may be
+        // the same part: both take the answer.
+        if let Some(slot) = self.inline.get_mut(part) {
+            *slot = match &r {
+                Ok(()) => Lazy::Ready(uri.clone()),
+                Err(e) => Lazy::Failed(e.clone()),
+            };
+        }
         let Some((want, slot)) = &mut self.image else {
             return;
         };
@@ -236,11 +301,7 @@ impl MessageView {
             return;
         }
         *slot = match r {
-            Ok(bytes) => {
-                let uri = format!("bytes://email/{id}/{part}");
-                ctx.include_bytes(uri.clone(), bytes);
-                Lazy::Ready(uri)
-            }
+            Ok(()) => Lazy::Ready(uri),
             Err(e) => Lazy::Failed(e),
         };
     }
@@ -249,6 +310,45 @@ impl MessageView {
     pub fn forget(&self, ctx: &egui::Context) {
         if let Some((_, Lazy::Ready(uri))) = &self.image {
             ctx.forget_image(uri);
+        }
+        for slot in self.inline.values() {
+            if let Lazy::Ready(uri) = slot {
+                ctx.forget_image(uri);
+            }
+        }
+        for uri in self.remote.values().flatten() {
+            ctx.forget_image(uri);
+        }
+        for p in &self.pieces {
+            if let Piece::Image {
+                src: Src::Data(uri, _),
+                ..
+            } = p
+            {
+                ctx.forget_image(uri);
+            }
+        }
+    }
+
+    /// An inline part's ask could not be sent (a full queue): ask again
+    /// on the next frame.
+    pub fn inline_unsent(&mut self, part: &str) {
+        if let Some(slot) = self.inline.get_mut(part) {
+            *slot = Lazy::Idle;
+        }
+    }
+
+    /// Take what the remote-pictures Job answered (FEAT-0178).
+    fn drain_remote(&mut self, ctx: &egui::Context) {
+        let done: Vec<_> = std::mem::take(&mut *self.remote_done.lock());
+        for (url, r) in done {
+            let n = self.remote.len();
+            let uri = format!("bytes://email/{}/remote-{n}", self.id);
+            let r = r.map(|bytes| {
+                ctx.include_bytes(uri.clone(), bytes);
+                uri
+            });
+            self.remote.insert(url, r);
         }
     }
 
@@ -374,6 +474,7 @@ impl MessageView {
                 // short pane: they scroll in the body's room, so the action
                 // row under them is never pushed off the pane (BUG-0124).
                 Sub::Html => {
+                    self.drain_remote(ui.ctx());
                     egui::ScrollArea::vertical()
                         .id_salt("email-html-tab")
                         .max_height(height)
@@ -430,11 +531,76 @@ impl MessageView {
             return None;
         }
         let mut ask = None;
+        // The next inline picture, one at a time (FEAT-0178).
+        if !self.inline.values().any(|l| matches!(l, Lazy::Loading))
+            && let Some((part, slot)) = self
+                .inline
+                .iter_mut()
+                .find(|(_, l)| matches!(l, Lazy::Idle))
+        {
+            *slot = Lazy::Loading;
+            ask = Some(Ask::InlinePart(part.clone()));
+        }
         form::subsection(ui, theme, &i18n.t("email-html-preview"));
         ui.add_space(form::PANE_GAP);
-        form::scroll_well(ui, theme, "email-html-preview", Some(140.0), |ui| {
-            ui.add(egui::Label::new(&self.preview).wrap().selectable(true));
-        });
+        // Remote pictures wait for the user, for this message only (§6).
+        let remote: Vec<String> = self
+            .pieces
+            .iter()
+            .filter_map(|p| match p {
+                Piece::Image {
+                    src: Src::Remote(url),
+                    ..
+                } => Some(url.clone()),
+                _ => None,
+            })
+            .collect();
+        if !remote.is_empty() && !self.remote_on {
+            form::note(ui, theme, ph::IMAGE, &i18n.t("email-html-remote-note"));
+            ui.add_space(form::ROW_GAP);
+            if form::button(
+                ui,
+                theme,
+                ph::DOWNLOAD_SIMPLE,
+                &i18n.t("email-html-load-remote"),
+            )
+            .clicked()
+            {
+                self.remote_on = true;
+                ask = Some(Ask::RemoteImages(remote));
+            }
+            ui.add_space(form::ROW_GAP);
+        }
+        let pictures = self.pieces.iter().any(|p| matches!(p, Piece::Image { .. }));
+        let preview_height = if pictures {
+            (room * 0.6).max(240.0)
+        } else {
+            140.0
+        };
+        form::scroll_well(
+            ui,
+            theme,
+            "email-html-preview",
+            Some(preview_height),
+            |ui| {
+                if self.pieces.is_empty() {
+                    ui.add(egui::Label::new(&self.preview).wrap().selectable(true));
+                }
+                for (i, piece) in self.pieces.iter().enumerate() {
+                    if i > 0 {
+                        ui.add_space(form::ROW_GAP);
+                    }
+                    match piece {
+                        Piece::Text(text) => {
+                            ui.add(egui::Label::new(text).wrap().selectable(true));
+                        }
+                        Piece::Image { src, alt } => {
+                            self.picture(ui, theme, i18n, src, alt);
+                        }
+                    }
+                }
+            },
+        );
         ui.add_space(form::ROW_GAP);
         form::subsection(ui, theme, &i18n.t("email-html-links"));
         ui.add_space(form::PANE_GAP);
@@ -479,6 +645,46 @@ impl MessageView {
             });
         }
         ask
+    }
+
+    /// One picture of the preview, as wide as the well at most.
+    fn picture(&self, ui: &mut egui::Ui, theme: &Theme, i18n: &I18n, src: &Src, alt: &str) {
+        let max = egui::vec2(ui.available_width(), 480.0);
+        let shown = |ui: &mut egui::Ui, image: egui::Image<'_>| {
+            ui.add(image.max_size(max).fit_to_original_size(1.0))
+                .on_hover_text(alt);
+        };
+        // A picture not (yet) shown says what it is, by its alt text.
+        let stand_in = |ui: &mut egui::Ui, key: &str, spin: bool| {
+            form::centred_row(ui, |ui| {
+                if spin {
+                    ui.spinner();
+                } else {
+                    ui.label(egui::RichText::new(ph::IMAGE).color(theme.text_muted));
+                }
+                let text = if alt.trim().is_empty() {
+                    i18n.t(key)
+                } else {
+                    format!("{} \u{b7} {alt}", i18n.t(key))
+                };
+                ui.add(egui::Label::new(egui::RichText::new(text).color(theme.text_muted)).wrap());
+            });
+        };
+        match src {
+            Src::Data(uri, bytes) => shown(ui, egui::Image::from_bytes(uri.clone(), bytes.clone())),
+            Src::Part(part) => match self.inline.get(part) {
+                Some(Lazy::Ready(uri)) => shown(ui, egui::Image::from_uri(uri.clone())),
+                Some(Lazy::Failed(_)) => stand_in(ui, "email-html-image-failed", false),
+                _ => stand_in(ui, "email-html-image-loading", true),
+            },
+            Src::Remote(url) if self.remote_on => match self.remote.get(url) {
+                Some(Ok(uri)) => shown(ui, egui::Image::from_uri(uri.clone())),
+                Some(Err(_)) => stand_in(ui, "email-html-image-failed", false),
+                None => stand_in(ui, "email-html-image-loading", true),
+            },
+            Src::Remote(_) => stand_in(ui, "email-html-image-remote", false),
+            Src::Missing => stand_in(ui, "email-html-image-missing", false),
+        }
     }
 
     fn headers_tab(&mut self, ui: &mut egui::Ui, theme: &Theme, i18n: &I18n) {
@@ -697,6 +903,38 @@ impl MessageView {
 
 /// Where the action row's height is kept from one frame to the next, for
 /// every message of the session alike.
+/// The HTML tab's preview of `m`: its text and its pictures in order,
+/// each picture told by where its bytes come from (FEAT-0178). A `cid:`
+/// names an inline part by its Content-ID; an address that is not
+/// `http(s)` or `data:` is never fetched.
+fn pieces(m: &Message) -> Vec<Piece> {
+    let mut data = 0;
+    hs_core::html::blocks(&m.html)
+        .into_iter()
+        .map(|b| match b {
+            hs_core::html::Block::Text(t) => Piece::Text(t),
+            hs_core::html::Block::Image { src, alt } => {
+                let lower = src.to_ascii_lowercase();
+                let src = if let Some(cid) = lower.strip_prefix("cid:") {
+                    let cid = &src[4..4 + cid.len()];
+                    m.attachments
+                        .iter()
+                        .find(|a| a.content_id.trim_matches(['<', '>']) == cid)
+                        .map_or(Src::Missing, |a| Src::Part(a.part_id.clone()))
+                } else if let Some(bytes) = hs_core::html::data_image(&src) {
+                    data += 1;
+                    Src::Data(format!("bytes://email/{}/data-{data}", m.id), bytes.into())
+                } else if lower.starts_with("https://") || lower.starts_with("http://") {
+                    Src::Remote(src)
+                } else {
+                    Src::Missing
+                };
+                Piece::Image { src, alt }
+            }
+        })
+        .collect()
+}
+
 fn actions_height_id() -> egui::Id {
     egui::Id::new("email-message-actions-height")
 }
@@ -794,6 +1032,68 @@ mod tests {
         }
         let narrow = attachment_columns(&i, 300.0);
         assert_eq!(narrow[0].width, ATTACH_NAME_MIN);
+    }
+
+    /// FEAT-0178: the HTML tab shows the message's pictures where the
+    /// sender put them - an inline part by its Content-ID, read from the
+    /// server; a `data:` one decoded here - and a remote one is held back:
+    /// drawing the tab asks for the inline part and nothing remote until
+    /// Load Remote Images is pressed, and a new view of the message starts
+    /// with it off again.
+    #[test]
+    fn the_html_tab_shows_inline_pictures_and_holds_remote_ones_back() {
+        let (mut m, headers) = read();
+        m.html = r#"<p>Top</p><img src="cid:logo@shop.test" alt="Logo">
+            <img src="data:image/png;base64,iVBORw0K">
+            <img src="https://cdn.shop.test/banner.png" alt="Banner">
+            <img src="cid:nobody@shop.test"><p>End</p>"#
+            .into();
+        m.attachments[0].content_id = "<logo@shop.test>".into();
+        let message = m.clone();
+        let p = pieces(&message);
+        assert!(matches!(&p[0], Piece::Text(t) if t == "Top"));
+        assert!(
+            matches!(&p[1], Piece::Image { src: Src::Part(id), alt } if id == "2" && alt == "Logo")
+        );
+        assert!(
+            matches!(&p[2], Piece::Image { src: Src::Data(uri, _), .. } if uri == "bytes://email/m1/data-1")
+        );
+        assert!(
+            matches!(&p[3], Piece::Image { src: Src::Remote(u), .. } if u == "https://cdn.shop.test/banner.png")
+        );
+        assert!(matches!(
+            &p[4],
+            Piece::Image {
+                src: Src::Missing,
+                ..
+            }
+        ));
+        assert!(matches!(&p[5], Piece::Text(t) if t == "End"));
+
+        let i18n = I18n::load("en");
+        let mut view = MessageView::new("m1", true, 14.0);
+        view.accept("m1", Ok((m, headers)), &i18n);
+        view.sub = Sub::Html;
+        let mut h = harness(view, crate::provider::Product::Mailpit.caps());
+        // The pictures still loading spin, so the frames are counted.
+        h.run_steps(4);
+        assert_eq!(
+            h.state().1,
+            Some(Ask::InlinePart("2".into())),
+            "the inline picture is read, and nothing remote"
+        );
+        h.get_by_label_contains("Load Remote Images").click();
+        h.run_steps(2);
+        assert_eq!(
+            h.state().1,
+            Some(Ask::RemoteImages(vec![
+                "https://cdn.shop.test/banner.png".into()
+            ]))
+        );
+        assert!(
+            !MessageView::new("m1", true, 14.0).remote_on,
+            "never remembered"
+        );
     }
 
     fn read() -> Read {

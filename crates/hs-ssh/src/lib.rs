@@ -288,8 +288,21 @@ impl SshClient {
     /// Run a command on an exec channel and stream its output (no PTY:
     /// the bytes are the program's own, line endings included).
     pub async fn exec(&self, command: &str) -> Result<ExecStream> {
+        self.exec_with_input(command, None).await
+    }
+
+    /// [`exec`](Self::exec), with `input` written to the command's standard
+    /// input as one line and then closed: a sudo password (FEAT-0177), so
+    /// the secret is never part of the command line the host logs or shows
+    /// in `ps`. Written as is, with no copy of it made here.
+    pub async fn exec_with_input(&self, command: &str, input: Option<&[u8]>) -> Result<ExecStream> {
         let channel = self.handle.channel_open_session().await?;
         channel.exec(true, command).await?;
+        if let Some(bytes) = input {
+            channel.data(bytes).await?;
+            channel.data(&b"\n"[..]).await?;
+            channel.eof().await?;
+        }
         Ok(exec::spawn(channel))
     }
 

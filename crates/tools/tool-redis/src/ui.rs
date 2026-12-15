@@ -2347,20 +2347,37 @@ impl RedisTool {
                         form::text_field(ui, key, "session:1042:profile");
                         ui.end_row();
                         form::label(ui, &s.t("redis-type"));
-                        egui::ComboBox::from_id_salt("redis-new-kind")
-                            .selected_text(kind.badge().to_string())
-                            .show_ui(ui, |ui| {
-                                for k in [
-                                    KeyType::String,
-                                    KeyType::List,
-                                    KeyType::Set,
-                                    KeyType::ZSet,
-                                    KeyType::Hash,
-                                ] {
+                        // Each type wears its own picture in the rotating
+                        // colour of its place (CR-0114).
+                        let types = [
+                            (KeyType::String, ph::TEXT_T),
+                            (KeyType::List, ph::LIST_NUMBERS),
+                            (KeyType::Set, ph::DOTS_NINE),
+                            (KeyType::ZSet, ph::SORT_ASCENDING),
+                            (KeyType::Hash, ph::HASH),
+                        ];
+                        let mark = |i: usize| {
+                            form::Mark::glyph(types[i].1, Some(hs_ui::palette8::by_index(i)))
+                        };
+                        let at = types.iter().position(|(k, _)| k == kind).unwrap_or(0);
+                        form::mark_combo(
+                            ui,
+                            egui::ComboBox::from_id_salt("redis-new-kind"),
+                            mark(at),
+                            kind.badge().to_string(),
+                            |ui| {
+                                for (i, (k, _)) in types.iter().enumerate() {
                                     let label = k.badge().to_string();
-                                    hs_ui::form::selectable_value(ui, kind, k, label);
+                                    form::mark_selectable_value(
+                                        ui,
+                                        kind,
+                                        k.clone(),
+                                        mark(i),
+                                        label,
+                                    );
                                 }
-                            });
+                            },
+                        );
                         ui.end_row();
                         form::label(ui, &s.t("redis-value"));
                         form::text_field(ui, value, "");

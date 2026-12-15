@@ -375,15 +375,22 @@ impl Tunnels for TunnelManager {
             .collect()
     }
 
-    fn exec(&self, ssh_id: &str, command: &str) -> oneshot::Receiver<ExecResult> {
+    fn exec(
+        &self,
+        ssh_id: &str,
+        command: &str,
+        input: Option<secrecy::SecretString>,
+    ) -> oneshot::Receiver<ExecResult> {
         let (tx, rx) = oneshot::channel();
         let inner = self.inner.clone();
         let (ssh_id, command) = (ssh_id.to_string(), command.to_string());
         self.inner.runtime.handle().spawn(async move {
             let answer = async {
                 let client = inner.client(&ssh_id).await?;
+                use secrecy::ExposeSecret;
+                let line = input.as_ref().map(|s| s.expose_secret().as_bytes());
                 let mut stream = client
-                    .exec(&command)
+                    .exec_with_input(&command, line)
                     .await
                     .map_err(|e| TunnelError::Other(e.to_string()))?;
                 let (mut out, mut err) = (Vec::new(), Vec::new());

@@ -24,6 +24,43 @@ pub struct Invocation {
     /// When set, this is **not** a local command: run it on this saved
     /// `ssh` profile instead, as one shell line.
     pub remote_ssh: Option<String>,
+    /// Over SSH, whether the line runs through `sudo` (FEAT-0177).
+    pub sudo: Sudo,
+}
+
+/// How a remote engine's line runs through `sudo` (FEAT-0177).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Sudo {
+    /// As the SSH login user.
+    #[default]
+    No,
+    /// `sudo -n`: the host lets this user run it without a password.
+    NoPassword,
+    /// `sudo -S` with the password on standard input. This is the
+    /// password's `secret:<ulid>`, never the password: the runner reads
+    /// the vault, so the value is in no line, no log and no `Debug`.
+    Password(String),
+}
+
+impl Sudo {
+    /// What goes before the command. `-k` makes sudo ask every time, so
+    /// the password on standard input is always the one it reads, never
+    /// left over for the engine; `-p ''` keeps its prompt out of stderr.
+    pub fn prefix(&self) -> &'static str {
+        match self {
+            Sudo::No => "",
+            Sudo::NoPassword => "sudo -n ",
+            Sudo::Password(_) => "sudo -k -S -p '' ",
+        }
+    }
+
+    /// The `secret:<ulid>` the runner sends on standard input, if any.
+    pub fn secret(&self) -> Option<&str> {
+        match self {
+            Sudo::Password(r) => Some(r),
+            _ => None,
+        }
+    }
 }
 
 impl Invocation {
@@ -117,6 +154,7 @@ impl Engine {
                     program: "wsl.exe".to_string(),
                     args,
                     remote_ssh: None,
+                    sudo: Sudo::No,
                 }
             }
             // The engine on another machine: the same command, run
@@ -125,12 +163,26 @@ impl Engine {
                 program: self.program.clone(),
                 args: global,
                 remote_ssh: Some(self.fields.tunnel_ssh.clone()),
+                sudo: self.sudo(),
             },
             _ => Invocation {
                 program: self.program.clone(),
                 args: global,
                 remote_ssh: None,
+                sudo: Sudo::No,
             },
+        }
+    }
+
+    /// How this host's commands run through sudo: only over SSH, and only
+    /// when the connection asks for it (FEAT-0177).
+    pub fn sudo(&self) -> Sudo {
+        if self.fields.transport != Transport::Ssh || !self.fields.sudo {
+            Sudo::No
+        } else if self.fields.sudo_password.trim().is_empty() {
+            Sudo::NoPassword
+        } else {
+            Sudo::Password(self.fields.sudo_password.clone())
         }
     }
 
@@ -255,7 +307,9 @@ impl Engine {
         // portainer, nginx, and most Go and Java applications do - so
         // without this the tab follows a live container and shows
         // nothing at all (measured against portainer, 2026-10-24).
-        format!("{line} 2>&1")
+        // Through sudo when the host needs it (FEAT-0177); the Logs
+        // source then sends the password itself (`Sudo::secret`).
+        format!("{}{line} 2>&1", self.sudo().prefix())
     }
 
     /// An interactive shell inside a container, for `hs-term` to run.
@@ -266,7 +320,14 @@ impl Engine {
         } else {
             shell
         };
-        self.invoke(["exec", "-it", id, shell]).to_line()
+        let line = self.invoke(["exec", "-it", id, shell]).to_line();
+        // Typed into the user's own terminal, so plain `sudo`: it asks
+        // for the password there, and the user answers it (FEAT-0177).
+        if self.sudo() == Sudo::No {
+            line
+        } else {
+            format!("sudo {line}")
+        }
     }
 }
 
@@ -494,6 +555,63 @@ mod tests {
             !inv.args.contains(&"-H".to_string()),
             "it is local from there"
         );
+        assert_eq!(inv.sudo, Sudo::No, "sudo only when asked for");
+    }
+
+    /// FEAT-0177: over SSH, Run with Sudo runs every line through sudo -
+    /// `-n` with no password, `-k -S` with one, whose reference (never its
+    /// value) the invocation carries; the log line and the shell line too.
+    /// Any other transport ignores it.
+    #[test]
+    fn run_with_sudo_wraps_a_remote_engines_lines() {
+        let over_ssh = |password: &str| {
+            engine(
+                "docker",
+                ContainerFields {
+                    transport: Transport::Ssh,
+                    tunnel_ssh: "web01".into(),
+                    sudo: true,
+                    sudo_password: password.into(),
+                    ..Default::default()
+                },
+            )
+        };
+        let e = over_ssh("");
+        assert_eq!(e.list_containers().sudo, Sudo::NoPassword);
+        assert!(
+            e.follow_logs_line("abc", 10)
+                .starts_with("sudo -n docker logs ")
+        );
+        assert!(
+            e.exec_shell_line("abc", "")
+                .starts_with("sudo docker exec -it abc")
+        );
+        let e = over_ssh("secret:01ABC");
+        let inv = e.list_containers();
+        assert_eq!(inv.sudo, Sudo::Password("secret:01ABC".into()));
+        assert_eq!(inv.sudo.secret(), Some("secret:01ABC"));
+        assert!(
+            !inv.to_line().contains("secret:"),
+            "the line holds no secret"
+        );
+        assert!(
+            e.follow_logs_line("abc", 10)
+                .starts_with("sudo -k -S -p '' docker logs ")
+        );
+        // Locally sudo means nothing: the engine is the user's own.
+        let local = engine(
+            "docker",
+            ContainerFields {
+                sudo: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(local.list_containers().sudo, Sudo::No);
+        assert!(
+            local
+                .follow_logs_line("abc", 10)
+                .starts_with("docker logs ")
+        );
     }
 
     /// The Go template contains a space, so an unquoted line would
@@ -516,6 +634,7 @@ mod tests {
             program: "docker".into(),
             args: vec!["logs".into(), "odd'name".into()],
             remote_ssh: None,
+            sudo: Sudo::No,
         };
         let line = inv.to_line();
         assert_eq!(line, r"docker logs 'odd'\''name'");

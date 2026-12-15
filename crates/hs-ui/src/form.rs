@@ -1657,8 +1657,18 @@ pub fn mark_selectable(
     text: impl Into<egui::WidgetText>,
 ) -> egui::Response {
     let text: egui::WidgetText = text.into();
+    // The row is announced (and found) by its name: the mark is a
+    // picture, not words, so a glyph's codepoint must not join the label.
+    let plain = text.text().to_string();
+    let enabled = ui.is_enabled();
+    let name_only = |r: egui::Response| {
+        r.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, enabled, selected, &plain)
+        });
+        r
+    };
     let Some(name) = &mark.tile else {
-        return selectable_label(ui, selected, (mark.atom(), text));
+        return name_only(selectable_label(ui, selected, (mark.atom(), text)));
     };
     // A tile is painted, not an atom: keep its room, then paint into it.
     let id = egui::Id::new("hs_ui_mark_tile");
@@ -1670,7 +1680,7 @@ pub fn mark_selectable(
     if let Some(rect) = r.rect(id) {
         crate::lettered::paint(ui.painter(), rect, name);
     }
-    r.response
+    name_only(r.response)
 }
 
 /// [`selectable_value`] led by its kind's [`Mark`] (CR-0081).

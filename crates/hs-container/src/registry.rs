@@ -64,6 +64,7 @@ pub fn helm_repo_add(name: &str, url: &str, user: &str) -> Invocation {
         program: "helm".into(),
         args,
         remote_ssh: None,
+        sudo: crate::cli::Sudo::No,
     }
 }
 

@@ -39,6 +39,9 @@ pub struct AssistantOutput {
 /// Explain / Review / Improve). Both strings are already translated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuickAction {
+    /// The button's id in `hs_core::prompts` (its label's Fluent key), or
+    /// the id of a button the user added: what picks its picture.
+    pub id: String,
     pub label: String,
     /// What is sent as the user's message.
     pub prompt: String,
@@ -63,6 +66,7 @@ impl QuickAction {
             .visible(activity, &text)
             .into_iter()
             .map(|r| Self {
+                id: r.id,
                 label: r.label,
                 prompt: r.prompt,
                 tip: String::new(),
@@ -86,6 +90,7 @@ impl QuickAction {
     /// A quick action from a label key and a prompt key in `en.ftl`.
     pub fn new(s: &Services, label_key: &str, prompt_key: &str, tip_key: &str) -> Self {
         Self {
+            id: label_key.to_string(),
             label: s.t(label_key),
             prompt: s.t(prompt_key),
             tip: if tip_key.is_empty() {
@@ -150,6 +155,185 @@ pub fn split_fences(text: &str) -> Vec<Segment> {
         out.push(Segment::Text(prose.trim_end().to_string()));
     }
     out
+}
+
+/// The picture a prompt button wears (CR-0113), from what its id says it
+/// does; a button the user added, whose id says nothing, a sparkle.
+pub fn quick_glyph(id: &str) -> &'static str {
+    use crate::icons::ph;
+    // The first word that matches wins, so the more particular words come
+    // first ("explain-error" is about an error before it is an
+    // explanation).
+    const WORDS: &[(&str, &str)] = &[
+        ("error", ph::WARNING_CIRCLE),
+        ("failure", ph::WARNING_CIRCLE),
+        ("unhealthy", ph::HEARTBEAT),
+        ("why", ph::QUESTION),
+        ("conflict", ph::GIT_MERGE),
+        ("commit-message", ph::GIT_COMMIT),
+        ("branch", ph::GIT_BRANCH),
+        ("commit", ph::GIT_COMMIT),
+        ("review", ph::MAGNIFYING_GLASS),
+        ("check", ph::CHECK_CIRCLE),
+        ("improve", ph::MAGIC_WAND),
+        ("refine", ph::MAGIC_WAND),
+        ("fix", ph::WRENCH),
+        ("right-size", ph::GAUGE),
+        ("memory", ph::GAUGE),
+        ("backlog", ph::STACK),
+        ("comments", ph::CHAT_CIRCLE_TEXT),
+        ("reply", ph::ARROW_BEND_UP_LEFT),
+        ("summarise", ph::LIST_BULLETS),
+        ("actions", ph::CHECK_SQUARE),
+        ("status", ph::FLAG),
+        ("tidy", ph::BROOM),
+        ("expand", ph::ARROWS_OUT_SIMPLE),
+        ("document", ph::BOOK_OPEN),
+        ("docs", ph::BOOK_OPEN),
+        ("tests", ph::FLASK),
+        ("pre-script", ph::CODE),
+        ("post-script", ph::CODE),
+        ("save-vars", ph::BRACKETS_CURLY),
+        ("filter", ph::FUNNEL),
+        ("suggest", ph::LIGHTBULB_FILAMENT),
+        ("insights", ph::TREND_UP),
+        ("chart", ph::CHART_BAR),
+        ("query", ph::DATABASE),
+        ("select", ph::DATABASE),
+        ("count", ph::HASH),
+        ("index", ph::LIGHTNING),
+        ("trace", ph::PATH),
+        ("event", ph::BELL),
+        ("login", ph::SIGN_IN),
+        ("roles", ph::USERS),
+        ("policy", ph::SHIELD_CHECK),
+        ("aws-cli", ph::TERMINAL),
+        ("next-command", ph::TERMINAL),
+        ("command", ph::TERMINAL),
+        ("html", ph::CODE),
+        ("yaml", ph::FILE_CODE),
+        ("deployment", ph::ROCKET_LAUNCH),
+        ("service", ph::PLUGS_CONNECTED),
+        ("ingress", ph::GLOBE),
+        ("configmap", ph::SLIDERS_HORIZONTAL),
+        ("pvc", ph::HARD_DRIVES),
+        ("compose", ph::STACK),
+        ("layout", ph::LAYOUT),
+        ("missing", ph::MAGNIFYING_GLASS_PLUS),
+        ("name", ph::TAG),
+        ("a11y", ph::EYE),
+        ("edits", ph::PENCIL_SIMPLE),
+        ("export", ph::EXPORT),
+        ("critique", ph::CHAT_TEXT),
+        ("key", ph::KEY),
+        ("explain", ph::LIGHTBULB),
+    ];
+    WORDS
+        .iter()
+        .find(|(word, _)| id.contains(word))
+        .map(|(_, glyph)| *glyph)
+        .unwrap_or(ph::SPARKLE)
+}
+
+/// How many columns the prompt grid has in `width`: two when two cards
+/// each fit their longest label whole, else one (CR-0113).
+pub fn quick_columns(width: f32, widest_card: f32, gap: f32) -> usize {
+    if 2.0 * widest_card + gap <= width {
+        2
+    } else {
+        1
+    }
+}
+
+/// The prompt buttons as one grid in every assistant (CR-0113): two equal
+/// columns of field-height cards, each its picture in the rotating colour
+/// of its place and its label, `ROW_GAP` between rows; one column when two
+/// would cut a label. Answers the index of the card clicked.
+pub fn quick_grid(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    actions: &[QuickAction],
+    enabled: bool,
+) -> Option<usize> {
+    use crate::form;
+    let height = form::field_height(ui);
+    let pad = 10.0;
+    let glyph_size = 16.0;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let widest = actions
+        .iter()
+        .map(|a| {
+            ui.fonts_mut(|f| f.layout_no_wrap(a.label.clone(), font.clone(), theme.text))
+                .size()
+                .x
+        })
+        .fold(0.0_f32, f32::max);
+    let card_min = pad + glyph_size + 8.0 + widest + pad;
+    let gap = form::BUTTON_GAP;
+    let width = ui.available_width();
+    let columns = quick_columns(width, card_min, gap);
+    let card_w = if columns == 2 {
+        (width - gap) / 2.0
+    } else {
+        width.max(card_min)
+    };
+    let mut clicked = None;
+    for (row, pair) in actions.chunks(columns).enumerate() {
+        if row > 0 {
+            ui.add_space(form::ROW_GAP);
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (col, a) in pair.iter().enumerate() {
+                let i = row * columns + col;
+                let sense = if enabled {
+                    egui::Sense::click()
+                } else {
+                    egui::Sense::hover()
+                };
+                let (rect, r) = ui.allocate_exact_size(egui::vec2(card_w, height), sense);
+                if ui.is_rect_visible(rect) {
+                    let v = ui.style().interact(&r);
+                    ui.painter().rect(
+                        rect,
+                        egui::CornerRadius::same(6),
+                        v.weak_bg_fill,
+                        v.bg_stroke,
+                        egui::StrokeKind::Inside,
+                    );
+                    let mid = rect.center().y;
+                    let colour = if enabled {
+                        crate::palette8::by_index(i)
+                    } else {
+                        theme.text_muted
+                    };
+                    ui.painter().text(
+                        egui::pos2(rect.left() + pad + glyph_size / 2.0, mid),
+                        egui::Align2::CENTER_CENTER,
+                        quick_glyph(&a.id),
+                        egui::FontId::proportional(glyph_size),
+                        colour,
+                    );
+                    ui.painter().text(
+                        egui::pos2(rect.left() + pad + glyph_size + 8.0, mid),
+                        egui::Align2::LEFT_CENTER,
+                        &a.label,
+                        font.clone(),
+                        if enabled {
+                            theme.text
+                        } else {
+                            theme.text_muted
+                        },
+                    );
+                }
+                let r = if a.tip.is_empty() { r } else { r.tip(&a.tip) };
+                if r.clicked() {
+                    clicked = Some(i);
+                }
+            }
+        });
+    }
+    clicked
 }
 
 /// The one-click prompts a shell surface offers: the terminal and SSH
@@ -667,22 +851,17 @@ impl AssistantPanel {
         if !self.quick_actions.is_empty() && self.running.is_none() {
             let now = ui.input(|i| i.time);
             let fresh = self.last_quick_at != Some(now);
-            // The row wraps: a narrow panel must not grow to fit it.
-            ui.scope(|ui| {
-                ui.set_max_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    for a in &self.quick_actions {
-                        let b = ui.small_button(&a.label);
-                        let b = if a.tip.is_empty() { b } else { b.tip(&a.tip) };
-                        if b.clicked() && fresh && !measuring {
-                            self.last_quick_at = Some(now);
-                            self.input = a.prompt.clone();
-                            send = true;
-                        }
-                    }
-                });
-            });
-            ui.add_space(4.0);
+            // The shared grid (CR-0113): two columns, one when narrow, so
+            // the panel never grows to fit it.
+            if let Some(i) = quick_grid(ui, theme, &self.quick_actions, true)
+                && fresh
+                && !measuring
+            {
+                self.last_quick_at = Some(now);
+                self.input = self.quick_actions[i].prompt.clone();
+                send = true;
+            }
+            ui.add_space(crate::form::ROW_GAP);
         }
         if let Some(att) = &self.attachment {
             ui.label(
@@ -1318,6 +1497,34 @@ fn inline_job(text: &str, theme: &crate::theme::Theme, strong: bool) -> egui::te
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CR-0113: two columns when two cards fit their longest label whole,
+    /// else one.
+    #[test]
+    fn the_prompt_grid_has_two_columns_only_where_they_fit() {
+        assert_eq!(quick_columns(400.0, 180.0, 8.0), 2);
+        assert_eq!(quick_columns(368.0, 180.0, 8.0), 2);
+        assert_eq!(quick_columns(367.0, 180.0, 8.0), 1);
+        assert_eq!(quick_columns(120.0, 180.0, 8.0), 1);
+    }
+
+    /// CR-0113: every button HyperStack ships wears a picture of its own
+    /// (the sparkle is for buttons the user adds), and the assistants
+    /// draw the shared grid rather than the old row of small buttons.
+    #[test]
+    fn every_shipped_prompt_button_has_its_own_picture() {
+        for d in hs_core::prompts::DEFAULTS {
+            assert_ne!(
+                quick_glyph(d.id),
+                crate::icons::ph::SPARKLE,
+                "{} has no picture",
+                d.id
+            );
+        }
+        assert_eq!(quick_glyph("mine-1"), crate::icons::ph::SPARKLE);
+        let source = include_str!("ai_assistant.rs");
+        assert!(!source.contains(concat!("small_button(&a", ".label)")));
+    }
 
     #[test]
     fn fences_split_into_prose_and_code_with_language() {

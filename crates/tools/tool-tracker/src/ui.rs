@@ -2656,14 +2656,24 @@ impl TrackerTool {
             }
             if !spec.kinds.is_empty() {
                 form::label(ui, &s.t("tracker-f-type"));
-                egui::ComboBox::from_id_salt("tracker-new-kind")
-                    .width(form::FIELD_MIN_WIDTH)
-                    .selected_text(item.kind.clone())
-                    .show_ui(ui, |ui| {
-                        for k in &spec.kinds {
-                            hs_ui::form::selectable_value(ui, &mut item.kind, k.clone(), k);
+                let at = spec.kinds.iter().position(|k| *k == item.kind).unwrap_or(0);
+                form::mark_combo(
+                    ui,
+                    egui::ComboBox::from_id_salt("tracker-new-kind").width(form::FIELD_MIN_WIDTH),
+                    item_kind_mark(&item.kind, at),
+                    item.kind.clone(),
+                    |ui| {
+                        for (i, k) in spec.kinds.iter().enumerate() {
+                            form::mark_selectable_value(
+                                ui,
+                                &mut item.kind,
+                                k.clone(),
+                                item_kind_mark(k, i),
+                                k,
+                            );
                         }
-                    });
+                    },
+                );
                 ui.end_row();
             }
             if !spec.priorities.is_empty() {
@@ -2939,6 +2949,30 @@ impl TrackerTool {
             self.focus_comment = true;
         }
     }
+}
+
+/// The mark of an item type in the New Item form (CR-0114): a glyph for
+/// what the type's name says it is, in the rotating colour of its place in
+/// the server's list. The types are the server's own words, so the glyph
+/// is read from them.
+fn item_kind_mark(kind: &str, i: usize) -> form::Mark {
+    let k = kind.to_ascii_lowercase();
+    let glyph = if k.contains("bug") || k.contains("defect") || k.contains("incident") {
+        ph::BUG
+    } else if k.contains("epic") {
+        ph::LIGHTNING
+    } else if k.contains("story") {
+        ph::BOOK_OPEN
+    } else if k.contains("feature") || k.contains("enhancement") || k.contains("improvement") {
+        ph::STAR
+    } else if k.contains("task") || k.contains("todo") || k.contains("chore") {
+        ph::CHECK_SQUARE
+    } else if k.contains("support") || k.contains("question") {
+        ph::QUESTION
+    } else {
+        ph::TAG
+    };
+    form::Mark::glyph(glyph, Some(hs_ui::palette8::by_index(i)))
 }
 
 #[cfg(test)]

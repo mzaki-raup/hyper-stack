@@ -37,6 +37,21 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-15: Email's pictures and the prompt grid (FEAT-0178, CR-0113)
+
+Taken from the release build of `batch/v0.22.3` on a scratch `--data-dir`
+at 1736x900, with a PrintWindow capture, quantised with
+`magick -colors 256 -depth 8`. Mailpit is the bench's, reached through an
+SSH tunnel on 127.0.0.1; the assistant's provider is a local Ollama entry
+with nothing behind it, so no answer is shown.
+
+- `email-mailpit.png` - retaken: a message with a `cid:` picture, a
+  `data:` picture and a remote one on its HTML tab, after Load Remote
+  Images; the inline picture shows in the preview.
+- `git-assistant.png` - retaken: a scratch repository's File Status with
+  a diff, and the Git assistant's six prompt buttons as the two-column
+  grid of cards.
+
 ## 2026-12-07: Active Directory mode (FEAT-0118)
 
 - `identity-active-directory.png` - the bench's Samba AD tab on Users with

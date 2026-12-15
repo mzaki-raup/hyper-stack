@@ -28,10 +28,11 @@ pub struct Default_ {
 
 /// The activities that have an assistant, in the order Settings lists
 /// them. The second element is the Fluent key for the activity's name.
-/// The editor and the Scratchpad are deliberately absent: their
-/// assistants have no prompt buttons to configure, and listing an
-/// activity whose edits would do nothing is worse than not listing it.
+/// Every activity with an assistant is here (BUG-0143, FEAT-0179): the
+/// Editor's buttons used to be written into its own panel, and Email,
+/// ETL, Analytics and the Scratchpad had none.
 pub const ACTIVITIES: &[(&str, &str)] = &[
+    ("editor", "tool-editor"),
     ("terminal", "tool-terminal"),
     ("git", "tool-git"),
     ("ssh", "tool-ssh"),
@@ -49,6 +50,10 @@ pub const ACTIVITIES: &[(&str, &str)] = &[
     ("container", "tool-containers"),
     ("diagram", "gfx-fn-diagram"),
     ("generator", "gfx-fn-generator"),
+    ("email", "tool-email"),
+    ("etl", "tool-etl"),
+    ("analytics", "tool-analytics"),
+    ("scratchpad", "tool-scratchpad"),
 ];
 
 macro_rules! qa {
@@ -146,6 +151,29 @@ pub const DEFAULTS: &[Default_] = &[
     qa!("generator", "ai-qa-gen-critique"),
     qa!("generator", "ai-qa-gen-layout"),
     qa!("generator", "ai-qa-gen-explain"),
+    // The Editor's four, once written into its own panel (BUG-0143); their
+    // keys are the ones its palette commands already use.
+    qa!("editor", "ai-explain"),
+    qa!("editor", "ai-review"),
+    qa!("editor", "ai-improve"),
+    qa!("editor", "ai-add-comments"),
+    // FEAT-0179: the assistants that had none.
+    qa!("email", "ai-qa-email-summarise"),
+    qa!("email", "ai-qa-email-reply"),
+    qa!("email", "ai-qa-email-check"),
+    qa!("email", "ai-qa-email-html"),
+    qa!("etl", "ai-qa-etl-explain"),
+    qa!("etl", "ai-qa-etl-failure"),
+    qa!("etl", "ai-qa-etl-improve"),
+    qa!("etl", "ai-qa-etl-document"),
+    qa!("analytics", "ai-qa-analytics-explain"),
+    qa!("analytics", "ai-qa-analytics-query"),
+    qa!("analytics", "ai-qa-analytics-insights"),
+    qa!("analytics", "ai-qa-analytics-chart"),
+    qa!("scratchpad", "ai-qa-note-summarise"),
+    qa!("scratchpad", "ai-qa-note-tidy"),
+    qa!("scratchpad", "ai-qa-note-actions"),
+    qa!("scratchpad", "ai-qa-note-expand"),
 ];
 
 /// One button as the user has it: what it says, what it asks, and whether
@@ -396,5 +424,51 @@ mod tests {
             sorted.dedup();
             assert_eq!(ids.len(), sorted.len(), "{activity} has a duplicate id");
         }
+    }
+
+    /// BUG-0143, FEAT-0179: every activity with an assistant is listed in
+    /// Settings and ships at least one button - the Editor's four among
+    /// them.
+    #[test]
+    fn every_assistant_ships_prompt_buttons() {
+        for id in [
+            "editor",
+            "terminal",
+            "git",
+            "ssh",
+            "db",
+            "redis",
+            "nosql",
+            "s3",
+            "api",
+            "logs",
+            "queue",
+            "automation",
+            "tracker",
+            "idm",
+            "graphics",
+            "container",
+            "diagram",
+            "generator",
+            "email",
+            "etl",
+            "analytics",
+            "scratchpad",
+        ] {
+            assert!(ACTIVITIES.iter().any(|(a, _)| *a == id), "{id} not listed");
+            assert!(
+                !Prompts::default().visible(id, &text).is_empty(),
+                "{id} ships no button"
+            );
+        }
+        let editor: Vec<String> = Prompts::default()
+            .visible("editor", &text)
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(
+            editor,
+            ["ai-explain", "ai-review", "ai-improve", "ai-add-comments"]
+        );
     }
 }

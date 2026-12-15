@@ -10055,6 +10055,7 @@ dependencies = [
  "parking_lot",
  "regex",
  "reqwest",
+ "secrecy",
  "serde",
  "serde_json",
  "tempfile",

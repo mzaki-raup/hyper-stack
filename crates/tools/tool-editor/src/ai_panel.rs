@@ -124,6 +124,9 @@ pub struct AiPanel {
     /// A microphone error, shown under the input for a few seconds.
     notice: Option<(String, std::time::Instant)>,
     stick_to_bottom: bool,
+    /// The prompt buttons as Settings has them (BUG-0143), read when the
+    /// panel opens rather than every frame.
+    quick: Vec<hs_ui::ai_assistant::QuickAction>,
 }
 
 /// What the panel needs from the editor for one frame.
@@ -148,13 +151,26 @@ impl AiPanel {
     pub fn toggle(&mut self) {
         self.open = !self.open;
         self.focus_input = self.open;
+        // Read again on the next frame, so a change in Settings shows.
+        self.quick.clear();
     }
 
-    /// Open the panel and ask a canned question about the code.
-    pub fn quick(&mut self, s: &Services, ed: &mut EditorCtx, key: &str) {
+    /// Open the panel and ask the prompt button `id` asks, as Settings has
+    /// it (BUG-0143) - rewritten there or as it ships.
+    pub fn quick(&mut self, s: &Services, ed: &mut EditorCtx, id: &str) {
         self.open = true;
-        let text = s.t(key);
-        self.send(s, ed, text);
+        let text = |k: &str| s.t(k);
+        let rewritten = s
+            .settings
+            .read()
+            .ai
+            .prompts
+            .resolve("editor", &text)
+            .into_iter()
+            .find(|r| r.id == id)
+            .map(|r| r.prompt);
+        let prompt = rewritten.unwrap_or_else(|| s.t(&format!("{id}-prompt")));
+        self.send(s, ed, prompt);
     }
 
     fn stop(&mut self) {
@@ -530,29 +546,17 @@ impl AiPanel {
             )
             .tip(s.t("ai-cascade-tip"));
         });
-        ui.horizontal_wrapped(|ui| {
-            let enabled = self.running.is_none();
-            for (key, prompt, glyph) in [
-                ("ai-explain", "ai-explain-prompt", ph::LIGHTBULB),
-                ("ai-review", "ai-review-prompt", ph::MAGNIFYING_GLASS),
-                ("ai-improve", "ai-improve-prompt", ph::MAGIC_WAND),
-                (
-                    "ai-add-comments",
-                    "ai-add-comments-prompt",
-                    ph::CHAT_CIRCLE_TEXT,
-                ),
-            ] {
-                if ui
-                    .add_enabled(
-                        enabled,
-                        egui::Button::new(format!("{glyph} {}", s.t(key))).small(),
-                    )
-                    .clicked()
-                {
-                    self.send(s, ed, s.t(prompt));
-                }
-            }
-        });
+        // The prompt buttons from Settings → Prompt Buttons → Editor
+        // (BUG-0143), in the grid every assistant draws (CR-0113).
+        if self.quick.is_empty() {
+            self.quick = hs_ui::ai_assistant::QuickAction::for_activity(s, "editor");
+        }
+        let enabled = self.running.is_none();
+        if let Some(i) = hs_ui::ai_assistant::quick_grid(ui, theme, &self.quick, enabled) {
+            let prompt = self.quick[i].prompt.clone();
+            self.send(s, ed, prompt);
+        }
+        ui.add_space(hs_ui::form::ROW_GAP);
         ui.separator();
         // Input at the bottom, conversation above.
         let mut send_now = false;

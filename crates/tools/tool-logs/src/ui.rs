@@ -762,7 +762,16 @@ impl AddSource {
             }
             // 2 is a local command, 3 a remote one: the difference is
             // the connection, not another field.
-            SourceSpec::Command { conn_id, command } => (
+            // A container's log through sudo carries its password, which
+            // the form has no field for: it is not edited here, as a
+            // pod's log is not (FEAT-0177).
+            SourceSpec::Command {
+                stdin_secret: Some(_),
+                ..
+            } => return None,
+            SourceSpec::Command {
+                conn_id, command, ..
+            } => (
                 if conn_id.is_some() { 3 } else { 2 },
                 String::new(),
                 conn_id.clone().unwrap_or_default(),
@@ -2272,6 +2281,47 @@ fn source_icon(spec: &SourceSpec, colour: egui::Color32) -> hs_ui::icons::ConnIc
         Some(kind) => hs_ui::icons::product_icon(kind, saved_icon_for(spec)),
         None => tinted(saved_icon_for(spec), colour),
     }
+}
+
+/// The mark of Add Source's kind at `i` (CR-0114): a product's logo where
+/// the kind is a product's (Grafana, Elasticsearch) or a system's
+/// (journald on Linux, the Event Log on Windows), else the glyph its saved
+/// sources wear, in the rotating colour of its place in the list.
+fn add_kind_mark(i: usize, theme: &Theme) -> form::Mark {
+    use hs_ui::icons::{conn_icon, os_conn_icon, ph};
+    let icon = match i {
+        5 => os_conn_icon("linux"),
+        6 => os_conn_icon("windows"),
+        7 => conn_icon("grafana", ""),
+        9 => conn_icon("elasticsearch", ""),
+        _ => {
+            let glyph = match i {
+                0 => ph::FILE_TEXT,
+                1 => ph::HARD_DRIVES,
+                2 => ph::TERMINAL,
+                3 => ph::TERMINAL_WINDOW,
+                4 => ph::CLIPBOARD_TEXT,
+                _ => ph::GLOBE,
+            };
+            return form::Mark::glyph(glyph, Some(hs_ui::palette8::by_index(i)));
+        }
+    };
+    form::Mark::conn(icon, theme)
+}
+
+/// The mark of Add Filter's kind at `i` (CR-0114): a glyph for what it
+/// matches, in the rotating colour of its place in the list.
+fn chip_kind_mark(i: usize) -> form::Mark {
+    use hs_ui::icons::ph;
+    let glyph = match i {
+        0 => ph::TEXT_AA,
+        1 => ph::ASTERISK,
+        2 => ph::WARNING_CIRCLE,
+        3 => ph::BRACKETS_CURLY,
+        4 => ph::CLOCK_CLOCKWISE,
+        _ => ph::CLOCK_COUNTER_CLOCKWISE,
+    };
+    form::Mark::glyph(glyph, Some(hs_ui::palette8::by_index(i)))
 }
 
 fn saved_icon_for(spec: &SourceSpec) -> &'static str {
@@ -5917,13 +5967,25 @@ impl LogsTool {
                 ui.add_space(6.0);
                 let switched = form::field_grid(ui, ("logs-add-grid", kind_was), |ui| {
                     form::label(ui, &s.t("logs-kind"));
-                    egui::ComboBox::from_id_salt("logs-add-kind")
-                        .selected_text(s.t(kinds[a.kind]))
-                        .show_ui(ui, |ui| {
+                    form::mark_combo(
+                        ui,
+                        // Every kind in view, none below a scroll: the
+                        // marked rows are taller than egui's 200 px.
+                        egui::ComboBox::from_id_salt("logs-add-kind").height(480.0),
+                        add_kind_mark(a.kind, theme),
+                        s.t(kinds[a.kind]),
+                        |ui| {
                             for (i, k) in kinds.iter().enumerate() {
-                                hs_ui::form::selectable_value(ui, &mut a.kind, i, s.t(k));
+                                form::mark_selectable_value(
+                                    ui,
+                                    &mut a.kind,
+                                    i,
+                                    add_kind_mark(i, theme),
+                                    s.t(k),
+                                );
                             }
-                        });
+                        },
+                    );
                     ui.end_row();
                     a.kind_changed(kind_was);
                     // The new kind's form is drawn next frame, in its own
@@ -6517,6 +6579,7 @@ impl LogsTool {
                         SourceSpec::Command {
                             conn_id: (!a.conn_id.is_empty()).then(|| a.conn_id.clone()),
                             command: crate::parse::journal_command(&a.unit, a.tail_lines),
+                            stdin_secret: None,
                         },
                         None,
                     ),
@@ -6524,6 +6587,7 @@ impl LogsTool {
                         SourceSpec::Command {
                             conn_id: None,
                             command: crate::parse::eventlog_command(&a.log_name, a.tail_lines),
+                            stdin_secret: None,
                         },
                         None,
                     ),
@@ -6544,6 +6608,7 @@ impl LogsTool {
                         SourceSpec::Command {
                             conn_id: None,
                             command: a.command.trim().to_string(),
+                            stdin_secret: None,
                         },
                         None,
                     ),
@@ -6551,6 +6616,7 @@ impl LogsTool {
                         SourceSpec::Command {
                             conn_id: Some(a.conn_id.clone()),
                             command: a.command.trim().to_string(),
+                            stdin_secret: None,
                         },
                         None,
                     ),
@@ -6758,13 +6824,23 @@ impl LogsTool {
                 ui.add_space(6.0);
                 form::field_grid(ui, "logs-chip-grid", |ui| {
                     form::label(ui, &s.t("logs-chip-kind"));
-                    egui::ComboBox::from_id_salt("logs-chip-kind")
-                        .selected_text(s.t(kinds[c.kind]))
-                        .show_ui(ui, |ui| {
+                    form::mark_combo(
+                        ui,
+                        egui::ComboBox::from_id_salt("logs-chip-kind"),
+                        chip_kind_mark(c.kind),
+                        s.t(kinds[c.kind]),
+                        |ui| {
                             for (i, k) in kinds.iter().enumerate() {
-                                hs_ui::form::selectable_value(ui, &mut c.kind, i, s.t(k));
+                                form::mark_selectable_value(
+                                    ui,
+                                    &mut c.kind,
+                                    i,
+                                    chip_kind_mark(i),
+                                    s.t(k),
+                                );
                             }
-                        });
+                        },
+                    );
                     ui.end_row();
                     match c.kind {
                         2 => {

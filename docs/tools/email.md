@@ -194,11 +194,23 @@ Sub-tabs, each keeping its own state:
 - **Text** - the message's text part, in a `form::well`, selectable.
   With no text part, the HTML part with its tags stripped, and a note
   saying the text is derived.
-- **HTML** - HyperStack draws no HTML itself, so this tab shows three
-  things: a **sanitised text preview** (tags stripped, no script, no
-  remote fetch), the **links** the message holds (each with Copy and
+- **HTML** - HyperStack draws no HTML layout itself, so this tab shows
+  three things: a **sanitised preview** - the text, tags stripped and no
+  script, with the message's **pictures where the sender put them**
+  (FEAT-0178) - the **links** the message holds (each with Copy and
   Open in Browser), and the **source** in the read-only editor with HTML
   colours. With no HTML part the tab says so.
+  - A picture embedded in the message shows at once: a `cid:` one is
+    the inline part with that Content-ID, read from the server like an
+    attachment's preview (one part at a time); a `data:image/…;base64`
+    one is decoded in place. A `cid:` no part answers says so by its
+    alt text.
+  - A **remote** picture (an `http(s)` address) is not fetched. The
+    preview says the message has pictures from the web and why they wait,
+    and shows each as a stand-in with its alt text, until **Load Remote
+    Images** is pressed. That loads them for this message only, as a
+    cancellable Job, each capped at *Largest Attachment Previewed*; it is
+    off again for every message opened, and never remembered.
 - **Headers** - a `DataTable` of name and value, filterable.
 - **Raw** - the `.eml` source in the read-only editor.
 - **Attachments** - a `DataTable` (name, type, size, inline or attached)
@@ -242,7 +254,9 @@ assistant's context is the server's product and counts and the picked
 message's **header facts only** - sender, recipients, subject, date,
 sizes. A body is shared only while the message's **Share Body with AI**
 toggle is on; it is off for every message when it is opened and is never
-remembered (§6).
+remembered (§6). Its prompt buttons (docs/04 §9.2) are **Summarise**,
+**Draft a Reply**, **Check Before Sending** and **Review the HTML**
+(FEAT-0179).
 
 ### 4.7 Later (not specified further now)
 
@@ -307,8 +321,11 @@ provider's item. The form, in Settings → Email:
     an `.eml` is written only where the user saves it;
   - the AI context carries header facts only, and a body only while
     **Share Body with AI** is on for that message (§4.6);
-  - the preview never fetches a remote image or runs a script, so
-    reading a message here tells no tracking server it was read.
+  - the preview never runs a script, and never fetches a remote image
+    unless the user presses **Load Remote Images** for that message
+    (FEAT-0178): reading a message tells no tracking server it was read
+    until the user chooses to. The choice is per message and never
+    remembered, and the Job's log names no address.
 - **The server's password** is a `secret:<ulid>`; it is never put in a
   URL, so **Open in Browser** on a server with basic auth is answered by
   the Browser's own sign-in prompt.
@@ -453,10 +470,14 @@ settled:
    because it is still widely installed.
 2. **It may delete and mark read, and nothing more** (owner). No release
    and no sending (§6).
-3. **HTML is a text preview, with Open in Browser for the real
-   rendering** (owner). HyperStack has no HTML renderer; the Browser
-   activity's native web view does that job, from the server's own
-   rendered-message address.
+3. **HTML is a text preview with its pictures, with Open in Browser for
+   the real rendering** (owner). HyperStack has no HTML renderer; the
+   Browser activity's native web view does that job, from the server's
+   own rendered-message address. The preview shows the message's
+   pictures in order (owner, 2026-12-15: "All email that have image,
+   please display it in the HTML tab, same with in browser"): embedded
+   ones always, remote ones on a per-message click - the owner's choice
+   of "Embedded + remote on click", FEAT-0178.
 4. **The rail after Queue** (owner), category Infra.
 5. **Polling before push** (§4.5): one list call on a timer instead of
    five wire formats. Push is a later item.

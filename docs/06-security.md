@@ -357,3 +357,18 @@ goes from the vault to the vault and the profile holds only the new
 reference; what each kind of profile is given is tested
 (`a_reused_credential_lands_where_each_kind_keeps_it`), the vault copy
 itself and a grep of the data folder after it are not yet.
+
+## Addendum (2026-12-15): a sudo password goes on standard input (FEAT-0177)
+
+A container engine reached over SSH may need `sudo`. Its **Sudo
+Password** is one more of `ContainerFields::secret_fields`, so the form
+stores it in the vault with the connection's other secrets and the
+profile keeps only its `secret:<ulid>`. What runs carries the reference,
+never the value: the runner reads the vault on a worker, at the moment it
+runs the line, and writes the password to the command's standard input
+(`sudo -k -S -p ''`), then closes it. The password is never in a command
+line - which the host would log and show in `ps` - nor in a log line, a
+Logs source file (that keeps `stdin_secret` as the reference) or
+`Debug`. A locked vault fails the command with "the vault is locked"
+rather than running it without. A test saves a connection with a sudo
+password and greps every file under the data folder for it.

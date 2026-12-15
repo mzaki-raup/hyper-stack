@@ -21,7 +21,7 @@ pub mod scan;
 pub mod swarm;
 pub mod web;
 
-pub use cli::{Engine, Invocation, Verb};
+pub use cli::{Engine, Invocation, Sudo, Verb};
 pub use compose::{ComposeVerb, Project};
 pub use model::{Container, Health, Image, Network, Port, State, Summary, Volume};
 pub use profile::{ContainerFields, Transport};

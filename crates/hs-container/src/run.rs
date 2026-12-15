@@ -55,8 +55,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// What a remote command answered: stdout, stderr and its exit status.
 pub type RemoteAnswer = std::result::Result<(String, String, u32), String>;
 
-/// Runs one shell line on a saved SSH connection: `(connection id, line)`.
-pub type RemoteRunner = dyn Fn(&str, &str) -> RemoteAnswer + Send + Sync;
+/// Runs one shell line on a saved SSH connection: `(connection id, line,
+/// input)`. `input` is a `secret:<ulid>` whose value the runner reads from
+/// the vault and writes to the command's standard input - a sudo password
+/// (FEAT-0177) - so the value is never in the line.
+pub type RemoteRunner = dyn Fn(&str, &str, Option<&str>) -> RemoteAnswer + Send + Sync;
 
 static REMOTE: std::sync::RwLock<Option<std::sync::Arc<RemoteRunner>>> =
     std::sync::RwLock::new(None);
@@ -74,9 +77,14 @@ fn remote_runner() -> Option<std::sync::Arc<RemoteRunner>> {
 }
 
 /// The line an SSH host runs: the engine's environment as assignments
-/// before the command, which is how a POSIX shell takes them.
+/// before the command, which is how a POSIX shell takes them. Through
+/// sudo (FEAT-0177) the assignments go to `env` after it: sudo clears the
+/// environment, and may refuse a bare `NAME=value` of its own.
 fn remote_line(inv: &Invocation, env: &[(String, String)]) -> String {
-    let mut line = String::new();
+    let mut line = inv.sudo.prefix().to_string();
+    if !env.is_empty() && inv.sudo != crate::cli::Sudo::No {
+        line.push_str("env ");
+    }
     for (k, v) in env {
         line.push_str(&format!("{k}={} ", crate::cli::shell_quote(v)));
     }
@@ -84,17 +92,43 @@ fn remote_line(inv: &Invocation, env: &[(String, String)]) -> String {
     line
 }
 
+/// sudo's own refusals, in words that say what to change (FEAT-0177).
+fn sudo_refusal(stderr: &str) -> Option<&'static str> {
+    let s = stderr.to_ascii_lowercase();
+    if !s.contains("sudo") {
+        return None;
+    }
+    if s.contains("a password is required") {
+        Some(
+            "sudo on the SSH host asks this user for a password: set the connection's Sudo Password, or allow the engine without one (NOPASSWD).",
+        )
+    } else if s.contains("incorrect password")
+        || s.contains("try again")
+        || s.contains("no password was provided")
+    {
+        Some("sudo on the SSH host did not accept the connection's Sudo Password: check it.")
+    } else if s.contains("not in the sudoers") || s.contains("not allowed to") {
+        Some("This user may not run the engine through sudo on the SSH host.")
+    } else {
+        None
+    }
+}
+
 /// A remote invocation through `runner`, its answer read as a local one is.
-fn remote_output<F: Fn(&str, &str) -> RemoteAnswer + ?Sized>(
+fn remote_output<F: Fn(&str, &str, Option<&str>) -> RemoteAnswer + ?Sized>(
     runner: &F,
     conn: &str,
     inv: &Invocation,
     env: &[(String, String)],
     with_stderr: bool,
 ) -> Result<String> {
-    let (stdout, stderr, status) = runner(conn, &remote_line(inv, env)).map_err(Error::Remote)?;
+    let (stdout, stderr, status) =
+        runner(conn, &remote_line(inv, env), inv.sudo.secret()).map_err(Error::Remote)?;
     if status != 0 {
         let stderr = stderr.trim();
+        if let Some(why) = sudo_refusal(stderr) {
+            return Err(Error::Refused(why.to_string()));
+        }
         // 127 is a POSIX shell's "command not found": the engine is not
         // installed on that host, which deserves its own words.
         if status == 127 {
@@ -103,12 +137,20 @@ fn remote_output<F: Fn(&str, &str) -> RemoteAnswer + ?Sized>(
                 inv.program
             )));
         }
-        let message = if stderr.is_empty() {
+        let mut message = if stderr.is_empty() {
             format!("{} exited with {status}", inv.program)
         } else {
             stderr.to_string()
         };
-        return Err(if looks_unreachable(&message.to_ascii_lowercase()) {
+        let lower = message.to_ascii_lowercase();
+        // The login user may not open the engine's socket: say the two
+        // ways out (FEAT-0177).
+        if lower.contains("permission denied") && inv.sudo == crate::cli::Sudo::No {
+            message.push_str(
+                " - turn on Run with Sudo for this connection, or add the SSH user to the docker group on the host.",
+            );
+        }
+        return Err(if looks_unreachable(&lower) {
             Error::Unreachable(message)
         } else {
             Error::Refused(message)
@@ -423,7 +465,7 @@ mod tests {
             },
         );
         let seen = std::sync::Mutex::new(Vec::<(String, String)>::new());
-        let runner = |conn: &str, line: &str| -> RemoteAnswer {
+        let runner = |conn: &str, line: &str, _: Option<&str>| -> RemoteAnswer {
             seen.lock().unwrap().push((conn.into(), line.into()));
             Ok(("27.3.1\n".into(), String::new(), 0))
         };
@@ -444,8 +486,9 @@ mod tests {
             program: "docker".into(),
             args: vec!["ps".into()],
             remote_ssh: Some("web01".into()),
+            sudo: crate::cli::Sudo::No,
         };
-        let missing = |_: &str, _: &str| -> RemoteAnswer {
+        let missing = |_: &str, _: &str, _: Option<&str>| -> RemoteAnswer {
             Ok((String::new(), "sh: docker: not found".into(), 127))
         };
         let err = remote_output(&missing, "web01", &inv, &[], false).unwrap_err();
@@ -453,7 +496,7 @@ mod tests {
             err.to_string()
                 .starts_with("The docker command was not found on the SSH host")
         );
-        let down = |_: &str, _: &str| -> RemoteAnswer {
+        let down = |_: &str, _: &str, _: Option<&str>| -> RemoteAnswer {
             Ok((
                 String::new(),
                 "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.".into(),
@@ -464,13 +507,90 @@ mod tests {
             remote_output(&down, "web01", &inv, &[], false),
             Err(Error::Unreachable(_))
         ));
-        let no_ssh = |_: &str, _: &str| -> RemoteAnswer { Err("the vault is locked".into()) };
+        let no_ssh = |_: &str, _: &str, _: Option<&str>| -> RemoteAnswer {
+            Err("the vault is locked".into())
+        };
         assert_eq!(
             remote_output(&no_ssh, "web01", &inv, &[], false)
                 .unwrap_err()
                 .to_string(),
             "Could not run the command over SSH: the vault is locked"
         );
+    }
+
+    /// FEAT-0177: through sudo the engine's environment goes to `env`
+    /// after it, the password's reference (never its value) goes to the
+    /// runner as input, and sudo's refusals say what to change.
+    #[test]
+    fn a_sudo_line_carries_its_password_as_input_and_reads_its_refusals() {
+        let e = Engine::new(
+            "docker",
+            ContainerFields {
+                transport: Transport::Ssh,
+                tunnel_ssh: "web01".into(),
+                api_version: "1.41".into(),
+                sudo: true,
+                sudo_password: "secret:01PW".into(),
+                ..Default::default()
+            },
+        );
+        let seen = std::sync::Mutex::new(Vec::<(String, Option<String>)>::new());
+        let runner = |_: &str, line: &str, input: Option<&str>| -> RemoteAnswer {
+            seen.lock()
+                .unwrap()
+                .push((line.into(), input.map(String::from)));
+            Ok(("27.3.1\n".into(), String::new(), 0))
+        };
+        remote_output(&runner, "web01", &e.version(), &e.env(), false).unwrap();
+        let (line, input) = seen.lock().unwrap()[0].clone();
+        assert_eq!(
+            line,
+            "sudo -k -S -p '' env DOCKER_API_VERSION=1.41 docker version --format '{{json .}}'"
+        );
+        assert_eq!(input.as_deref(), Some("secret:01PW"));
+        let refused = |stderr: &'static str| {
+            move |_: &str, _: &str, _: Option<&str>| -> RemoteAnswer {
+                Ok((String::new(), stderr.into(), 1))
+            }
+        };
+        let inv = e.list_containers();
+        let ask = remote_output(
+            &refused("sudo: a password is required"),
+            "web01",
+            &inv,
+            &[],
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(ask.contains("Sudo Password"), "{ask}");
+        let wrong = remote_output(
+            &refused("sudo: 1 incorrect password attempt"),
+            "web01",
+            &inv,
+            &[],
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(wrong.contains("did not accept"), "{wrong}");
+        // Without sudo, a socket the user may not open names both ways out.
+        let plain = Invocation {
+            program: "docker".into(),
+            args: vec!["ps".into()],
+            remote_ssh: Some("web01".into()),
+            sudo: crate::cli::Sudo::No,
+        };
+        let denied = remote_output(
+            &refused("permission denied while trying to connect to the Docker daemon socket"),
+            "web01",
+            &plain,
+            &[],
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(denied.contains("Run with Sudo"), "{denied}");
     }
 
     /// A missing binary is its own case, because its remedy is its own.
@@ -480,6 +600,7 @@ mod tests {
             program: "definitely-not-a-real-engine-binary".into(),
             args: vec!["ps".into()],
             remote_ssh: None,
+            sudo: crate::cli::Sudo::No,
         };
         match output(&inv, &[]) {
             Err(Error::NotInstalled(p)) => {

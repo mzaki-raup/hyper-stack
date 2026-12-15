@@ -2780,12 +2780,21 @@ impl ContainersTool {
         // A remote engine's log is followed on that connection, which is
         // what the Logs tool's own command source does.
         let conn_id = (!fields.tunnel_ssh.is_empty()).then(|| fields.tunnel_ssh.clone());
+        // Through sudo with a password, the line starts `sudo -S` and the
+        // source carries the password's reference for the Logs tool to
+        // write to its input (FEAT-0177).
+        let stdin_secret = engine.sudo().secret().map(str::to_string);
         let source = serde_json::json!({
             "schema": 1,
             "name": format!("{} \u{b7} {}", profile.name, c.name),
             // `SourceSpec` is internally tagged: the variant is a `kind`
             // field beside the rest, not a wrapper around them.
-            "spec": { "kind": "command", "conn_id": conn_id, "command": line },
+            "spec": {
+                "kind": "command",
+                "conn_id": conn_id,
+                "command": line,
+                "stdin_secret": stdin_secret,
+            },
             "format": "auto",
             "tail_lines": tail,
             "order": 0,

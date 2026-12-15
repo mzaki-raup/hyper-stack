@@ -75,7 +75,7 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
         secrets.clone(),
         paths.known_hosts_file(),
     ));
-    install_container_ssh(tunnels.clone());
+    install_container_ssh(tunnels.clone(), secrets.clone());
 
     let services = Services {
         open_tabs: hs_core::open_tabs::OpenTabs::new(),
@@ -128,18 +128,40 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
 /// A container engine reached over SSH runs its commands through the SSH
 /// service (BUG-0070). Its runner is called on a worker thread, never the
 /// UI thread, so waiting for the answer there is allowed.
-fn install_container_ssh(tunnels: Arc<hs_ssh::tunnels::TunnelManager>) {
+fn install_container_ssh(
+    tunnels: Arc<hs_ssh::tunnels::TunnelManager>,
+    secrets: Arc<dyn hs_core::secrets::SecretStore>,
+) {
     use hs_core::tunnels::{TunnelError, Tunnels};
-    hs_container::run::set_remote(Arc::new(move |ssh_id: &str, line: &str| {
-        match tunnels.exec(ssh_id, line).blocking_recv() {
-            Ok(Ok(out)) => Ok((out.stdout, out.stderr, out.status)),
-            Ok(Err(TunnelError::UnknownHostKey)) => Err(
-                "the host key is not trusted yet: open the host once in the SSH activity".into(),
-            ),
-            Ok(Err(e)) => Err(e.to_string()),
-            Err(_) => Err("the SSH service stopped".into()),
-        }
-    }));
+    hs_container::run::set_remote(Arc::new(
+        move |ssh_id: &str, line: &str, input: Option<&str>| {
+            // A sudo password (FEAT-0177): read from the vault here, on the
+            // worker, and handed to SSH as the command's input - never put
+            // into the line.
+            let input = match input {
+                None => None,
+                Some(reference) => {
+                    let r = hs_core::secrets::SecretRef::parse(reference).ok_or_else(|| {
+                        "the sudo password is not stored in the vault".to_string()
+                    })?;
+                    Some(
+                        secrets
+                            .get(&r)
+                            .map_err(|e| format!("could not read the sudo password: {e}"))?,
+                    )
+                }
+            };
+            match tunnels.exec(ssh_id, line, input).blocking_recv() {
+                Ok(Ok(out)) => Ok((out.stdout, out.stderr, out.status)),
+                Ok(Err(TunnelError::UnknownHostKey)) => Err(
+                    "the host key is not trusted yet: open the host once in the SSH activity"
+                        .into(),
+                ),
+                Ok(Err(e)) => Err(e.to_string()),
+                Err(_) => Err("the SSH service stopped".into()),
+            }
+        },
+    ));
 }
 
 /// Switch the live services to another workspace (reloads connections and environments).

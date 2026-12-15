@@ -92,6 +92,12 @@ pub struct ContainerFields {
     pub tls_key: String,
     /// The saved `ssh` profile id, when `transport` is Ssh.
     pub tunnel_ssh: String,
+    /// Over SSH, run the engine through `sudo` (FEAT-0177): for a host
+    /// where the login user may reach the engine only as root.
+    pub sudo: bool,
+    /// **Secret.** The sudo password, a `secret:<ulid>`; empty means
+    /// `sudo -n` (a NOPASSWD rule on the host).
+    pub sudo_password: String,
     /// The WSL distribution, when `transport` is Wsl.
     pub distro: String,
     /// Pin the Engine API version when the server is older than the
@@ -147,6 +153,8 @@ impl Default for ContainerFields {
             tls_cert: String::new(),
             tls_key: String::new(),
             tunnel_ssh: String::new(),
+            sudo: false,
+            sudo_password: String::new(),
             distro: String::new(),
             api_version: String::new(),
             registry: String::new(),
@@ -203,6 +211,8 @@ impl ContainerFields {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string(),
+            sudo: b("sudo"),
+            sudo_password: s("sudo_password"),
             distro: s("distro"),
             api_version: s("api_version"),
             registry: s("registry"),
@@ -243,6 +253,7 @@ impl ContainerFields {
         put("registry", &self.registry);
         put("registry_user", &self.registry_user);
         put("registry_password", &self.registry_password);
+        put("sudo_password", &self.sudo_password);
         put("kubeconfig_path", &self.kubeconfig_path);
         put("kubeconfig_inline", &self.kubeconfig_inline);
         put("context", &self.context);
@@ -254,6 +265,7 @@ impl ContainerFields {
         t.insert("port".into(), toml::Value::Integer(i64::from(self.port)));
         t.insert("tls".into(), toml::Value::Boolean(self.tls));
         t.insert("use_kubectl".into(), toml::Value::Boolean(self.use_kubectl));
+        t.insert("sudo".into(), toml::Value::Boolean(self.sudo));
         t.insert(
             "insecure_tls".into(),
             toml::Value::Boolean(self.insecure_tls),
@@ -283,6 +295,7 @@ impl ContainerFields {
         vec![
             ("TLS key", &mut self.tls_key),
             ("registry password", &mut self.registry_password),
+            ("sudo password", &mut self.sudo_password),
             ("kubeconfig", &mut self.kubeconfig_inline),
             ("token", &mut self.token),
         ]
@@ -351,6 +364,8 @@ mod tests {
             tls_cert: "certs/cert.pem".into(),
             tls_key: "secret:01J0".into(),
             tunnel_ssh: "ssh-web01".into(),
+            sudo: true,
+            sudo_password: "secret:01J4".into(),
             distro: "Ubuntu-24.04".into(),
             api_version: "1.44".into(),
             registry: "registry.example.com".into(),
@@ -409,7 +424,13 @@ mod tests {
         let names: Vec<&str> = f.secret_fields().into_iter().map(|(n, _)| n).collect();
         assert_eq!(
             names,
-            ["TLS key", "registry password", "kubeconfig", "token"]
+            [
+                "TLS key",
+                "registry password",
+                "sudo password",
+                "kubeconfig",
+                "token"
+            ]
         );
         assert!(
             !names.contains(&"kubeconfig path"),

@@ -659,16 +659,27 @@ pub fn start(
         }
         SourceSpec::SshFile { conn_id, path } => {
             let command = format!("tail -n {tail_lines} -F {}", shell_quote(path));
-            start_remote(services, conn_id, command, saved_format, shared, stop, wake);
+            start_remote(
+                services,
+                conn_id,
+                command,
+                None,
+                saved_format,
+                shared,
+                stop,
+                wake,
+            );
         }
         SourceSpec::Command {
             conn_id: Some(conn_id),
             command,
+            stdin_secret,
         } => {
             start_remote(
                 services,
                 conn_id,
                 command.clone(),
+                stdin_secret.as_deref(),
                 saved_format,
                 shared,
                 stop,
@@ -754,6 +765,7 @@ pub fn start(
         SourceSpec::Command {
             conn_id: None,
             command,
+            ..
         } => {
             // An Event Log source saved before BUG-0142 runs as today's
             // command, which writes UTF-8.
@@ -1936,11 +1948,32 @@ fn start_remote(
     services: &Services,
     conn_id: &str,
     command: String,
+    stdin_secret: Option<&str>,
     saved_format: Format,
     shared: Arc<Mutex<Shared>>,
     stop: Arc<AtomicBool>,
     wake: Arc<dyn Fn() + Send + Sync>,
 ) {
+    // A sudo password (FEAT-0177), read from the vault before the task
+    // starts and written to the command's input, never into its line.
+    let input = match stdin_secret.map(|r| {
+        hs_core::secrets::SecretRef::parse(r)
+            .ok_or(hs_core::secrets::SecretError::NotFound(r.to_string()))
+            .and_then(|r| services.secrets.get(&r))
+    }) {
+        None => None,
+        Some(Ok(v)) => Some(v),
+        Some(Err(hs_core::secrets::SecretError::Locked)) => {
+            set_status(&shared, Status::Failed(services.t("logs-vault-locked")));
+            wake();
+            return;
+        }
+        Some(Err(e)) => {
+            set_status(&shared, Status::Failed(e.to_string()));
+            wake();
+            return;
+        }
+    };
     let profile = services.connections.read().by_id(conn_id).cloned();
     let Some(profile) = profile else {
         set_status(&shared, Status::Failed(services.t("logs-no-profile")));
@@ -1980,7 +2013,11 @@ fn start_remote(
                 return;
             }
         };
-        let mut stream = match client.exec(&command).await {
+        let line = input.as_ref().map(|s| {
+            use secrecy::ExposeSecret;
+            s.expose_secret().as_bytes()
+        });
+        let mut stream = match client.exec_with_input(&command, line).await {
             Ok(s) => s,
             Err(e) => {
                 set_status(&shared, Status::Failed(e.to_string()));

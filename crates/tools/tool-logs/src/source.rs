@@ -23,6 +23,11 @@ pub enum SourceSpec {
         #[serde(default)]
         conn_id: Option<String>,
         command: String,
+        /// A `secret:<ulid>` written to the command's standard input when
+        /// it starts: the sudo password of a container engine reached over
+        /// SSH (FEAT-0177). Set by the Containers activity, never typed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stdin_secret: Option<String>,
     },
     /// One pod's log, streamed from the Kubernetes API through a
     /// saved `k8s` connection profile.
@@ -241,7 +246,9 @@ impl SourceSpec {
         match self {
             SourceSpec::LocalFile { path } => format!("logs://file/{path}"),
             SourceSpec::SshFile { conn_id, path } => format!("logs://ssh/{conn_id}{path}"),
-            SourceSpec::Command { conn_id, command } => {
+            SourceSpec::Command {
+                conn_id, command, ..
+            } => {
                 format!(
                     "logs://cmd/{}/{command}",
                     conn_id.as_deref().unwrap_or("local")

@@ -1144,6 +1144,15 @@ pub fn conn_icon(kind: &str, engine: &str) -> ConnIcon {
         // smtp4dev's blue and Inbucket's orange.
         ("smtp4dev", _) => ConnTint::Brand(egui::Color32::from_rgb(0x2b, 0x7c, 0xd3)),
         ("inbucket", _) => ConnTint::Brand(egui::Color32::from_rgb(0xe8, 0x83, 0x3a)),
+        // No product to show: the colour Home's connection pills give the
+        // kind (`launcher::kind_colour`), so the Kind list, the sidebar
+        // and the tabs agree with Home (BUG-0144). A database before its
+        // engine is picked, and Db2, which has no logo, wear the
+        // database's.
+        ("db", _) => ConnTint::Brand(egui::Color32::from_rgb(0x8b, 0x5c, 0xf6)),
+        ("ssh", _) => ConnTint::Brand(egui::Color32::from_rgb(0x4a, 0x90, 0xd9)),
+        ("api", _) => ConnTint::Brand(egui::Color32::from_rgb(0xec, 0x48, 0x99)),
+        ("valkey", _) => ConnTint::Brand(egui::Color32::from_rgb(0x17, 0xa2, 0xb8)),
         _ => ConnTint::Default,
     };
     ConnIcon {
@@ -1202,7 +1211,11 @@ pub fn profile_conn_icon(profile: &hs_core::connections::ConnectionProfile) -> C
             .and_then(|v| v.as_str())
             .unwrap_or_default();
         return if os.is_empty() {
-            ConnIcon::glyph(profile_icon(profile))
+            // The profile's own glyph in the SSH colour (BUG-0144).
+            ConnIcon {
+                tint: conn_icon("ssh", "").tint,
+                ..ConnIcon::glyph(profile_icon(profile))
+            }
         } else {
             os_conn_icon(os)
         };
@@ -1687,27 +1700,39 @@ mod tests {
         assert_eq!(connection_icon("nexus", ""), ph::PACKAGE);
     }
 
-    /// CR-0036: every kind a user can add has its product's logo, or a
-    /// glyph coloured on purpose, and the only plain glyphs left are the
-    /// ones with no product to show.
+    /// CR-0036: every kind a user can add has its product's logo or a
+    /// glyph in its own colour. BUG-0144: no plain glyph is left - SSH,
+    /// API, Valkey and a database before its engine is picked (and Db2,
+    /// which has no logo) wear the colour Home's pills give them.
     #[test]
     fn every_connection_kind_resolves_to_its_product_icon() {
-        let plain = ["ssh", "api", "valkey"];
         for k in hs_core::connections::KINDS {
             let icon = conn_icon(k, "");
-            if *k == "db" {
-                continue; // by engine, below
-            }
             match (icon.image, icon.tint) {
                 (Some(uri), _) => assert!(
                     PRODUCT_LOGOS.iter().any(|(u, _)| *u == uri),
                     "{k}'s logo {uri} is not registered"
                 ),
-                (None, ConnTint::Default) => {
-                    assert!(plain.contains(k), "{k} has neither a logo nor a colour")
-                }
+                (None, ConnTint::Default) => panic!("{k} has neither a logo nor a colour"),
                 (None, _) => {}
             }
+        }
+        for engine in [
+            "postgres",
+            "mysql",
+            "mariadb",
+            "mssql",
+            "oracle",
+            "db2",
+            "clickhouse",
+            "sqlite",
+            "duckdb",
+        ] {
+            let icon = conn_icon("db", engine);
+            assert!(
+                icon.image.is_some() || icon.brand().is_some(),
+                "the {engine} engine has neither a logo nor a colour"
+            );
         }
         for (engine, logo) in [
             ("postgres", Some("postgresql")),

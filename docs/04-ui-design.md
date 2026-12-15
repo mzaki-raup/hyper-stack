@@ -1125,6 +1125,17 @@ profile's tabs and clears it from Settings if it was open there; Cancel
 changes nothing. A locked vault refuses with a toast that asks for it to
 be unlocked. Owner's requirement, 2026-11-04.
 
+The same holds for every saved thing that opens in a tab of its own
+(BUG-0139, owner's report 2026-12-14): deleting a Logs saved source or
+investigation, an ETL project (sidebar or Settings), an API request,
+folder, collection or library, a Scratchpad note or folder, or a Git
+host's credential in Settings closes every tab showing it, and the tabs
+of what it holds (a collection's requests, a folder's notes). The tab
+names its item in `Tool::saved_item`; the delete sends
+`Action::CloseTabsShowing` with the same key, and the shell closes the
+matching tabs, background ones included. A Logs tab opened by hand on the
+file a saved source reads is not that source and stays.
+
 ## Addendum (2026-11-04): Add lands on a focused form, Save opens it (FEAT-0093)
 
 Every Add in an activity's sidebar (and its palette `*.add` command) goes

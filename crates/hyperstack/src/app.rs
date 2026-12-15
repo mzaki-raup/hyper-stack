@@ -1432,6 +1432,27 @@ impl HyperStackApp {
         }
     }
 
+    /// Close every tab showing the saved item `item`, or one under it
+    /// (BUG-0139): the same rule as a deleted connection, for the saved
+    /// things that are not connections - a log source, an ETL project,
+    /// an API request, a note.
+    fn close_tabs_showing(&mut self, item: &str) {
+        let doomed: Vec<u64> = self
+            .tabs
+            .tabs
+            .iter()
+            .filter(|t| {
+                t.tool
+                    .saved_item()
+                    .is_some_and(|k| shows_saved_item(&k, item))
+            })
+            .map(|t| t.id)
+            .collect();
+        for t in doomed {
+            self.close_tab(t, true);
+        }
+    }
+
     /// Close every tab that belongs to the project at `root`.
     ///
     /// Two signals, because one is not enough: a tab's `current_uri` is
@@ -2182,6 +2203,7 @@ impl HyperStackApp {
                         self.close_tab(a, true);
                     }
                 }
+                Action::CloseTabsShowing { item } => self.close_tabs_showing(&item),
                 Action::Toast { level, text } => {
                     match level {
                         ToastLevel::Error => tracing::error!(target: "hyperstack::tool", "{text}"),
@@ -2399,6 +2421,8 @@ impl HyperStackApp {
                 SettingsEffect::ConfirmRemoveProject(id, name) => {
                     self.confirm_remove_project = Some((id, name));
                 }
+                SettingsEffect::CloseTabsShowing(item) => self.close_tabs_showing(&item),
+                SettingsEffect::CloseTabsForConnection(id) => self.close_tabs_for_connection(&id),
                 SettingsEffect::ConfirmRemoveRepo(id, name) => {
                     self.confirm_remove_repo = Some((id, name));
                 }
@@ -6108,11 +6132,32 @@ fn restore_saved(
     }
 }
 
+/// Whether a tab showing the saved item `shown` goes when `deleted` is
+/// deleted: the item itself, or one under it (`deleted` then `/`), so a
+/// deleted API collection takes its requests' tabs and not a collection
+/// whose id merely starts the same way (BUG-0139).
+fn shows_saved_item(shown: &str, deleted: &str) -> bool {
+    shown
+        .strip_prefix(deleted)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         loading_text, logo_bytes, next_on_rail, notification_popup_should_close, rail_order,
+        shows_saved_item,
     };
+
+    /// BUG-0139: a deleted item closes its own tabs and those under it,
+    /// never a neighbour that only shares the start of its key.
+    #[test]
+    fn a_deleted_saved_item_closes_its_tabs_and_those_under_it() {
+        assert!(shows_saved_item("api://c1", "api://c1"));
+        assert!(shows_saved_item("api://c1/r7", "api://c1"));
+        assert!(!shows_saved_item("api://c12/r7", "api://c1"));
+        assert!(!shows_saved_item("api://c1", "api://c1/r7"));
+    }
     use std::time::{Duration, Instant};
 
     /// BUG-0108: a restored tab's factory connects, so the saved active

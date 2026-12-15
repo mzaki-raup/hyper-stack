@@ -509,6 +509,12 @@ pub enum SettingsEffect {
     /// reference, not a delete (owner's requirement, 2026-10-26),
     /// which is why the confirmation says so in as many words.
     ConfirmRemoveProject(String, String),
+    /// A saved item deleted here (an ETL project): close the tabs that
+    /// show it, as [`hs_core::tool::Action::CloseTabsShowing`] (BUG-0139).
+    CloseTabsShowing(String),
+    /// A Git credential deleted here: close the host tabs bound to it,
+    /// as a deleted connection's are (BUG-0139).
+    CloseTabsForConnection(String),
     /// Open this project folder in the Editor, in the tab it already has
     /// or in a new one.
     OpenProject(std::path::PathBuf),
@@ -5207,6 +5213,7 @@ fn etl_detail(
                         state.etl_selected = None;
                         tool_etl::recent::forget_project(s, &id);
                         tool_etl::project::notify_changed(s);
+                        effects.push(SettingsEffect::CloseTabsShowing(tool_etl::project_uri(&id)));
                     }
                     Err(e) => effects.push(SettingsEffect::Toast(
                         hs_core::tool::ToastLevel::Error,
@@ -8680,6 +8687,9 @@ fn credential_detail(
                 state.cred_draft = None;
                 state.cred_selected = None;
                 state.cred_confirm_remove = false;
+                // A Git host's tab is bound to its credential, as a
+                // connection's tab is to it: the tab goes too (BUG-0139).
+                effects.push(SettingsEffect::CloseTabsForConnection(cred.id.clone()));
             }
             Err(e) => effects.push(SettingsEffect::Toast(
                 hs_core::tool::ToastLevel::Error,

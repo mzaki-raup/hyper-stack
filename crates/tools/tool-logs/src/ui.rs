@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use hs_core::Services;
 use hs_core::tool::{
-    Accept, CommandDescriptor, OpenRequest, ToastLevel, Tool, ToolCategory, ToolContext,
+    Accept, Action, CommandDescriptor, OpenRequest, ToastLevel, Tool, ToolCategory, ToolContext,
     ToolDescriptor, ToolFactory,
 };
 use hs_ui::form;
@@ -85,6 +85,11 @@ pub struct State {
     /// 2026-10-23). Empty for a tab opened from a path or a paste.
     #[serde(default)]
     pub saved_name: String,
+    /// `saved_name` names a saved investigation rather than a saved
+    /// source, so deleting the one does not close the other's tabs
+    /// (BUG-0139).
+    #[serde(default)]
+    pub saved_view: bool,
     /// Mask secrets on the way out of the tab (docs/tools/logs.md §15.4).
     /// On by default, and what is on screen matches what would leave.
     #[serde(default = "yes")]
@@ -121,6 +126,7 @@ impl Default for State {
             local_time: true,
             detail_open: true,
             saved_name: String::new(),
+            saved_view: false,
             mask: true,
             chart_open: true,
             collapse: false,
@@ -1394,6 +1400,7 @@ impl LogsTool {
         // it again afterwards. Otherwise a tab reused for a file picked
         // by hand would keep the last saved log's name.
         self.state.saved_name.clear();
+        self.state.saved_view = false;
         self.state.text = text;
         self.start(services);
     }
@@ -2451,6 +2458,20 @@ impl Tool for LogsTool {
         self.state.spec.as_ref().map(SourceSpec::uri)
     }
 
+    /// A tab opened from a saved source or investigation, so deleting
+    /// it closes the tab (BUG-0139). A tab opened by hand on the same
+    /// file has no saved name and stays.
+    fn saved_item(&self) -> Option<String> {
+        if self.is_home || self.state.saved_name.is_empty() {
+            return None;
+        }
+        if self.state.saved_view {
+            return Some(view_item(&self.state.saved_name));
+        }
+        let spec = self.state.spec.as_ref()?;
+        Some(source_item(&self.state.saved_name, spec))
+    }
+
     fn uri_affinity(&self, _uri: &str) -> Option<u8> {
         // An empty tab takes any source; a tab with one leaves it to a
         // new tab. The dashboard takes nothing: a home tab that answers
@@ -3087,8 +3108,12 @@ impl Tool for LogsTool {
                 hs_ui::dialog::DialogResult::Ok => {
                     self.confirm_delete = None;
                     if let Some(src) = self.saved.iter().find(|x| x.name == name).cloned() {
-                        if let Err(e) = src.delete(&self.logs_dir) {
-                            cx.toast(ToastLevel::Error, e.to_string());
+                        match src.delete(&self.logs_dir) {
+                            // Its tabs go with it (BUG-0139).
+                            Ok(()) => cx.actions.push(Action::CloseTabsShowing {
+                                item: source_item(&src.name, &src.spec),
+                            }),
+                            Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
                         }
                         lists_changed();
                         self.saved = SavedSource::load_all(&self.logs_dir);
@@ -4254,6 +4279,7 @@ impl LogsTool {
                             self.views = crate::views::Investigation::load_all(&self.logs_dir);
                             self.lists_at = lists_version();
                             self.state.saved_name = v.name.clone();
+                            self.state.saved_view = true;
                         }
                         Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
                     }
@@ -4280,8 +4306,12 @@ impl LogsTool {
                 hs_ui::dialog::DialogResult::Ok => {
                     self.confirm_view_delete = None;
                     if let Some(v) = self.views.iter().find(|x| x.name == name).cloned() {
-                        if let Err(e) = v.delete(&self.logs_dir) {
-                            cx.toast(ToastLevel::Error, e.to_string());
+                        match v.delete(&self.logs_dir) {
+                            // Its tabs go with it (BUG-0139).
+                            Ok(()) => cx.actions.push(Action::CloseTabsShowing {
+                                item: view_item(&v.name),
+                            }),
+                            Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
                         }
                         lists_changed();
                         self.views = crate::views::Investigation::load_all(&self.logs_dir);
@@ -4880,7 +4910,6 @@ impl LogsTool {
         self.state.mask = v.mask;
         self.state.collapse = v.collapse;
         self.state.chart_open = v.chart_open;
-        self.state.saved_name = v.name.clone();
         self.open_spec(
             cx.services,
             v.spec.clone(),
@@ -4888,6 +4917,11 @@ impl LogsTool {
             v.tail_lines,
             self.state.text.clone(),
         );
+        // After `open_spec`, which clears it: set before, the tab lost the
+        // investigation's name and with it the tie that closes the tab
+        // when the investigation is deleted (BUG-0139).
+        self.state.saved_name = v.name.clone();
+        self.state.saved_view = true;
         // After `open_spec`, which resets Follow to the source's own
         // default: an investigation is a frozen picture and must not
         // rush to the newest line.

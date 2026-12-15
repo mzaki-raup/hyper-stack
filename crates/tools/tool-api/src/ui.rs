@@ -4,7 +4,7 @@
 //! test results, console).
 
 use hs_core::Services;
-use hs_core::tool::{ToastLevel, Tool, ToolContext};
+use hs_core::tool::{Action, ToastLevel, Tool, ToolContext};
 use hs_editor::buffer::Buffer;
 use hs_editor::cursor::Cursors;
 use hs_editor::languages;
@@ -1351,10 +1351,21 @@ fn name_row(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
 fn delete_now(t: &mut ApiTool, c: &str, item: Option<&str>, cx: &mut ToolContext) {
     match item {
         Some(id) => {
-            if let Some(col) = t.collections.iter_mut().find(|x| x.id == c) {
-                col.remove(id);
-            }
+            let gone = t
+                .collections
+                .iter_mut()
+                .find(|x| x.id == c)
+                .and_then(|col| col.remove(id))
+                .map(|it| it.request_ids())
+                .unwrap_or_default();
             t.save_collection(c, cx);
+            // The tabs of the request, or of every request in the folder,
+            // go with it (BUG-0139).
+            for r in gone {
+                cx.actions.push(Action::CloseTabsShowing {
+                    item: crate::request_item(c, &r),
+                });
+            }
             // The open request may have been the item itself or anything
             // inside a deleted folder: either way its row is gone, and the
             // next Ctrl+S must not say "Saved".
@@ -1379,6 +1390,10 @@ fn delete_now(t: &mut ApiTool, c: &str, item: Option<&str>, cx: &mut ToolContext
             // A deleted collection has no file left to save, so the other
             // tabs have to be told separately.
             t.announce(cx);
+            // Its Manage tab and its requests' tabs go with it (BUG-0139).
+            cx.actions.push(Action::CloseTabsShowing {
+                item: crate::collection_item(c),
+            });
         }
     }
 }

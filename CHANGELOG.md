@@ -11,7 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Fixed: SSH's SFTP pane shows its Show Hidden Files toggle again, with Upload and Paste beside it; the path field left too little room and the last three buttons were cut off at the pane's edge (BUG-0147).
+- (nothing yet)
+
+## 0.175.2 — 2026-12-16
+
+### Fixed
+
+- The SFTP toolbar keeps its Show Hidden Files toggle on the pane (a8946601)
 
 ## 0.175.1 — 2026-12-16
 

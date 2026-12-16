@@ -11,9 +11,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Fixed: the app no longer closes when an AI assistant shows a failed request (it began with `⚠`), or an answer with a run of text starting with an accented, CJK or other non-ASCII character (BUG-0145)
-- Fixed: in a dropdown whose items wear marks, a name after a narrow glyph (Db2, DB, SSH) starts in line with the names after a logo (BUG-0146)
-- Changed: the Editor assistant's hint says "pick a prompt button" instead of naming the four default buttons, which Settings can rename or hide (BUG-0143)
+- (nothing yet)
+
+## 0.175.1 — 2026-12-16
+
+### Fixed
+
+- The assistant's hint names no prompt buttons (32b7a513)
+- A glyph mark takes the same room as a picture in a dropdown row (631d570d)
+- An answer or error starting with a wide character no longer closes the app (d838913b)
 
 ## 0.175.0 — 2026-12-15
 

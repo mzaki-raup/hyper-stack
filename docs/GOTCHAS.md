@@ -608,6 +608,16 @@ Known mistakes and their fixes. Read the section for your area before starting w
   the keystrokes: Tab completion, history recall and a paste never go
   through the key encoder, and the row is what the shell will run.
 
+- **A field that fills a row must leave its buttons' measured room.**
+  The SFTP toolbar sized its path field as the row's width less a fixed
+  150 px. New File and Paste were added after it, and six 30 px icon
+  buttons with their gaps need about 228, so Upload, Paste and Show Hidden
+  Files were drawn past the pane's edge and clipped: the toggle the spec
+  asks for was there and could not be reached (owner, 2026-12-16,
+  BUG-0147). Reserve `form::icon_buttons_width(ui, count, size)`, with
+  the count a named const that a test checks against the buttons
+  actually drawn, never a number that one more button silently outgrows.
+
 - **SFTP `write()`** needs `create()` for new files (see Build and Dependency).
 - **Clipboard copy** from SFTP downloads to `HyperStackData/tmp/` first (see Windows).
 - **Connection profile file names.** `ConnectionStore::file_for` derives the file name from the profile's name (slugified). A hand-written fixture saved under any other name is duplicated on the first write, so the store holds two profiles with the same id. Write fixtures through the app, or name the file exactly `slug(name).toml`.

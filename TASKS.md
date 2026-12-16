@@ -150,13 +150,29 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.22.4
+Version : v0.22.5
 Features : FEAT-0179
-Bugs : BUG-0146
+Bugs : BUG-0147
 Change Request : CR-0114
 ```
 
 ---
+
+## v0.22.5 — In-Progress
+
+> The owner, 2026-12-16: "Allow showing hidden file in SSH Activity->Sftp
+> pane."
+
+### BUG-0147 · The SFTP pane's Show Hidden Files toggle is off the pane
+- **State:** In-Progress · **Spec:** docs/tools/ssh-sftp.md (dual pane: "hidden files toggle"); .claude/rules/ui.md (*Columns never draw over each other*)
+- **Source:** owner, 2026-12-16 (above)
+- **Scope:** the toggle exists, but the SFTP toolbar sized its path field as the row's width less a fixed 150 px, while the six icon buttons after it (Refresh, New Folder, New File, Upload, Paste, Show Hidden Files) take about 228: the last three were drawn past the pane's edge and clipped. The field now leaves the buttons' measured width, through a shared `form` helper
+- [x] Test: a field sized by the helper keeps every icon button after it inside the row; the SFTP toolbar reserves room for as many buttons as it draws
+- [x] Fix: `form::icon_buttons_width`, used by the SFTP toolbar
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — an SFTP pane shows Show Hidden Files, and it shows and hides dotfiles
+- [x] Docs: docs/GOTCHAS.md · CHANGELOG
+- **Notes:** Test, 2026-12-16: with the old fixed 150 px the layout test fails (the last of six buttons ends at x 770 in a 700 px row); with the helper it passes. Gate green, 2524 tests. App not yet: the pane draws only while an SFTP session is open, and the bench's SSH signs in with a password I do not type.
 
 ## v0.22.4 — Done 2026-12-16
 

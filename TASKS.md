@@ -150,13 +150,29 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.22.5
+Version : v0.22.6
 Features : FEAT-0179
-Bugs : BUG-0147
+Bugs : BUG-0148
 Change Request : CR-0114
 ```
 
 ---
+
+## v0.22.6 — Done 2026-12-16
+
+> The owner, 2026-12-16, on the Security log opening with 0 lines and no
+> message: "Yes, file and fix".
+
+### BUG-0148 · An Event Log the follower cannot read opens empty and silent
+- **State:** Completed · **Spec:** docs/tools/logs.md (Windows Event Log); .claude/rules/async-and-jobs.md (*Surface failures as the tool's error state*)
+- **Source:** owner, 2026-12-16 (above), found in CR-0112's app check
+- **Scope:** the Event Log follower read with `-ErrorAction SilentlyContinue`, so a log Windows refuses (Security for a user who is not an administrator) or one that does not exist gave a tab that says Following with 0 lines, for ever. Its first read now stops on an error other than "no events", writes Windows' message to stderr and exits, so the tab shows it; an empty log still follows. A saved source with the older script runs as today's
+- [x] Test: a follower for a log that does not exist ends with Windows' message on stderr; a saved source with the older script is upgraded
+- [x] Fix: `parse::eventlog_command` and `upgrade_eventlog_command`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — Add Source → Windows Event Log → Security, as a user who is not an administrator: the tab says why it has no lines
+- [x] Docs: docs/tools/logs.md · docs/GOTCHAS.md · CHANGELOG
+- **Notes:** Test, 2026-12-16: `an_event_log_that_cannot_be_read_says_why` (tool-logs engine, Windows only) runs the real follower for a log that does not exist; before the fix it was still following after 60 s, after it ends with Windows' message on stderr. `a_saved_eventlog_command_is_upgraded_to_utf8` now also upgrades a source saved with the quiet first read. Windows PowerShell by hand: Security exits 1 with "Attempted to perform an unauthorized operation", the empty `Synced-Passkey-Provider/Operatonal` keeps following, Application emits records. Gate green, 2525 tests; `cargo deny` first failed on `owned_ttf_parser` 0.25.1, yanked upstream since the last run (a font parser behind egui, nothing of ours), bumped to 0.25.3. App, 2026-12-16, release build, a user who is not an administrator: Add Source → Windows Event Log → Security opens a tab that says Ended with "Attempted to perform an unauthorized operation." on its status line, as does the Security tab restored from the session before; Application still follows, 2000 lines.
 
 ## v0.22.5 — Done 2026-12-16
 

@@ -539,8 +539,11 @@ fn parse_eventlog(rec: &mut Record, text: &str) {
 /// last `history` records, then every two seconds whatever is newer than
 /// the last record id. `Get-WinEvent` is the only portable reader; the
 /// output is the shape [`Format::EventLog`] parses, written as UTF-8 (in
-/// the console's code page anything outside it is a "?", BUG-0142). The
-/// script travels as
+/// the console's code page anything outside it is a "?", BUG-0142). A
+/// log the first read cannot open - none by that name, or Security for a
+/// user who is not an administrator - ends the script with Windows'
+/// reason on stderr; an empty log is followed (BUG-0148). The script
+/// travels as
 /// `-EncodedCommand` (UTF-16LE base64): run through `cmd /C`, a quoted
 /// `-Command` string is handed to PowerShell with its quotes on, which
 /// makes it a string to print rather than a script to run.
@@ -548,7 +551,7 @@ pub fn eventlog_command(log_name: &str, history: u32) -> String {
     use base64::Engine;
     let log = log_name.trim().replace('\'', "''");
     let script = format!(
-        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; $log='{log}'; $last=0; function Emit($e) {{ $script:last=[Math]::Max($script:last,$e.RecordId);          [pscustomobject]@{{t=$e.TimeCreated.ToString('o');level=$e.LevelDisplayName;provider=$e.ProviderName;id=$e.Id;record=$e.RecordId;msg=$e.Message}} | ConvertTo-Json -Compress }};          Get-WinEvent -LogName $log -MaxEvents {history} -ErrorAction SilentlyContinue | Sort-Object RecordId | ForEach-Object {{ Emit $_ }};          while($true) {{ Start-Sleep -Seconds 2;          Get-WinEvent -LogName $log -MaxEvents 500 -ErrorAction SilentlyContinue | Where-Object {{ $_.RecordId -gt $last }} | Sort-Object RecordId | ForEach-Object {{ Emit $_ }} }}"
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; $log='{log}'; $last=0; function Emit($e) {{ $script:last=[Math]::Max($script:last,$e.RecordId);          [pscustomobject]@{{t=$e.TimeCreated.ToString('o');level=$e.LevelDisplayName;provider=$e.ProviderName;id=$e.Id;record=$e.RecordId;msg=$e.Message}} | ConvertTo-Json -Compress }};          try {{ $first = Get-WinEvent -LogName $log -MaxEvents {history} -ErrorAction Stop }} catch {{ if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}; $first = @() }};          $first | Sort-Object RecordId | ForEach-Object {{ Emit $_ }};          while($true) {{ Start-Sleep -Seconds 2;          Get-WinEvent -LogName $log -MaxEvents 500 -ErrorAction SilentlyContinue | Where-Object {{ $_.RecordId -gt $last }} | Sort-Object RecordId | ForEach-Object {{ Emit $_ }} }}"
     );
     let utf16: Vec<u8> = script
         .encode_utf16()
@@ -562,9 +565,10 @@ pub fn eventlog_command(log_name: &str, history: u32) -> String {
 
 /// The journalctl that follows one unit as JSON lines.
 /// A saved Event Log source keeps the command it was saved with. One saved
-/// before BUG-0142 wrote the console's code page; this gives back the same
-/// log and history as today's command, or `None` when `command` is not an
-/// older Event Log follower.
+/// before BUG-0142 wrote the console's code page, and one saved before
+/// BUG-0148 followed a log it could not read in silence; this gives back
+/// the same log and history as today's command, or `None` when `command`
+/// is today's or not an Event Log follower.
 pub fn upgrade_eventlog_command(command: &str) -> Option<String> {
     use base64::Engine;
     let b64 = command.strip_prefix("powershell -NoProfile -NonInteractive -EncodedCommand ")?;
@@ -578,9 +582,7 @@ pub fn upgrade_eventlog_command(command: &str) -> Option<String> {
         .map(|c| u16::from_le_bytes(*c))
         .collect();
     let script = String::from_utf16(&units).ok()?;
-    if script.contains("[Console]::OutputEncoding")
-        || !script.contains("Get-WinEvent -LogName $log")
-    {
+    if !script.contains("Get-WinEvent -LogName $log") {
         return None;
     }
     let log = script.split("$log='").nth(1)?;
@@ -606,7 +608,8 @@ pub fn upgrade_eventlog_command(command: &str) -> Option<String> {
         .next()?
         .parse::<u32>()
         .ok()?;
-    Some(eventlog_command(&name, history))
+    let today = eventlog_command(&name, history);
+    (today != command.trim()).then_some(today)
 }
 
 pub fn journal_command(unit: &str, history: u32) -> String {
@@ -1579,6 +1582,21 @@ mod depth_tests {
             base64::engine::general_purpose::STANDARD.encode(old_bytes)
         );
         assert_eq!(upgrade_eventlog_command(&old), Some(new.clone()));
+        // One saved before BUG-0148: a first read that hid every error.
+        let quiet_script = script.replace(
+            "try { $first = Get-WinEvent -LogName $log -MaxEvents 250 -ErrorAction Stop } catch { if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }; $first = @() };          $first",
+            "Get-WinEvent -LogName $log -MaxEvents 250 -ErrorAction SilentlyContinue",
+        );
+        assert_ne!(quiet_script, script);
+        let quiet_bytes: Vec<u8> = quiet_script
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        let quiet = format!(
+            "powershell -NoProfile -NonInteractive -EncodedCommand {}",
+            base64::engine::general_purpose::STANDARD.encode(quiet_bytes)
+        );
+        assert_eq!(upgrade_eventlog_command(&quiet), Some(new.clone()));
         // Today's command, and anything else, is left alone.
         assert_eq!(upgrade_eventlog_command(&new), None);
         assert_eq!(upgrade_eventlog_command("tail -F /var/log/syslog"), None);

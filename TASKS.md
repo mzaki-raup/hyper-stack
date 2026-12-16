@@ -150,13 +150,40 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.22.3
+Version : v0.22.4
 Features : FEAT-0179
-Bugs : BUG-0144
+Bugs : BUG-0146
 Change Request : CR-0114
 ```
 
 ---
+
+## v0.22.4 — Done 2026-12-16
+
+> Found while finishing v0.22.3's app checks, 2026-12-16, at the owner's
+> "Yes, finish them".
+
+### BUG-0145 · The app closes when an assistant shows a failed request
+- **State:** Completed · **Spec:** docs/04-ui-design.md §9 (the assistant panel)
+- **Source:** app check of FEAT-0179, 2026-12-16: ETL's Explain This against a provider with nothing behind it closed the app
+- **Scope:** a failed request is shown as `⚠ <error>`; the inline Markdown renderer stepped past a run's first character by one byte, which is inside `⚠`, and panicked (`ai_assistant.rs:1478`, since d67acd71, 2026-10-22). The same for any answer with a run starting with a non-ASCII character. Nothing reached the log. Step by the character's width
+- [x] Test: runs starting with `⚠`, `é`, CJK inside bold and italic are drawn whole, markers removed
+- [x] Fix: `inline_job` steps by `char::len_utf8`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a prompt button in ETL's and the Editor's assistant with an unreachable provider shows the error and the app stays open
+- [x] Docs: docs/GOTCHAS.md · CHANGELOG
+- **Notes:** App, 2026-12-16, release build of `batch/v0.22.4`, provider an Ollama entry with nothing behind it: before the fix, ETL → Explain This closed the app (`start byte index 1 is not a char boundary; it is inside '⚠'` on stderr, nothing in the log); after it, ETL's Explain This and the Editor's Explain Code each show the prompt sent and `⚠ could not reach the service: …`, and the app stays open. A panic still reaches only stderr, not the app's log - not fixed here.
+
+### BUG-0146 · A narrow glyph mark puts its row's name out of line
+- **State:** Completed · **Spec:** .claude/rules/ui.md (*Every list row has a glyph … so the names line up*, CR-0066; CR-0081)
+- **Source:** app check of BUG-0144, 2026-12-16: in the Engine list Db2's name started about 2 px left of the engines with logos; DB and SSH in the Kind list the same
+- **Scope:** `form::Mark::atom` gave a picture the fixed `MARK_SIZE` square and a glyph only its own width. A glyph takes the same square, centred
+- [x] Test: two rows with a narrow and a wide glyph start their names at one x
+- [x] Fix: the glyph atom gets `atom_size(MARK_SIZE)`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — New Connection's Kind and Engine lists, the names in one column
+- [x] Docs: docs/GOTCHAS.md · CHANGELOG
+- **Notes:** App, 2026-12-16: enlarged crops of the Engine list (Db2 among the logos) and the Kind list (DB, SSH among the logos) show every name starting at one x.
 
 ## v0.22.3 — In-Progress
 
@@ -186,7 +213,7 @@ Change Request : CR-0114
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — a Docker host over SSH whose user needs sudo: lists its containers with Run with Sudo and the password, and says why without them
 - [x] Docs: docs/tools/containers.md · docs/06-security.md · CHANGELOG · README
-- **Notes:** App, 2026-12-15, scratch `--data-dir`: Settings → Connections → Docker → Over SSH shows Run with Sudo and, when on, the indented Sudo Password; Save wrote `sudo = true` and a `secret:` reference, and a grep of the data folder found the typed password nowhere. Still open: listing containers on a host whose user needs sudo - the bench's user reaches Docker without it, so no such host was at hand.
+- **Notes:** App, 2026-12-15, scratch `--data-dir`: Settings → Connections → Docker → Over SSH shows Run with Sudo and, when on, the indented Sudo Password; Save wrote `sudo = true` and a `secret:` reference, and a grep of the data folder found the typed password nowhere. Still open: listing containers on a host whose user needs sudo - the bench's user reaches Docker without it, so no such host was at hand. 2026-12-16: not tried on the bench - its user needs a password for sudo, and typing the owner's password is not mine to do; a wrong one would count as failed sign-ins on that host. To check: on a host whose user needs sudo, turn on Run with Sudo, set the Sudo Password, open the Containers tab - the list appears; clear the password - the tab says sudo wants a password.
 
 ### FEAT-0178 · Email: the HTML tab shows the message's images
 - **State:** In-Progress · **Spec:** docs/tools/email.md (§4.3, §6, decision 3)
@@ -200,26 +227,26 @@ Change Request : CR-0114
 - **Notes:** App, 2026-12-15, scratch `--data-dir`, the bench's Mailpit through an SSH tunnel on 127.0.0.1: a message with a `cid:` part, a `data:` image and a remote PNG showed the first two in place at once and the remote one as a placeholder under the note; Load Remote Images fetched and drew it. Docs: `email-mailpit.png` retaken at 1736x900. At that size the HTML tab's body has about 220 px, so the pictures sit below the note and the tab scrolls (BUG-0124's layout).
 
 ### BUG-0143 · The Editor's prompt buttons are not in Settings' list
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md §9.2 (Prompt Buttons)
+- **State:** Completed · **Spec:** docs/04-ui-design.md §9.2 (Prompt Buttons)
 - **Source:** owner, 2026-12-15 (above), item 3
 - **Scope:** the Editor's assistant draws Explain, Review, Improve and Add Comments from a list written into its own code, so Settings → AI Assistant → Prompt Buttons does not list the Editor and they cannot be renamed, rewritten, hidden or reordered. The Editor's buttons come from `hs_core::prompts` like every other activity's
 - [x] Test: Settings lists the Editor with its four buttons; the Editor's assistant draws what `QuickAction::for_activity(s, "editor")` gives
 - [x] Fix: `editor` in `prompts::ACTIVITIES` and `DEFAULTS`; `ai_panel` reads them
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — Settings → Prompt Buttons → Editor: a button renamed there shows renamed in the Editor's assistant
+- [x] App: `--data-dir` on a scratch folder — Settings → Prompt Buttons → Editor: a button renamed there shows renamed in the Editor's assistant
 - [x] Docs: docs/04-ui-design.md · docs/tools/editor.md · CHANGELOG
-- **Notes:** App, 2026-12-15: Settings → AI Assistant → Prompt Buttons lists Editor with Explain, Review, Improve, Add Comments. Still open: a rename shown in the Editor's own assistant (needs an open file).
+- **Notes:** App, 2026-12-15: Settings → AI Assistant → Prompt Buttons lists Editor with Explain, Review, Improve, Add Comments. Still open: a rename shown in the Editor's own assistant (needs an open file). App, 2026-12-16: Explain renamed to Explain Code and Improve turned off in Settings; the Editor's assistant then drew Explain Code, Review, Add Comments, and Explain Code sent its prompt. Its hint named the four defaults; it now says "pick a prompt button" (with BUG-0145's batch).
 
 ### FEAT-0179 · Prompt buttons for Email, ETL, Analytics and the Scratchpad
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md §9.2
+- **State:** Completed · **Spec:** docs/04-ui-design.md §9.2
 - **Source:** owner, 2026-12-15 (above), item 3 ("check also for other activities that missing the pre-prompt button")
 - **Scope:** Email, ETL, Analytics and the Scratchpad have an assistant with no prompt buttons. Each gets a set fitting what it shows, listed in Settings like the others
 - [x] Test: every activity with an assistant has at least one shipped prompt button and is listed in Settings
 - [x] Change: rows in `prompts::DEFAULTS` and their Fluent messages; each tool fills its panel's quick actions
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — each of the four assistants shows its buttons, and one sends its prompt
+- [x] App: `--data-dir` on a scratch folder — each of the four assistants shows its buttons, and one sends its prompt
 - [x] Docs: docs/04-ui-design.md · the four tools' specs · CHANGELOG · README
-- **Notes:** App, 2026-12-15: the Activity list in Settings holds Email, ETL, Analytics and Scratchpad; Email's assistant shows Summarise, Draft a Reply, Check Before Sending, Review the HTML and the Scratchpad's Summarise, Tidy Up, List Action Items, Expand It. Still open: ETL and Analytics opened, and one prompt sent (needs a live model).
+- **Notes:** App, 2026-12-15: the Activity list in Settings holds Email, ETL, Analytics and Scratchpad; Email's assistant shows Summarise, Draft a Reply, Check Before Sending, Review the HTML and the Scratchpad's Summarise, Tidy Up, List Action Items, Expand It. Still open: ETL and Analytics opened, and one prompt sent (needs a live model). App, 2026-12-16: ETL (Explain This, Why Did It Fail, Improve It, Document It) and Analytics (Explain This, Write a Query, Find Insights, Suggest a Chart) show their grids; ETL's Explain This sent its prompt (no model answered: the provider had nothing behind it). That click first closed the app - BUG-0145.
 
 ### CR-0113 · Prompt buttons are a two-column grid of icon cards
 - **State:** In-Progress · **Spec:** docs/04-ui-design.md §9.2, .claude/rules/ui.md
@@ -230,18 +257,18 @@ Change Request : CR-0114
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — the grid in several activities, wide and narrow
 - [x] Docs: docs/04-ui-design.md · .claude/rules/ui.md · CHANGELOG · README (screenshot)
-- **Notes:** App, 2026-12-15: the two-column card grid in the Scratchpad's and Email's assistants, each card its own coloured picture, labels whole at the panel's narrowest width (the window cannot go below 1736 px, the panel below its minimum, so the one-column case is covered by the `quick_columns` test only). Docs: `git-assistant.png` retaken with the Git grid.
+- **Notes:** App, 2026-12-15: the two-column card grid in the Scratchpad's and Email's assistants, each card its own coloured picture, labels whole at the panel's narrowest width (the window cannot go below 1736 px, the panel below its minimum, so the one-column case is covered by the `quick_columns` test only). Docs: `git-assistant.png` retaken with the Git grid. 2026-12-16: also seen in ETL, Analytics, the Editor and Git; the narrow case is still the test's only.
 
 ### BUG-0144 · Some kinds have no colour in the Kind and Engine dropdowns
-- **State:** In-Progress · **Spec:** .claude/rules/ui.md (*Dropdown items wear their kind's mark*, CR-0081)
+- **State:** Completed · **Spec:** .claude/rules/ui.md (*Dropdown items wear their kind's mark*, CR-0081)
 - **Source:** owner, 2026-12-15 (above), item 5
 - **Scope:** Settings → Connections → New Connection's Kind list drew Database, SSH, API and Valkey as plain glyphs, and the Engine list Db2. Each wears the colour Home's connection pills already give it (`launcher::kind_colour`), in the dropdown, the closed box, the sidebar and the tabs
 - [x] Test: every kind in `connections::KINDS` and every database engine has a logo or a brand colour
 - [x] Fix: `icons::conn_icon` colours them
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — New Connection's Kind and Engine lists, every item coloured
+- [x] App: `--data-dir` on a scratch folder — New Connection's Kind and Engine lists, every item coloured
 - [x] Docs: CHANGELOG
-- **Notes:** App, 2026-12-15: New Connection's Kind list draws DB, SSH, API and Valkey in their colours, and the closed box too. Still open: the Engine list opened to see Db2.
+- **Notes:** App, 2026-12-15: New Connection's Kind list draws DB, SSH, API and Valkey in their colours, and the closed box too. Still open: the Engine list opened to see Db2. App, 2026-12-16: the Engine list shows Db2 in its colour beside the engines' logos; its name sat 2 px left of theirs - BUG-0146.
 
 ### CR-0114 · Every kind dropdown wears its kinds' marks
 - **State:** In-Progress · **Spec:** .claude/rules/ui.md (CR-0081)
@@ -263,7 +290,7 @@ Change Request : CR-0114
 > application, System, security instead of button. … In Logs Activity, why
 > is the popup dialog for add Source -> Local File is higher than other
 > source type form? Please fix it and all other activities that have
-> excessive popup dialog height."
+> excessive popup dialog height." App, 2026-12-16: Logs' filter kind list (six kinds) and ETL's run kind (Pipeline, Workflow) opened, each item with its mark. Still open: Redis' new key type and Tracker's new item type - both need a live server, and the bench's `core` and `ci` profiles were down.
 
 ### BUG-0139 · Deleting a saved source or connection leaves its open tabs
 - **State:** In-Progress · **Spec:** docs/04-ui-design.md (tabs), .claude/rules/ui.md

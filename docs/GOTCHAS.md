@@ -1009,3 +1009,12 @@ Known mistakes and their fixes. Read the section for your area before starting w
   font. A saved source stores the command it was built with, so a fix to
   a generated command does nothing for sources already saved: upgrade
   them where they start (`parse::upgrade_eventlog_command`).
+- **`-ErrorAction SilentlyContinue` on a follower's first read hides why
+  it has nothing.** The Event Log follower read that way, so a log that
+  did not exist, or Security for a user who is not an administrator
+  ("Attempted to perform an unauthorized operation"), gave a tab that
+  said Following with 0 lines, for ever (BUG-0148). Read first with
+  `-ErrorAction Stop`, let only `NoMatchingEventsFound` (an empty log)
+  through, and write anything else to stderr and `exit 1`. Mind
+  Windows' own log names when testing an empty one: it is
+  `Synced-Passkey-Provider/Operatonal`, spelt so.

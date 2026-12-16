@@ -767,8 +767,9 @@ pub fn start(
             command,
             ..
         } => {
-            // An Event Log source saved before BUG-0142 runs as today's
-            // command, which writes UTF-8.
+            // An Event Log source saved before BUG-0142 or BUG-0148 runs
+            // as today's command, which writes UTF-8 and says when the log
+            // cannot be read.
             let command =
                 crate::parse::upgrade_eventlog_command(command).unwrap_or_else(|| command.clone());
             services.runtime.spawn(async move {
@@ -2248,6 +2249,45 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("the read never ended: the follower would hold the process open");
         assert_eq!(n, 0, "the pipe should be at end of file");
+    }
+
+    /// An Event Log Windows will not read (one that does not exist, or
+    /// Security for a user who is not an administrator) must end with
+    /// Windows' reason on stderr, which the tab shows - not follow an
+    /// empty log for ever (BUG-0148).
+    #[cfg(windows)]
+    #[test]
+    fn an_event_log_that_cannot_be_read_says_why() {
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let slot: Arc<Mutex<Option<std::process::Child>>> = Arc::new(Mutex::new(None));
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let shared = shared.clone();
+            let stop = stop.clone();
+            let slot = slot.clone();
+            std::thread::spawn(move || {
+                let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+                let command = crate::parse::eventlog_command("HyperStack No Such Log", 10);
+                run_local_command(&command, Format::Auto, &shared, &stop, &wake, &slot);
+                let _ = tx.send(());
+            });
+        }
+        let ended = rx.recv_timeout(Duration::from_secs(60)).is_ok();
+        stop.store(true, Ordering::Relaxed);
+        // A follower still running is ended, so a failure leaves no
+        // PowerShell behind.
+        if let Some(c) = slot.lock().take() {
+            kill_tree(c);
+        }
+        assert!(ended, "the follower kept following a log it cannot read");
+        let sh = shared.lock();
+        assert!(sh.records.is_empty());
+        let said = sh.stderr.join(" ");
+        assert!(
+            said.contains("HyperStack No Such Log"),
+            "stderr should carry Windows' reason, got {said:?}"
+        );
     }
 
     /// At exit the kill is made in place: when `end_child(.., true)`

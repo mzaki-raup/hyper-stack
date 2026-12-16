@@ -11,7 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Fixed: a Windows Event Log the follower cannot read - one that does not exist, or Security for a user who is not an administrator - now ends its tab with Windows' reason instead of following an empty log in silence; an empty log is still followed, and saved Event Log sources run the new script (BUG-0148).
+- Build: `owned_ttf_parser` 0.25.1 → 0.25.3; 0.25.1 was yanked, which failed `cargo deny check` (BUG-0148's gate).
 
 ## 0.175.2 — 2026-12-16
 

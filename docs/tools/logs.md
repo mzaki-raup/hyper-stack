@@ -843,6 +843,12 @@ delivered §4's journald and Event Log rows, §9 and §10:
   source saved before that keeps its old command, so
   `parse::upgrade_eventlog_command` rebuilds it (same log, same
   history) each time it starts.
+  The first read stops on an error: a log that does not exist, or one
+  Windows refuses (Security needs an administrator), ends the script
+  with Windows' reason on stderr, which the tab's status line shows; a
+  log with no records yet ("no events") is followed as usual
+  (BUG-0148). The two-second reads after it still pass over a passing
+  error.
   `parse_eventlog` is the JSON parser plus the Event Log's level words
   (Information, Verbose, Critical), and drops the invisible direction
   marks (U+200E, U+200F, U+202A-U+202E, U+2066-U+2069) Windows puts

@@ -1612,11 +1612,15 @@ impl Mark {
         match self.image {
             Some(img) => img.fit_to_exact_size(size).into(),
             None => {
+                use egui::AtomExt as _;
                 let text = RichText::new(self.glyph).size(self.size * 0.9);
-                match self.colour {
-                    Some(c) => text.color(c).into(),
-                    None => text.into(),
-                }
+                let text = match self.colour {
+                    Some(c) => text.color(c),
+                    None => text,
+                };
+                // The same square as a picture, so every row's name starts
+                // at one x (BUG-0146).
+                text.atom_size(size)
             }
         }
     }
@@ -1779,6 +1783,34 @@ mod tests {
         assert_eq!(colour, red);
         assert!(mark.right() < title.left());
         assert!((mark.center().y - title.center().y).abs() < 3.0);
+    }
+
+    /// A glyph mark takes the same room as a picture, so the names of a
+    /// dropdown's rows start at one x whatever their glyph's width
+    /// (BUG-0146: Db2 sat left of the engines with logos).
+    #[test]
+    fn a_glyph_mark_keeps_its_rows_name_in_line() {
+        let ctx = egui::Context::default();
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            mark_selectable(ui, false, Mark::glyph("i", None), "Narrow");
+            mark_selectable(ui, false, Mark::glyph("WW", None), "Wide");
+        });
+        let mut found = Vec::new();
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, f32)>) {
+            match shape {
+                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.pos.x)),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut found));
+        let x = |s: &str| found.iter().find(|(t, _)| t == s).expect(s).1;
+        assert!(
+            (x("Narrow") - x("Wide")).abs() < 0.5,
+            "{} vs {}",
+            x("Narrow"),
+            x("Wide")
+        );
     }
 
     #[test]

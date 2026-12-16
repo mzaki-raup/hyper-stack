@@ -1475,9 +1475,12 @@ fn inline_job(text: &str, theme: &crate::theme::Theme, strong: bool) -> egui::te
             rest = &rest[len..];
             continue;
         }
-        let end = rest[1..]
+        // Past the first character whole: it may be wider than one byte
+        // (the warning sign of a failed request) (BUG-0145).
+        let first = rest.chars().next().map_or(1, char::len_utf8);
+        let end = rest[first..]
             .find(['*', '`', '[', '~', '_'])
-            .map(|n| n + 1)
+            .map(|n| n + first)
             .unwrap_or(rest.len());
         push(
             &mut job,
@@ -1629,5 +1632,23 @@ mod tests {
     fn a_lone_pipe_line_is_prose_not_a_table() {
         let blocks = parse_blocks("use a | b here\nnext");
         assert_eq!(blocks, vec![Block::Paragraph("use a | b here next".into())]);
+    }
+
+    /// A run of text that starts with a character wider than one byte - the
+    /// warning sign of a failed request, an accent, CJK - is drawn whole,
+    /// with only the markers taken out (BUG-0145: the app closed).
+    #[test]
+    fn inline_text_starting_with_a_wide_character_is_drawn_whole() {
+        let theme = crate::theme::Theme::dark();
+        for (input, shown) in [
+            ("⚠ cannot reach the provider", "⚠ cannot reach the provider"),
+            ("é", "é"),
+            ("**日本**", "日本"),
+            ("a _日_ b", "a 日 b"),
+            ("x*é*y", "xéy"),
+        ] {
+            let job = inline_job(input, &theme, false);
+            assert_eq!(job.text, shown, "{input}");
+        }
     }
 }

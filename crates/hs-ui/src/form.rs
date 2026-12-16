@@ -1285,6 +1285,18 @@ fn list_row_art(
     resp
 }
 
+/// The side of an [`icon_button`]'s square for an icon of `size`.
+fn icon_button_side(size: f32) -> f32 {
+    size + (size * 0.45).round() * 2.0
+}
+
+/// The width `count` [`icon_button`]s take in a row, the gap before each
+/// included: what a field before them leaves, so none runs past the row's
+/// edge (BUG-0147).
+pub fn icon_buttons_width(ui: &egui::Ui, count: usize, size: f32) -> f32 {
+    count as f32 * (icon_button_side(size) + ui.spacing().item_spacing.x)
+}
+
 /// An icon-only button with a hover background, accent colour when hovered
 /// or active, and a pointing-hand cursor so it reads as clickable.
 pub fn icon_button(
@@ -1294,8 +1306,8 @@ pub fn icon_button(
     size: f32,
     active: bool,
 ) -> egui::Response {
-    let pad = (size * 0.45).round();
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size + pad * 2.0), egui::Sense::click());
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::splat(icon_button_side(size)), egui::Sense::click());
     if resp.hovered() || active {
         let fill = if resp.hovered() {
             theme.surface_hover
@@ -1810,6 +1822,38 @@ mod tests {
             "{} vs {}",
             x("Narrow"),
             x("Wide")
+        );
+    }
+
+    #[test]
+    fn a_field_sized_by_icon_buttons_width_keeps_the_buttons_inside() {
+        // The SFTP toolbar: a path field, then six icon buttons. Sized by
+        // a fixed 150 px the last three ran off the pane (BUG-0147).
+        let ctx = egui::Context::default();
+        Theme::dark().apply(&ctx);
+        let theme = Theme::dark();
+        let mut path = "/config/hs-sftp".to_string();
+        let (mut last, mut edge) = (0.0, 0.0);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(700.0, 200.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| {
+            edge = ui.max_rect().right();
+            header_bar(ui, &theme, |ui| {
+                let w = ui.available_width() - icon_buttons_width(ui, 6, 16.0);
+                ui.add(line_edit(&mut path).desired_width(w));
+                for _ in 0..6 {
+                    last = icon_button(ui, &theme, "x", 16.0, false).rect.right();
+                }
+            });
+        });
+        assert!(
+            last <= edge,
+            "the last button ends at {last}, the row at {edge}"
         );
     }
 

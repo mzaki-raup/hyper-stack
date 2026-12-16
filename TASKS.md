@@ -290,7 +290,7 @@ Change Request : CR-0114
 > application, System, security instead of button. … In Logs Activity, why
 > is the popup dialog for add Source -> Local File is higher than other
 > source type form? Please fix it and all other activities that have
-> excessive popup dialog height." App, 2026-12-16: Logs' filter kind list (six kinds) and ETL's run kind (Pipeline, Workflow) opened, each item with its mark. Still open: Redis' new key type and Tracker's new item type - both need a live server, and the bench's `core` and `ci` profiles were down.
+> excessive popup dialog height." App, 2026-12-16: Logs' filter kind list (six kinds) and ETL's run kind (Pipeline, Workflow) opened, each item with its mark. Redis, 2026-12-16, the bench's Redis 7.4 through a tunnel: New Key's Type list (string, list, set, zset, hash) shows each type in its own colour, names in one column. Still open: Tracker's new item type - Redmine needs an API key, which is the owner's to type.
 
 ### BUG-0139 · Deleting a saved source or connection leaves its open tabs
 - **State:** In-Progress · **Spec:** docs/04-ui-design.md (tabs), .claude/rules/ui.md

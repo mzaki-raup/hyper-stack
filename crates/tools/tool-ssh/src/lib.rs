@@ -55,6 +55,10 @@ impl ToolFactory for SshFactory {
     }
 }
 
+/// The icon buttons the SFTP toolbar draws after its path field: Refresh,
+/// New Folder, New File, Upload, Paste, Show Hidden Files (BUG-0147).
+const PATH_ROW_BUTTONS: usize = 6;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct State {
@@ -1225,8 +1229,11 @@ impl SshTool {
             {
                 self.navigate(s, "~".into(), false);
             }
+            // The buttons after the field keep their room, Show Hidden
+            // Files the last of them (BUG-0147).
+            let room = form::icon_buttons_width(ui, PATH_ROW_BUTTONS, 16.0);
             let r = ui.add(
-                form::line_edit(&mut self.path_edit).desired_width(ui.available_width() - 150.0),
+                form::line_edit(&mut self.path_edit).desired_width(ui.available_width() - room),
             );
             if r.changed() {
                 self.path_edit_synced = false;
@@ -3914,6 +3921,25 @@ mod tests {
             reads += 1;
         }
         assert!(reads >= 4, "the reads were not found: {reads}");
+    }
+
+    /// The path field leaves room for every icon button drawn after it on
+    /// the SFTP toolbar; a button added there without counting it ran the
+    /// last ones - Show Hidden Files among them - off the pane (BUG-0147).
+    #[test]
+    fn the_path_field_leaves_room_for_every_button_after_it() {
+        let src = include_str!("lib.rs");
+        let start = src
+            .find(concat!("form::line_edit(&mut ", "self.path_edit)"))
+            .expect("the path field");
+        let end = start
+            + src[start..]
+                .find(concat!("if let Some(e) = ", "error {"))
+                .expect("the end of the toolbar");
+        let drawn = src[start..end]
+            .matches(concat!("form::icon_", "button(ui"))
+            .count();
+        assert_eq!(drawn, PATH_ROW_BUTTONS, "buttons after the path field");
     }
 
     /// The shell takes focus on the frame its tab comes to the front,

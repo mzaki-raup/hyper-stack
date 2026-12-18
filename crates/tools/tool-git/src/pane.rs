@@ -1989,10 +1989,14 @@ fn file_row(
         Some(o) => format!("{o} \u{2192} {}", f.path),
         None => f.path.clone(),
     };
-    let galley = ui
-        .painter()
-        .layout(label, font, theme.text, text_rect.width().max(10.0));
-    // One line, clipped at the verbs rather than wrapped under them.
+    // One line: a path longer than the column loses its start to an
+    // ellipsis, and the row's tooltip has it whole (BUG-0153).
+    let (galley, elided) = one_line_path(ui, &label, font, theme.text, text_rect.width());
+    let resp = if elided {
+        resp.on_hover_text(&label)
+    } else {
+        resp
+    };
     let clip = ui.painter().with_clip_rect(text_rect);
     clip.galley(
         egui::pos2(text_rect.left(), rect.center().y - galley.size().y / 2.0),
@@ -2061,9 +2065,66 @@ fn file_row(
     action
 }
 
+/// A path on one line no wider than `width`, and whether it was cut. A
+/// path that does not fit keeps its end - the file's name - behind an
+/// ellipsis; laid out with a wrap width it broke into lines that were
+/// then squeezed into the one row (BUG-0153).
+fn one_line_path(
+    ui: &egui::Ui,
+    path: &str,
+    font: egui::FontId,
+    colour: egui::Color32,
+    width: f32,
+) -> (std::sync::Arc<egui::Galley>, bool) {
+    let lay = |text: String| ui.painter().layout_no_wrap(text, font.clone(), colour);
+    let whole = lay(path.to_owned());
+    if whole.size().x <= width {
+        return (whole, false);
+    }
+    // The longest tail that fits behind the ellipsis.
+    let starts: Vec<usize> = path.char_indices().map(|(i, _)| i).collect();
+    let (mut lo, mut hi) = (1, starts.len());
+    let mut best = lay("\u{2026}".to_owned());
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let tail = lay(format!("\u{2026}{}", &path[starts[mid]..]));
+        if tail.size().x <= width {
+            best = tail;
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    (best, true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A path wider than its column is one line that ends in the file's
+    /// name, never lines squeezed into the row (BUG-0153).
+    #[test]
+    fn a_long_path_is_one_line_that_keeps_the_files_name() {
+        let path = "crates/tools/tool-git/src/a/very/long/folder/that/goes/on/pane.rs";
+        // The default fonts: `__run_test_ui` loads none, and every text
+        // is then no wider than nothing.
+        let _ = egui::Context::default().run_ui(Default::default(), |ui| {
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let (galley, elided) =
+                one_line_path(ui, path, font.clone(), egui::Color32::WHITE, 140.0);
+            assert!(elided);
+            assert_eq!(galley.rows.len(), 1, "one line");
+            assert!(galley.size().x <= 140.0, "inside the column");
+            assert!(galley.text().starts_with('\u{2026}'), "{}", galley.text());
+            assert!(galley.text().ends_with("pane.rs"), "{}", galley.text());
+
+            let (galley, elided) =
+                one_line_path(ui, "README.md", font, egui::Color32::WHITE, 140.0);
+            assert!(!elided);
+            assert_eq!(galley.text(), "README.md");
+        });
+    }
 
     /// A verb refused because an operation is already running changes
     /// nothing of the one in flight: a push stays a push, and when it

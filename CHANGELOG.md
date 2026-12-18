@@ -11,7 +11,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Fixed
+
+- Email: a disabled Open in Browser or Copy Link now says why on hover; the sentence was passed to a tooltip that is drawn only on an enabled button (BUG-0149)
+- Tests: the three that expect "nothing answered" connect to a port they have just closed, not port 9, which Windows' Simple TCP/IP Services keeps open (BUG-0150)
 
 ## 0.175.3 — 2026-12-16
 

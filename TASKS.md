@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.22.7
 Features : FEAT-0179
-Bugs : BUG-0152
+Bugs : BUG-0153
 Change Request : CR-0114
 ```
 
@@ -176,7 +176,7 @@ Change Request : CR-0114
 - **Notes:** Copy Message ID is disabled only for a message with no Message-ID and has no tip of its own, enabled or not; it was left as it is. Not audited: a search of the workspace shows 26 other places in ten crates where a `.tip(` follows an `add_enabled` or a `btn_enabled` (Settings, API Client, Containers, Database, Editor, Git, Logs, NoSQL, Queue, Tracker); whether each passes what the button does or why it is off was not read. The App box needs the pointer on the window: the background driver cannot hover.
 
 ### BUG-0150 · Three tests fail on a PC where port 9 is open
-- **State:** In-Progress · **Spec:** .claude/rules/testing.md (the gate)
+- **State:** Completed · **Spec:** .claude/rules/testing.md (the gate)
 - **Source:** found 2026-12-18 running the gate for BUG-0149 on the new CI machine; owner, 2026-12-18: "Change the tests"
 - **Scope:** `hs-core` `service_http::tests::a_server_that_is_not_there_is_named`, `hs-core` `elastic_mock` `a_cluster_that_is_not_there_is_named` and `tool-logs` `http_source` `a_missing_file_and_a_closed_port_are_sentences` connected to `127.0.0.1:9` and expected "nothing answered". This PC runs Windows' Simple TCP/IP Services, whose discard service listens on port 9, so the first hung for 600 s and the other two got a timeout sentence. Each now binds `127.0.0.1:0`, drops the listener and connects to that port. Tests only; no product code
 - [x] Found: the gate on this PC, 2523 passed and these three failed (above)
@@ -186,27 +186,40 @@ Change Request : CR-0114
 - **Notes:** No App box: nothing the app does changed. About a dozen other tests use port 9 and expect only some error; they pass with the port open and were not changed.
 
 ### BUG-0151 · NoSQL: an open row's JSON editor does not take the keyboard from a click
-- **State:** Pending · **Spec:** docs/tools/nosql.md (the editor column); .claude/rules/ui.md
+- **State:** Completed · **Spec:** docs/tools/nosql.md (the editor column); .claude/rules/ui.md
 - **Source:** found 2026-12-18 in the running app (debug build of `fix/email-action-reasons`, the bench Cassandra, `hstest.orders`), checking FEAT-0173's value edit
 - **Scope:** with a row selected in the results table, its JSON in the editor column (`tool_nosql::ui::editor_pane`, a plain `TextEdit::multiline`) could not be focused: single clicks, a double-click on a word and a slow press each left it without the focus ring, and typed characters went nowhere - Save then said "Nothing changed, so there is nothing to save." For New Row (no row selected) single clicks did not focus it either, but one double-click did, after which typing and paste worked. Not reproduced in a test and the cause is not known; a guess to check first, not a finding: something in the tab asks for the keyboard again each frame while a row is selected. Whether MongoDB and CouchDB documents behave the same was not looked at
 - [x] Found in the running app (above)
-- [ ] Test: a click in the editor column of a selected row gives it the focus and typed text lands in it
-- [ ] Fix
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a row's value edited with the mouse and keyboard, its UPDATE review run
-- [ ] Docs: CHANGELOG · GOTCHAS
-- **Notes:** Seen with the real pointer through remote control, five attempts in a row; the same clicks focused every other field and editor used that session (the Search tab's query editor, Settings fields). It blocks the last parts of FEAT-0173's App box.
+- [x] Test: a click low in the editor's column gives it the keyboard and typed text lands in it (`tool-nosql` `ui::tests::a_click_low_in_the_editor_column_takes_the_keyboard`; failed before the fix, passes after; a click on the text itself passed before too)
+- [x] Fix: `ui::json_editor` counts the editor's rows from its column's height, so the editor fills the room it scrolls in
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-18: fmt, clippy -D warnings, test --workspace -j 4 (2528 passed), cargo deny and --self-test passed on this branch; the Copy Row test was added after that run, and clippy, fmt and `hs-ui`'s tests ran again
+- [x] App: `--data-dir` on a scratch folder — a row's value edited with the mouse and keyboard, its UPDATE review run — 2026-12-18, the branch's debug build, the bench Cassandra, clicks sent to the window in the background: New Row's editor fills the column and a click near its bottom, then typing, put the text in it; on a build from before the fix a row was selected, its `note` edited by a click on the value, Save → the UPDATE review (`SET "note" = 'firstx' WHERE` the whole key) → Run → the table read `firstx`
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** Seen with the real pointer through remote control, five attempts in a row; the same clicks focused every other field and editor used that session (the Search tab's query editor, Settings fields). It blocks the last parts of FEAT-0173's App box. **2026-12-18, what was found:** the editor was a `TextEdit` of eight rows at the top of a column several times that tall, and a click under it reached nothing; that is the fault a test reproduces and the one fixed. **Not reproduced:** a click on the text of a selected row's JSON failing to focus it - on the unfixed build, with clicks sent to the window, such a click focused the editor every time, for a selected row and for New Row. Where the first report's clicks landed was not recorded, so whether they were all under the box is a likely reading, not a finding. Not tried again with the real pointer; MongoDB and CouchDB share the editor and were not opened.
 
 ### BUG-0152 · Three small misses of the UI rules, seen 2026-12-18
-- **State:** Pending · **Spec:** .claude/rules/ui.md (*Menu items carry a glyph*; *Every kind dropdown wears marks*; Text casing)
+- **State:** Completed · **Spec:** .claude/rules/ui.md (*Menu items carry a glyph*; *Every kind dropdown wears marks*; Text casing)
 - **Source:** found 2026-12-18 in the running app during the second round of pointer checks
 - **Scope:** (1) NoSQL → Search: a hit row's right-click menu has Copy Row with no glyph. (2) Settings → Git → a repository's Source dropdown (Local Folder, Localhost, Remote Host) is text only, in the box and in the list. (3) NoSQL New Row: saving without the key shows the toast "save: customer_id is part of the primary key and needs a value" - a lowercase code-like prefix where a sentence is asked for
 - [x] Found in the running app (above)
-- [ ] Fix: a glyph for Copy Row; `form::mark_combo` for Source; the toast as a sentence
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — each of the three seen on screen
-- [ ] Docs: CHANGELOG
+- [x] Fix: a glyph for Copy Row; `form::mark_combo` for Source; the toast as a sentence — (1) `hs_ui::table::DataTable`'s built-in menu draws the copy glyph before the label, so every table that uses it has it (`hs-ui` `table_header` `the_built_in_row_menu_has_a_glyph_on_copy_row`, failing without the change); (2) Source is a `form::mark_combo` with a folder, a desktop and a cloud in the palette's first three colours; (3) the NoSQL runner's `fail` says "Could not save: …" (and find, count, delete, aggregate, explain the same)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-18: fmt, clippy -D warnings, test --workspace -j 4 (2528 passed), cargo deny and --self-test passed on this branch; the Copy Row test was added after that run, and clippy, fmt and `hs-ui`'s tests ran again
+- [x] App: `--data-dir` on a scratch folder — each of the three seen on screen — 2026-12-18, the branch's debug build: (2) Settings → Git → demo: the Source box shows a green cloud before Remote Host and its list a blue folder, an orange desktop and the cloud; (3) New Row saved without its key: the toast reads "Could not save: customer_id is part of the primary key and needs a value". (1) was **not** seen on screen: the background driver cannot open a right-click menu and the screen was not taken for it; its test opens the menu with a right click and finds the glyph
+- [x] Docs: CHANGELOG
 - **Notes:** None is a fault in what the app does. Also seen, and left as a note because no rule names it: the Labels pick list in Create Issue opens to the right of its caret, not under the field.
+
+### BUG-0153 · Git: a long path is squeezed into its row as several lines
+- **State:** In-Progress · **Spec:** docs/tools/git.md (File Status); .claude/rules/ui.md (*An ellipsis is only for user data that can be any length*)
+- **Source:** owner, 2026-12-18: "in Git, unstage and stage list sometime overlapped between them" - asked what it looked like: "Rows drawn over rows"
+- **Scope:** a file row of the Unstaged and Staged lists (`tool_git::pane::file_row`) laid its path out with a wrap width and drew it in a 26 px row behind a clip: a path wider than the column became two or three lines, centred on the row and cut top and bottom - text on top of text in every row with a deep path, and only then ("sometimes"). The path is now one line; one that does not fit keeps its end, the file's name, behind an ellipsis, and the row's tooltip has it whole
+- [x] Found: the owner's report; seen in the scratch clone on a build from before the fix, a long path drawn as two cut lines in one row
+- [x] Test: a path wider than its column is one line inside it that ends in the file's name (`tool-git` `pane::tests::a_long_path_is_one_line_that_keeps_the_files_name`)
+- [x] Fix: `pane::one_line_path`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-18: fmt, clippy -D warnings, test --workspace -j 4 (2528 passed), cargo deny and --self-test passed on this branch; the Copy Row test was added after that run, and clippy, fmt and `hs-ui`'s tests ran again
+- [x] App: `--data-dir` on a scratch folder — 2026-12-18, the branch's debug build, the scratch clone: an unstaged `crates/tools/tool-git/src/a/very/long/folder/that/goes/on/pane.rs` reads "…/src/a/very/long/folder/that/goes/on/pane.rs" and a staged one "…der/that/goes/on/another_long_file_name.rs", each on one line beside its buttons
+- [ ] Owner: this is what was seen
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** In-Progress until the owner says this was the overlap. It is the only fault found that puts text over text in those lists: with 20 unstaged and 23 staged files, a partly staged file, the Branch panel and the bottom dock open, scrolling to the end and clicking rows, no row or header was drawn over another. If the owner still sees it, a screenshot with the window's size is what is needed. Also seen and left: Staged is out of sight under a long Unstaged list, the two sharing one scroll area; the tooltip on an elided row was not hovered (the driver cannot hover). The Editor's Source Control list draws the name and its folder on one clipped line and was not changed.
 
 ## v0.22.6 — Done 2026-12-16
 
@@ -902,7 +915,7 @@ Change Request : CR-0114
 - **State:** In-Progress · **Spec:** docs/tools/nosql.md (*Cassandra / ScyllaDB*: the tree, a row as a document, editing) · **Phase:** I
 - **Branch:** feat/depth-i-cassandra
 - **Depends on:** FEAT-0172
-- **Notes:** 2026-12-04: no `scylla` feature added (values mapped by the tool's own code; ADR-040 says so). Decisions: Projection and Sort hidden for this store as well as Skip; a column taken out of the edited JSON is left unchanged, never set to null; a `blob` is read-only as shown (a typed `0x…` value is taken); New Row is refused on a table with counters; a read can be cancelled (runner `Cancel`), a write cannot. The JSON editor keeps name order (the sorted map); only the table view puts the key first. **2026-12-18 (second round, real mouse, debug build of the branch, scratch data folder, maximised):** the bench Cassandra 5.0.9 through an SSH tunnel on 127.0.0.1:9042: the keyspace tree, `hstest.orders` with its empty state; Count hovered "COUNT(*) reads the whole table and may time out on a large one.", the disabled Delete Matching hovered "Not offered for Cassandra: counting what a filter matches is itself a full scan."; New Row → the INSERT review → the row read back; Delete → the DELETE review → "Row deleted." and the table empty again. **Not done:** a value edited - the open row's JSON editor could not be given the keyboard with the mouse (BUG-0151). Still not seen: a key edit refused, the `audit` MODIFY refusal, a protected environment.
+- **Notes:** 2026-12-04: no `scylla` feature added (values mapped by the tool's own code; ADR-040 says so). Decisions: Projection and Sort hidden for this store as well as Skip; a column taken out of the edited JSON is left unchanged, never set to null; a `blob` is read-only as shown (a typed `0x…` value is taken); New Row is refused on a table with counters; a read can be cancelled (runner `Cancel`), a write cannot. The JSON editor keeps name order (the sorted map); only the table view puts the key first. **2026-12-18 (second round, real mouse, debug build of the branch, scratch data folder, maximised):** the bench Cassandra 5.0.9 through an SSH tunnel on 127.0.0.1:9042: the keyspace tree, `hstest.orders` with its empty state; Count hovered "COUNT(*) reads the whole table and may time out on a large one.", the disabled Delete Matching hovered "Not offered for Cassandra: counting what a filter matches is itself a full scan."; New Row → the INSERT review → the row read back; Delete → the DELETE review → "Row deleted." and the table empty again. **Not done:** a value edited - the open row's JSON editor could not be given the keyboard with the mouse (BUG-0151). Still not seen: a key edit refused, the `audit` MODIFY refusal, a protected environment. **2026-12-18, later:** a value edit seen - a row's `note` changed in the editor, Save → the UPDATE review naming the whole key → Run → the table read the new value (clicks sent to the window in the background; BUG-0151 has what its cause was).
 - **Scope:** `DocStore` for Cassandra: keyspaces as databases (the `system*` ones last, muted), tables and materialised views as containers with the partition key and clustering columns in the tooltip; Find as a `SELECT` with the filter box taking the `WHERE` clause in CQL and this store's own example; paging by the driver's paging state - Next, Previous over pages already read, the skip field hidden; a row as a document by the spec's type table, primary key columns first and marked; the row editor's `UPDATE … WHERE` on the whole key with the statement in the review, New Row as an `INSERT` whose review says it overwrites, Delete on the whole key behind a confirmation, key columns and counters read-only; Count with its full-scan note; Delete Matching drawn disabled with the reason; Indexes as the primary key and the secondary indexes; the read-only profile and the protected-environment guard on every write
 - [x] Keyspaces and tables in the tree — 2026-12-04: live `cassandra_pages_a_large_partition_by_state` lists `shop`'s tables with `orders_by_customer`'s partition key and clustering columns; keyspace order with a `zoo` keyspace unit-tested; not yet seen on screen
 - [x] Find with a CQL filter and paging by state; `ALLOW FILTERING` never added, the server's refusal shown — 2026-12-04: live, customer 42 in pages of 100 · 100 · 60 by state, the second page read again from its start; `status = 'paid'` comes back as the server's "use ALLOW FILTERING" sentence; the filter's `;` refused and no `ALLOW` added (unit)

@@ -11,7 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Fixed
+
+- Email: a disabled Open in Browser or Copy Link now says why on hover; the sentence was passed to a tooltip that is drawn only on an enabled button (BUG-0149)
+- Tests: the three that expect "nothing answered" connect to a port they have just closed, not port 9, which Windows' Simple TCP/IP Services keeps open (BUG-0150)
+- Git: a path longer than the file list's column is one line that keeps the file's name behind an ellipsis, with the whole path on hover; it was wrapped into lines squeezed into the one row, which read as rows drawn over each other (BUG-0153)
+- NoSQL: the open row's or document's JSON editor fills its column, so a click anywhere in it takes the keyboard; it was eight lines tall with dead room under it (BUG-0151)
+- Every table's built-in Copy Row menu item has its glyph; Settings → Git's Source dropdown wears a mark per source; a NoSQL failure toast is a sentence ("Could not save: …"), not a bare verb and a colon (BUG-0152)
 
 ## 0.175.3 — 2026-12-16
 

@@ -472,10 +472,18 @@ fn a_missing_file_and_a_closed_port_are_sentences() {
         assert!(err.contains("not found (404)"), "{err}");
         let err = http::list(&c, &mock.url("/nope/")).await.unwrap_err();
         assert!(err.contains("not found (404)"), "{err}");
-        // Nothing listens on port 9 here.
-        let closed = Url::parse("http://127.0.0.1:9/app.log").unwrap();
+        // A port that was just closed: port 9 (discard) is open on a machine
+        // that runs Windows' Simple TCP/IP Services.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .unwrap()
+            .port();
+        let closed = Url::parse(&format!("http://127.0.0.1:{port}/app.log")).unwrap();
         let err = http::probe(&c, &closed).await.unwrap_err();
-        assert!(err.contains("nothing answered at 127.0.0.1:9"), "{err}");
+        assert!(
+            err.contains(&format!("nothing answered at 127.0.0.1:{port}")),
+            "{err}"
+        );
     });
     // HEAD was what asked: the source only sends GET and HEAD.
     let seen = mock.seen.lock().unwrap();

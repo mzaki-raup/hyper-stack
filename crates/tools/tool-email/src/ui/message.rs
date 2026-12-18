@@ -844,17 +844,6 @@ impl MessageView {
         // move to the next row, it runs past the column (BUG-0124).
         let row = form::centred_row_wrapped(ui, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-            let browser = ui.add_enabled(
-                caps.rendered_html && !m.html.trim().is_empty(),
-                |ui: &mut egui::Ui| {
-                    form::button(
-                        ui,
-                        theme,
-                        ph::ARROW_SQUARE_OUT,
-                        &i18n.t("email-open-browser"),
-                    )
-                },
-            );
             let tip = if !caps.rendered_html {
                 i18n.t("email-open-browser-none")
             } else if m.html.trim().is_empty() {
@@ -862,7 +851,15 @@ impl MessageView {
             } else {
                 i18n.t("email-open-browser-tip")
             };
-            if browser.tip(tip).clicked() {
+            let browser = action_button(
+                ui,
+                theme,
+                caps.rendered_html && !m.html.trim().is_empty(),
+                ph::ARROW_SQUARE_OUT,
+                &i18n.t("email-open-browser"),
+                tip,
+            );
+            if browser.clicked() {
                 ask = Some(Ask::Browser);
             }
             if form::button(ui, theme, ph::DOWNLOAD_SIMPLE, &i18n.t("email-save-eml"))
@@ -872,10 +869,15 @@ impl MessageView {
                 ask = Some(Ask::SaveRaw);
             }
             let link = self.picked().map(String::from);
-            let copy_link = ui.add_enabled(link.is_some(), |ui: &mut egui::Ui| {
-                form::button(ui, theme, ph::LINK, &i18n.t("email-copy-link"))
-            });
-            if copy_link.tip(i18n.t("email-copy-link-tip")).clicked()
+            let copy_link = action_button(
+                ui,
+                theme,
+                link.is_some(),
+                ph::LINK,
+                &i18n.t("email-copy-link"),
+                i18n.t("email-copy-link-tip"),
+            );
+            if copy_link.clicked()
                 && let Some(l) = link
             {
                 ui.ctx().copy_text(l);
@@ -1005,6 +1007,21 @@ const ATTACH_FIXED: f32 = ATTACH_TYPE + ATTACH_SIZE + ATTACH_DISPOSITION;
 /// The gaps between four columns and the scroll bar's room.
 const ATTACH_SLACK: f32 = 44.0;
 const ATTACH_NAME_MIN: f32 = 120.0;
+
+/// A button of the action row (§4.3): enabled with what it does, or
+/// disabled with why it cannot be used now. `tip` is drawn only on an
+/// enabled button, so a disabled one takes `tip_disabled` (BUG-0149).
+fn action_button(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    on: bool,
+    icon: &str,
+    text: &str,
+    tip: String,
+) -> egui::Response {
+    let r = ui.add_enabled(on, |ui: &mut egui::Ui| form::button(ui, theme, icon, text));
+    if on { r.tip(tip) } else { r.tip_disabled(tip) }
+}
 
 #[cfg(test)]
 mod tests {
@@ -1331,5 +1348,30 @@ mod tests {
         h.get_by_label_contains("Retry").click();
         h.run();
         assert_eq!(h.state().1, Some(Ask::Retry));
+    }
+
+    /// BUG-0149: Open in Browser and Copy Link passed their reason to
+    /// `tip`, which egui draws only on an enabled button, so a disabled
+    /// one said nothing on hover.
+    #[test]
+    fn a_disabled_action_says_why_on_hover() {
+        let why = "This server has no page of its own";
+        let theme = Theme::dark();
+        let mut h = Harness::new_ui(move |ui| {
+            ui.ctx()
+                .global_style_mut(|s| s.interaction.tooltip_delay = 0.0);
+            ui.horizontal(|ui| {
+                action_button(ui, &theme, false, "x", "Open in Browser", why.into());
+                action_button(ui, &theme, true, "x", "Copy Link", "Copy the link".into());
+            });
+        });
+        h.run();
+        h.get_by_label_contains("Open in Browser").hover();
+        h.run_steps(3);
+        assert!(h.query_by_label_contains(why).is_some(), "the reason shows");
+        h.get_by_label_contains("Copy Link").hover();
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("Copy the link").is_some());
+        assert!(h.query_by_label_contains(why).is_none());
     }
 }

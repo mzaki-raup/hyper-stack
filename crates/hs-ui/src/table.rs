@@ -395,7 +395,15 @@ impl DataTable<'_> {
                                 r.context_menu(|ui| menu(ui, data_idx));
                             } else if self.built_in_menu {
                                 r.context_menu(|ui| {
-                                    if ui.button(self.copy_row_label).clicked() {
+                                    // A glyph, as on every menu item (BUG-0152).
+                                    if ui
+                                        .button(format!(
+                                            "{} {}",
+                                            crate::icons::ph::COPY,
+                                            self.copy_row_label
+                                        ))
+                                        .clicked()
+                                    {
                                         copy_row = Some(data_idx);
                                         ui.close();
                                     }

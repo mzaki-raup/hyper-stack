@@ -394,13 +394,24 @@ mod tests {
             .enable_all()
             .build()
             .expect("runtime");
-        // Port 9 (discard) is closed on any machine that runs these tests.
+        // A port that was just closed: port 9 (discard) is open on a machine
+        // that runs Windows' Simple TCP/IP Services.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .expect("a free port")
+            .port();
         let e = rt
-            .block_on(reqwest::Client::new().get("http://127.0.0.1:9/").send())
+            .block_on(
+                reqwest::Client::new()
+                    .get(format!("http://127.0.0.1:{port}/"))
+                    .send(),
+            )
             .unwrap_err();
         assert_eq!(
             transport_error(&e),
-            "nothing answered at 127.0.0.1:9: is the server running, and is the URL right?"
+            format!(
+                "nothing answered at 127.0.0.1:{port}: is the server running, and is the URL right?"
+            )
         );
     }
 

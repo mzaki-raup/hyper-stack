@@ -8832,6 +8832,19 @@ pub(crate) fn repo_icon(r: &hs_core::git_repos::RepoEntry) -> &'static str {
     })
 }
 
+/// The mark a repository's Source wears in its dropdown: a fitting glyph
+/// in the rotating palette colour of its place (BUG-0152).
+fn git_source_mark(source: hs_core::git_repos::Source) -> form::Mark {
+    use hs_core::git_repos::Source;
+    use hs_ui::icons::ph;
+    let (glyph, place) = match source {
+        Source::Local => (ph::FOLDER, 0),
+        Source::Localhost => (ph::DESKTOP, 1),
+        Source::Remote => (ph::CLOUD, 2),
+    };
+    form::Mark::glyph(glyph, Some(hs_ui::palette8::by_index(place)))
+}
+
 fn repo_detail(
     ui: &mut egui::Ui,
     theme: &Theme,
@@ -8899,18 +8912,24 @@ fn repo_detail(
         let e = &mut draft.entry;
         form::field_grid(ui, "git-repo-detail", |ui| {
             form::label(ui, &s.t("settings-git-repo-source"));
-            egui::ComboBox::from_id_salt("git-repo-source")
-                .selected_text(s.t(e.source.label_key()))
-                .width(form::FIELD_MIN_WIDTH)
-                .show_ui(ui, |ui| {
+            // A kind dropdown wears marks (ui.md, BUG-0152).
+            form::mark_combo(
+                ui,
+                egui::ComboBox::from_id_salt("git-repo-source").width(form::FIELD_MIN_WIDTH),
+                git_source_mark(e.source),
+                s.t(e.source.label_key()),
+                |ui| {
                     for src in Source::all() {
-                        if hs_ui::form::selectable_label(ui, e.source == src, s.t(src.label_key()))
-                            .clicked()
-                        {
-                            e.source = src;
-                        }
+                        form::mark_selectable_value(
+                            ui,
+                            &mut e.source,
+                            src,
+                            git_source_mark(src),
+                            s.t(src.label_key()),
+                        );
                     }
-                });
+                },
+            );
             ui.end_row();
 
             form::label(ui, &s.t("settings-git-repo-name"));

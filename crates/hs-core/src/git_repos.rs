@@ -131,7 +131,9 @@ impl RepoEntry {
     /// empty means Save may go ahead (docs/tools/git-activity.md §3).
     pub fn missing(&self) -> Vec<&'static str> {
         let mut out = Vec::new();
-        if self.name.trim().is_empty() {
+        // An empty name is the folder's (BUG-0154): it is missing only
+        // while there is no folder to take it from.
+        if self.label().trim().is_empty() {
             out.push("git-missing-name");
         }
         if self.path.as_os_str().is_empty() {
@@ -442,5 +444,17 @@ mod tests {
         assert!(e.missing().is_empty());
         e.source = Source::Remote;
         assert_eq!(e.missing(), ["git-missing-url"]);
+    }
+
+    /// BUG-0154: the Name field says it defaults to the folder's name
+    /// and Save fills it in, so a path alone is enough.
+    #[test]
+    fn a_path_alone_names_the_repository() {
+        let e = RepoEntry {
+            path: PathBuf::from("clones").join("demo"),
+            ..RepoEntry::default()
+        };
+        assert_eq!(e.label(), "demo");
+        assert!(e.missing().is_empty(), "{:?}", e.missing());
     }
 }

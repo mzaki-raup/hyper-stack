@@ -264,7 +264,9 @@ HS_COUCH=http://admin:…@127.0.0.1:5984 cargo test -p tool-nosql --test live`):
 - **Allow Writes asks first** (CR-0111). On a protected environment the
   toolbar's unlock opens a question that names the environment and says
   what it allows. Only its **Allow Writes** unlocks the tab (a Cassandra session reconnects
-  without its read-only flag); Cancel leaves
+  without its read-only flag, and the tab keeps what it showed: the open
+  keyspaces, the picked table read again and the row editor with its
+  text - BUG-0155); Cancel leaves
   it read-only. A question still open when the tab's environment changes
   is dropped, because it named another one, and the question is drawn
   whatever the connection's state, as the button is. A read-only profile

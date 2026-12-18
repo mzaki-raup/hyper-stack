@@ -103,9 +103,11 @@ Three cards, in the shared `hs_ui::form` style:
      is not yet cloned, Save **clones** into it as a `Job` with
      progress; for a folder that already holds the repository, Save
      only records it.
-   - **Save** is disabled until the mandatory fields hold: Name, Path,
-     and for Remote a URL; the hint under the button names what is
-     missing. **Close** discards the draft.
+   - **Save** is disabled until the mandatory fields hold: Path, and
+     for Remote a URL; the hint under the button names what is
+     missing. An empty Name is the folder's own name, as the field's
+     hint says, so it is missing only while there is no Path to take
+     it from (BUG-0154). **Close** discards the draft.
    - Saving a **new** repository closes the form, opens the repository
      in the Git activity, and lists its folder as an **Editor project**
      too (`Projects::add_root`), unless that folder is already a

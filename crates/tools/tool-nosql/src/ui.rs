@@ -431,6 +431,13 @@ pub struct NoSqlTool {
     )>,
 }
 
+/// What the reopen for Allow Writes keeps (BUG-0155): the row editor
+/// and the keyspaces open in the tree.
+type KeptView = (
+    Option<(Document, String)>,
+    std::collections::HashSet<String>,
+);
+
 impl NoSqlTool {
     fn new(state: State) -> NoSqlTool {
         NoSqlTool {
@@ -730,7 +737,7 @@ impl NoSqlTool {
                 if self.allow_writes_confirmed() && self.bakes_read_only() {
                     // The session was opened read-only; writes need one
                     // that is not.
-                    self.connect(s);
+                    self.reopen_for_writes(s);
                 }
             }
             hs_ui::dialog::DialogResult::Cancel => self.allow_ask.cancel(),
@@ -779,6 +786,36 @@ impl NoSqlTool {
     /// with (Cassandra's does), so a change of the guard reconnects it.
     fn bakes_read_only(&self) -> bool {
         self.kind == Some(StoreKind::Cassandra) && self.cmd.is_some()
+    }
+
+    /// Open the session again for Allow Writes without starting the tab
+    /// from nothing (BUG-0155): the user was sent to the unlock from a
+    /// row being typed, and comes back to it.
+    fn reopen_for_writes(&mut self, s: &Services) {
+        let kept = self.keep_view();
+        self.connect(s);
+        self.restore_view(kept);
+    }
+
+    /// What `connect` would take and the reopen gives back: the row
+    /// editor with its text, and the keyspaces open in the tree.
+    fn keep_view(&mut self) -> KeptView {
+        (self.editing.take(), std::mem::take(&mut self.open_dbs))
+    }
+
+    /// After the reopen: the open keyspaces are listed again, the picked
+    /// table is read again, and the editor is put back last - a read
+    /// closes it. The commands wait in the runner's queue until the
+    /// session is open.
+    fn restore_view(&mut self, (editing, mut open_dbs): KeptView) {
+        open_dbs.retain(|db| {
+            self.send(Cmd::Containers {
+                database: db.clone(),
+            })
+        });
+        self.open_dbs = open_dbs;
+        self.run_find();
+        self.editing = editing;
     }
 
     fn connect(&mut self, s: &Services) {
@@ -3459,6 +3496,50 @@ mod tests {
         assert_eq!(t.env_name, "PROD-SUPPORT");
         assert!(t.follow(String::new(), false));
         assert_eq!(t.write_refusal(), None);
+    }
+
+    /// BUG-0155: Allow Writes on Cassandra opens the session again. The
+    /// row being typed, the open keyspaces and the picked table come
+    /// back; only the unlock's own path reopens this way.
+    #[test]
+    fn allow_writes_keeps_the_row_being_typed() {
+        let mut t = NoSqlTool::new(State::default());
+        t.kind = Some(StoreKind::Cassandra);
+        t.state.database = Some("hstest".into());
+        t.state.container = Some("orders".into());
+        t.open_dbs.insert("hstest".into());
+        t.editing = Some((
+            Document::new(serde_json::json!({}), "", None),
+            "{\"customer_id\": 7}".to_string(),
+        ));
+        t.inserting = true;
+        let kept = t.keep_view();
+        // What `connect` leaves behind, with the new session's queue.
+        assert!(t.editing.is_none() && t.open_dbs.is_empty());
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        t.cmd = Some(tx);
+        t.restore_view(kept);
+        let text = t.editing.as_ref().map(|(_, text)| text.as_str());
+        assert_eq!(text, Some("{\"customer_id\": 7}"), "the typed row");
+        assert!(t.inserting, "still a new row");
+        assert!(t.open_dbs.contains("hstest"), "the keyspace stays open");
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Cmd::Containers { database }) if database == "hstest"
+        ));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Cmd::Find { container, .. }) if container.display() == "hstest.orders"
+        ));
+        let code = include_str!("ui.rs");
+        let code = code.split("#[cfg(test)]").next().unwrap_or(code);
+        let ask = code
+            .split("fn allow_writes_question")
+            .nth(1)
+            .and_then(|c| c.split("\n    fn ").next())
+            .unwrap_or_default();
+        assert!(ask.contains("self.reopen_for_writes(s)"));
+        assert!(!ask.contains("self.connect(s)"));
     }
 
     /// Writes are refused on a read-only profile always, and on a

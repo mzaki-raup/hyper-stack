@@ -11,7 +11,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Fixed
+
+- Settings → Git: a repository whose Name is left empty can be saved once it has a Path - the form says the name defaults to the folder's, and Save was held back with "Save needs a name." unless the path came from Browse (BUG-0154)
+- NoSQL: Allow Writes on a Cassandra tab keeps the row being typed, the open keyspaces and the picked table; opening the session again for the unlock started the tab from nothing (BUG-0155)
 
 ## 0.175.4 — 2026-12-18
 

@@ -10073,6 +10073,7 @@ dependencies = [
  "bson",
  "egui",
  "egui_extras",
+ "egui_kittest",
  "futures-util",
  "hs-core",
  "hs-editor",

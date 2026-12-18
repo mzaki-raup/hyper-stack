@@ -2727,18 +2727,8 @@ impl NoSqlTool {
         let mut save = false;
         let mut delete = false;
         let mut close = false;
-        egui::ScrollArea::vertical()
-            .id_salt("nosql-editor")
-            .max_height(ui.available_height() - 36.0 - 2.0 * form::PANE_GAP)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.add(
-                    egui::TextEdit::multiline(text)
-                        .code_editor()
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(8),
-                );
-            });
+        let height = ui.available_height() - 36.0 - 2.0 * form::PANE_GAP;
+        json_editor(ui, text, height);
         ui.add_space(form::PANE_GAP);
         ui.horizontal_wrapped(|ui| {
             // Proper buttons: the toolbar's padding, an icon each (CR-0039).
@@ -3245,9 +3235,61 @@ impl NoSqlTool {
     }
 }
 
+/// The open document's JSON, filling `height` of its column. The editor
+/// is as tall as the room it scrolls in: at eight rows it left the rest
+/// of the column empty, and a click there reached no editor and took no
+/// keyboard (BUG-0151).
+fn json_editor(ui: &mut egui::Ui, text: &mut String, height: f32) {
+    // A text field is as tall as its rows, so the rows are counted from
+    // the room, less the field's own margin.
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let row = ui.fonts_mut(|f| f.row_height(&font));
+    let rows = (((height - 8.0) / row).floor() as usize).max(8);
+    egui::ScrollArea::vertical()
+        .id_salt("nosql-editor")
+        .max_height(height)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(text)
+                    .code_editor()
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(rows),
+            );
+        });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A click anywhere in the editor's column puts the keyboard in it,
+    /// far below the document's last line too (BUG-0151).
+    #[test]
+    fn a_click_low_in_the_editor_column_takes_the_keyboard() {
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(420.0, 600.0))
+            .build_ui_state(
+                |ui, text: &mut String| json_editor(ui, text, ui.available_height()),
+                "{\n}".to_owned(),
+            );
+        h.run();
+        let low = egui::pos2(200.0, 520.0);
+        h.hover_at(low);
+        h.run();
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: low,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.run();
+        }
+        h.event(egui::Event::Text("x".to_owned()));
+        h.run();
+        assert!(h.state().contains('x'), "typed into {:?}", h.state());
+    }
 
     /// CR-0111: the toolbar's unlock asks first. The click allows
     /// nothing; Allow Writes on the question does; Cancel does not; and

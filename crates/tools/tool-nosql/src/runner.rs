@@ -196,8 +196,10 @@ impl Shared {
         self.messages.push((ok, text.into()));
     }
 
+    /// A sentence for the toast: "Could not save: …", never the bare
+    /// verb as a prefix ("save: …"), which reads as code (BUG-0152).
     fn fail(&mut self, what: &str, e: &Error) {
-        self.say(false, format!("{what}: {e}"));
+        self.say(false, format!("Could not {what}: {e}"));
     }
 }
 
@@ -582,6 +584,9 @@ mod tests {
         sh.say(true, "saved");
         sh.fail("find", &Error::msg("broken"));
         assert_eq!(sh.messages[0], (true, "saved".to_string()));
-        assert_eq!(sh.messages[1], (false, "find: broken".to_string()));
+        assert_eq!(
+            sh.messages[1],
+            (false, "Could not find: broken".to_string())
+        );
     }
 }

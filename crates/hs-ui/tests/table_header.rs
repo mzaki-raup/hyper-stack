@@ -66,3 +66,41 @@ fn an_item_and_value_list_is_two_columns_and_no_header() {
         "each pair gets a table row's height ({name:?} then {next:?})"
     );
 }
+
+/// The built-in row menu's Copy Row carries its glyph, like every menu
+/// item (BUG-0152).
+#[test]
+fn the_built_in_row_menu_has_a_glyph_on_copy_row() {
+    let theme = Theme::dark();
+    let cols = [ColumnSpec::new("Name", 100.0)];
+    let rows = vec![vec!["a.txt".to_string()]];
+    let mut state = TableState::default();
+    let mut harness = Harness::new_ui(|ui| {
+        DataTable {
+            theme: &theme,
+            columns: &cols,
+            rows: &rows,
+            row_height: hs_ui::table::ROW_HEIGHT,
+            show_filter: false,
+            copy_row_label: "Copy Row",
+            built_in_menu: true,
+            row_icons: None,
+            empty_hint: None,
+        }
+        .show(ui, &mut state);
+    });
+    harness.run();
+    let at = harness.get_by_label("a.txt").rect().center();
+    harness.hover_at(at);
+    harness.run();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run();
+    }
+    harness.get_by_label(&format!("{} Copy Row", hs_ui::icons::ph::COPY));
+}

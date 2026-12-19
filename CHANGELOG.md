@@ -11,9 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- (nothing yet)
+
+## 0.175.7 — 2026-12-19
+
 ### Fixed
 
-- Draw every dialog's buttons at its right, in a row a field high, like the other dialogs: S3's Delete, Presigned URL and Import from AWS, Database's Allow Writes, cell viewer and designer confirmation, and Logs' Save Investigation and Highlights had them in a bare row at the left (BUG-0157)
+- Put every dialog's buttons in dialog::button_row (d3553f83)
 
 ## 0.175.6 — 2026-12-19
 

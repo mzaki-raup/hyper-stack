@@ -655,6 +655,11 @@ glyph: **Open in Browser**, **Check Out**, **Copy Link**.
   `Draft:` title prefix on GitLab and the `WIP:` one on Forgejo and
   Gitea (their default work-in-progress prefix). The answer is a toast
   with the new number and the list read again.
+- **A create panel and its list scroll together.** The list under an
+  open panel takes the height the panel leaves and never less than its
+  filter row, its header and three rows; where the pane is too short for
+  both (the smallest window) the view scrolls, so a row is never cut off
+  at the pane's edge. The same holds for Create Issue (BUG-0156).
 
 *As built (FEAT-0164, 2026-12-03):* `tool_git::forge_lists` - the list
 (`List`, a page of 50 at a time by state), the table, the filter and a

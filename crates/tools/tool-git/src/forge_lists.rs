@@ -522,6 +522,42 @@ pub fn list_ui<T: Row>(
     event
 }
 
+/// The least height a list is worth drawing in: its filter row, the
+/// table's header and three rows with the spacing under them.
+fn list_floor(ui: &egui::Ui) -> f32 {
+    form::field_height(ui)
+        + form::PANE_GAP
+        + hs_ui::table::HEADER_HEIGHT
+        + 4.0 * hs_ui::table::ROW_HEIGHT
+}
+
+/// A view's create panel with its list under it. The list takes the
+/// height the panel leaves, and never less than `list_floor`: where the
+/// pane is too short for both - the smallest window - the two scroll
+/// together, so a row is never cut off at the pane's edge (BUG-0156).
+fn under_panel<P, L>(
+    ui: &mut egui::Ui,
+    salt: &'static str,
+    panel: impl FnOnce(&mut egui::Ui) -> P,
+    list: impl FnOnce(&mut egui::Ui) -> L,
+) -> (P, L) {
+    // Measured before the area opens: inside it the height is unbounded.
+    let whole = ui.available_height();
+    let floor = list_floor(ui);
+    egui::ScrollArea::vertical()
+        .id_salt((salt, "under-panel"))
+        .auto_shrink([false; 2])
+        .show(ui, |ui| {
+            let top = ui.cursor().top();
+            let made = panel(ui);
+            ui.add_space(form::PANE_GAP);
+            let left = (whole - (ui.cursor().top() - top)).max(floor);
+            let size = egui::vec2(ui.available_width(), left);
+            (made, ui.allocate_ui(size, list).inner)
+        })
+        .inner
+}
+
 /// What a list view knows of the repository on its forge.
 pub struct Target<'a> {
     pub host: Host,
@@ -898,14 +934,6 @@ pub fn pulls_view(
         if refresh {
             pick = Some(ViewPick::Refresh);
         }
-        if view.draft.open {
-            if let Some(new) =
-                pull_panel(ui, theme, i18n, on, &mut view.draft, &view.facts, &create)
-            {
-                pick = Some(ViewPick::Create(Create::Pull(new)));
-            }
-            ui.add_space(form::PANE_GAP);
-        }
         let menu = |pull: &PullRequest| {
             let link = web_url(&pull.url).is_some();
             vec![
@@ -930,16 +958,24 @@ pub fn pulls_view(
             Host::GitLab => "git-forge-merges-none",
             Host::GitHub | Host::Forgejo => "git-forge-pulls-none",
         };
-        match list_ui(
-            ui,
-            theme,
-            i18n,
-            list,
-            &mut view.table,
-            "forge-pulls",
-            empty,
-            &menu,
-        ) {
+        let (draft, facts, table) = (&mut view.draft, &view.facts, &mut view.table);
+        let mut rows =
+            |ui: &mut egui::Ui| list_ui(ui, theme, i18n, list, table, "forge-pulls", empty, &menu);
+        let event = if draft.open {
+            let (new, event) = under_panel(
+                ui,
+                "forge-pulls",
+                |ui| pull_panel(ui, theme, i18n, on, draft, facts, &create),
+                &mut rows,
+            );
+            if let Some(new) = new {
+                pick = Some(ViewPick::Create(Create::Pull(new)));
+            }
+            event
+        } else {
+            rows(ui)
+        };
+        match event {
             ListEvent::Settings => pick = Some(ViewPick::Settings),
             ListEvent::Item { row, item } => {
                 let asked = list
@@ -1204,12 +1240,6 @@ pub fn issues_view(
         if refresh {
             pick = Some(ViewPick::Refresh);
         }
-        if view.draft.open {
-            if let Some(new) = issue_panel(ui, theme, i18n, on, &mut view.draft, labels, &create) {
-                pick = Some(ViewPick::Create(new));
-            }
-            ui.add_space(form::PANE_GAP);
-        }
         let menu = |issue: &Issue| {
             let link = web_url(&issue.url).is_some();
             vec![
@@ -1225,16 +1255,26 @@ pub fn issues_view(
                 },
             ]
         };
-        match list_ui(
-            ui,
-            theme,
-            i18n,
-            list,
-            &mut view.table,
-            "forge-issues",
-            "git-forge-issues-none",
-            &menu,
-        ) {
+        let (draft, table) = (&mut view.draft, &mut view.table);
+        let mut rows = |ui: &mut egui::Ui| {
+            let none = "git-forge-issues-none";
+            list_ui(ui, theme, i18n, list, table, "forge-issues", none, &menu)
+        };
+        let event = if draft.open {
+            let (new, event) = under_panel(
+                ui,
+                "forge-issues",
+                |ui| issue_panel(ui, theme, i18n, on, draft, labels, &create),
+                &mut rows,
+            );
+            if let Some(new) = new {
+                pick = Some(ViewPick::Create(new));
+            }
+            event
+        } else {
+            rows(ui)
+        };
+        match event {
             ListEvent::Settings => pick = Some(ViewPick::Settings),
             ListEvent::Item { row, item } => {
                 let link = list
@@ -2189,6 +2229,38 @@ mod tests {
         });
         assert!(!view.draft.open);
         assert_eq!(view.draft.body, "Why and how.");
+    }
+
+    /// BUG-0156: the list took what height the panel left, which in the
+    /// smallest window is its header alone, and nothing scrolled.
+    #[test]
+    fn a_create_panel_leaves_the_rows_within_reach_in_a_short_pane() {
+        let mut screen = Screen::new();
+        let mut list = listed(vec![pull(7, "Fix the lexer", PrState::Open)], false);
+        let mut view = PullsView::default();
+        // The work pane of the smallest window (1736 x 900) is about this
+        // tall, and clips what runs past it.
+        let pane = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 590.0));
+        let mut draw = |ui: &mut egui::Ui| {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(pane), |ui| {
+                ui.set_clip_rect(pane);
+                frame(ui, Host::Forgejo, &mut list, &mut view, true);
+            });
+        };
+        screen.click("Create Pull Request", &mut draw);
+        let got = screen.wheeled(egui::pos2(1100.0, 300.0), 600.0, &mut draw);
+        assert!(
+            got.iter().any(|(text, _)| text == "Description"),
+            "the panel is open: {got:?}"
+        );
+        let row = got.iter().find(|(text, _)| text == "Fix the lexer");
+        let Some((_, at)) = row else {
+            panic!("the row cannot be scrolled to: {got:?}");
+        };
+        assert!(
+            at.top() >= pane.top() && at.bottom() <= pane.bottom(),
+            "the row is drawn at {at:?} in a pane that is {pane:?}"
+        );
     }
 
     /// Click the panel's own Create.

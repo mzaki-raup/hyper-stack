@@ -259,16 +259,16 @@ Change Request : CR-0114
 
 
 ### BUG-0157 · Some dialogs' buttons are a bare row, not `dialog::button_row`
-- **State:** Pending · **Spec:** .claude/rules/ui.md (*A dialog is as tall as what it shows*: a dialog's row of buttons is `hs_ui::dialog::button_row`, one field high)
+- **State:** Completed · **Spec:** .claude/rules/ui.md (*A dialog is as tall as what it shows*: a dialog's row of buttons is `hs_ui::dialog::button_row`, one field high)
 - **Source:** found 2026-12-19 on the running app while checking BUG-0140's App box: S3's Delete and Presigned URL drew their buttons at the dialog's left and shorter than a field, where New Folder's are at the right and a field high
 - **Scope:** dialogs whose buttons are a bare `ui.horizontal`, so they sit left and lower than a field: S3's Delete, Presigned URL and Import from AWS (`tool-s3` `lib.rs`); a read of the sources also points at Database's Allow Writes and the designer's Apply confirmation (`tool-db` `lib.rs`, `designer.rs`) and Logs' Highlights (`tool-logs` `ui.rs`), to confirm when fixed. BUG-0140's `no_modal_centres_its_buttons_in_the_room_left` catches a right-to-left row that fills the modal, not a bare left-to-right one, so these passed it. Panels that are not dialogs (Tracker's edit and new panes, the Editor's rebase and tag panels, Logs' Find Everywhere) are not in scope
 - [x] Found: S3's Presigned URL and Delete on the bench's throwaway MinIO, the window at its minimum, 2026-12-19
-- [ ] Test: every modal's button row is `dialog::button_row` (a source read like BUG-0140's, now also failing on a bare `ui.horizontal` that holds a modal's buttons)
-- [ ] Fix: each such row through `dialog::button_row`, the buttons in the same order the other dialogs use
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — S3's Delete and Presigned URL, and each other dialog fixed, its buttons at the right and a field high
-- [ ] Docs: CHANGELOG · GOTCHAS
-- **Notes:** the heights are right - each dialog ends just under its buttons - so this is the rule's other half, not BUG-0140's excess height.
+- [x] Test: every modal's button row is `dialog::button_row` (a source read like BUG-0140's, now also failing on a bare `ui.horizontal` that holds a modal's buttons) — `hs-ui` `layout_standard::no_modal_answers_in_a_bare_row`: failed before the fix on eight rows - S3 1975, 2040, 2079; Database `lib.rs` 2561 (Allow Writes) and 2648 (the cell viewer), `designer.rs` 403; Logs `ui.rs` 4305 (Save Investigation) and 4695 (Highlights) - and passes after
+- [x] Fix: each such row through `dialog::button_row`, the buttons in the same order the other dialogs use — the seven plain rows swapped as they were, so the main action is right-most and Cancel or Close to its left; Highlights' Add Rule is a list action, so it moved to its own row above and only Close is in `button_row` (its `toolbar::hard_right`, which the rules keep for the AI Assistant, is gone)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-19: fmt, clippy -D warnings, test --workspace -j 4 (2,533 passed, none failed), cargo deny and the debug build's --self-test passed on this branch
+- [x] App: `--data-dir` on a scratch folder — S3's Delete and Presigned URL, and each other dialog fixed, its buttons at the right and a field high — 2026-12-19, the branch's debug build, fresh scratch data, the window at its minimum, a throwaway MinIO on the bench: S3's Delete - Cancel then Delete at the right, the box ending under them; Presigned URL - Close then Copy URL at the right; Logs' Highlight Rules on a pasted two-line log - Add Rule under the rules, Close at the right on its own row, Close closing it. Database's three and Logs' Save Investigation were not opened: the same one-line swap, read by the test
+- [x] Docs: CHANGELOG · GOTCHAS — 2026-12-19
+- **Notes:** the heights are right - each dialog ends just under its buttons - so this is the rule's other half, not BUG-0140's excess height. The owner, 2026-12-19: "Fix BUG-0157". What "shorter than a field" was: the row; a plain `ui.button` (Cancel, Close) keeps egui's own height in every dialog, the already-right ones too, and that is unchanged.
 ## v0.22.6 — Done 2026-12-16
 
 > The owner, 2026-12-16, on the Security log opening with 0 lines and no

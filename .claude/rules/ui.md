@@ -46,7 +46,9 @@ look for it in `crates/hs-ui/src/` first.
   dialog's row of buttons is `hs_ui::dialog::button_row`, one field high,
   never a bare right-to-left `with_layout`, which fills the modal's
   leftover room and holds it at its tallest (owner, 2026-12-14)
-  (BUG-0136, BUG-0140).
+  (BUG-0136, BUG-0140), and never a bare `ui.horizontal`, which puts
+  the buttons at the left; a list action in a dialog (Add Rule) is a
+  row of its own above it (BUG-0157).
 - **A label is shown whole:** a button or card that shrinks to fit a row
   never goes narrower than its longest label; past that the row wraps.
   An ellipsis is only for user data that can be any length, never for

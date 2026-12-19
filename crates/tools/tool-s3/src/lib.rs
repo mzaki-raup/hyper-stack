@@ -1972,7 +1972,7 @@ impl S3Tool {
                     }
                     ui.add_space(10.0);
                     let allowed = !*guarded || typed.trim() == bucket;
-                    ui.horizontal(|ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         if ui
                             .add_enabled(
                                 allowed,
@@ -2037,7 +2037,7 @@ impl S3Tool {
                     );
                     ui.label(egui::RichText::new(s.t("s3-presign-hint")).color(theme.text_muted));
                     ui.add_space(8.0);
-                    ui.horizontal(|ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         if form::primary_button(
                             ui,
                             theme,
@@ -2076,7 +2076,7 @@ impl S3Tool {
                         }
                     }
                     ui.add_space(10.0);
-                    ui.horizontal(|ui| {
+                    hs_ui::dialog::button_row(ui, |ui| {
                         let chosen: Vec<AwsProfile> = profiles
                             .iter()
                             .filter(|(_, on)| *on)

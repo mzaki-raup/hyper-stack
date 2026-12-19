@@ -4302,7 +4302,7 @@ impl LogsTool {
                     ui.end_row();
                 });
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
+                hs_ui::dialog::button_row(ui, |ui| {
                     if ui
                         .add_enabled(
                             !name.trim().is_empty(),
@@ -4692,20 +4692,18 @@ impl LogsTool {
                         });
                 });
             ui.add_space(form::PANE_GAP);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().button_padding = hs_ui::toolbar::BUTTON_PADDING;
-                if ui
-                    .button(format!("{} {}", ph::PLUS, s.t("logs-highlight-add")))
-                    .clicked()
-                {
-                    self.state.highlights.push(Highlight::default());
-                    changed = true;
+            if ui
+                .button(format!("{} {}", ph::PLUS, s.t("logs-highlight-add")))
+                .clicked()
+            {
+                self.state.highlights.push(Highlight::default());
+                changed = true;
+            }
+            ui.add_space(form::ROW_GAP);
+            hs_ui::dialog::button_row(ui, |ui| {
+                if ui.button(format!("{} {}", ph::X, s.t("close"))).clicked() {
+                    close = true;
                 }
-                hs_ui::toolbar::hard_right(ui, |ui| {
-                    if ui.button(format!("{} {}", ph::X, s.t("close"))).clicked() {
-                        close = true;
-                    }
-                });
             });
         });
         if let Some(i) = remove {

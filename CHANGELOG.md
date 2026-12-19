@@ -11,9 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- (nothing yet)
+
+## 0.175.6 — 2026-12-19
+
 ### Fixed
 
-- Git: with Create Pull Request or Create Issue open in a short window, the list under the panel showed its header only and its rows could not be reached; the panel and the list now scroll together and the list keeps room for three rows (BUG-0156).
+- Let a create panel and its list scroll together (bded4d63)
 
 ## 0.175.5 — 2026-12-18
 

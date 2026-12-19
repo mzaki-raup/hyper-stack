@@ -253,23 +253,7 @@ fn no_modal_centres_its_buttons_in_the_room_left() {
             let Some(open) = text[show..].find('{').map(|i| i + show) else {
                 continue;
             };
-            // The closure's body, by its braces.
-            let mut depth = 0usize;
-            let mut end = text.len();
-            for (i, c) in text[open..].char_indices() {
-                match c {
-                    '{' => depth += 1,
-                    '}' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            end = open + i;
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            let body = &text[open..end];
+            let body = &text[open..braced_end(&text, open)];
             let squeezed: String = body.split_whitespace().collect();
             if squeezed.contains(needle) {
                 let line = text[..open].lines().count();
@@ -280,6 +264,72 @@ fn no_modal_centres_its_buttons_in_the_room_left() {
     assert!(
         found.is_empty(),
         "a modal's buttons belong in dialog::button_row: {found:#?}"
+    );
+}
+
+/// Where the block opened by the `{` at `open` ends, by its braces.
+fn braced_end(text: &str, open: usize) -> usize {
+    let mut depth = 0usize;
+    for (i, c) in text[open..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return open + i;
+                }
+            }
+            _ => {}
+        }
+    }
+    text.len()
+}
+
+/// BUG-0157: a modal's answer buttons in a bare `ui.horizontal` sat at the
+/// dialog's left, shorter than a field, where every other dialog has them
+/// at the right a field high (S3's Delete and Presigned URL). A row in a
+/// `Modal::new(..).show(..)` closure that holds the dialog's Cancel or
+/// Close goes through `dialog::button_row`.
+#[test]
+fn no_modal_answers_in_a_bare_row() {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    rust_sources(&crates, &mut files);
+    assert!(files.len() > 100, "the workspace's sources were not found");
+    let mut found = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("a source file reads");
+        let mut from = 0;
+        while let Some(at) = text[from..].find("Modal::new(").map(|i| i + from) {
+            from = at + 1;
+            let Some(show) = text[at..].find(".show(").map(|i| i + at) else {
+                continue;
+            };
+            let Some(open) = text[show..].find('{').map(|i| i + show) else {
+                continue;
+            };
+            let end = braced_end(&text, open);
+            for row in ["ui.horizontal(|ui|", "ui.horizontal_wrapped(|ui|"] {
+                let mut next = open;
+                while let Some(r) = text[next..end].find(row).map(|i| i + next) {
+                    next = r + 1;
+                    let Some(brace) = text[r..end].find('{').map(|i| i + r) else {
+                        continue;
+                    };
+                    let squeezed: String = text[brace..braced_end(&text, brace)]
+                        .split_whitespace()
+                        .collect();
+                    if squeezed.contains(".t(\"cancel\")") || squeezed.contains(".t(\"close\")") {
+                        let line = text[..r].lines().count();
+                        found.push(format!("{}:{line}", file.display()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "a modal's Cancel or Close belongs in dialog::button_row: {found:#?}"
     );
 }
 

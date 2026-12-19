@@ -400,7 +400,7 @@ impl Designer {
                 r.request_focus();
                 ui.add_space(12.0);
                 // Icon and label on both, in a row that wraps (CR-0061).
-                ui.horizontal_wrapped(|ui| {
+                hs_ui::dialog::button_row(ui, |ui| {
                     let ok = egui::Button::new(
                         egui::RichText::new(format!("{} {}", ph::PLAY, s.t("db-designer-apply")))
                             .color(egui::Color32::WHITE),

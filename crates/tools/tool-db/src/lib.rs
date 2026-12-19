@@ -2558,7 +2558,7 @@ impl DbTool {
                                 .t_args("db-allow-writes-body", &[("conn", &conn), ("env", &env)]),
                         );
                         ui.add_space(10.0);
-                        ui.horizontal(|ui| {
+                        hs_ui::dialog::button_row(ui, |ui| {
                             if form::danger_button(
                                 ui,
                                 theme,
@@ -2645,7 +2645,7 @@ impl DbTool {
                                 }
                             });
                         ui.add_space(6.0);
-                        ui.horizontal_wrapped(|ui| {
+                        hs_ui::dialog::button_row(ui, |ui| {
                             if ui
                                 .button(format!("{} {}", ph::COPY, s.t("db-copy")))
                                 .clicked()

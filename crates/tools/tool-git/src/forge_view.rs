@@ -1369,6 +1369,30 @@ pub(crate) mod testing {
                 .collect()
         }
 
+        /// Every piece of text on screen after the wheel is turned `points`
+        /// down with the pointer at `at`.
+        pub fn wheeled(
+            &mut self,
+            at: egui::Pos2,
+            points: f32,
+            mut add: impl FnMut(&mut egui::Ui),
+        ) -> Vec<(String, egui::Rect)> {
+            self.settled(&mut add);
+            self.run(vec![egui::Event::PointerMoved(at)], &mut add);
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -points),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.run(vec![wheel], &mut add);
+            // The scroll is eased over the frames that follow.
+            for _ in 0..40 {
+                self.run(Vec::new(), &mut add);
+            }
+            self.rects(add)
+        }
+
         /// The colours of the dots on screen, in the order drawn.
         pub fn dots(&mut self, mut add: impl FnMut(&mut egui::Ui)) -> Vec<egui::Color32> {
             self.settled(&mut add).dots

@@ -388,18 +388,45 @@ mod tests {
         );
     }
 
+    /// A port nothing listens on, held for as long as the socket lives: bound
+    /// but never listening, so a connection is refused and no other test is
+    /// given the port meanwhile (BUG-0159). Port 9 is no good: Windows'
+    /// Simple TCP/IP Services listens there (BUG-0150).
+    fn held_port() -> (socket2::Socket, u16) {
+        let s = socket2::Socket::new(
+            socket2::Domain::IPV4,
+            socket2::Type::STREAM,
+            Some(socket2::Protocol::TCP),
+        )
+        .expect("a socket");
+        s.bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
+            .expect("bound");
+        let port = s
+            .local_addr()
+            .ok()
+            .and_then(|a| a.as_socket())
+            .expect("its address")
+            .port();
+        (s, port)
+    }
+
+    /// BUG-0159: while the socket lives, no listener can take its port.
+    #[test]
+    fn a_held_port_is_not_given_to_anyone_else() {
+        let (_held, port) = held_port();
+        assert!(
+            std::net::TcpListener::bind(("127.0.0.1", port)).is_err(),
+            "port {port} was taken by another listener while held"
+        );
+    }
+
     #[test]
     fn a_server_that_is_not_there_is_named() {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("runtime");
-        // A port that was just closed: port 9 (discard) is open on a machine
-        // that runs Windows' Simple TCP/IP Services.
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .and_then(|l| l.local_addr())
-            .expect("a free port")
-            .port();
+        let (_held, port) = held_port();
         let e = rt
             .block_on(
                 reqwest::Client::new()

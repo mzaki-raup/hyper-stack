@@ -269,6 +269,39 @@ Change Request : CR-0114
 - [x] App: `--data-dir` on a scratch folder — S3's Delete and Presigned URL, and each other dialog fixed, its buttons at the right and a field high — 2026-12-19, the branch's debug build, fresh scratch data, the window at its minimum, a throwaway MinIO on the bench: S3's Delete - Cancel then Delete at the right, the box ending under them; Presigned URL - Close then Copy URL at the right; Logs' Highlight Rules on a pasted two-line log - Add Rule under the rules, Close at the right on its own row, Close closing it. Database's three and Logs' Save Investigation were not opened: the same one-line swap, read by the test
 - [x] Docs: CHANGELOG · GOTCHAS — 2026-12-19
 - **Notes:** the heights are right - each dialog ends just under its buttons - so this is the rule's other half, not BUG-0140's excess height. The owner, 2026-12-19: "Fix BUG-0157". What "shorter than a field" was: the row; a plain `ui.button` (Cancel, Close) keeps egui's own height in every dialog, the already-right ones too, and that is unchanged.
+
+### BUG-0158 · Database: the cell viewer's Save writes the file on the UI thread
+- **State:** Completed · **Spec:** .claude/rules/async-and-jobs.md (*The UI thread never blocks*); docs/tools/database.md (the cell viewer)
+- **Source:** found 2026-12-19 reading the dialog code for BUG-0157; the owner: "File and fix"
+- **Scope:** the cell viewer's Save (`tool-db` `lib.rs`, `Dialog::Cell`) wrote a binary cell's bytes with `std::fs::write` inside the frame that drew the dialog, so a large value or a slow disk (a network share, a USB stick) held the whole window until the write ended. The write goes to the runtime's blocking pool and its toast comes when it is done, at the start of a frame
+- [x] Found: a read of the code (above); not timed in the app
+- [x] Test: the dialog's code holds no file write, and the offloaded write puts the bytes in the file and answers with its path, or with the error — `tool-db` `tests::the_cell_viewer_writes_no_file_on_the_ui_thread` (failed before the fix, passes after) and `tests::a_cell_written_off_the_ui_thread_answers_with_its_path`
+- [x] Fix: `write_cell` on the runtime (`AppRuntime::offload`), answered in `drain`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-20: clippy -D warnings, test --workspace -j 4 (2,535 passed, none failed), cargo deny and the debug build's --self-test passed on this branch; fmt asked for one reflow of the new test, applied, then passed
+- [x] App: `--data-dir` on a scratch folder — a binary cell saved from the viewer, the toast and the file seen — 2026-12-20, the branch's debug build, fresh scratch data, a scratch SQLite file with a 64 x 64 PNG in a blob: `select img from pics`, the cell double-clicked (the real pointer, with the owner's yes) - the viewer showed the picture, "PNG image · 7.7 KB · 64 × 64"; Save As… to a file under `target/` - the toast "Saved to …\saved-cell.png", the file 7,855 bytes with the same SHA-256 as the blob
+- [x] Docs: CHANGELOG · GOTCHAS — 2026-12-20
+- **Notes:** found by reading, not timed: no slow save was seen before the fix, only the write in the frame. Clicks posted to the window never form an egui double-click, even with a frame forced after each; the double-click needed the real pointer.
+
+### CR-0115 · Drop the unused workspace dependency `crossbeam-channel`
+- **State:** Completed · **Spec:** none (no document names the crate)
+- **Source:** found 2026-12-19: every cargo run warned that `crossbeam-channel` is declared in `[workspace.dependencies]` and no crate uses it; the owner: "File and fix"
+- **Scope:** the line goes from the root `Cargo.toml`; no member names it, and `Cargo.lock` does not change (a crate that pulls it in itself still does)
+- [x] Found: the cargo warning (above)
+- [x] Change: the line removed; the `--locked` build passes without the warning and `Cargo.lock` is unchanged — 2026-12-20
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-20, with BUG-0158 on the same branch (above)
+- [x] Docs: CHANGELOG
+- **Notes:** No App box: nothing the app does changes.
+
+### BUG-0159 · Three "nothing answered" tests race for the port they closed
+- **State:** Completed · **Spec:** .claude/rules/testing.md (the gate)
+- **Source:** CI run 854 on `fix/cell-save-off-ui-thread`, 2026-12-20: `hs-core` `elastic_mock::a_cluster_that_is_not_there_is_named` got "error sending request for url (127.0.0.1:52910)" where it expects "nothing answered at 127.0.0.1:52910: …"; the owner: "Fix the test first"
+- **Scope:** BUG-0150 made three tests bind `127.0.0.1:0`, drop the listener and connect to that port (`hs-core` `service_http::tests::a_server_that_is_not_there_is_named`, `hs-core` `elastic_mock::a_cluster_that_is_not_there_is_named`, `tool-logs` `http_source` `a_missing_file_and_a_closed_port_are_sentences`). Once dropped, the port is free for anyone: a mock server of another test running at the same time can be given it and answer, and the error is then not a refused connection. Each test now keeps a socket bound to the port and never listens on it, so the port stays taken and a connection to it is refused. Tests only; no product code
+- [x] Found: CI run 854 (above); the same tests passed in the local gate the same day
+- [x] Test: while held, the port cannot be bound by another listener - `hs-core` `service_http::tests::a_held_port_is_not_given_to_anyone_else`; written with the fix (it calls the new helper), so it was not run failing
+- [x] Fix: the three tests connect to a port held by a bound socket that does not listen (`socket2` 0.6, a dev-dependency of `hs-core` and `tool-logs`; already in `Cargo.lock` through other crates) — 2026-12-20: each passes alone in about 2 s
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-20: fmt, clippy -D warnings, test --workspace -j 4 (2,536 passed, none failed), cargo deny and the debug build's --self-test passed on this branch
+- [x] Docs: CHANGELOG · GOTCHAS — 2026-12-20
+- **Notes:** the race itself cannot be made to happen on demand; the new test shows the port is held, which is what the race needs to be impossible. No App box: tests only.
 ## v0.22.6 — Done 2026-12-16
 
 > The owner, 2026-12-16, on the Security log opening with 0 lines and no

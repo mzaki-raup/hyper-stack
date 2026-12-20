@@ -472,10 +472,21 @@ fn a_missing_file_and_a_closed_port_are_sentences() {
         assert!(err.contains("not found (404)"), "{err}");
         let err = http::list(&c, &mock.url("/nope/")).await.unwrap_err();
         assert!(err.contains("not found (404)"), "{err}");
-        // A port that was just closed: port 9 (discard) is open on a machine
-        // that runs Windows' Simple TCP/IP Services.
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .and_then(|l| l.local_addr())
+        // A port held by a socket that does not listen, so nothing answers
+        // and no other test is given it (BUG-0159); port 9 is open on a
+        // machine that runs Windows' Simple TCP/IP Services (BUG-0150).
+        let held = socket2::Socket::new(
+            socket2::Domain::IPV4,
+            socket2::Type::STREAM,
+            Some(socket2::Protocol::TCP),
+        )
+        .unwrap();
+        held.bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
+            .unwrap();
+        let port = held
+            .local_addr()
+            .ok()
+            .and_then(|a| a.as_socket())
             .unwrap()
             .port();
         let closed = Url::parse(&format!("http://127.0.0.1:{port}/app.log")).unwrap();

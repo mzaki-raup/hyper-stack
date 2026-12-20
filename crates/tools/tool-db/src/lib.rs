@@ -526,6 +526,9 @@ pub struct DbTool {
     /// The cell viewer's Save, written off the UI thread (BUG-0158):
     /// the path written, or why not; toasted by `drain`.
     cell_saving: Option<hs_core::runtime::Offload<Result<PathBuf, String>>>,
+    /// The ERD's Export SVG, written off the UI thread the same way
+    /// (BUG-0160).
+    erd_saving: Option<hs_core::runtime::Offload<Result<PathBuf, String>>>,
     menu: Option<(String, egui::Pos2)>,
     active_result: usize,
     grids: Vec<GridState>,
@@ -808,6 +811,7 @@ impl DbTool {
             schema_tree: (None, Vec::new()),
             saved_reading: None,
             cell_saving: None,
+            erd_saving: None,
             menu: None,
             active_result: 0,
             grids: Vec::new(),
@@ -1561,13 +1565,7 @@ impl DbTool {
                 self.export_job(s, path, format, sql, table, cfg);
             }
             DbAsk::Erd { svg } => {
-                let written = s
-                    .i18n
-                    .t_args("db-erd-exported", &[("path", &path.to_string_lossy())]);
-                match std::fs::write(&path, svg) {
-                    Ok(()) => cx.toast(ToastLevel::Success, written),
-                    Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
-                }
+                self.erd_saving = Some(write_cell(&s.runtime, path, svg.into_bytes()));
             }
             DbAsk::Import { schema, name } => self.import_from(&schema, &name, path, s),
         }
@@ -1826,6 +1824,17 @@ impl DbTool {
                     ToastLevel::Success,
                     s.i18n
                         .t_args("db-cell-saved", &[("path", &path.display().to_string())]),
+                ),
+                Err(e) => cx.toast(ToastLevel::Error, e),
+            }
+        }
+        if let Some(written) = self.erd_saving.as_ref().and_then(|w| w.take()) {
+            self.erd_saving = None;
+            match written {
+                Ok(path) => cx.toast(
+                    ToastLevel::Success,
+                    s.i18n
+                        .t_args("db-erd-exported", &[("path", &path.to_string_lossy())]),
                 ),
                 Err(e) => cx.toast(ToastLevel::Error, e),
             }
@@ -6648,9 +6657,9 @@ impl DbTool {
     }
 }
 
-/// Write a cell's raw value to `path` on the runtime's blocking pool, not
-/// in the frame that drew Save (BUG-0158): the answer is the path written
-/// or why it was not.
+/// Write a cell's raw value (or the ERD's SVG, BUG-0160) to `path` on the
+/// runtime's blocking pool, not in the frame that drew Save (BUG-0158):
+/// the answer is the path written or why it was not.
 fn write_cell(
     rt: &hs_core::runtime::AppRuntime,
     path: PathBuf,
@@ -6721,6 +6730,25 @@ mod tests {
         assert_eq!(std::fs::read(&path).expect("written"), bytes);
         let nowhere = dir.path().join("no-such-folder").join("cell.png");
         assert!(wait(write_cell(&rt, nowhere, bytes)).is_err());
+    }
+
+    /// BUG-0160: the ERD's Export SVG does not write the file in the
+    /// frame that takes the file dialog's answer.
+    #[test]
+    fn the_erd_export_writes_no_file_on_the_ui_thread() {
+        let src = include_str!("lib.rs");
+        let start = src.find("DbAsk::Erd { svg } =>").expect("the Erd arm");
+        let end = start
+            + src[start..]
+                .find("DbAsk::Import { schema, name } =>")
+                .expect("the Import arm");
+        let arm = &src[start..end];
+        for call in ["std::fs::write", "fs::write(", "File::create"] {
+            assert!(
+                !arm.contains(call),
+                "the ERD export calls {call} on the UI thread"
+            );
+        }
     }
 
     /// BUG-0088: the schema tree is built once per change. A frame with

@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Fixed
+
+- Database: the ERD's Export SVG writes its file off the UI thread, so a slow disk no longer holds the window; the toast comes when the file is written (BUG-0160).
 
 ## 0.175.8 — 2026-12-20
 

@@ -150,13 +150,30 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.22.7
+Version : v0.22.8
 Features : FEAT-0179
-Bugs : BUG-0153
-Change Request : CR-0114
+Bugs : BUG-0160
+Change Request : CR-0115
 ```
 
 ---
+
+## v0.22.8 — Done 2026-12-20
+
+> Found 2026-12-19 reading the code for BUG-0158; the owner, 2026-12-20:
+> "File and fix".
+
+### BUG-0160 · Database: Export SVG writes the ERD file on the UI thread
+- **State:** Completed · **Spec:** .claude/rules/async-and-jobs.md (*The UI thread never blocks*); docs/tools/database.md (the ERD)
+- **Source:** found 2026-12-19 reading the code for BUG-0158; the owner, 2026-12-20: "File and fix"
+- **Scope:** the ERD's Export SVG (`tool-db` `lib.rs`, `take_file_answer`, `DbAsk::Erd`) wrote the SVG with `std::fs::write` at the start of the frame after the file dialog answered, so a slow disk (a network share, a USB stick) held the whole window until the write ended. The write goes to the runtime's blocking pool, like the cell viewer's Save (BUG-0158), and its toast comes when it is done
+- [x] Found: a read of the code (above); not timed in the app
+- [x] Test: the ERD arm holds no file write — `tool-db` `tests::the_erd_export_writes_no_file_on_the_ui_thread` (failed before the fix, passes after); the offloaded write's answer is BUG-0158's `tests::a_cell_written_off_the_ui_thread_answers_with_its_path`, the same `write_cell`
+- [x] Fix: the ERD's SVG written with `write_cell` on the runtime (`erd_saving`), toasted in `drain`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-20: fmt, clippy -D warnings, test --workspace -j 4 (2,537 passed, none failed), cargo deny and the debug build's --self-test passed on this branch
+- [x] App: `--data-dir` on a scratch folder — an ERD exported as SVG, the toast and the file seen — 2026-12-20, the branch's debug build, fresh scratch data, a scratch SQLite file with `customers` and `orders` (a foreign key): the `main` schema's right-click menu (the real pointer, with the owner's yes) → Export ER Diagram… → Save As under `target/` - the toast "ER diagram written to …", the file 2,010 bytes of SVG naming both tables and `customer_id`
+- [x] Docs: CHANGELOG · GOTCHAS — 2026-12-20
+- **Notes:** found by reading, not timed: no slow export was seen before the fix, only the write in the frame.
 
 ## v0.22.7 — Done 2026-12-20
 

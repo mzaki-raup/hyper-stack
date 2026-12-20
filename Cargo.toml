@@ -99,7 +99,6 @@ image = { version = "0.25", default-features = false, features = [
 # Async, concurrency
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 tokio-util = { version = "0.7", features = ["rt"] }
-crossbeam-channel = "0.5"
 parking_lot = "0.12"
 
 # Serialisation, storage

@@ -523,6 +523,9 @@ pub struct DbTool {
     schema_tree: (Option<(u64, String, bool)>, Vec<TreeNode>),
     /// The saved queries being read from disk, off the UI thread.
     saved_reading: Option<hs_core::runtime::Offload<Vec<SavedQuery>>>,
+    /// The cell viewer's Save, written off the UI thread (BUG-0158):
+    /// the path written, or why not; toasted by `drain`.
+    cell_saving: Option<hs_core::runtime::Offload<Result<PathBuf, String>>>,
     menu: Option<(String, egui::Pos2)>,
     active_result: usize,
     grids: Vec<GridState>,
@@ -804,6 +807,7 @@ impl DbTool {
             tree_filter: String::new(),
             schema_tree: (None, Vec::new()),
             saved_reading: None,
+            cell_saving: None,
             menu: None,
             active_result: 0,
             grids: Vec::new(),
@@ -1815,6 +1819,17 @@ impl DbTool {
             self.saved = saved;
             self.saved_reading = None;
         }
+        if let Some(written) = self.cell_saving.as_ref().and_then(|w| w.take()) {
+            self.cell_saving = None;
+            match written {
+                Ok(path) => cx.toast(
+                    ToastLevel::Success,
+                    s.i18n
+                        .t_args("db-cell-saved", &[("path", &path.display().to_string())]),
+                ),
+                Err(e) => cx.toast(ToastLevel::Error, e),
+            }
+        }
         let (messages, history_changed, run_id, catalog) = {
             let mut sh = self.shared.lock();
             (
@@ -2670,16 +2685,7 @@ impl DbTool {
                                     },
                                 )
                             {
-                                match std::fs::write(&path, b) {
-                                    Ok(()) => cx.toast(
-                                        ToastLevel::Success,
-                                        s.i18n.t_args(
-                                            "db-cell-saved",
-                                            &[("path", &path.display().to_string())],
-                                        ),
-                                    ),
-                                    Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
-                                }
+                                self.cell_saving = Some(write_cell(&s.runtime, path, b.clone()));
                             }
                             if ui.button(format!("{} {}", ph::X, s.t("close"))).clicked() {
                                 close = true;
@@ -6642,6 +6648,21 @@ impl DbTool {
     }
 }
 
+/// Write a cell's raw value to `path` on the runtime's blocking pool, not
+/// in the frame that drew Save (BUG-0158): the answer is the path written
+/// or why it was not.
+fn write_cell(
+    rt: &hs_core::runtime::AppRuntime,
+    path: PathBuf,
+    bytes: Vec<u8>,
+) -> hs_core::runtime::Offload<Result<PathBuf, String>> {
+    rt.offload(move || {
+        std::fs::write(&path, bytes)
+            .map(|()| path)
+            .map_err(|e| e.to_string())
+    })
+}
+
 /// "1.2 KB" style size for the cell viewer.
 fn human_bytes(n: usize) -> String {
     let n = n as f64;
@@ -6657,6 +6678,50 @@ fn human_bytes(n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0158: the cell viewer's Save does not write the file in the
+    /// frame that draws the dialog.
+    #[test]
+    fn the_cell_viewer_writes_no_file_on_the_ui_thread() {
+        let src = include_str!("lib.rs");
+        let end = src.find("Dialog::Import(imp) =>").expect("the Import arm");
+        let start = src[..end].rfind("Dialog::Cell {").expect("the Cell arm");
+        let arm = &src[start..end];
+        for call in ["std::fs::write", "fs::write(", "File::create"] {
+            assert!(
+                !arm.contains(call),
+                "the cell viewer's dialog calls {call} on the UI thread"
+            );
+        }
+    }
+
+    /// BUG-0158: the offloaded write leaves the bytes in the file and
+    /// answers with its path, or with why it could not.
+    #[test]
+    fn a_cell_written_off_the_ui_thread_answers_with_its_path() {
+        let rt =
+            hs_core::runtime::AppRuntime::new(std::sync::Arc::new(hs_core::runtime::NoopWaker))
+                .expect("runtime");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let wait = |w: hs_core::runtime::Offload<Result<PathBuf, String>>| {
+            for _ in 0..500 {
+                if let Some(answer) = w.take() {
+                    return answer;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("the write never answered");
+        };
+        let path = dir.path().join("cell.png");
+        let bytes = vec![0x89, b'P', b'N', b'G', 0, 1, 2];
+        assert_eq!(
+            wait(write_cell(&rt, path.clone(), bytes.clone())),
+            Ok(path.clone())
+        );
+        assert_eq!(std::fs::read(&path).expect("written"), bytes);
+        let nowhere = dir.path().join("no-such-folder").join("cell.png");
+        assert!(wait(write_cell(&rt, nowhere, bytes)).is_err());
+    }
 
     /// BUG-0088: the schema tree is built once per change. A frame with
     /// the same nodes, filter and icon setting keeps the tree it has;

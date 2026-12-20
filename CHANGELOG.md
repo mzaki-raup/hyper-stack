@@ -11,14 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- (nothing yet)
+
+## 0.175.8 — 2026-12-20
+
 ### Fixed
 
-- Database: the cell viewer's Save writes the file off the UI thread, so a large value or a slow disk no longer holds the window; the toast comes when the write is done (BUG-0158)
-- Tests: the three "nothing answered" tests keep their port held by a socket that does not listen, so a test running at the same time can no longer be given it and answer (BUG-0159)
-
-### Removed
-
-- The unused workspace dependency `crossbeam-channel`, which every cargo run warned about (CR-0115)
+- Save a cell from the viewer off the UI thread (c9c7a60c)
 
 ## 0.175.7 — 2026-12-19
 

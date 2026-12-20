@@ -158,7 +158,7 @@ Change Request : CR-0114
 
 ---
 
-## v0.22.7 — In-Progress
+## v0.22.7 — Done 2026-12-20
 
 > Found 2026-12-18 with the pointer on the running app, checking
 > BUG-0138's App box: the message's own actions had the same fault.
@@ -209,7 +209,7 @@ Change Request : CR-0114
 - **Notes:** None is a fault in what the app does. Also seen, and left as a note because no rule names it: the Labels pick list in Create Issue opens to the right of its caret, not under the field. **2026-12-18 (third round, the debug build of `main` at b93dce04, a fresh scratch `--data-dir`, 1736 x 900 - the narrowest this window goes -, the real pointer for hovers and right-clicks):** on screen: a hit of an Elasticsearch search (`hs-orders`, bench 8.15.3) right-clicked shows Copy Row with its copy glyph.
 
 ### BUG-0153 · Git: a long path is squeezed into its row as several lines
-- **State:** In-Progress · **Spec:** docs/tools/git.md (File Status); .claude/rules/ui.md (*An ellipsis is only for user data that can be any length*)
+- **State:** Completed · **Spec:** docs/tools/git.md (File Status); .claude/rules/ui.md (*An ellipsis is only for user data that can be any length*)
 - **Source:** owner, 2026-12-18: "in Git, unstage and stage list sometime overlapped between them" - asked what it looked like: "Rows drawn over rows"
 - **Scope:** a file row of the Unstaged and Staged lists (`tool_git::pane::file_row`) laid its path out with a wrap width and drew it in a 26 px row behind a clip: a path wider than the column became two or three lines, centred on the row and cut top and bottom - text on top of text in every row with a deep path, and only then ("sometimes"). The path is now one line; one that does not fit keeps its end, the file's name, behind an ellipsis, and the row's tooltip has it whole
 - [x] Found: the owner's report; seen in the scratch clone on a build from before the fix, a long path drawn as two cut lines in one row
@@ -217,9 +217,9 @@ Change Request : CR-0114
 - [x] Fix: `pane::one_line_path`
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-18: fmt, clippy -D warnings, test --workspace -j 4 (2528 passed), cargo deny and --self-test passed on this branch; the Copy Row test was added after that run, and clippy, fmt and `hs-ui`'s tests ran again
 - [x] App: `--data-dir` on a scratch folder — 2026-12-18, the branch's debug build, the scratch clone: an unstaged `crates/tools/tool-git/src/a/very/long/folder/that/goes/on/pane.rs` reads "…/src/a/very/long/folder/that/goes/on/pane.rs" and a staged one "…der/that/goes/on/another_long_file_name.rs", each on one line beside its buttons
-- [ ] Owner: this is what was seen
+- [x] Owner: this is what was seen — the owner, 2026-12-20: "BUG-0153 looks right"
 - [x] Docs: CHANGELOG · GOTCHAS
-- **Notes:** In-Progress until the owner says this was the overlap. It is the only fault found that puts text over text in those lists: with 20 unstaged and 23 staged files, a partly staged file, the Branch panel and the bottom dock open, scrolling to the end and clicking rows, no row or header was drawn over another. If the owner still sees it, a screenshot with the window's size is what is needed. Also seen and left: Staged is out of sight under a long Unstaged list, the two sharing one scroll area; the tooltip on an elided row was not hovered (the driver cannot hover). The Editor's Source Control list draws the name and its folder on one clipped line and was not changed. **2026-12-18 (third round, the debug build of `main` at b93dce04, a fresh scratch `--data-dir`, 1736 x 900 - the narrowest this window goes -, the real pointer for hovers and right-clicks):** on screen: an unstaged row elided to "…/long/folder/that/goes/on/pane.rs" hovered shows the whole path in its tooltip. The owner's box stays open.
+- **Notes:** In-Progress until the owner says this was the overlap. It is the only fault found that puts text over text in those lists: with 20 unstaged and 23 staged files, a partly staged file, the Branch panel and the bottom dock open, scrolling to the end and clicking rows, no row or header was drawn over another. If the owner still sees it, a screenshot with the window's size is what is needed. Also seen and left: Staged is out of sight under a long Unstaged list, the two sharing one scroll area; the tooltip on an elided row was not hovered (the driver cannot hover). The Editor's Source Control list draws the name and its folder on one clipped line and was not changed. **2026-12-18 (third round, the debug build of `main` at b93dce04, a fresh scratch `--data-dir`, 1736 x 900 - the narrowest this window goes -, the real pointer for hovers and right-clicks):** on screen: an unstaged row elided to "…/long/folder/that/goes/on/pane.rs" hovered shows the whole path in its tooltip. The owner's box stays open. **2026-12-20:** the owner confirmed it ("BUG-0153 looks right"); Completed.
 
 ### BUG-0154 · Settings → Git: Save asks for a name the form says it does not need
 - **State:** Completed · **Spec:** docs/tools/git-activity.md §3 (*Save*)

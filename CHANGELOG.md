@@ -14,6 +14,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 ### Fixed
 
 - Database: the cell viewer's Save writes the file off the UI thread, so a large value or a slow disk no longer holds the window; the toast comes when the write is done (BUG-0158)
+- Tests: the three "nothing answered" tests keep their port held by a socket that does not listen, so a test running at the same time can no longer be given it and answer (BUG-0159)
 
 ### Removed
 

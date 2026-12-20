@@ -291,6 +291,17 @@ Change Request : CR-0114
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-20, with BUG-0158 on the same branch (above)
 - [x] Docs: CHANGELOG
 - **Notes:** No App box: nothing the app does changes.
+
+### BUG-0159 · Three "nothing answered" tests race for the port they closed
+- **State:** Completed · **Spec:** .claude/rules/testing.md (the gate)
+- **Source:** CI run 854 on `fix/cell-save-off-ui-thread`, 2026-12-20: `hs-core` `elastic_mock::a_cluster_that_is_not_there_is_named` got "error sending request for url (127.0.0.1:52910)" where it expects "nothing answered at 127.0.0.1:52910: …"; the owner: "Fix the test first"
+- **Scope:** BUG-0150 made three tests bind `127.0.0.1:0`, drop the listener and connect to that port (`hs-core` `service_http::tests::a_server_that_is_not_there_is_named`, `hs-core` `elastic_mock::a_cluster_that_is_not_there_is_named`, `tool-logs` `http_source` `a_missing_file_and_a_closed_port_are_sentences`). Once dropped, the port is free for anyone: a mock server of another test running at the same time can be given it and answer, and the error is then not a refused connection. Each test now keeps a socket bound to the port and never listens on it, so the port stays taken and a connection to it is refused. Tests only; no product code
+- [x] Found: CI run 854 (above); the same tests passed in the local gate the same day
+- [x] Test: while held, the port cannot be bound by another listener - `hs-core` `service_http::tests::a_held_port_is_not_given_to_anyone_else`; written with the fix (it calls the new helper), so it was not run failing
+- [x] Fix: the three tests connect to a port held by a bound socket that does not listen (`socket2` 0.6, a dev-dependency of `hs-core` and `tool-logs`; already in `Cargo.lock` through other crates) — 2026-12-20: each passes alone in about 2 s
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-20: fmt, clippy -D warnings, test --workspace -j 4 (2,536 passed, none failed), cargo deny and the debug build's --self-test passed on this branch
+- [x] Docs: CHANGELOG · GOTCHAS — 2026-12-20
+- **Notes:** the race itself cannot be made to happen on demand; the new test shows the port is held, which is what the race needs to be impossible. No App box: tests only.
 ## v0.22.6 — Done 2026-12-16
 
 > The owner, 2026-12-16, on the Security log opening with 0 lines and no

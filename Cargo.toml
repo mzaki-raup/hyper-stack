@@ -99,6 +99,8 @@ image = { version = "0.25", default-features = false, features = [
 # Async, concurrency
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 tokio-util = { version = "0.7", features = ["rt"] }
+# Tests only: a port held by a bound socket that does not listen (BUG-0159).
+socket2 = "0.6"
 parking_lot = "0.12"
 
 # Serialisation, storage

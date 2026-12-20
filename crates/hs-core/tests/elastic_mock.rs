@@ -596,11 +596,22 @@ fn each_credential_kind_rides_the_authorization_header() {
 
 #[test]
 fn a_cluster_that_is_not_there_is_named() {
-    // A port that was just closed: port 9 (discard) is open on a machine
-    // that runs Windows' Simple TCP/IP Services.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .expect("a free port")
+    // A port held by a socket that does not listen, so nothing answers and
+    // no other test is given it (BUG-0159); port 9 is open on a machine
+    // that runs Windows' Simple TCP/IP Services (BUG-0150).
+    let held = socket2::Socket::new(
+        socket2::Domain::IPV4,
+        socket2::Type::STREAM,
+        Some(socket2::Protocol::TCP),
+    )
+    .expect("a socket");
+    held.bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
+        .expect("bound");
+    let port = held
+        .local_addr()
+        .ok()
+        .and_then(|a| a.as_socket())
+        .expect("its address")
         .port();
     let es = client(&format!("http://127.0.0.1:{port}"), Auth::None);
     assert_eq!(

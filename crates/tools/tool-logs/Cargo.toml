@@ -35,3 +35,4 @@ chrono = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+socket2 = { workspace = true }

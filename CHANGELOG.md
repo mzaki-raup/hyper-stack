@@ -11,14 +11,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- (nothing yet)
+
+## 0.175.10 — 2026-12-21
+
 ### Fixed
 
-- Devtools: Hash a File, Base64's Load File and Save Decoded, the .env viewer's Open and Save, and Firebase's Load Service Account read or write the picked file off the UI thread (BUG-0161)
-- Logs: Save Filtered writes the filtered lines off the UI thread (BUG-0162)
-- Editor: Save As of a document of 1 MiB or more writes it off the UI thread, as Save does, and Run or Debug waiting for it goes on once it is written (BUG-0163)
-- API Client: Save Response Body and a library's Import File use the disk off the UI thread (BUG-0164)
-- Diagram Editor: Open, Save, Import DDL and Import read or write the file off the UI thread (BUG-0165)
-- Settings and the shell: importing and exporting an environment or the settings, saving a snip, and setting a workspace logo or a repository icon read, write or copy the file off the UI thread (BUG-0166)
+- Use picked files off the UI thread in the shell and Settings (38c0d30e)
+- Open, save and import diagrams off the UI thread (501fc2d6)
+- Save a response body and import a library off the UI thread (4e00877a)
+- Write a large Save As off the UI thread (3082b16c)
+- Write Save Filtered off the UI thread (4c6fdbe2)
+- Read and write picked files off the UI thread (dcc2b587)
 
 ## 0.175.9 — 2026-12-20
 

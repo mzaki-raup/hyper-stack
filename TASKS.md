@@ -202,14 +202,14 @@ Change Request : CR-0115
 - **Notes:** narrowed from the first scope, which also moved a small file's Open off the thread: that is BUG-0085's decision, and changing it is the owner's call.
 
 ### BUG-0164 · API Client: Save Response Body and Import Library File use the disk on the UI thread
-- **State:** In-Progress · **Spec:** .claude/rules/async-and-jobs.md (*The UI thread never blocks*); docs/tools/api-client.md
+- **State:** Completed · **Spec:** .claude/rules/async-and-jobs.md (*The UI thread never blocks*); docs/tools/api-client.md
 - **Source:** the read above, 2026-12-20; the owner: "File and fix all"
 - **Scope:** Save Response Body (`tool-api` `ui.rs`) writes the whole response with `std::fs::write` in the frame; Import Library File reads its script with `read_to_string` in the frame. Both go to the blocking pool
 - [x] Found: a read of the code (above); not timed in the app
 - [x] Test: neither holds a file read or write in the frame — `tool-api` `ui::tests::the_body_save_and_library_import_use_no_file_in_the_frame` (fails on `main`)
 - [x] Fix: both through `AppRuntime::offload`, taken at frame start (`library_reading`, applied in `poll`)
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-20: fmt, clippy -D warnings, test --workspace -j 4 (2,549 passed, none failed), cargo deny and the debug build's --self-test passed on this branch
-- [ ] App: `--data-dir` on a scratch folder — a response body saved, a library file imported — 2026-12-21, half done: a new Package Library, Import from File… on a one-line script: the code shown, Source names the file, the toast "Library imported.". Not done: Save Response Body (no request was sent in the scratch data)
+- [x] App: `--data-dir` on a scratch folder — a response body saved, a library file imported — 2026-12-21: a new Package Library, Import from File… on a one-line script: the code shown, Source names the file, the toast "Library imported."; a GET to a local server (200 OK, 71.2 KB), Save… on the body wrote a 72,892-byte file whose SHA-256 is the served file's
 - [x] Docs: CHANGELOG
 
 ### BUG-0165 · Graphics' Diagram Editor: Open, Save and Import use the disk on the UI thread
@@ -231,7 +231,7 @@ Change Request : CR-0115
 - [x] Test: none of these holds a file read, write or copy in the frame — `hyperstack` `app::tests::the_shell_reads_and_writes_no_picked_file_in_the_frame` (fails on `main`)
 - [x] Fix: each through `AppRuntime::offload` (`file_work`, `SettingsEffect::FileCopied`)
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-20: fmt, clippy -D warnings, test --workspace -j 4 (2,549 passed, none failed), cargo deny and the debug build's --self-test passed on this branch
-- [ ] App: `--data-dir` on a scratch folder — an environment and the settings exported and imported back, a snip saved, a workspace logo and a repo icon set — 2026-12-20, part done: an environment imported from JSON (toast) and exported as flat JSON (the file right); a workspace logo chosen in Settings and one given to a new workspace (both copied into the workspace folder and drawn); a repository's icon uploaded ("Repository icon set.", drawn, Remove Image offered). Not done: settings export and import (they ask for the master password, which is the owner's to type) and a snip saved
+- [ ] App: `--data-dir` on a scratch folder — an environment and the settings exported and imported back, a snip saved, a workspace logo and a repo icon set — 2026-12-20, part done: an environment imported from JSON (toast) and exported as flat JSON (the file right); a workspace logo chosen in Settings and one given to a new workspace (both copied into the workspace folder and drawn); a repository's icon uploaded ("Repository icon set.", drawn, Remove Image offered); 2026-12-21: a tab snipped (Ctrl+Alt+S) and saved - a 100,462-byte PNG, the toast "Picture saved to …". Not done: settings export and import - they ask for the vault's master password, which is the owner's to type; the owner, 2026-12-21: "Skip that check"
 - [x] Docs: CHANGELOG · GOTCHAS
 
 ## v0.22.8 — Done 2026-12-20

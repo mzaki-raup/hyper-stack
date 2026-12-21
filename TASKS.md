@@ -150,13 +150,89 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.22.8
+Version : v0.22.9
 Features : FEAT-0179
-Bugs : BUG-0160
+Bugs : BUG-0166
 Change Request : CR-0115
 ```
 
 ---
+
+## v0.22.9 — In-Progress
+
+> Found 2026-12-20 by a read of every file dialog's answer after BUG-0160:
+> these read or write the picked file in the frame that takes the
+> answer. The owner, 2026-12-20: "File and fix all". Git's file upload,
+> SSH's upload and download, S3, the Postman import and export, Graphics'
+> image and generator saves, Identity's realm export, Logs' Open and the
+> Editor's Zip already work off the UI thread and are not here.
+
+### BUG-0161 · Devtools: Hash, Base64, .env and Firebase read or write the picked file on the UI thread
+- **State:** Completed · **Spec:** .claude/rules/async-and-jobs.md (*The UI thread never blocks*); docs/tools/devtools.md
+- **Source:** the read above, 2026-12-20; the owner: "File and fix all"
+- **Scope:** Hash a File (`hash.rs`) reads the whole file with `std::fs::read` in the frame - an ISO holds the window for seconds; Base64's Load File (`base64_tool.rs`) does the same, and its Save Decoded writes in the frame; the .env viewer's Open and Save (`envfile.rs`) and Firebase's Load Service Account (`firebase.rs`) read theirs in the frame. Each goes to the runtime's blocking pool and lands at the start of a later frame
+- [x] Found: a read of the code (above); not timed in the app
+- [x] Test: no file read or write in the frame for each, and each lands what the pool read — `tool-devtools` `hash::tests::the_page_reads_and_hashes_no_file_in_the_frame`, `base64_tool::tests::the_page_reads_and_writes_no_file_in_the_frame`, `envfile::tests::the_page_reads_and_writes_no_file_in_the_frame`, `firebase::tests::the_page_reads_no_file_in_the_frame` (each fails on `main`), and `hash::tests::digest_rows_are_every_algorithm` for what the pool hashes
+- [x] Fix: each read and write through `AppRuntime::offload`, taken at frame start (`util::read_picked` / `write_picked`)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-20: fmt, clippy -D warnings, test --workspace -j 4 (2,549 passed, none failed), cargo deny and the debug build's --self-test passed on this branch
+- [x] App: `--data-dir` on a scratch folder — a large file hashed and Base64-loaded with the window still drawing, a decoded file saved, a .env and a Firebase JSON opened — 2026-12-20, the branch's debug build, fresh scratch data: Hash a File on a 3 MiB file showed 3,145,728 bytes and the SHA-256 `Get-FileHash` gives; Base64 Encode a File on a 10,320-byte PNG, Download saved the text, which decodes to the same bytes; a .env opened (two rows), one value edited and saved - the file holds the edit and its comment line; Firebase Load JSON File put the file's text in the field
+- [x] Docs: CHANGELOG · GOTCHAS
+
+### BUG-0162 · Logs: Save Filtered writes the whole view on the UI thread
+- **State:** Completed · **Spec:** .claude/rules/async-and-jobs.md (*The UI thread never blocks*); docs/tools/logs.md
+- **Source:** the read above, 2026-12-20; the owner: "File and fix all"
+- **Scope:** `save_filtered_to` (`tool-logs` `ui.rs`) builds every filtered line into one string and writes it with `std::fs::write` in the frame that takes the dialog's answer; a filtered view of a large log holds the window. The text is gathered in the frame (it lives under the tab's lock) and written on the blocking pool, with the toast when it is done
+- [x] Found: a read of the code (above); not timed in the app
+- [x] Test: the save holds no file write, and the written file holds the filtered lines — `tool-logs` `ui::tests::save_filtered_writes_no_file_in_the_frame` (fails on `main`) and `ui::tests::save_filtered_writes_the_lines_masked_or_not`
+- [x] Fix: the write through `AppRuntime::offload`, toasted at frame start
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-20: fmt, clippy -D warnings, test --workspace -j 4 (2,549 passed, none failed), cargo deny and the debug build's --self-test passed on this branch
+- [x] App: `--data-dir` on a scratch folder — a filtered log saved, the toast and the file seen — 2026-12-20: a 40,000-line, 1.8 MB log opened, Save Filtered wrote all 40,000 lines (1,882,227 bytes)
+- [x] Docs: CHANGELOG
+
+### BUG-0163 · Editor: Save As writes a large document on the UI thread
+- **State:** Completed · **Spec:** .claude/rules/async-and-jobs.md (*The UI thread never blocks*); docs/tools/editor.md
+- **Source:** the read above, 2026-12-20; the owner: "File and fix all"
+- **Scope:** Save As (`tool-editor` `lib.rs`, `EditorAsk::SaveAs` → `save`) always wrote the document with `write_atomic` in the frame, whatever its size, while Save sends a document of `OFF_THREAD_BYTES` (1 MiB) or more to the blocking pool (BUG-0085). Save As of a large document goes to the pool the same way, and Run or Debug waiting for it goes on once it has landed. Not changed: a document under 1 MiB is still read and written in the frame, which BUG-0085 decided on purpose (its comment at `OFF_THREAD_BYTES`: handing it over would cost every ordinary file a frame of "Loading"); and `save`'s wait for another tab's write of the same file
+- [x] Found: a read of the code (above); not timed in the app
+- [x] Test: Save As of an `off_thread` document goes through the off-thread save, and Run or Debug goes on when it lands — `tool-editor` `tests::a_large_save_as_is_written_off_the_ui_thread` (fails on `main`)
+- [x] Fix: as the scope says (`after_save_as`, continued in `poll_files`)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-20: fmt, clippy -D warnings, test --workspace -j 4 (2,549 passed, none failed), cargo deny and the debug build's --self-test passed on this branch
+- [x] App: `--data-dir` on a scratch folder — a file of over 1 MiB opened, edited and saved as a new name; the tab says Saving, then takes the new name, and the file holds the edit — 2026-12-20: a 1.8 MB text file opened in a project tab, "EDITED " typed on line 1, Ctrl+Shift+S to a new name: the tab took the new name and the status line said it was saved; the new file is 1,848,901 bytes and starts with the edit, the original unchanged
+- [x] Docs: CHANGELOG
+- **Notes:** narrowed from the first scope, which also moved a small file's Open off the thread: that is BUG-0085's decision, and changing it is the owner's call.
+
+### BUG-0164 · API Client: Save Response Body and Import Library File use the disk on the UI thread
+- **State:** In-Progress · **Spec:** .claude/rules/async-and-jobs.md (*The UI thread never blocks*); docs/tools/api-client.md
+- **Source:** the read above, 2026-12-20; the owner: "File and fix all"
+- **Scope:** Save Response Body (`tool-api` `ui.rs`) writes the whole response with `std::fs::write` in the frame; Import Library File reads its script with `read_to_string` in the frame. Both go to the blocking pool
+- [x] Found: a read of the code (above); not timed in the app
+- [x] Test: neither holds a file read or write in the frame — `tool-api` `ui::tests::the_body_save_and_library_import_use_no_file_in_the_frame` (fails on `main`)
+- [x] Fix: both through `AppRuntime::offload`, taken at frame start (`library_reading`, applied in `poll`)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-20: fmt, clippy -D warnings, test --workspace -j 4 (2,549 passed, none failed), cargo deny and the debug build's --self-test passed on this branch
+- [ ] App: `--data-dir` on a scratch folder — a response body saved, a library file imported — 2026-12-21, half done: a new Package Library, Import from File… on a one-line script: the code shown, Source names the file, the toast "Library imported.". Not done: Save Response Body (no request was sent in the scratch data)
+- [x] Docs: CHANGELOG
+
+### BUG-0165 · Graphics' Diagram Editor: Open, Save and Import use the disk on the UI thread
+- **State:** Completed · **Spec:** .claude/rules/async-and-jobs.md (*The UI thread never blocks*); docs/tools/graphics.md
+- **Source:** the read above, 2026-12-20; the owner: "File and fix all"
+- **Scope:** the diagram's `take_file_answer` (`tool-graphics` `diagram.rs`) opens (`hs_diagram::io::load`), saves (`io::save`), imports DDL and imports drawio/Archify/Mermaid (`read_to_string`) in the frame. Reads and the save go to the blocking pool; what they give is applied at frame start
+- [x] Found: a read of the code (above); not timed in the app
+- [x] Test: `take_file_answer` holds no file read or write — `tool-graphics` `diagram::tests::open_import_and_save_use_no_file_in_the_frame` (fails on `main`) and `diagram::tests::a_picked_file_is_imported_off_the_frame`
+- [x] Fix: each through `AppRuntime::offload`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-20: fmt, clippy -D warnings, test --workspace -j 4 (2,549 passed, none failed), cargo deny and the debug build's --self-test passed on this branch
+- [x] App: `--data-dir` on a scratch folder — a diagram saved and opened again, a DDL file and a Mermaid file imported — 2026-12-21: Import → Mermaid Sequence… drew Alice, Bob and both messages; Save wrote a 1,325-byte `.hdiag` holding both participants and messages, and the tab took its name; the ERD template, Import DDL… on two `CREATE TABLE`s drew `customers` and `orders` with their columns, PK and FK; Open on the saved file brought the sequence back with the toast "Diagram opened"
+- [x] Docs: CHANGELOG
+
+### BUG-0166 · The shell and Settings use the disk on the UI thread after a file dialog
+- **State:** In-Progress · **Spec:** .claude/rules/async-and-jobs.md (*The UI thread never blocks*)
+- **Source:** the read above, 2026-12-20; the owner: "File and fix all"
+- **Scope:** the shell's `take_file_answer` (`hyperstack` `app.rs`) imports and exports an environment, imports and exports settings, and encodes and writes a snip's PNG, in the frame; a workspace's logo (Settings and the New Workspace dialog) and a Git repo's icon are copied in the frame. Each goes to the blocking pool and its answer is applied at frame start. Not in scope: checking a picked project or repo folder (a few `stat` calls and a short read), which stays where it is
+- [x] Found: a read of the code (above); not timed in the app
+- [x] Test: none of these holds a file read, write or copy in the frame — `hyperstack` `app::tests::the_shell_reads_and_writes_no_picked_file_in_the_frame` (fails on `main`)
+- [x] Fix: each through `AppRuntime::offload` (`file_work`, `SettingsEffect::FileCopied`)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-20: fmt, clippy -D warnings, test --workspace -j 4 (2,549 passed, none failed), cargo deny and the debug build's --self-test passed on this branch
+- [ ] App: `--data-dir` on a scratch folder — an environment and the settings exported and imported back, a snip saved, a workspace logo and a repo icon set — 2026-12-20, part done: an environment imported from JSON (toast) and exported as flat JSON (the file right); a workspace logo chosen in Settings and one given to a new workspace (both copied into the workspace folder and drawn); a repository's icon uploaded ("Repository icon set.", drawn, Remove Image offered). Not done: settings export and import (they ask for the master password, which is the owner's to type) and a snip saved
+- [x] Docs: CHANGELOG · GOTCHAS
 
 ## v0.22.8 — Done 2026-12-20
 

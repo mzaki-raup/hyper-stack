@@ -213,6 +213,61 @@ pub struct DiagramState {
     file_ask: hs_core::file_dialog::FileAsk<DiagramAsk>,
     /// An export being drawn and written off the UI thread (BUG-0099).
     exporting: Option<crate::Saving>,
+    /// A picked file being read and parsed off the UI thread (BUG-0165).
+    reading: Option<hs_core::runtime::Offload<Picked>>,
+    /// Save, written off the UI thread (BUG-0165).
+    saving: Option<crate::Saving>,
+}
+
+/// What the blocking pool made of a picked file (BUG-0165).
+enum Picked {
+    /// A diagram to open, checked.
+    Open(PathBuf, Result<DiagramDoc, String>),
+    /// A DDL file turned into a diagram.
+    Ddl(Result<DiagramDoc, String>),
+    /// A drawio, Archify or Mermaid file, imported.
+    Import(PathBuf, Result<Imported, String>),
+}
+
+/// An imported file: a diagram, or a drawio file's pages to choose from.
+enum Imported {
+    Doc(Box<DiagramDoc>),
+    Pages(String, Vec<hs_diagram::import::DrawioPage>),
+}
+
+/// A saved diagram read and checked: the validation errors refuse it.
+fn load_doc(path: &Path) -> Result<DiagramDoc, String> {
+    let (doc, issues) = hs_diagram::io::load(path)?;
+    let errors: Vec<_> = issues
+        .iter()
+        .filter(|i| i.severity == hs_diagram::Severity::Error)
+        .collect();
+    if !errors.is_empty() {
+        return Err(format!(
+            "the diagram has {} validation error(s), first: {}",
+            errors.len(),
+            errors[0].message
+        ));
+    }
+    Ok(doc)
+}
+
+/// A file of `kind` read and imported. A drawio file of several pages
+/// comes back as its pages, for the user to pick one.
+fn import_file(path: &Path, kind: ImportKind) -> Result<Imported, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    if kind == ImportKind::DrawIo {
+        let pages = hs_diagram::import::drawio_pages(&text)?;
+        if pages.len() > 1 {
+            return Ok(Imported::Pages(text, pages));
+        }
+    }
+    match kind {
+        ImportKind::Archify => hs_diagram::import::archify_json(&text),
+        ImportKind::DrawIo => hs_diagram::import::drawio_xml(&text),
+        ImportKind::Mermaid => hs_diagram::import::mermaid_sequence(&text),
+    }
+    .map(|doc| Imported::Doc(Box::new(doc)))
 }
 
 /// What a native file dialog was asked for.
@@ -282,24 +337,15 @@ impl DiagramState {
             drawio_import: None,
             file_ask: Default::default(),
             exporting: None,
+            reading: None,
+            saving: None,
         };
         state.dirty = false;
         state
     }
 
     pub fn open_path(path: &Path) -> Result<Self, String> {
-        let (doc, issues) = hs_diagram::io::load(path)?;
-        let errors: Vec<_> = issues
-            .iter()
-            .filter(|i| i.severity == hs_diagram::Severity::Error)
-            .collect();
-        if !errors.is_empty() {
-            return Err(format!(
-                "the diagram has {} validation error(s), first: {}",
-                errors.len(),
-                errors[0].message
-            ));
-        }
+        let doc = load_doc(path)?;
         let mut state = Self::from_doc(doc);
         state.path = Some(path.to_path_buf());
         Ok(state)
@@ -1317,6 +1363,7 @@ impl DiagramState {
             self.exporting = None;
             crate::say_saved(cx, done);
         }
+        self.take_read_and_saved(cx);
         self.save_window(ui.ctx(), cx);
         self.drawio_window(ui.ctx(), cx);
         let props = egui::Panel::left("gfx-diagram-props")
@@ -3005,18 +3052,31 @@ impl DiagramState {
         let Some((ask, path)) = self.file_ask.take_one() else {
             return;
         };
+        // Read and parsed on the blocking pool; `take_read_and_saved`
+        // applies it at the start of a later frame (BUG-0165).
+        let rt = &cx.services.runtime;
         match ask {
-            DiagramAsk::Open => self.open_picked(cx, path),
-            DiagramAsk::ImportDdl => {
-                match std::fs::read_to_string(&path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|text| hs_diagram::ddl::import(&text))
-                {
-                    Ok(doc) => self.replace(doc),
-                    Err(e) => cx.toast(ToastLevel::Error, e),
-                }
+            DiagramAsk::Open => {
+                self.reading = Some(rt.offload(move || {
+                    let doc = load_doc(&path);
+                    Picked::Open(path, doc)
+                }));
             }
-            DiagramAsk::Import(kind) => self.import_from(cx, kind, path),
+            DiagramAsk::ImportDdl => {
+                self.reading = Some(rt.offload(move || {
+                    Picked::Ddl(
+                        std::fs::read_to_string(&path)
+                            .map_err(|e| e.to_string())
+                            .and_then(|text| hs_diagram::ddl::import(&text)),
+                    )
+                }));
+            }
+            DiagramAsk::Import(kind) => {
+                self.reading = Some(rt.offload(move || {
+                    let imported = import_file(&path, kind);
+                    Picked::Import(path, imported)
+                }));
+            }
             DiagramAsk::Save => {
                 self.path = Some(path);
                 self.save(cx);
@@ -3025,14 +3085,49 @@ impl DiagramState {
         }
     }
 
-    fn open_picked(&mut self, cx: &mut ToolContext, path: PathBuf) {
-        match Self::open_path(&path) {
-            Ok(mut state) => {
+    /// What the pool answered for a picked file or a save (BUG-0165).
+    fn take_read_and_saved(&mut self, cx: &mut ToolContext) {
+        if let Some(done) = self.saving.as_ref().and_then(|w| w.take()) {
+            self.saving = None;
+            match done {
+                Ok(path) => {
+                    self.saved = Some(path.clone());
+                    cx.toast(
+                        ToastLevel::Success,
+                        cx.services
+                            .i18n
+                            .t_args("gfx-saved", &[("path", &path.display().to_string())]),
+                    );
+                }
+                Err(e) => {
+                    self.dirty = true;
+                    cx.toast(ToastLevel::Error, e);
+                }
+            }
+        }
+        let Some(picked) = self.reading.as_ref().and_then(|w| w.take()) else {
+            return;
+        };
+        self.reading = None;
+        match picked {
+            Picked::Open(path, Ok(doc)) => {
+                let mut state = Self::from_doc(doc);
                 state.path = Some(path);
                 *self = state;
                 cx.toast(ToastLevel::Success, cx.services.t("gfx-diagram-opened"));
             }
-            Err(e) => cx.toast(ToastLevel::Error, e),
+            Picked::Ddl(Ok(doc)) => self.replace(doc),
+            Picked::Import(_, Ok(Imported::Pages(text, pages))) => {
+                self.drawio_import = Some((text, pages, 0));
+            }
+            Picked::Import(path, Ok(Imported::Doc(doc))) => {
+                self.replace(*doc);
+                self.path = None;
+                self.status = Some(format!("Imported {}", path.display()));
+            }
+            Picked::Open(_, Err(e)) | Picked::Ddl(Err(e)) | Picked::Import(_, Err(e)) => {
+                cx.toast(ToastLevel::Error, e)
+            }
         }
     }
 
@@ -3047,44 +3142,6 @@ impl DiagramState {
                 .add_filter(&title, &[filter])
                 .pick_file()
         });
-    }
-
-    fn import_from(&mut self, cx: &mut ToolContext, kind: ImportKind, path: PathBuf) {
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) => {
-                cx.toast(ToastLevel::Error, e.to_string());
-                return;
-            }
-        };
-        if kind == ImportKind::DrawIo {
-            match hs_diagram::import::drawio_pages(&text) {
-                Ok(pages) if pages.len() > 1 => {
-                    self.drawio_import = Some((text, pages, 0));
-                    return;
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    cx.toast(ToastLevel::Error, e);
-                    return;
-                }
-            }
-        }
-        let imported = match kind {
-            ImportKind::Archify => hs_diagram::import::archify_json(&text),
-            ImportKind::DrawIo => hs_diagram::import::drawio_xml(&text),
-            ImportKind::Mermaid => hs_diagram::import::mermaid_sequence(&text),
-        };
-        match imported {
-            Ok(doc) => {
-                self.replace(doc);
-                self.path = None;
-                self.status = Some(format!("Imported {}", path.display()));
-            }
-            Err(e) => {
-                cx.toast(ToastLevel::Error, e);
-            }
-        }
     }
 
     fn save(&mut self, cx: &mut ToolContext) {
@@ -3102,19 +3159,20 @@ impl DiagramState {
         let Some(path) = self.path.clone() else {
             return;
         };
-        match hs_diagram::io::save(&path, &self.doc) {
-            Ok(()) => {
-                self.dirty = false;
-                self.saved = Some(path.clone());
-                cx.toast(
-                    ToastLevel::Success,
-                    cx.services
-                        .i18n
-                        .t_args("gfx-saved", &[("path", &path.display().to_string())]),
-                );
-            }
-            Err(e) => cx.toast(ToastLevel::Error, e),
+        if self.saving.is_some() {
+            // One save on its way to disk at a time.
+            return;
         }
+        // Written on the blocking pool (BUG-0165). Clean from now: an edit
+        // made while it writes marks the diagram dirty again, and so does
+        // a write that fails.
+        self.dirty = false;
+        let doc = self.doc.clone();
+        self.saving = Some(
+            cx.services
+                .runtime
+                .offload(move || hs_diagram::io::save(&path, &doc).map(|()| path)),
+        );
     }
 
     fn export(&mut self, kind: ExportKind) {
@@ -3579,6 +3637,61 @@ fn shape_icon(kind: NodeKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0165: a file dialog's answer and Save use no file in the frame;
+    /// reading, parsing and writing are on the blocking pool.
+    #[test]
+    fn open_import_and_save_use_no_file_in_the_frame() {
+        let src = include_str!("diagram.rs");
+        for (from, to) in [
+            ("fn take_file_answer(", "fn take_read_and_saved("),
+            (
+                "    fn save(&mut self, cx: &mut ToolContext)",
+                "fn export(&mut self",
+            ),
+        ] {
+            let start = src.find(from).expect(from);
+            let end = start + src[start..].find(to).expect(to);
+            let body = &src[start..end];
+            for call in [
+                "hs_diagram::io::load",
+                "Self::open_path(",
+                "io::save(&path, &self.doc)",
+                "match std::fs::read_to_string",
+            ] {
+                assert!(!body.contains(call), "{from} calls {call} in the frame");
+            }
+            assert!(
+                body.contains(".offload(move ||") || body.contains("export_to("),
+                "{from} hands its file work to the pool"
+            );
+        }
+        let save = &src[src
+            .find("    fn save(&mut self, cx: &mut ToolContext)")
+            .expect("save")..];
+        let save = &save[..save.find("fn export(&mut self").expect("export")];
+        assert!(
+            save.contains(".offload(move || hs_diagram::io::save(&path, &doc)"),
+            "Save writes on the pool"
+        );
+    }
+
+    /// The pool's import gives a drawio file of several pages as its
+    /// pages and any other file as a diagram; a missing file says why.
+    #[test]
+    fn a_picked_file_is_imported_off_the_frame() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mmd = dir.path().join("seq.mmd");
+        std::fs::write(&mmd, "sequenceDiagram\n  Alice->>Bob: Hi\n").expect("written");
+        assert!(matches!(
+            import_file(&mmd, ImportKind::Mermaid),
+            Ok(Imported::Doc(_))
+        ));
+        assert!(import_file(&dir.path().join("none.mmd"), ImportKind::Mermaid).is_err());
+        let saved = dir.path().join("flow.hdiag");
+        hs_diagram::io::save(&saved, &hs_diagram::template::flow()).expect("saved");
+        assert_eq!(load_doc(&saved).expect("loaded").title, "Checkout flow");
+    }
 
     #[test]
     fn freezing_layout_gives_nodes_geometry() {

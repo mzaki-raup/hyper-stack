@@ -103,6 +103,16 @@ pub struct Offload<T> {
     slot: Arc<parking_lot::Mutex<Option<T>>>,
 }
 
+/// A clone shares the answer: whichever copy takes it first has it. A
+/// tool state that is cloned (to be saved) can hold one (BUG-0161).
+impl<T> Clone for Offload<T> {
+    fn clone(&self) -> Self {
+        Offload {
+            slot: self.slot.clone(),
+        }
+    }
+}
+
 impl<T> Offload<T> {
     /// The answer, once; `None` while the work is still running and ever
     /// after it has been taken.

@@ -43,6 +43,12 @@ pub struct State {
     /// the key costs nothing however large the file is.
     #[serde(skip)]
     file_no: u64,
+    /// The picked file, being read off the UI thread (BUG-0161).
+    #[serde(skip)]
+    reading: Option<util::Reading>,
+    /// The decoded bytes, being written off the UI thread (BUG-0161).
+    #[serde(skip)]
+    saving: Option<util::Writing>,
 }
 
 /// What the Encode page shows for an input.
@@ -105,6 +111,17 @@ fn hash_of(text: &str) -> u64 {
 }
 
 pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+    match util::landed(&mut st.reading) {
+        Some(Ok((path, bytes))) => {
+            st.file = Some((path, bytes));
+            st.file_no += 1;
+        }
+        Some(Err(e)) => tracing::warn!("read file: {e}"),
+        None => {}
+    }
+    if let Some(Err(e)) = util::landed(&mut st.saving) {
+        tracing::warn!("save decoded: {e}");
+    }
     crate::util::page_title(ui, s, theme, "dt-base64", Some("dt-base64-sub"));
     ui.horizontal_wrapped(|ui| {
         hs_ui::form::selectable_value(ui, &mut st.mode, Mode::Decode, s.t("dt-base64-decode"));
@@ -178,9 +195,8 @@ fn decode(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
                         .set_file_name(format!("decoded.{}", sn.ext))
                         .add_filter(sn.label, &[sn.ext])
                         .save_file()
-                }) && let Err(e) = std::fs::write(&path, bytes)
-                {
-                    tracing::warn!("save decoded: {e}");
+                }) {
+                    st.saving = Some(util::write_picked(s, path, bytes.clone()));
                 }
             });
             ui.add_space(6.0);
@@ -263,13 +279,10 @@ fn encode(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
                     .clicked(),
                     || hs_core::file_dialog::Dialog::new().pick_file(),
                 ) {
-                    match std::fs::read(&p) {
-                        Ok(bytes) => {
-                            st.file = Some((p, bytes));
-                            st.file_no += 1;
-                        }
-                        Err(e) => tracing::warn!("read file: {e}"),
-                    }
+                    st.reading = Some(util::read_picked(s, p));
+                }
+                if st.reading.is_some() {
+                    ui.spinner();
                 }
             }
         }
@@ -335,6 +348,21 @@ fn basic(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0161: Load File reads and Save Decoded writes on the blocking
+    /// pool, never in the frame.
+    #[test]
+    fn the_page_reads_and_writes_no_file_in_the_frame() {
+        let src = include_str!("base64_tool.rs");
+        let start = src.find("pub fn ui(").expect("the page");
+        let end = src.find("#[cfg(test)]").expect("the tests");
+        let page = &src[start..end];
+        for call in ["std::fs::", "File::open", "File::create"] {
+            assert!(!page.contains(call), "the page calls {call} in the frame");
+        }
+        assert!(page.contains("util::read_picked("));
+        assert!(page.contains("util::write_picked("));
+    }
 
     #[test]
     fn the_encode_outputs_follow_the_flavour() {

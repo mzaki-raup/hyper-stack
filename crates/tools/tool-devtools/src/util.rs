@@ -289,6 +289,41 @@ pub fn result(
     }
 }
 
+/// A picked file being read on the blocking pool: its path and bytes, or
+/// why not.
+pub type Reading = hs_core::runtime::Offload<Result<(std::path::PathBuf, Vec<u8>), String>>;
+
+/// A file being written on the blocking pool: the path written, or why
+/// not.
+pub type Writing = hs_core::runtime::Offload<Result<std::path::PathBuf, String>>;
+
+/// Read a picked file off the UI thread. The frame that takes a file
+/// dialog's answer is still a frame, and a large file held the window
+/// for as long as the disk took (BUG-0161).
+pub fn read_picked(s: &Services, path: std::path::PathBuf) -> Reading {
+    s.runtime.offload(move || {
+        std::fs::read(&path)
+            .map(|bytes| (path, bytes))
+            .map_err(|e| e.to_string())
+    })
+}
+
+/// Write `bytes` to a picked path off the UI thread (BUG-0161).
+pub fn write_picked(s: &Services, path: std::path::PathBuf, bytes: Vec<u8>) -> Writing {
+    s.runtime.offload(move || {
+        std::fs::write(&path, bytes)
+            .map(|()| path)
+            .map_err(|e| e.to_string())
+    })
+}
+
+/// The answer of `pending`, once it is there; the slot is emptied then.
+pub fn landed<T>(pending: &mut Option<hs_core::runtime::Offload<T>>) -> Option<T> {
+    let done = pending.as_ref()?.take()?;
+    *pending = None;
+    Some(done)
+}
+
 /// Pretty JSON when the text parses, else the text unchanged. The keys
 /// keep the order the server sent them in (`hs_core::fmt` re-indents the
 /// text instead of round-tripping it through a sorted map).

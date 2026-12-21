@@ -124,6 +124,10 @@ pub struct State {
     pub id_token: Option<Result<String, String>>,
     #[serde(skip)]
     pub id_pending: Option<Pending>,
+    /// The picked service-account file, being read off the UI thread
+    /// (BUG-0161).
+    #[serde(skip)]
+    loading: Option<util::Reading>,
 }
 
 impl State {
@@ -149,6 +153,7 @@ impl Default for State {
             web_api_key: String::new(),
             id_token: None,
             id_pending: None,
+            loading: None,
         }
     }
 }
@@ -244,6 +249,11 @@ fn post_json(s: &Services, url: String, body: serde_json::Value) -> Pending {
 pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
     poll(&mut st.access_pending, &mut st.access);
     poll(&mut st.id_pending, &mut st.id_token);
+    match util::landed(&mut st.loading) {
+        Some(Ok((_, bytes))) => st.service_json = String::from_utf8_lossy(&bytes).into_owned(),
+        Some(Err(e)) => tracing::warn!("load service account: {e}"),
+        None => {}
+    }
     crate::util::page_title(ui, s, theme, "dt-firebase", Some("dt-firebase-sub"));
     // Parsed once per frame (the section shows it, the token buttons use
     // it); a file loaded this frame shows up on the next one.
@@ -271,9 +281,8 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
             hs_core::file_dialog::Dialog::new()
                 .add_filter("JSON", &["json"])
                 .pick_file()
-        }) && let Ok(text) = std::fs::read_to_string(p)
-        {
-            st.service_json = text;
+        }) {
+            st.loading = Some(util::read_picked(s, p));
         }
         match &parsed {
             Ok(sa) => {
@@ -425,6 +434,20 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0161: Load reads the service-account file on the blocking
+    /// pool, never in the frame.
+    #[test]
+    fn the_page_reads_no_file_in_the_frame() {
+        let src = include_str!("firebase.rs");
+        let start = src.find("pub fn ui(").expect("the page");
+        let end = src.find("#[cfg(test)]").expect("the tests");
+        let page = &src[start..end];
+        for call in ["std::fs::", "File::open"] {
+            assert!(!page.contains(call), "the page calls {call} in the frame");
+        }
+        assert!(page.contains("util::read_picked("));
+    }
 
     #[test]
     fn service_account_parsing() {

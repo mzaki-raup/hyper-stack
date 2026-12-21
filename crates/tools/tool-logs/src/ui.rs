@@ -899,6 +899,9 @@ pub struct LogsTool {
     state: State,
     /// The file dialog asked for and what it was for (BUG-0098).
     file_ask: hs_core::file_dialog::FileAsk<LogsAsk>,
+    /// Save Filtered, written off the UI thread (BUG-0162): the path
+    /// written, or why not.
+    saving: Option<hs_core::runtime::Offload<Result<PathBuf, String>>>,
     shared: Arc<Mutex<Shared>>,
     runner: Option<Runner>,
     filter: Filter,
@@ -1196,21 +1199,27 @@ impl LogsTool {
     /// What a native file dialog answered, with what it was asked for
     /// (BUG-0098): taken at the start of a frame.
     fn take_file_answer(&mut self, cx: &mut ToolContext) {
-        let Some((ask, paths)) = self.file_ask.take() else {
-            return;
-        };
-        match (ask, paths.into_iter().next()) {
-            (LogsAsk::Open(format), Some(p)) => self.open_picked(cx, p, format),
-            (LogsAsk::Open(_), None) => {}
-            (LogsAsk::SaveFiltered, Some(path)) => match self.save_filtered_to(&path) {
-                Ok(()) => cx.toast(
+        if let Some(saved) = self.saving.as_ref().and_then(|w| w.take()) {
+            self.saving = None;
+            match saved {
+                Ok(path) => cx.toast(
                     ToastLevel::Success,
                     cx.services
                         .i18n
                         .t_args("logs-saved", &[("path", &path.display().to_string())]),
                 ),
                 Err(e) => cx.toast(ToastLevel::Info, e),
-            },
+            }
+        }
+        let Some((ask, paths)) = self.file_ask.take() else {
+            return;
+        };
+        match (ask, paths.into_iter().next()) {
+            (LogsAsk::Open(format), Some(p)) => self.open_picked(cx, p, format),
+            (LogsAsk::Open(_), None) => {}
+            (LogsAsk::SaveFiltered, Some(path)) => {
+                self.saving = Some(self.save_filtered_to(cx.services, path));
+            }
             (LogsAsk::SaveFiltered, None) => {
                 cx.toast(ToastLevel::Info, cx.services.t("logs-save-cancelled"))
             }
@@ -1247,6 +1256,7 @@ impl LogsTool {
         let mut t = Self {
             state,
             file_ask: Default::default(),
+            saving: None,
             shared: Arc::new(Mutex::new(Shared::default())),
             runner: None,
             filter,
@@ -2039,14 +2049,24 @@ impl LogsTool {
         });
     }
 
-    fn save_filtered_to(&self, path: &Path) -> Result<(), String> {
-        let sh = self.shared.lock();
-        let mut out = String::new();
-        for &i in &self.filtered {
-            out.push_str(&self.leaving(&sh.records[i].raw));
-            out.push('\n');
-        }
-        std::fs::write(path, out).map_err(|e| e.to_string())
+    /// Write the filtered lines to `path` off the UI thread (BUG-0162).
+    /// Only the lines are copied in the frame (they live under the tab's
+    /// lock); masking them and the write happen on the blocking pool.
+    fn save_filtered_to(
+        &self,
+        s: &hs_core::Services,
+        path: PathBuf,
+    ) -> hs_core::runtime::Offload<Result<PathBuf, String>> {
+        let lines: Vec<String> = {
+            let sh = self.shared.lock();
+            self.filtered
+                .iter()
+                .map(|&i| sh.records[i].raw.clone())
+                .collect()
+        };
+        let mask = self.state.mask.then(|| self.redactor.clone());
+        s.runtime
+            .offload(move || write_lines(&path, &lines, mask.as_ref()).map(|()| path))
     }
 
     /// Text on its way out of the tab: the clipboard, a file, a provider.
@@ -2221,6 +2241,24 @@ fn saved_request(saved: &[SavedSource], uri: &str) -> Option<OpenRequest> {
 
 fn saved_icon(src: &SavedSource) -> &'static str {
     saved_icon_for(&src.spec)
+}
+
+/// Save Filtered's file: one line per record, masked when `mask` is
+/// given (the tab's Mask is on), as `leaving` masks text on its way out.
+fn write_lines(
+    path: &Path,
+    lines: &[String],
+    mask: Option<&crate::redact::Redactor>,
+) -> Result<(), String> {
+    let mut out = String::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
+    for raw in lines {
+        match mask {
+            Some(r) => out.push_str(&r.apply(raw)),
+            None => out.push_str(raw),
+        }
+        out.push('\n');
+    }
+    std::fs::write(path, out).map_err(|e| e.to_string())
 }
 
 /// The glyph for a source, from what it points at: a known service gets
@@ -7087,6 +7125,46 @@ fn opens_in_new_tab(is_home: bool, has_source: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0162: Save Filtered writes no file in the frame that takes the
+    /// dialog's answer; the write is on the blocking pool.
+    #[test]
+    fn save_filtered_writes_no_file_in_the_frame() {
+        let src = include_str!("ui.rs");
+        for (from, to) in [
+            ("fn take_file_answer(", "fn open_picked("),
+            ("fn save_filtered_to(", "/// Text on its way out of the tab"),
+        ] {
+            let start = src.find(from).expect(from);
+            let end = start + src[start..].find(to).expect(to);
+            let body = &src[start..end];
+            for call in ["std::fs::write", "fs::write(", "File::create"] {
+                assert!(!body.contains(call), "{from} calls {call} in the frame");
+            }
+        }
+    }
+
+    /// BUG-0162: the file written on the pool holds the filtered lines,
+    /// masked when the tab's Mask is on.
+    #[test]
+    fn save_filtered_writes_the_lines_masked_or_not() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("filtered.log");
+        let lines = vec![
+            "INFO started".to_string(),
+            "WARN password=hunter2 rejected".to_string(),
+        ];
+        write_lines(&path, &lines, None).expect("written");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            "INFO started\nWARN password=hunter2 rejected\n"
+        );
+        let mask = crate::redact::Redactor::compile(&crate::redact::RuleSet::default());
+        write_lines(&path, &lines, Some(&mask)).expect("written");
+        let masked = std::fs::read_to_string(&path).expect("read");
+        assert!(!masked.contains("hunter2"), "{masked}");
+        assert!(masked.contains("password="), "{masked}");
+    }
 
     /// Add Source, Open File and Merge started on the dashboard open a
     /// tab: the home tab never takes the source itself, where nothing

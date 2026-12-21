@@ -118,7 +118,14 @@ pub struct State {
     pub input: String,
     /// A file chosen instead of the text, with its name.
     #[serde(skip)]
-    pub file: Option<(std::path::PathBuf, Vec<u8>)>,
+    pub file: Option<(std::path::PathBuf, std::sync::Arc<Vec<u8>>)>,
+    /// The picked file, being read off the UI thread (BUG-0161).
+    #[serde(skip)]
+    reading: Option<util::Reading>,
+    /// A file's digests, being worked out off the UI thread, with the
+    /// fingerprint they are for (BUG-0161).
+    #[serde(skip)]
+    hashing: Option<(u64, hs_core::runtime::Offload<DigestRows>)>,
     pub hmac_key: String,
     pub use_hmac: bool,
     pub minify_json: bool,
@@ -159,10 +166,9 @@ impl State {
         c
     }
 
+    /// The typed text as it is hashed (a file is hashed off the UI thread,
+    /// from its own bytes).
     fn data(&self) -> Vec<u8> {
-        if let Some((_, bytes)) = &self.file {
-            return bytes.clone();
-        }
         if self.minify_json
             && let Ok(v) = serde_json::from_str::<serde_json::Value>(&self.input)
             && let Ok(min) = serde_json::to_string(&v)
@@ -173,7 +179,35 @@ impl State {
     }
 }
 
+/// Every algorithm's digest of `data`, or its HMAC under `key`.
+fn digest_rows(data: &[u8], use_hmac: bool, key: &[u8]) -> DigestRows {
+    Algo::ALL
+        .into_iter()
+        .map(|algo| {
+            let bytes = if use_hmac {
+                hmac(algo, key, data)
+            } else {
+                Some(digest(algo, data))
+            };
+            (algo, bytes)
+        })
+        .collect()
+}
+
 pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+    match util::landed(&mut st.reading) {
+        Some(Ok((path, bytes))) => st.file = Some((path, std::sync::Arc::new(bytes))),
+        Some(Err(e)) => tracing::warn!("hash file: {e}"),
+        None => {}
+    }
+    if let Some((key, rows)) = st
+        .hashing
+        .as_ref()
+        .and_then(|(k, w)| w.take().map(|r| (*k, r)))
+    {
+        st.hashing = None;
+        st.cache = Some((key, rows));
+    }
     crate::util::page_title(ui, s, theme, "dt-hash", Some("dt-hash-sub"));
     form::section(ui, theme, &s.t("dt-input"), |ui| {
         let file_info = st
@@ -212,10 +246,10 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
                         .clicked(),
                         || hs_core::file_dialog::Dialog::new().pick_file(),
                     ) {
-                        match std::fs::read(&p) {
-                            Ok(bytes) => st.file = Some((p, bytes)),
-                            Err(e) => tracing::warn!("hash file: {e}"),
-                        }
+                        st.reading = Some(util::read_picked(s, p));
+                    }
+                    if st.reading.is_some() {
+                        ui.spinner();
                     }
                     ui.add_space(form::OPTION_GAP);
                     ui.checkbox(&mut st.minify_json, s.t("dt-hash-minify"));
@@ -255,26 +289,38 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
         };
         let fp = st.fingerprint(&hmac_key);
         if st.cache.as_ref().map(|(k, _)| *k) != Some(fp) {
-            let data = st.data();
-            let rows = Algo::ALL
-                .into_iter()
-                .map(|algo| {
-                    let bytes = if st.use_hmac {
-                        hmac(algo, hmac_key.as_bytes(), &data)
-                    } else {
-                        Some(digest(algo, &data))
-                    };
-                    (algo, bytes)
-                })
-                .collect();
-            st.cache = Some((fp, rows));
+            match &st.file {
+                // A file can be any size: its digests are worked out on
+                // the blocking pool, once per fingerprint (BUG-0161).
+                Some((_, bytes)) => {
+                    if st.hashing.as_ref().map(|(k, _)| *k) != Some(fp) {
+                        let (bytes, use_hmac) = (bytes.clone(), st.use_hmac);
+                        let key = hmac_key.clone().into_bytes();
+                        st.hashing = Some((
+                            fp,
+                            s.runtime
+                                .offload(move || digest_rows(&bytes, use_hmac, &key)),
+                        ));
+                    }
+                }
+                None => {
+                    let rows = digest_rows(&st.data(), st.use_hmac, hmac_key.as_bytes());
+                    st.cache = Some((fp, rows));
+                }
+            }
+        }
+        if st.hashing.is_some() {
+            ui.spinner();
         }
         // Each row as it is drawn: the digest in the chosen output, whether
         // it matches the compare field, and its length in bits.
         type Row = (Algo, Option<(String, bool, usize)>);
+        // Only digests of what is there now: none while a file's are on
+        // their way.
         let rows: Vec<Row> = st
             .cache
             .as_ref()
+            .filter(|(k, _)| *k == fp)
             .map(|(_, r)| r.as_slice())
             .unwrap_or_default()
             .iter()
@@ -390,5 +436,41 @@ mod tests {
             "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
         );
         assert!(hmac(Algo::Crc32, b"k", b"d").is_none());
+    }
+
+    /// BUG-0161: the page neither reads the picked file nor works out its
+    /// digests in the frame - both go to the blocking pool.
+    #[test]
+    fn the_page_reads_and_hashes_no_file_in_the_frame() {
+        let src = include_str!("hash.rs");
+        let start = src.find("pub fn ui(").expect("the page");
+        let end = src.find("#[cfg(test)]").expect("the tests");
+        let page = &src[start..end];
+        for call in ["std::fs::read", "fs::read(", "File::open"] {
+            assert!(!page.contains(call), "the page calls {call} in the frame");
+        }
+        assert!(
+            page.contains("util::read_picked("),
+            "the file is read off the thread"
+        );
+        assert!(
+            page.contains("digest_rows(&bytes"),
+            "a file's digests are worked out off the thread"
+        );
+    }
+
+    /// The rows worked out on the pool are the rows the page showed
+    /// before: every algorithm, HMAC where it applies.
+    #[test]
+    fn digest_rows_are_every_algorithm() {
+        let rows = digest_rows(b"abc", false, b"");
+        assert_eq!(rows.len(), Algo::ALL.len());
+        assert_eq!(rows[2], (Algo::Sha256, Some(digest(Algo::Sha256, b"abc"))));
+        let keyed = digest_rows(b"abc", true, b"key");
+        assert_eq!(
+            keyed.iter().filter(|(_, d)| d.is_none()).count(),
+            1,
+            "CRC32"
+        );
     }
 }

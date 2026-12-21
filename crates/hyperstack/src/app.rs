@@ -300,6 +300,18 @@ enum ShellAsk {
     Snip(egui::ColorImage),
 }
 
+/// What the blocking pool did with a file the shell asked for
+/// (BUG-0166): `take_file_answer` hands the file's work over, and
+/// `take_file_work` applies this on a later frame.
+enum ShellLanded {
+    /// A file was written: the toast that says so, or why not.
+    Written(Result<String, String>),
+    /// An environment file read and parsed: its name and rows.
+    Environment(Result<(String, Vec<tool_api::model::Kv>), String>),
+    /// A settings file read.
+    Settings(Result<Box<hs_core::portable::Bundle>, String>),
+}
+
 /// Settings export/import waits for the master password first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PortableDialog {
@@ -354,6 +366,12 @@ pub struct HyperStackApp {
     /// The native file dialog the shell asked for and what it was for;
     /// the answer is taken at the start of a frame (BUG-0098).
     file_ask: hs_core::file_dialog::FileAsk<ShellAsk>,
+    /// The files the shell is reading or writing off the UI thread
+    /// (BUG-0166).
+    file_work: Vec<hs_core::runtime::Offload<ShellLanded>>,
+    /// Logos and icons picked in Settings, being copied off the UI thread:
+    /// the toast to show, and whether it is the workspace's logo.
+    copies: Vec<(hs_core::runtime::Offload<Result<String, String>>, bool)>,
     settings_ui: SharedSettings,
     dock: DockState,
     dock_open: bool,
@@ -544,6 +562,8 @@ impl HyperStackApp {
             toasts: Toasts::default(),
             background_said: Default::default(),
             file_ask: Default::default(),
+            file_work: Vec::new(),
+            copies: Vec::new(),
             settings_ui: settings_hub,
             dock: DockState::default(),
             status: String::new(),
@@ -2499,6 +2519,7 @@ impl HyperStackApp {
                     hs_ui::icons::reload_workspace_logo(ctx);
                     ctx.request_repaint();
                 }
+                SettingsEffect::FileCopied(work, logo) => self.copies.push((work, logo)),
                 SettingsEffect::Toast(level, text) => self.toasts.push(level, text),
                 SettingsEffect::ImportEnvironment => {
                     self.file_ask.ask(ShellAsk::ImportEnvironment, || {
@@ -2975,11 +2996,24 @@ impl HyperStackApp {
             let root = self.services.paths.resolve_path(&entry.path);
             hs_core::workspace::Workspace::open_or_create(&root, src).ok()
         });
+        // The logo is copied on the blocking pool once the workspace is
+        // there (BUG-0166); the title bar takes it when it lands.
         let result = self
             .registry
-            .create(&self.services.paths, name, source.as_ref(), icon);
+            .create(&self.services.paths, name, source.as_ref(), None);
         match result {
-            Ok(_) => {
+            Ok(ws) => {
+                if let Some(src) = icon.map(std::path::Path::to_path_buf) {
+                    let root = ws.root().to_path_buf();
+                    self.copies.push((
+                        self.services.runtime.offload(move || {
+                            hs_core::workspace::set_workspace_icon(&root, &src)
+                                .map(|_| String::new())
+                                .map_err(|e| e.to_string())
+                        }),
+                        true,
+                    ));
+                }
                 self.switch_to_workspace(name);
                 self.toasts.push(
                     ToastLevel::Success,
@@ -4204,9 +4238,11 @@ impl HyperStackApp {
     /// The answer of the file dialog the shell asked for on an earlier
     /// frame, with what it was asked for.
     fn take_file_answer(&mut self, ctx: &egui::Context) {
+        self.take_file_work(ctx);
         let Some((ask, paths)) = self.file_ask.take() else {
             return;
         };
+        let rt = self.services.runtime.clone();
         let Some(path) = paths.into_iter().next() else {
             if matches!(ask, ShellAsk::Snip(_)) {
                 self.toasts
@@ -4222,46 +4258,16 @@ impl HyperStackApp {
                     draft.is_repo = draft.entry.root.join(".git").exists();
                 }
             }
+            // The file's work goes to the blocking pool; `take_file_work`
+            // applies what it did on a later frame (BUG-0166).
             ShellAsk::ImportEnvironment => {
-                let result = std::fs::read_to_string(&path)
-                    .map_err(|error| error.to_string())
-                    .and_then(|text| tool_api::postman::import_environment_document(&text));
-                match result {
-                    Ok((name, imported)) => {
-                        let count = imported.iter().filter(|row| row.enabled).count();
-                        let mut hub = self.settings_ui.lock();
-                        if let Some((draft, vars)) = &mut hub.state.env_draft {
-                            if !name.trim().is_empty() {
-                                draft.name = name;
-                            }
-                            for row in imported.into_iter().filter(|row| row.enabled) {
-                                let secret =
-                                    hs_core::secrets::SecretRef::parse(&row.value).is_some();
-                                if let Some(existing) = vars.iter_mut().find(|v| v.key == row.key) {
-                                    existing.value = row.value;
-                                    existing.enabled = true;
-                                    existing.secret = secret;
-                                } else {
-                                    vars.push(hs_ui::kv_editor::KvRow {
-                                        enabled: true,
-                                        key: row.key,
-                                        value: row.value,
-                                        secret,
-                                    });
-                                }
-                            }
-                            vars.sort_by(|a, b| a.key.cmp(&b.key));
-                            self.toasts.push(
-                                ToastLevel::Success,
-                                self.services.i18n.t_args(
-                                    "env-imported",
-                                    &[("name", &draft.name), ("count", &count.to_string())],
-                                ),
-                            );
-                        }
-                    }
-                    Err(error) => self.toasts.push(ToastLevel::Error, error),
-                }
+                self.file_work.push(rt.offload(move || {
+                    ShellLanded::Environment(
+                        std::fs::read_to_string(&path)
+                            .map_err(|error| error.to_string())
+                            .and_then(|text| tool_api::postman::import_environment_document(&text)),
+                    )
+                }));
             }
             ShellAsk::ExportEnvironment {
                 name,
@@ -4270,39 +4276,130 @@ impl HyperStackApp {
                 omitted,
             } => {
                 let text = tool_api::env_export::render(&name, &rows, format);
-                match std::fs::write(&path, text) {
-                    Ok(()) => {
-                        let count = rows.len().to_string();
-                        let msg = if omitted > 0 {
-                            self.services.i18n.t_args(
-                                "env-exported-secrets",
-                                &[
-                                    ("name", &name),
-                                    ("count", &count),
-                                    ("omitted", &omitted.to_string()),
-                                ],
-                            )
-                        } else {
-                            self.services
-                                .i18n
-                                .t_args("env-exported", &[("name", &name), ("count", &count)])
-                        };
-                        self.toasts.push(ToastLevel::Success, msg);
-                    }
-                    Err(error) => self.toasts.push(ToastLevel::Error, error.to_string()),
-                }
-            }
-            ShellAsk::ExportSettings => self.export_settings_to(&path),
-            ShellAsk::ImportSettings => self.import_settings_from(&path, ctx),
-            ShellAsk::Snip(image) => match save_png(&image, &path) {
-                Ok(()) => self.toasts.push(
-                    ToastLevel::Success,
+                let count = rows.len().to_string();
+                let msg = if omitted > 0 {
+                    self.services.i18n.t_args(
+                        "env-exported-secrets",
+                        &[
+                            ("name", &name),
+                            ("count", &count),
+                            ("omitted", &omitted.to_string()),
+                        ],
+                    )
+                } else {
                     self.services
                         .i18n
-                        .t_args("snip-saved", &[("path", &path.display().to_string())]),
-                ),
+                        .t_args("env-exported", &[("name", &name), ("count", &count)])
+                };
+                self.file_work.push(rt.offload(move || {
+                    ShellLanded::Written(
+                        std::fs::write(&path, text)
+                            .map(|()| msg)
+                            .map_err(|e| e.to_string()),
+                    )
+                }));
+            }
+            ShellAsk::ExportSettings => self.export_settings_to(path),
+            ShellAsk::ImportSettings => {
+                self.file_work.push(rt.offload(move || {
+                    ShellLanded::Settings(
+                        hs_core::portable::read(&path)
+                            .map(Box::new)
+                            .map_err(|e| e.to_string()),
+                    )
+                }));
+            }
+            ShellAsk::Snip(image) => {
+                let msg = self
+                    .services
+                    .i18n
+                    .t_args("snip-saved", &[("path", &path.display().to_string())]);
+                self.file_work.push(
+                    rt.offload(move || ShellLanded::Written(save_png(&image, &path).map(|()| msg))),
+                );
+            }
+        }
+    }
+
+    /// What the blocking pool did with the shell's files, applied here at
+    /// the start of a frame (BUG-0166).
+    fn take_file_work(&mut self, ctx: &egui::Context) {
+        let mut copied = Vec::new();
+        self.copies.retain(|(work, logo)| match work.take() {
+            Some(done) => {
+                copied.push((done, *logo));
+                false
+            }
+            None => true,
+        });
+        for (done, logo) in copied {
+            match done {
+                Ok(msg) => {
+                    if logo {
+                        hs_ui::icons::reload_workspace_logo(ctx);
+                    }
+                    // A new workspace's logo has no toast of its own: the
+                    // workspace's creation already said so.
+                    if !msg.is_empty() {
+                        self.toasts.push(ToastLevel::Success, msg);
+                    }
+                }
                 Err(e) => self.toasts.push(ToastLevel::Error, e),
-            },
+            }
+        }
+        let mut landed = Vec::new();
+        self.file_work.retain(|work| match work.take() {
+            Some(done) => {
+                landed.push(done);
+                false
+            }
+            None => true,
+        });
+        for done in landed {
+            match done {
+                ShellLanded::Written(Ok(msg)) => self.toasts.push(ToastLevel::Success, msg),
+                ShellLanded::Written(Err(e))
+                | ShellLanded::Environment(Err(e))
+                | ShellLanded::Settings(Err(e)) => self.toasts.push(ToastLevel::Error, e),
+                ShellLanded::Environment(Ok((name, imported))) => {
+                    self.apply_imported_environment(name, imported)
+                }
+                ShellLanded::Settings(Ok(bundle)) => self.import_settings_bundle(*bundle, ctx),
+            }
+        }
+    }
+
+    /// An environment file's rows put into the environment being edited.
+    fn apply_imported_environment(&mut self, name: String, imported: Vec<tool_api::model::Kv>) {
+        let count = imported.iter().filter(|row| row.enabled).count();
+        let mut hub = self.settings_ui.lock();
+        if let Some((draft, vars)) = &mut hub.state.env_draft {
+            if !name.trim().is_empty() {
+                draft.name = name;
+            }
+            for row in imported.into_iter().filter(|row| row.enabled) {
+                let secret = hs_core::secrets::SecretRef::parse(&row.value).is_some();
+                if let Some(existing) = vars.iter_mut().find(|v| v.key == row.key) {
+                    existing.value = row.value;
+                    existing.enabled = true;
+                    existing.secret = secret;
+                } else {
+                    vars.push(hs_ui::kv_editor::KvRow {
+                        enabled: true,
+                        key: row.key,
+                        value: row.value,
+                        secret,
+                    });
+                }
+            }
+            vars.sort_by(|a, b| a.key.cmp(&b.key));
+            self.toasts.push(
+                ToastLevel::Success,
+                self.services.i18n.t_args(
+                    "env-imported",
+                    &[("name", &draft.name), ("count", &count.to_string())],
+                ),
+            );
         }
     }
 
@@ -4315,23 +4412,26 @@ impl HyperStackApp {
         });
     }
 
-    fn export_settings_to(&mut self, path: &std::path::Path) {
+    /// The settings bundle made here (it reads the live settings) and
+    /// written on the blocking pool (BUG-0166).
+    fn export_settings_to(&mut self, path: std::path::PathBuf) {
         let s = self.services.clone();
         let bundle = hs_core::portable::export(
             &s.settings.read(),
             &s.shortcuts.read(),
             &s.version.to_string(),
         );
-        match hs_core::portable::write(path, &bundle) {
-            Ok(()) => self.toasts.push(
-                ToastLevel::Success,
-                s.i18n.t_args(
-                    "settings-exported",
-                    &[("path", &path.display().to_string())],
-                ),
-            ),
-            Err(e) => self.toasts.push(ToastLevel::Error, e.to_string()),
-        }
+        let msg = s.i18n.t_args(
+            "settings-exported",
+            &[("path", &path.display().to_string())],
+        );
+        self.file_work.push(s.runtime.offload(move || {
+            ShellLanded::Written(
+                hs_core::portable::write(&path, &bundle)
+                    .map(|()| msg)
+                    .map_err(|e| e.to_string()),
+            )
+        }));
     }
 
     fn import_settings(&mut self) {
@@ -4342,15 +4442,9 @@ impl HyperStackApp {
         });
     }
 
-    fn import_settings_from(&mut self, path: &std::path::Path, ctx: &egui::Context) {
+    /// A settings file read on the blocking pool, put into the settings.
+    fn import_settings_bundle(&mut self, bundle: hs_core::portable::Bundle, ctx: &egui::Context) {
         let s = self.services.clone();
-        let bundle = match hs_core::portable::read(path) {
-            Ok(b) => b,
-            Err(e) => {
-                self.toasts.push(ToastLevel::Error, e.to_string());
-                return;
-            }
-        };
         let report = {
             let mut settings = s.settings.write();
             let mut keymap = s.shortcuts.write();
@@ -6148,6 +6242,59 @@ mod tests {
         loading_text, logo_bytes, next_on_rail, notification_popup_should_close, rail_order,
         shows_saved_item,
     };
+
+    /// The text of `src` from `from` up to the next `to`.
+    fn region<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+        let start = src.find(from).expect(from);
+        &src[start..start + src[start..].find(to).expect(to)]
+    }
+
+    /// BUG-0166: what a file dialog answers in the shell and in Settings
+    /// (an environment imported or exported, settings exported or
+    /// imported, a snip saved, a logo or a repository icon copied) is
+    /// read, written or copied on the blocking pool, never in the frame.
+    #[test]
+    fn the_shell_reads_and_writes_no_picked_file_in_the_frame() {
+        let app = include_str!("app.rs");
+        for (from, to) in [
+            ("fn take_file_answer(", "fn take_file_work("),
+            ("fn export_settings_to(", "fn import_settings("),
+        ] {
+            let body = region(app, from, to);
+            for call in [
+                "let result = std::fs::read_to_string(&path)",
+                "match std::fs::write(",
+                "match save_png(",
+                "match hs_core::portable::write(",
+                "hs_core::portable::read(path)",
+            ] {
+                assert!(!body.contains(call), "{from} runs {call} in the frame");
+            }
+            assert!(body.contains(".offload(move ||"), "{from} uses the pool");
+        }
+        let create = region(app, "fn create_workspace(", "fn delete_workspace(");
+        assert!(
+            create.contains("source.as_ref(), None)"),
+            "a new workspace's logo is not copied in the frame"
+        );
+        let settings = include_str!("settings_ui.rs");
+        for at in [
+            "\"settings-workspace-logo\",",
+            "\"settings-git-repo-icon\",",
+        ] {
+            let body = region(settings, at, "}),\n");
+            assert!(
+                !body.contains("match hs_core::workspace::set_workspace_icon(")
+                    && !body.contains("match s.git_repos.read().set_icon("),
+                "{at} copies in the frame"
+            );
+            assert!(
+                body.contains("SettingsEffect::FileCopied(")
+                    && body.contains("s.runtime.offload(move ||"),
+                "{at} copies on the pool"
+            );
+        }
+    }
 
     /// BUG-0139: a deleted item closes its own tabs and those under it,
     /// never a neighbour that only shares the start of its key.

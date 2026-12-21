@@ -1152,6 +1152,10 @@ pub struct EditorTool {
     /// Run or Debug, while it saves the dirty documents: a Save As asked
     /// for on the way remembers it, and goes on with it once answered.
     saving_for: Option<UnsavedFor>,
+    /// Run or Debug waiting for a large document's Save As, which writes
+    /// off the UI thread: the path it goes to, and what goes on once it
+    /// is on disk (BUG-0163).
+    after_save_as: Option<(PathBuf, UnsavedFor)>,
     /// The file dialog asked for and what it was for (BUG-0098).
     file_ask: hs_core::file_dialog::FileAsk<EditorAsk>,
     id: egui::Id,
@@ -1218,6 +1222,7 @@ impl EditorTool {
             confirm_close: None,
             confirm_unsaved: None,
             saving_for: None,
+            after_save_as: None,
             file_ask: Default::default(),
             show_column: true,
             is_home: false,
@@ -1508,11 +1513,27 @@ impl EditorTool {
                 }
             }
         }
+        let mut go_on = None;
         for path in written {
             if let Some((pi, di)) = self.find_doc(&path) {
                 let d = &self.projects[pi].docs[di];
                 self.lsp.saved(&path, &d.buf);
             }
+            if self.after_save_as.as_ref().is_some_and(|(p, _)| *p == path) {
+                go_on = self.after_save_as.take().map(|(_, what)| what);
+            }
+        }
+        // A large Save As that Run or Debug was waiting for is on disk.
+        // One that failed was toasted above and leaves it waiting no more:
+        // no document is saving to its path then.
+        if let Some((path, _)) = &self.after_save_as
+            && !self.projects.iter().any(|p| {
+                p.docs
+                    .iter()
+                    .any(|d| d.saving.as_ref().is_some_and(|w| w.path == *path))
+            })
+        {
+            self.after_save_as = None;
         }
         // Last first, so an index stays good while the ones after it go.
         for (pi, di) in closed.into_iter().rev() {
@@ -1531,6 +1552,9 @@ impl EditorTool {
         });
         if gone {
             self.refresh_tree();
+        }
+        if let Some(what) = go_on {
+            self.save_all_then(what, cx);
         }
     }
 
@@ -1989,8 +2013,16 @@ impl EditorTool {
             .set_language(languages::detect(&path.to_string_lossy()));
         d.view.read_only = false;
         d.read_only_reason = None;
-        let ok = self.save(cx);
-        if ok {
+        // A large document is written on the blocking pool, as Save does
+        // (BUG-0163): it is not on disk yet, so this says `false`.
+        let large = off_thread(d.buf.len_chars() as u64);
+        let ok = if large {
+            self.save_soon(cx);
+            false
+        } else {
+            self.save(cx)
+        };
+        if ok || large {
             self.sync_watches();
             if let Some(pi) = self.project_for(&path) {
                 self.projects[pi].index_dirty = true;
@@ -2039,12 +2071,21 @@ impl EditorTool {
         };
         match ask {
             EditorAsk::SaveAs { doc, then } => {
-                if self.save_as_to(doc, path, cx)
-                    && let Some(what) = then
-                {
-                    // Run or Debug was waiting for this file: the other
-                    // dirty documents, then what was asked for.
-                    self.save_all_then(what, cx);
+                let saved = self.save_as_to(doc, path.clone(), cx);
+                if let Some(what) = then {
+                    if saved {
+                        // Run or Debug was waiting for this file: the other
+                        // dirty documents, then what was asked for.
+                        self.save_all_then(what, cx);
+                    } else if self.projects.iter().any(|p| {
+                        p.docs
+                            .iter()
+                            .any(|d| d.saving.as_ref().is_some_and(|w| w.path == path))
+                    }) {
+                        // Being written off the UI thread: go on when it
+                        // has landed (BUG-0163).
+                        self.after_save_as = Some((path, what));
+                    }
                 }
             }
             EditorAsk::Open => self.open_path(path, None, cx),
@@ -5530,6 +5571,32 @@ mod file_tests {
         assert!(!off_thread(OFF_THREAD_BYTES - 1));
         assert!(off_thread(OFF_THREAD_BYTES));
         assert!(off_thread(200 * 1024 * 1024));
+    }
+
+    /// BUG-0163: Save As of a document of `off_thread` size writes it on
+    /// the blocking pool, as Save does, and Run or Debug waiting for it
+    /// goes on once it has landed; a smaller one is written where it is,
+    /// as BUG-0085 decided.
+    #[test]
+    fn a_large_save_as_is_written_off_the_ui_thread() {
+        let src = include_str!("lib.rs");
+        let start = src.find("fn save_active_as(").expect("save_active_as");
+        let end = start + src[start..].find("fn open_file_dialog(").expect("next fn");
+        let body = &src[start..end];
+        assert!(
+            body.contains("off_thread(d.buf.len_chars() as u64)"),
+            "the size decides"
+        );
+        assert!(
+            body.contains("self.save_soon(cx)"),
+            "a large one goes to the pool"
+        );
+        let poll = &src[src.find("fn poll_files(").expect("poll_files")..];
+        let poll = &poll[..poll.find("fn drop_placeholder(").expect("next fn")];
+        assert!(
+            poll.contains("self.save_all_then(what, cx)"),
+            "Run or Debug goes on when the write lands"
+        );
     }
 
     /// What the blocking pool runs: the file read whole into a buffer,

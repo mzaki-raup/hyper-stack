@@ -105,6 +105,10 @@ pub fn render(lines: &[Line]) -> String {
     out
 }
 
+/// A picked `.env` being read and parsed off the UI thread: its path and
+/// lines, or why not.
+type Parsing = hs_core::runtime::Offload<Result<(std::path::PathBuf, Vec<Line>), String>>;
+
 #[derive(Default)]
 pub struct State {
     pub path: Option<std::path::PathBuf>,
@@ -114,24 +118,49 @@ pub struct State {
     /// Keys whose value is shown in the clear this session.
     pub revealed: Vec<String>,
     pub mask: bool,
+    /// The picked file, being read and parsed off the UI thread
+    /// (BUG-0161).
+    reading: Option<Parsing>,
+    /// Save, being written off the UI thread (BUG-0161).
+    saving: Option<crate::util::Writing>,
 }
 
-pub fn open(state: &mut State, path: std::path::PathBuf) {
-    match std::fs::read_to_string(&path) {
-        Ok(text) => {
-            state.lines = parse(&text);
+/// Start reading `path`; it is shown when it has been read.
+pub fn open(state: &mut State, s: &Services, path: std::path::PathBuf) {
+    state.reading = Some(s.runtime.offload(move || {
+        std::fs::read_to_string(&path)
+            .map(|text| (path, parse(&text)))
+            .map_err(|e| e.to_string())
+    }));
+}
+
+/// What the pool answered for an open or a save.
+fn take_answers(state: &mut State) {
+    match crate::util::landed(&mut state.reading) {
+        Some(Ok((path, lines))) => {
+            state.lines = lines;
             state.path = Some(path);
             state.error = None;
             state.dirty = false;
             state.revealed.clear();
         }
-        Err(e) => state.error = Some(e.to_string()),
+        Some(Err(e)) => state.error = Some(e),
+        None => {}
+    }
+    match crate::util::landed(&mut state.saving) {
+        Some(Ok(_)) => state.error = None,
+        Some(Err(e)) => {
+            state.error = Some(e);
+            state.dirty = true;
+        }
+        None => {}
     }
 }
 
 pub fn ui(state: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
     use hs_ui::table::{EditColumn, edit_table};
     use hs_ui::tip::TipExt;
+    take_answers(state);
     // Masking is on until the user turns it off (a .env is usually full
     // of secrets, and this view is as shareable as a screenshot).
     if state.path.is_none() && !state.mask {
@@ -151,7 +180,10 @@ pub fn ui(state: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
                         .pick_file()
                 },
             ) {
-                open(state, p);
+                open(state, s, p);
+            }
+            if state.reading.is_some() || state.saving.is_some() {
+                ui.spinner();
             }
             if let Some(p) = &state.path {
                 ui.add(
@@ -319,13 +351,13 @@ pub fn ui(state: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
                 .clicked()
                 && let Some(p) = state.path.clone()
             {
-                match std::fs::write(&p, render(&state.lines)) {
-                    Ok(()) => {
-                        state.dirty = false;
-                        state.error = None;
-                    }
-                    Err(e) => state.error = Some(e.to_string()),
-                }
+                // Clean now; a failed write marks it dirty again.
+                state.dirty = false;
+                state.saving = Some(crate::util::write_picked(
+                    s,
+                    p,
+                    render(&state.lines).into_bytes(),
+                ));
             }
             if form::button(ui, theme, hs_ui::icons::COPY, &s.t("dt-copy")).clicked() {
                 ui.ctx().copy_text(render(&state.lines));
@@ -339,6 +371,21 @@ mod tests {
     use super::*;
 
     const SAMPLE: &str = "# the database\nDB_HOST=localhost\nexport DB_PASSWORD=\"s3cr3t pw\"\nEMPTY=\n\nAPI_KEY='abc123'\nnot a pair\nPORT=8080\n";
+
+    /// BUG-0161: the page opens and saves through the blocking pool; no
+    /// file is read or written in the frame.
+    #[test]
+    fn the_page_reads_and_writes_no_file_in_the_frame() {
+        let src = include_str!("envfile.rs");
+        let start = src.find("pub fn ui(").expect("the page");
+        let end = src.find("#[cfg(test)]").expect("the tests");
+        let page = &src[start..end];
+        for call in ["std::fs::", "File::open", "File::create"] {
+            assert!(!page.contains(call), "the page calls {call} in the frame");
+        }
+        assert!(page.contains("open(state, s, p)"));
+        assert!(page.contains("util::write_picked("));
+    }
 
     #[test]
     fn a_file_parses_into_pairs_and_keeps_the_rest() {

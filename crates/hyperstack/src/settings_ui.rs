@@ -542,6 +542,10 @@ pub enum SettingsEffect {
     DeleteWorkspace,
     /// The workspace logo changed on disk: drop the cached image.
     WorkspaceLogoChanged,
+    /// A picked file being copied off the UI thread (BUG-0166): the toast
+    /// that says it was, or why not, and whether it is the workspace's
+    /// logo (which the shell then reloads).
+    FileCopied(hs_core::runtime::Offload<Result<String, String>>, bool),
     Toast(hs_core::tool::ToastLevel, String),
     /// Settings → General → Export: the shell confirms the master password
     /// and picks the file.
@@ -818,19 +822,16 @@ fn workspace(
                                     .pick_file()
                             },
                         ) {
-                            match hs_core::workspace::set_workspace_icon(&root, &p) {
-                                Ok(_) => {
-                                    effects.push(SettingsEffect::WorkspaceLogoChanged);
-                                    effects.push(SettingsEffect::Toast(
-                                        hs_core::tool::ToastLevel::Success,
-                                        s.t("settings-workspace-logo-set"),
-                                    ));
-                                }
-                                Err(e) => effects.push(SettingsEffect::Toast(
-                                    hs_core::tool::ToastLevel::Error,
-                                    e.to_string(),
-                                )),
-                            }
+                            // Copied on the blocking pool (BUG-0166).
+                            let (root, done) = (root.clone(), s.t("settings-workspace-logo-set"));
+                            effects.push(SettingsEffect::FileCopied(
+                                s.runtime.offload(move || {
+                                    hs_core::workspace::set_workspace_icon(&root, &p)
+                                        .map(|_| done)
+                                        .map_err(|e| e.to_string())
+                                }),
+                                true,
+                            ));
                         }
                         if let Some(existing) = hs_core::workspace::workspace_icon_file(&root)
                             && form::button(
@@ -8980,16 +8981,19 @@ fn repo_detail(
                             .pick_file()
                     },
                 ) {
-                    match s.git_repos.read().set_icon(&e.id, &src) {
-                        Ok(_) => effects.push(SettingsEffect::Toast(
-                            hs_core::tool::ToastLevel::Success,
-                            s.t("settings-git-repo-icon-set"),
-                        )),
-                        Err(err) => effects.push(SettingsEffect::Toast(
-                            hs_core::tool::ToastLevel::Error,
-                            err.to_string(),
-                        )),
-                    }
+                    // Copied on the blocking pool (BUG-0166).
+                    let (repos, id) = (s.git_repos.clone(), e.id.clone());
+                    let done = s.t("settings-git-repo-icon-set");
+                    effects.push(SettingsEffect::FileCopied(
+                        s.runtime.offload(move || {
+                            repos
+                                .read()
+                                .set_icon(&id, &src)
+                                .map(|_| done)
+                                .map_err(|e| e.to_string())
+                        }),
+                        false,
+                    ));
                 }
                 if image.is_some()
                     && form::button(

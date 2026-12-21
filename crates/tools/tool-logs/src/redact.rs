@@ -130,8 +130,9 @@ impl RuleSet {
 }
 
 /// The compiled rules, ready to mask with. Compiling is done once per
-/// change, never per record.
-#[derive(Default)]
+/// change, never per record. Cloned (cheaply: a `Regex` shares its
+/// program) to mask a save off the UI thread (BUG-0162).
+#[derive(Default, Clone)]
 pub struct Redactor {
     rules: Vec<Regex>,
 }

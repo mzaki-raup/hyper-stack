@@ -107,6 +107,9 @@ pub(crate) enum ImportDone {
     Failed(String),
 }
 pub(crate) type ImportSlot = Arc<Mutex<Option<ImportDone>>>;
+/// A library file being read off the UI thread: its path and text, or why
+/// not (BUG-0164).
+pub(crate) type LibraryRead = hs_core::runtime::Offload<Result<(PathBuf, String), String>>;
 pub(crate) type ExportSlot = Arc<Mutex<Option<Result<PathBuf, String>>>>;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,6 +173,9 @@ pub struct ApiTool {
     /// A URL import in flight for the library tab: the library id and the
     /// slot the runtime fills with the fetched text.
     pub(crate) library_fetch: Option<(String, FetchSlot)>,
+    /// A library's Import File being read off the UI thread (BUG-0164):
+    /// the library id and the file's path and text, or why not.
+    pub(crate) library_reading: Option<(String, LibraryRead)>,
     /// A collection or environment import being read and parsed off the UI
     /// thread; `poll` applies it.
     pub(crate) import_pending: Option<ImportSlot>,
@@ -285,6 +291,7 @@ impl ApiTool {
             history,
             libraries: PackageLibrary::load_all(&api_dir.join("libraries")),
             library_fetch: None,
+            library_reading: None,
             import_pending: None,
             export_pending: None,
             file_ask: Default::default(),
@@ -1330,6 +1337,26 @@ impl ApiTool {
                     if let Some(l) = self.libraries.iter_mut().find(|l| l.id == id) {
                         l.code = text;
                         l.kind = model::LibraryKind::Uploaded;
+                    }
+                    self.save_library(&id, cx);
+                    cx.toast(ToastLevel::Success, cx.services.t("api-library-imported"));
+                }
+                Err(e) => cx.toast(ToastLevel::Error, e),
+            }
+        }
+        // A library's file import was read: keep the text and the path.
+        let read = self
+            .library_reading
+            .as_ref()
+            .and_then(|(id, w)| w.take().map(|r| (id.clone(), r)));
+        if let Some((id, result)) = read {
+            self.library_reading = None;
+            match result {
+                Ok((path, text)) => {
+                    if let Some(l) = self.libraries.iter_mut().find(|l| l.id == id) {
+                        l.code = text;
+                        l.kind = model::LibraryKind::Imported;
+                        l.source = path.display().to_string();
                     }
                     self.save_library(&id, cx);
                     cx.toast(ToastLevel::Success, cx.services.t("api-library-imported"));

@@ -15,9 +15,7 @@ use hs_ui::kv_editor::{KvEditor, KvRow};
 use hs_ui::theme::Theme;
 
 use crate::ApiTool;
-use crate::model::{
-    Auth, AuthKind, BodyKind, Collection, Folder, Item, Kv, LibraryKind, METHODS, Request,
-};
+use crate::model::{Auth, AuthKind, BodyKind, Collection, Folder, Item, Kv, METHODS, Request};
 use crate::send::Exchange;
 use hs_ui::tip::TipExt;
 
@@ -319,7 +317,14 @@ impl ResponseView {
                             .save_file()
                     })
                 {
-                    let _ = std::fs::write(p, &self.raw);
+                    // Written off the UI thread: a response can be large
+                    // (BUG-0164).
+                    let raw = self.raw.clone();
+                    s.runtime.spawn_blocking(move || {
+                        if let Err(e) = std::fs::write(&p, &*raw) {
+                            tracing::warn!("save response body: {e}");
+                        }
+                    });
                 }
             });
         });
@@ -3089,17 +3094,16 @@ pub(crate) fn library_tab(
             .add_filter("JavaScript", &["js", "mjs", "txt"])
             .pick_file()
     }) {
-        match std::fs::read_to_string(&p) {
-            Ok(text) => {
-                let lib = &mut t.libraries[index];
-                lib.code = text;
-                lib.kind = LibraryKind::Imported;
-                lib.source = p.display().to_string();
-                save = true;
-                cx.toast(ToastLevel::Success, s.t("api-library-imported"));
-            }
-            Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
-        }
+        // Read off the UI thread; `poll` keeps the text when it lands
+        // (BUG-0164).
+        t.library_reading = Some((
+            id.to_string(),
+            s.runtime.offload(move || {
+                std::fs::read_to_string(&p)
+                    .map(|text| (p, text))
+                    .map_err(|e| e.to_string())
+            }),
+        ));
     }
     if let Some(url) = fetch_url {
         // The fetch runs on the runtime; `poll` keeps the text when it lands.
@@ -3370,6 +3374,32 @@ pub(crate) fn manage_tab(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0164: Save Response Body and a library's Import File neither
+    /// write nor read the file in the frame.
+    #[test]
+    fn the_body_save_and_library_import_use_no_file_in_the_frame() {
+        let src = include_str!("ui.rs");
+        for (from, to) in [
+            (
+                "fn show(&mut self, ui: &mut egui::Ui, s: &Services",
+                "BodyMode::Pretty => {",
+            ),
+            ("pub(crate) fn library_tab(", "// Manage collection tab"),
+        ] {
+            let start = src.find(from).expect(from);
+            let end = start + src[start..].find(to).expect(to);
+            let body = &src[start..end];
+            for call in [
+                "let _ = std::fs::write",
+                "match std::fs::read_to_string",
+                "File::open",
+                "File::create",
+            ] {
+                assert!(!body.contains(call), "{from} calls {call} in the frame");
+            }
+        }
+    }
 
     /// Every button carries a glyph before its label, and every text field
     /// is `form::line_edit` (CR-0063, CR-0061).

@@ -235,8 +235,57 @@ struct ApiTab<'s> {
     services: &'s hs_core::Services,
     actions: Vec<hs_core::tool::Action>,
     ready: bool,
-    /// The longest the pane took over one frame since `longest` was reset.
+    /// The most CPU time the pane spent on one frame since `longest` was
+    /// reset: the work the tests guard. A wall-clock measure failed them
+    /// on a busy runner, where a frame left waiting read like one that
+    /// worked (BUG-0168).
     longest: std::time::Duration,
+    /// The longest one frame took by the wall clock since `longest` was
+    /// reset; a loose bound that still catches a frame that blocks.
+    longest_wall: std::time::Duration,
+}
+
+/// A frame's wall-clock time may run this far past its work before it
+/// counts as blocked (BUG-0168).
+const BLOCKED: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The CPU time this thread has spent so far, user and kernel, in the
+/// system clock's ticks (15.6 ms on Windows: fine against 100 ms). Where it
+/// cannot be read the wall clock stands in, which only makes the tests
+/// stricter.
+fn thread_cpu() -> std::time::Duration {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+        let zero = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+        // SAFETY: GetCurrentThread returns a pseudo-handle that needs no
+        // closing, and every pointer is to a FILETIME on this stack.
+        let ok = unsafe {
+            GetThreadTimes(
+                GetCurrentThread(),
+                &mut created,
+                &mut exited,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        if ok != 0 {
+            let ticks =
+                |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+            // FILETIME counts 100 ns ticks.
+            return std::time::Duration::from_nanos((ticks(kernel) + ticks(user)) * 100);
+        }
+    }
+    WALL_START.with(|start| start.elapsed())
+}
+
+thread_local! {
+    static WALL_START: std::time::Instant = std::time::Instant::now();
 }
 
 /// About 16 MB of JSON on one line, as a server sends it. Each item
@@ -300,9 +349,10 @@ fn open_tab<'s>(s: &'s hs_core::Services, url: &str) -> egui_kittest::Harness<'s
                     actions: &mut st.actions,
                     is_home: false,
                 };
-                let started = Instant::now();
+                let (started, worked) = (Instant::now(), thread_cpu());
                 st.tool.ui(ui, &mut cx);
-                st.longest = st.longest.max(started.elapsed());
+                st.longest = st.longest.max(thread_cpu().saturating_sub(worked));
+                st.longest_wall = st.longest_wall.max(started.elapsed());
             },
             ApiTab {
                 tool,
@@ -310,6 +360,7 @@ fn open_tab<'s>(s: &'s hs_core::Services, url: &str) -> egui_kittest::Harness<'s
                 actions: Vec::new(),
                 ready: false,
                 longest: Duration::ZERO,
+                longest_wall: Duration::ZERO,
             },
         );
     // The first frames lay the pane out and fill the font atlas.
@@ -353,6 +404,7 @@ fn send_and_wait(h: &mut egui_kittest::Harness<'_, ApiTab<'_>>) {
         };
         assert!(st.tool.run_command("api.send", &mut cx));
         st.longest = Duration::ZERO;
+        st.longest_wall = Duration::ZERO;
     }
     let deadline = Instant::now() + Duration::from_secs(60);
     while h.query_all_by_label_contains("200 OK").count() == 0 && Instant::now() < deadline {
@@ -385,11 +437,17 @@ fn a_large_response_is_taken_in_without_holding_the_frame() {
     let url = serve(big_json().into_bytes(), "application/json");
     let mut h = open_tab(s, &url);
     send_and_wait(&mut h);
-    let longest = h.state().longest;
-    eprintln!("the longest frame while a 16 MB response came in: {longest:?}");
+    let (longest, wall) = (h.state().longest, h.state().longest_wall);
+    eprintln!(
+        "the longest frame while a 16 MB response came in: {longest:?} of work, {wall:?} by the clock"
+    );
     assert!(
         longest < Duration::from_millis(100),
-        "the pane held a frame {longest:?} while a 16 MB response came in"
+        "the pane worked {longest:?} on a frame while a 16 MB response came in"
+    );
+    assert!(
+        wall < BLOCKED,
+        "a frame took {wall:?} by the clock while a 16 MB response came in: it blocked"
     );
     // The history entry is written off the frame, and it is written.
     fn history_file(dir: &std::path::Path) -> Option<std::path::PathBuf> {
@@ -443,15 +501,22 @@ fn every_view_of_a_large_response_is_drawn_without_holding_the_frame() {
     send_and_wait(&mut h);
     for key in ["api-body-raw", "api-body-preview", "api-body-pretty"] {
         h.state_mut().longest = Duration::ZERO;
+        h.state_mut().longest_wall = Duration::ZERO;
         h.get_by_label(&s.t(key)).click();
         for _ in 0..5 {
             h.step();
         }
-        let longest = h.state().longest;
-        eprintln!("the longest frame of a 16 MB response's {key}: {longest:?}");
+        let (longest, wall) = (h.state().longest, h.state().longest_wall);
+        eprintln!(
+            "the longest frame of a 16 MB response's {key}: {longest:?} of work, {wall:?} by the clock"
+        );
         assert!(
             longest < Duration::from_millis(100),
-            "the pane held a frame {longest:?} drawing {key} of a 16 MB response"
+            "the pane worked {longest:?} on a frame drawing {key} of a 16 MB response"
+        );
+        assert!(
+            wall < BLOCKED,
+            "a frame took {wall:?} by the clock drawing {key} of a 16 MB response: it blocked"
         );
         let texts = painted_texts(&h);
         let most = texts.iter().map(|t| t.chars().count()).max().unwrap_or(0);

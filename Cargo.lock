@@ -4307,6 +4307,7 @@ dependencies = [
  "tool-terminal",
  "tool-tracker",
  "tracing",
+ "windows-sys 0.61.2",
  "winresource",
  "wry",
 ]

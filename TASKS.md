@@ -150,13 +150,27 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.22.10
+Version : v0.22.11
 Features : FEAT-0179
-Bugs : BUG-0167
+Bugs : BUG-0168
 Change Request : CR-0115
 ```
 
 ---
+
+## v0.22.11 — In-Progress
+
+> Found 2026-12-22: release run 870 failed on two timing tests; the owner: "File and fix the tests".
+
+### BUG-0168 · Tests: the API Client's frame-time tests fail on a busy runner
+- **State:** In-Progress · **Spec:** .claude/rules/testing.md; .claude/rules/async-and-jobs.md (*The UI thread never blocks*)
+- **Source:** release run 870 (2026-12-22, on main c8e7d433, whose code passed CI run 869): `a_large_response_is_taken_in_without_holding_the_frame` measured 148 ms and `every_view_of_a_large_response_is_drawn_without_holding_the_frame` 825 ms for the Preview, against 100 ms. The first had failed CI run 3109 the same way (127 ms). On this machine, three runs of the whole test binary measure 7-14 ms and 8-11 ms; the binary took 7.98 s in run 870 against 2.7-2.9 s here, so the runner (this desktop) was loaded
+- **Scope:** each test times one frame by the wall clock, so a frame the scheduler leaves waiting reads like a frame that worked. The fix measures what the tests guard - work on the UI thread - so that load on the machine does not fail them
+- [x] Found: release run 870's log (above)
+- [x] Test: the two tests measure the frame's work, and still fail on the work BUG-0128 and BUG-0129 removed — each frame's CPU time from `GetThreadTimes` against 100 ms, and its wall-clock time against 2 s for a frame that blocks (the owner, 2026-12-22: "Yes, time CPU work"). Probed with a temporary hook on one frame: 150 ms of busy work failed the test ("the pane worked 156.25ms"); a 500 ms sleep passed (15.6 ms of work, 510 ms by the clock)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2,550 passed) · deny · --self-test
+- [ ] CI and the release pass
+- [x] Docs: CHANGELOG · GOTCHAS
 
 ## v0.22.10 — Done 2026-12-22
 
@@ -1069,7 +1083,7 @@ Change Request : CR-0115
 - [x] Docs: CHANGELOG · GOTCHAS — 2026-12-04
 
 
-## v0.19.0 — In-Progress
+## v0.19.0 — Done 2026-12-18
 
 > **Cassandra and ScyllaDB in the NoSQL activity**, depth-programme
 > phase I. Spec `docs/tools/nosql.md` (*Cassandra / ScyllaDB*); the

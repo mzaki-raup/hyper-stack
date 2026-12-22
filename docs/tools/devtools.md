@@ -27,7 +27,9 @@ Secret fields carry two helpers from `hs_ui::varpeek`:
   until **Reveal**, and a locked vault is reported instead of a value.
 
 Every output box (`util::output`) has Copy and **Download…**, which saves
-the text as a `.json`, `.xml` or `.txt` file named after the box.
+the text as a `.json`, `.xml` or `.txt` file named after the box. A text
+longer than 20,000 characters shows its first 20,000, with a note under
+the box; Copy and Download take all of it (BUG-0167).
 
 Values are expanded when a utility runs (`Services::expand`: `{{}}`
 substitution through the environment chain, then `secret:<id>` resolution

@@ -150,13 +150,28 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.22.9
+Version : v0.22.10
 Features : FEAT-0179
-Bugs : BUG-0166
+Bugs : BUG-0167
 Change Request : CR-0115
 ```
 
 ---
+
+## v0.22.10 — Done 2026-12-22
+
+> Found 2026-12-21 making BUG-0082's App check; the owner: "File and fix".
+
+### BUG-0167 · Devtools: a large output holds the window for seconds each time it changes
+- **State:** Completed · **Spec:** .claude/rules/async-and-jobs.md (*The UI thread never blocks*); docs/tools/devtools.md
+- **Source:** BUG-0082's App check, 2026-12-21 (debug build, a scratch data folder): Base64 → Encode a File on a 5 MB file; the log said `the UI thread was held 6955 ms by devtools pane` when the file landed, 4229 ms when URL-Safe Alphabet was ticked and 6365 ms when it was picked again with No Padding
+- **Scope:** every Devtools output box (`util::output`) copied its whole text into a `TextEdit` on every frame, and egui laid all of it out again whenever it changed - two boxes of about 7 MB each for a 5 MB file's Base64 and data URI. The box shows the first 20,000 characters of a longer text and says so; Copy and Download still take the whole text
+- [x] Found in the running app (above)
+- [x] Test: a box of millions of characters is drawn in one quick frame, with at most 20,000 characters handed to the painter and the note shown — `a_long_output_is_drawn_by_its_first_part`; it failed first with "7000000 characters handed to the painter"
+- [x] Fix: as the scope says
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2,550 passed) · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — Base64 → Encode a File on a 5 MB file, then each option: the note shown, Copy takes the whole text, the log has no `stall` line for the pane. 2026-12-22, debug build: "Showing the first 20,000 characters. Copy and Download take all of it." under the box; URL-Safe Alphabet and No Padding each changed it; Copy put 6,990,507 characters on the clipboard, equal to PowerShell's encoding; the log had no `stall` line
+- [x] Docs: CHANGELOG · GOTCHAS · docs/tools/devtools.md
 
 ## v0.22.9 — In-Progress
 
@@ -1688,7 +1703,7 @@ Change Request : CR-0115
 - **Scope:** the Encode page copied the whole file, encoded it, and encoded it again for the data URI on every frame it was shown, with no limit on the file's size. The two outputs are made when the file, the text or an option changes (`encode_key`, with a count of picked files standing for the file) and kept (`encode_outputs`)
 - [x] Test: `the_encode_outputs_follow_the_flavour`, `the_encode_key_changes_with_the_input_and_the_options_only`
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir ./tmp-data` — a file of some megabytes picked in Base64 → Encode: the page scrolls freely; the options change the output
+- [x] App: `--data-dir ./tmp-data` — a file of some megabytes picked in Base64 → Encode: the page scrolls freely; the options change the output. 2026-12-21/22, a 5,242,880-byte random file: the page and its output scroll freely; URL-Safe Alphabet turns `+` `/` into `-` `_` and No Padding drops the `=`, the output matching PowerShell's encoding. The check found BUG-0167 (each change held the window 4-7 s); checked again on its fix, with no `stall` line
 - [x] Docs: CHANGELOG · GOTCHAS
 - **Notes:** **Tried again 2026-12-11, still open:** picking a file needs the Windows file dialog, which the background driver cannot reach; the request to control the app's window went unanswered twice, so the check was not made. Gate green 2026-12-02 on the final code: fmt, clippy -D warnings, test --workspace -j 4, deny, release build, --self-test. **App box open:** a file was not picked in Base64 → Encode on screen in this pass (it goes through the native file dialog); the two tests cover the outputs and when they are made again. **Closed by the owner, 2026-12-02** ("Close all item that already finished/completed from v0.7.3"): the work is built and shipped. The App box stays open: a file was not picked in Base64 → Encode on screen (it goes through the native file dialog).
 

@@ -946,6 +946,12 @@ services:
     profiles: [mail]
     ports: ["${SMTP4DEV_PORT:-5080}:80", "${SMTP4DEV_SMTP_PORT:-2525}:25"]
     mem_limit: 384m
+    # A second mailbox beside Default, so the Email activity's Mailbox
+    # picker has one to pick (FEAT-0152). Mail to *@sales.bench.test lands
+    # in it; everything else stays in Default.
+    environment:
+      ServerOptions__Mailboxes__0__Name: Sales
+      ServerOptions__Mailboxes__0__Recipients: "*@sales.bench.test"
   inbucket:
     <<: *defaults
     image: inbucket/inbucket:latest

@@ -895,6 +895,9 @@ docker compose --profile mail up -d
   (`한국어 제목 테스트`) with a short Korean body. Seven messages per
   catcher; Inbucket files them by recipient, so `ada`'s mailbox holds all
   seven and `barbara`, `dennis` and `linus` hold the meeting.
+- smtp4dev has two mailboxes: Default, and Sales for mail to
+  `*@sales.bench.test` (set in docker-compose.yml). The seed sends to
+  Default only; send one to Sales by hand to see it in the picker.
 - Measured on 2026-12-04 after seeding: about 190 MB for all five
   (smtp4dev 113 MB of it).
 

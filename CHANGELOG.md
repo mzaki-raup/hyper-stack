@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Fixed
+
+- Devtools: an output box of a long text (a 5 MB file's Base64) shows its first 20,000 characters and says so, instead of holding the window for seconds each time it changes; Copy and Download still take all of it (BUG-0167).
 
 ## 0.175.10 — 2026-12-21
 

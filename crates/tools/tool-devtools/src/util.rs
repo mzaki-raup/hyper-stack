@@ -102,15 +102,33 @@ pub fn output(
                 }
             }
         }
-        let mut shown = text.to_string();
-        ui.add(
-            egui::TextEdit::multiline(&mut shown)
-                .font(egui::TextStyle::Monospace)
-                .desired_width(f32::INFINITY)
-                .desired_rows(rows),
-        );
+        text_box(ui, theme, text, rows, &s.t("dt-output-cut"));
         ui.add_space(hs_ui::form::ROW_GAP);
     });
+}
+
+/// The most characters an output box shows; Copy and Download take all
+/// of them (BUG-0167).
+const OUTPUT_CHARS: usize = 20_000;
+
+/// The read-only box of [`output`]; `cut_note` is said under it when the
+/// text is too long to show whole.
+fn text_box(ui: &mut egui::Ui, theme: &Theme, text: &str, rows: usize, cut_note: &str) {
+    // Only the first part of a long text is copied and laid out: egui lays
+    // a text out whole, and a 5 MB file's Base64 held the window for
+    // seconds each time it changed (BUG-0167).
+    let cut = text.char_indices().nth(OUTPUT_CHARS).map(|(at, _)| at);
+    let mut shown = text[..cut.unwrap_or(text.len())].to_string();
+    ui.add(
+        egui::TextEdit::multiline(&mut shown)
+            .font(egui::TextStyle::Monospace)
+            .desired_width(f32::INFINITY)
+            .desired_rows(rows),
+    );
+    if cut.is_some() {
+        ui.add_space(hs_ui::form::ROW_GAP);
+        hs_ui::form::hint(ui, theme, cut_note);
+    }
 }
 
 /// A multi-line input with a hint; `{{variables}}` in it get a peek button.
@@ -363,5 +381,60 @@ mod tests {
             }
             assert!(right <= edge + 0.5, "the row runs to {right}, past {edge}");
         }
+    }
+
+    /// BUG-0167: an output of millions of characters (a 5 MB file's
+    /// Base64) was copied and laid out whole, holding the window for
+    /// seconds each time it changed. The box hands the painter its first
+    /// part only, says so, and draws in a quick frame.
+    #[test]
+    fn a_long_output_is_drawn_by_its_first_part() {
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let theme = Theme::dark();
+        let ctx = egui::Context::default();
+        let long = "QUJD".repeat(1_750_000);
+        let note = "Showing the first part";
+        let mut slowest = std::time::Duration::ZERO;
+        let mut painted = Vec::new();
+        for _ in 0..3 {
+            let started = std::time::Instant::now();
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                text_box(ui, &theme, &long, 6, note);
+            });
+            slowest = slowest.max(started.elapsed());
+            painted.clear();
+            for s in &out.shapes {
+                texts(&s.shape, &mut painted);
+            }
+        }
+        let most = painted.iter().map(|t| t.chars().count()).max().unwrap_or(0);
+        assert!(
+            most <= OUTPUT_CHARS,
+            "{most} characters handed to the painter"
+        );
+        assert!(
+            painted.iter().any(|t| t.contains(note)),
+            "the box says it shows the first part"
+        );
+        assert!(
+            slowest < std::time::Duration::from_millis(100),
+            "a frame of the box took {slowest:?}"
+        );
+        // A short text is shown whole, with no note.
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            text_box(ui, &theme, "aGk/Pg==", 6, note);
+        });
+        painted.clear();
+        for s in &out.shapes {
+            texts(&s.shape, &mut painted);
+        }
+        assert!(painted.iter().any(|t| t == "aGk/Pg=="));
+        assert!(!painted.iter().any(|t| t.contains(note)));
     }
 }

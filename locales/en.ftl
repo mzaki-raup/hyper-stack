@@ -2908,6 +2908,7 @@ dt-format-detected = Read as { $language }.
 dt-format-not-json = This is not valid JSON: { $error }
 dt-format-not-xml = This is not well-formed XML: a tag is left open, or the tags do not nest.
 dt-copy = Copy
+dt-output-cut = Showing the first 20,000 characters. Copy and Download take all of it.
 dt-input = Input
 dt-result = Result
 dt-encrypt = Encrypt

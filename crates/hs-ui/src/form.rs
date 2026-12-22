@@ -2101,6 +2101,39 @@ mod tests {
         }
     }
 
+    /// BUG-0141: a list opened from a field in a dialog was drawn behind
+    /// the dialog - in the running app the dialog came to the front over
+    /// the list it had opened. Here the dialog is brought to the front on
+    /// every frame, and the list is still what is drawn at its rows.
+    #[test]
+    fn a_list_opened_in_a_dialog_stays_above_it() {
+        use egui_kittest::kittest::Queryable;
+        let theme = Theme::dark();
+        let options = vec!["Application".to_string(), "System".to_string()];
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .build_ui_state(
+                move |ui, st: &mut (String, Option<egui::LayerId>)| {
+                    let modal = egui::Modal::new(egui::Id::new("bug-0141")).show(ui.ctx(), |ui| {
+                        ui.set_width(360.0);
+                        pick_field(ui, &theme, &mut st.0, &options, "Log");
+                        ui.layer_id()
+                    });
+                    ui.ctx().move_to_top(modal.inner);
+                    st.1 = Some(modal.inner);
+                },
+                (String::new(), None),
+            );
+        h.run_steps(3);
+        h.get_by_label(crate::icons::CARET_DOWN).click();
+        h.run_steps(4);
+        let row = h.get_by_label("System").rect().center();
+        let dialog = h.state().1.expect("the dialog was drawn");
+        let top = h.ctx.layer_id_at(row);
+        assert!(top.is_some(), "something is drawn at the list's row");
+        assert_ne!(top, Some(dialog), "the dialog is drawn over its list");
+    }
+
     #[test]
     fn typed_lists_are_normalised_on_toggle() {
         assert_eq!(toggle_list_item(" a ,, b,", "c"), "a, b, c");

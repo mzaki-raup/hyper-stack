@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Changed
+
+- Bench kit: smtp4dev has a second mailbox, Sales, for mail to `*@sales.bench.test`, so the Email activity's Mailbox picker has one to pick (FEAT-0152).
 
 ## 0.175.11 — 2026-12-22
 

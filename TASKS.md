@@ -1083,7 +1083,7 @@ Change Request : CR-0115
 - [x] Docs: CHANGELOG · GOTCHAS — 2026-12-04
 
 
-## v0.19.0 — In-Progress
+## v0.19.0 — Done 2026-12-18
 
 > **Cassandra and ScyllaDB in the NoSQL activity**, depth-programme
 > phase I. Spec `docs/tools/nosql.md` (*Cassandra / ScyllaDB*); the

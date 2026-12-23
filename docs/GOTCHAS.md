@@ -997,6 +997,8 @@ Known mistakes and their fixes. Read the section for your area before starting w
   `.`, camelCase) and match whole words for short ones (`PASS`, `PWD`,
   `KEY`) and substrings only for unambiguous ones (`PASSWORD`,
   `SECRET`, `TOKEN`); test with both lists (owner's report, 2026-11-07).
+- **A rule written for one kind of connection is a rule missing from the others.** Use Saved Credential read a credential's kind (password, token, API key) for Elasticsearch only, where the review had found it; every other connection's token read as a password, was offered to every form and was saved as a password with no user (BUG-0169, found on the bench when a Forgejo token was copied). When a fix names one kind, look for every other kind that keeps the same field - here every profile with a `service_auth::Credential`, the Queue's own `auth`, and a cluster's token. A check against a server that answers without a sign-in proves nothing about a credential: the bench Forgejo and Redmine serve their demo data anonymously, so read the server's own log for who signed in, or use one that refuses (the bench Jenkins).
+
 ## Cross-Platform
 
 - **A folder name that differs only in case is the same folder.** NTFS and APFS compare names without case, so `Work` and `work` collide on disk. Name-clash checks for anything written to the file system must ignore case - `hs_core::storage::unique_name` does. The older copies in `tool-devtools::snippets::unique_name` (case-sensitive) and `tool-api::model::next_copy_name` are for names that never become paths.

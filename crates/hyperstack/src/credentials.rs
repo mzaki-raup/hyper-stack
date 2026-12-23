@@ -70,8 +70,9 @@ pub struct Row {
     /// Key material that is not itself a secret: the SSH key file.
     pub key: String,
     /// What kind of credential the secret is, where the profile says so
-    /// (`password`, `token`, `api-key`): an Elasticsearch profile's. Empty
-    /// for every source that keeps a user and a password and no kind.
+    /// (`password`, `token`, `api-key`, `ntlm`): every connection that
+    /// keeps a `service_auth::Credential`. Empty for every source that
+    /// keeps a user and a password and no kind.
     pub auth: String,
 }
 
@@ -141,42 +142,49 @@ pub fn row(profile: &ConnectionProfile) -> Option<Row> {
             r.host = v.url;
             r.user = v.credential.user;
             r.password = Password::read(&v.credential.secret);
+            r.auth = v.credential.auth;
         }
         kind if hs_core::connections::is_tracker_kind(kind) => {
             let v = tool_tracker::profile::TrackerFields::from_table(kind, f);
             r.host = v.url;
             r.user = v.credential.user;
             r.password = Password::read(&v.credential.secret);
+            r.auth = v.credential.auth;
         }
         kind if hs_core::connections::is_email_kind(kind) => {
             let v = tool_email::profile::EmailFields::from_table(kind, f);
             r.host = v.url;
             r.user = v.credential.user;
             r.password = Password::read(&v.credential.secret);
+            r.auth = v.credential.auth;
         }
         kind if hs_core::connections::is_etl_kind(kind) => {
             let v = tool_etl::server::profile::HopFields::from_table(f);
             r.host = v.url;
             r.user = v.credential.user;
             r.password = Password::read(&v.credential.secret);
+            r.auth = v.credential.auth;
         }
         kind if hs_core::connections::is_analytics_kind(kind) => {
             let v = tool_analytics::profile::AnalyticsFields::from_table(kind, f);
             r.host = v.url;
             r.user = v.credential.user;
             r.password = Password::read(&v.credential.secret);
+            r.auth = v.credential.auth;
         }
         kind if hs_core::connections::is_queue_kind(kind) => {
             let v = tool_queue::profile::QueueFields::from_table(kind, f);
             r.host = v.address;
             r.user = v.user;
             r.password = Password::read(&v.secret);
+            r.auth = v.auth;
         }
         kind if hs_core::connections::is_idm_kind(kind) => {
             let v = tool_idm::profile::IdmFields::from_table(kind, f);
             r.host = v.url;
             r.user = v.credential.user;
             r.password = Password::read(&v.credential.secret);
+            r.auth = v.credential.auth;
         }
         "s3" => {
             let v = hs_core::objstore::profile::S3Fields::from_table(f);
@@ -207,6 +215,7 @@ pub fn row(profile: &ConnectionProfile) -> Option<Row> {
             };
             r.user = v.impersonate_user;
             r.password = Password::read(&v.token);
+            r.auth = "token".into();
             r.key_secret = vault_only(&v.kubeconfig_inline);
         }
         kind if hs_core::connections::is_container_kind(kind) => {
@@ -298,12 +307,30 @@ pub fn rows_from(
 }
 
 /// Whether a saved credential is offered to a connection of `kind` in Use
-/// Saved Credential: like for like. A row that says it is a token or an
-/// API key is offered only where the kind it is travels with it - an
-/// Elasticsearch profile, whose credential takes the saved one's kind
-/// ([`apply`]); everywhere else it would be sent as a password.
+/// Saved Credential: like for like. A token or an API key is offered only
+/// to a kind that takes one as such, and a password only where a password
+/// signs in - anywhere else [`apply`] could only write it as something it
+/// is not (BUG-0169). What a kind takes is asked of the kind itself: the
+/// credential is written into an empty profile of it and read back.
 pub fn offered(row: &Row, kind: &str) -> bool {
-    kind == "elasticsearch" || matches!(row.auth.as_str(), "" | "password")
+    let auth = match row.auth.as_str() {
+        "" => "password",
+        "none" => return false,
+        a => a,
+    };
+    let mut probe = ConnectionProfile {
+        kind: kind.to_string(),
+        ..Default::default()
+    };
+    if !apply(&mut probe, auth, "", "secret:0") {
+        return false;
+    }
+    match self::row(&probe) {
+        // A kind that keeps no credential kind takes a user and a password.
+        Some(r) if r.auth.is_empty() => auth == "password",
+        Some(r) => r.auth == auth,
+        None => false,
+    }
 }
 
 /// Write a user and a password reference into a profile, in the fields its
@@ -312,18 +339,19 @@ pub fn offered(row: &Row, kind: &str) -> bool {
 /// keeps no user and password.
 ///
 /// `auth` is the saved credential's kind ([`Row::auth`]; empty reads as a
-/// password). An Elasticsearch profile takes it with the secret, so a
-/// password reused on a profile set to API Key is not sent as an API key.
-/// The other kinds keep the kind they had, as before.
+/// password). A profile that keeps a credential kind takes it with the
+/// secret, so a token is not saved as a password, nor a password reused
+/// on a profile set to API Key sent as an API key (BUG-0169).
 pub fn apply(profile: &mut ConnectionProfile, auth: &str, user: &str, secret: &str) -> bool {
     let f = &mut profile.fields;
-    // A credential with no kind yet signs in with a password.
+    // A saved credential with no kind signs in with a password.
     let set = |c: &mut hs_core::service_auth::Credential| {
         c.user = user.to_string();
         c.secret = secret.to_string();
-        if c.auth.is_empty() || c.auth == "none" {
-            c.auth = "password".into();
-        }
+        c.auth = match auth {
+            "" | "none" => "password".into(),
+            a => a.to_string(),
+        };
     };
     match profile.kind.as_str() {
         "ssh" => {
@@ -395,6 +423,10 @@ pub fn apply(profile: &mut ConnectionProfile, auth: &str, user: &str, secret: &s
             let mut v = tool_queue::profile::QueueFields::from_table(kind, f);
             v.user = user.to_string();
             v.secret = secret.to_string();
+            v.auth = match auth {
+                "" | "none" => "password".into(),
+                a => a.to_string(),
+            };
             v.write_into(f);
         }
         "s3" => {
@@ -549,6 +581,72 @@ mod tests {
         .expect("listed");
         assert_eq!(db.auth, "");
         assert!(offered(&db, "ssh") && offered(&db, "elasticsearch"));
+    }
+
+    /// A token or an API key kept by any connection says what it is, is
+    /// offered only to a kind that takes that kind of credential, and is
+    /// saved as one - never as a password with no user (BUG-0169).
+    #[test]
+    fn a_reused_token_or_api_key_keeps_its_kind_on_every_connection() {
+        let saved = |kind: &str, auth: &str| {
+            let table = if hs_core::connections::is_automation_kind(kind) {
+                "automation"
+            } else {
+                "tracker"
+            };
+            row(&profile(
+                kind,
+                &format!(
+                    "[{table}]\nurl = \"http://h\"\nauth = \"{auth}\"\nuser = \"\"\nsecret = \"secret:01SRC\"\n"
+                ),
+            ))
+            .expect("listed")
+        };
+        let token = saved("forgejo-issues", "token");
+        assert_eq!(token.auth, "token", "the row says it is a token");
+        assert!(offered(&token, "forgejo-actions") && offered(&token, "jenkins"));
+        assert!(offered(&token, "elasticsearch"));
+        for kind in ["redmine", "puppet", "ssh", "db", "s3"] {
+            assert!(!offered(&token, kind), "{kind} takes no token");
+        }
+        let mut p = profile("forgejo-actions", "");
+        assert!(apply(&mut p, &token.auth, &token.user, "secret:01COPY"));
+        let c =
+            tool_automation::profile::AutomationFields::from_table(&p.kind, &p.fields).credential;
+        assert_eq!(
+            (c.auth.as_str(), c.secret.as_str()),
+            ("token", "secret:01COPY"),
+            "a token is saved as a token"
+        );
+
+        let key = saved("redmine", "api-key");
+        assert_eq!(key.auth, "api-key");
+        assert!(offered(&key, "redmine") && offered(&key, "gitlab-ci"));
+        assert!(!offered(&key, "forgejo-issues") && !offered(&key, "jenkins"));
+
+        // A broker keeps a kind too: a reused password is one it signs in
+        // with, not a user and secret left beside `auth = "none"`.
+        let mut p = profile("rabbitmq", "");
+        assert!(apply(&mut p, "", "ada", "secret:01COPY"));
+        let q = row(&p).expect("listed");
+        assert_eq!(q.auth, "password");
+        assert!(offered(&q, "ssh") && offered(&token, "nats"));
+        // A cluster's token is a token.
+        let k8s = row(&profile("k8s", "[container]\ntoken =\"secret:01K8S\"\n")).expect("listed");
+        assert!(offered(&k8s, "jenkins") && !offered(&k8s, "db"));
+
+        // A password goes where a password is taken, as before - and not
+        // to a kind that signs in with a token only. Reused on a form set
+        // to Token it is saved as a password.
+        let password = saved("redmine", "password");
+        assert_eq!(password.auth, "password");
+        assert!(offered(&password, "jenkins") && offered(&password, "ssh"));
+        assert!(!offered(&password, "github-actions"));
+        let mut p = profile("jenkins", "[automation]\nauth = \"token\"\n");
+        assert!(apply(&mut p, &password.auth, "ada", "secret:01COPY"));
+        let c =
+            tool_automation::profile::AutomationFields::from_table(&p.kind, &p.fields).credential;
+        assert_eq!(c.auth, "password");
     }
 
     /// A sign-in in a hand-written profile's address is not shown on the

@@ -49,6 +49,11 @@ look for it in `crates/hs-ui/src/` first.
   (BUG-0136, BUG-0140), and never a bare `ui.horizontal`, which puts
   the buttons at the left; a list action in a dialog (Add Rule) is a
   row of its own above it (BUG-0157).
+- **A dropdown shows every row it has room for:** a dropdown whose list
+  can be longer the next time it is opened (saved connections, anything
+  the user adds to) is a `form::growing_combo`, never a bare
+  `egui::ComboBox`, which keeps the height of its first opening and
+  hides the rows added since below its edge (BUG-0170).
 - **A label is shown whole:** a button or card that shrinks to fit a row
   never goes narrower than its longest label; past that the row wraps.
   An ellipsis is only for user data that can be any length, never for

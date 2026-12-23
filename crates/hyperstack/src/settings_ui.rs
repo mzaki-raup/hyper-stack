@@ -5602,7 +5602,8 @@ fn reuse_credential_pick(
 ) -> Option<crate::credentials::Row> {
     use crate::credentials::Password;
     let mut picked = None;
-    egui::ComboBox::from_id_salt("conn-reuse-credential")
+    // The list is as long as the connections saved so far (BUG-0170).
+    form::growing_combo(ui, egui::Id::new("conn-reuse-credential"))
         .width(form::FIELD_MIN_WIDTH)
         .selected_text(s.t("conn-reuse-credential-pick"))
         .show_ui(ui, |ui| {

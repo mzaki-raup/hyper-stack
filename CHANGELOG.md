@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Fixed
+
+- **Use Saved Credential shows every connection** (BUG-0170): the list kept the height of its first opening, so a connection saved after that was below its edge with no scroll bar in view. Each opening is now measured afresh (`hs_ui::form::growing_combo`).
 
 ## 0.175.12 — 2026-12-23
 

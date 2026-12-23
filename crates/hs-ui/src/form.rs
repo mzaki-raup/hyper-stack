@@ -1757,6 +1757,29 @@ pub fn mark_combo<R>(
     r
 }
 
+/// A dropdown for a list that can be longer the next time it is opened
+/// (saved connections, anything the user adds to).
+///
+/// egui keeps a popup's size from one opening to the next and gives the
+/// list inside only that much room, so a list that has grown since is cut
+/// at its old height, its new rows below the edge with no scroll bar in
+/// view (BUG-0170). Every opening here is a popup of its own - `salt` and
+/// a count of the openings so far - and is measured afresh. Each opening
+/// leaves one small area record in egui's memory.
+pub fn growing_combo(ui: &egui::Ui, base: egui::Id) -> egui::ComboBox {
+    let key = ui.make_persistent_id(base).with("opening");
+    let (mut opening, was_open): (u64, bool) = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+    let open = egui::ComboBox::is_open(
+        ui.ctx(),
+        ui.make_persistent_id(egui::IdSalt::new(base.with(opening))),
+    );
+    if was_open && !open {
+        opening += 1;
+    }
+    ui.data_mut(|d| d.insert_temp(key, (opening, open)));
+    egui::ComboBox::from_id_salt(base.with(opening))
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -2132,6 +2155,46 @@ mod tests {
         let top = h.ctx.layer_id_at(row);
         assert!(top.is_some(), "something is drawn at the list's row");
         assert_ne!(top, Some(dialog), "the dialog is drawn over its list");
+    }
+
+    /// BUG-0170: a dropdown opened with five rows and opened again with
+    /// six showed five - egui kept the first opening's height, and the
+    /// sixth row was below the list's edge. The second opening shows
+    /// every row.
+    #[test]
+    fn a_dropdown_reopened_with_more_rows_shows_them_all() {
+        use egui_kittest::kittest::Queryable;
+        // (rows in the list, height of the list's visible part)
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .build_ui_state(
+                |ui, st: &mut (usize, f32)| {
+                    growing_combo(ui, egui::Id::new("bug-0170"))
+                        .selected_text("Pick")
+                        .show_ui(ui, |ui| {
+                            st.1 = ui.clip_rect().height();
+                            for i in 0..st.0 {
+                                ui.label(format!("Row {i}"));
+                            }
+                        });
+                },
+                (5, 0.0),
+            );
+        h.run_steps(3);
+        h.get_by_role(egui::accesskit::Role::ComboBox).click();
+        h.run_steps(4);
+        let five = h.state().1;
+        assert!(five > 0.0, "the list opened");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        h.state_mut().0 = 6;
+        h.get_by_role(egui::accesskit::Role::ComboBox).click();
+        h.run_steps(4);
+        let six = h.state().1;
+        assert!(
+            six > five + 10.0,
+            "six rows are given more room than five: {six} against {five}"
+        );
     }
 
     #[test]

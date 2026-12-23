@@ -158,19 +158,21 @@ Change Request : CR-0115
 
 ---
 
-## v0.22.15 — In-Progress
+## v0.22.15 — Done 2026-12-24
+
+> **Shipped in:** app v0.175.15, 2026-12-24
 
 > Found 2026-12-23 by FEAT-0177's app check on the bench server.
 
 ### BUG-0172 · Containers: a sudo refusal from sudo-rs is shown raw
-- **State:** In-Progress · **Spec:** docs/tools/containers.md (§10.3a, over SSH through sudo)
+- **State:** Completed · **Spec:** docs/tools/containers.md (§10.3a, over SSH through sudo)
 - **Source:** FEAT-0177's app check, 2026-12-23: the bench server (Ubuntu 26.04) with Run with Sudo and no password answered "sudo: interactive authentication is required", and the Containers tab showed that line and the command, not what to set
 - **Scope:** `sudo_refusal` knew classic sudo's "a password is required" only. sudo-rs, the sudo of Ubuntu 25.10 and later, says "interactive authentication is required" for the same refusal; it reads as the same message now. Its wrong-password words were not seen (the owner's password was right), so that branch is unchanged
 - [x] Test: `a_sudo_rs_refusal_names_the_setting_too` - failed before the fix
 - [x] Fix: the second wording in `sudo_refusal`
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2,554 passed) · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — the bench server with Run with Sudo and no password: the tab says to set the Sudo Password
-- [ ] CI and the release pass
+- [x] App: `--data-dir` on a scratch folder — the bench server with Run with Sudo and no password: the tab says to set the Sudo Password — **2026-12-24**, the debug build of the fix: the Bench Docker tab read "sudo on the SSH host asks this user for a password: set the connection's Sudo Password, or allow the engine without one (NOPASSWD)." with the command under it
+- [x] CI and the release pass — CI run 895 on the branch, release run 896 on `main`: v0.175.15 with its six assets
 - [x] Docs: docs/tools/containers.md · CHANGELOG · CHECKLIST · GOTCHAS
 
 ---

@@ -158,19 +158,21 @@ Change Request : CR-0115
 
 ---
 
-## v0.22.13 — In-Progress
+## v0.22.13 — Done 2026-12-23
+
+> **Shipped in:** app v0.175.13, 2026-12-23
 
 > Found 2026-12-23 in FEAT-0125's App check on the bench and looked into the same day; the owner: "File and fix".
 
 ### BUG-0170 · Connections: Use Saved Credential hides the connections saved since it was first opened
-- **State:** In-Progress · **Spec:** .claude/rules/ui.md
+- **State:** Completed · **Spec:** .claude/rules/ui.md
 - **Source:** FEAT-0125's App check, 2026-12-23 (v0.175.11): with five connections that keep a secret, the Use Saved Credential list showed the first three by name and never the copies saved after it was first opened. Seen again the same day on a scratch folder with six made-up connections: opened first on a saved connection's form the list had five rows and showed five; opened next on a new form it had six and showed five, the sixth below the list's edge with no scroll bar in view until the wheel was turned
 - **Scope:** egui keeps a popup's size from one opening to the next (`AreaState::size`) and gives the scroll area inside a dropdown only that much room, so a `ComboBox` whose list has grown since its last opening is cut at its old height. Nothing is filtered out and no credential is lost; the rows are there, out of sight. The fix is a shared `hs_ui::form::growing_combo`, a dropdown whose every opening is a popup of its own and is measured afresh, used for Use Saved Credential. Other dropdowns whose list can grow between openings are not changed here; none has been seen cut
 - [x] Found: `egui` 0.35 `containers/area.rs` (`content_ui` takes its room from the remembered size) and `combo_box.rs` (the list is a scroll area in that room); the two looks in the app (above)
 - [x] Test: a dropdown opened with five rows, closed, and opened again with six gives the six more room — `a_dropdown_reopened_with_more_rows_shows_them_all` (hs-ui); with a plain `ComboBox` it fails with "six rows are given more room than five: 87 against 87"
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2,553 passed) · deny · --self-test
 - [x] App: `--data-dir ./tmp-data` — Use Saved Credential opened on a saved connection's form, then on a new form, shows every row the second time — 2026-12-23, the debug build of this branch on a scratch folder with six made-up Redmine connections and no vault: opened on Tracker 1's form the list showed five rows; opened next on a new form it showed all six; opened again on Tracker 1's form it showed five, with no empty room under them
-- [ ] CI and the release pass
+- [x] CI and the release pass — CI run 887 and release run 888 (v0.175.13, 6 assets), 2026-12-23
 - [x] Docs: spec (.claude/rules/ui.md) · CHANGELOG · CHECKLIST · GOTCHAS
 
 ## v0.22.12 — Done 2026-12-23

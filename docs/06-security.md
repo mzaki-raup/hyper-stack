@@ -358,6 +358,21 @@ reference; what each kind of profile is given is tested
 (`a_reused_credential_lands_where_each_kind_keeps_it`), the vault copy
 itself and a grep of the data folder after it are not yet.
 
+## Addendum (2026-12-23): a reused credential keeps its kind (BUG-0169)
+
+A saved credential is a password, a token or an API key, and Use Saved
+Credential offers **like for like**: a row says which it is (Token,
+API Key), a token or an API key is offered only to a connection kind
+that takes one as such, and a password only to a kind that signs in with
+one. The copy is saved with its kind. Before this a token kept by an
+Automation, Tracker, Identity, Email, ETL, Analytics or Queue connection
+read as a password: it was offered to every form and saved as a
+password with an empty user. What a kind takes is asked of the kind's
+own profile reader (`credentials::offered` writes the credential into an
+empty profile and reads it back), so a new kind needs no list of its
+own; tested by
+`a_reused_token_or_api_key_keeps_its_kind_on_every_connection`.
+
 ## Addendum (2026-12-15): a sudo password goes on standard input (FEAT-0177)
 
 A container engine reached over SSH may need `sudo`. Its **Sudo

@@ -150,13 +150,28 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.22.11
+Version : v0.22.12
 Features : FEAT-0179
-Bugs : BUG-0168
+Bugs : BUG-0169
 Change Request : CR-0115
 ```
 
 ---
+
+## v0.22.12 — In-Progress
+
+> Found 2026-12-23 making FEAT-0125's App check on the bench; the owner: "File and fix".
+
+### BUG-0169 · Connections: a saved token or API key is reused as a password
+- **State:** In-Progress · **Spec:** docs/05-data-model-and-storage.md, docs/06-security.md
+- **Source:** FEAT-0125's App check, 2026-12-23 (v0.175.11): Bench Forgejo, a Tracker connection signed in with a **token**, showed in Use Saved Credential as "Bench Forgejo · Forgejo Issues" with no "Token" beside it; picked on a new Forgejo Actions server it became Username and Password with an empty user name, and was saved so (`auth = "password"`, `user = ""`). The bench Forgejo happens to take a token sent as a basic password; a Redmine API key or a GitLab token sent so does not sign in
+- **Scope:** `credentials::row` reads a credential's kind for an Elasticsearch profile only (1685dced, the Elasticsearch connection's review), so a token or API key of an Automation, Tracker, Identity, Email, ETL or Analytics connection reads as a password: it is offered to every kind, and `apply` writes it as one. The fix reads the kind for every connection that keeps one, offers a saved credential only to a kind that takes that kind of credential, and writes it with its kind
+- [x] Found: the saved profile and `credentials.rs` (above)
+- [x] Test: a token read from a Tracker row says it is one; it is offered to a kind that takes tokens and not to one that does not; applied, it is saved as a token — `a_reused_token_or_api_key_keeps_its_kind_on_every_connection`; on the old code it fails with "the row says it is a token: left \"\", right \"token\"". It also holds a broker to the rule (a credential reused on a Queue connection was saved beside `auth = "none"` and never sent) and a cluster's token
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2,552 passed) · deny · --self-test
+- [x] App: `--data-dir ./tmp-data` — a saved token's row says Token, is not offered to a Redmine form, and copied to a Forgejo Actions server is saved as a token and connects — 2026-12-23, the debug build of this branch on a scratch data folder and vault, the bench Forgejo on 192.168.50.204: Bench Forgejo saved with a token; a new Redmine form's Use Saved Credential said "No other connection has a secret in the vault yet."; a new GitLab Issues form and a new Forgejo Actions form listed "Bench Forgejo · Forgejo Issues · Token"; picked on the Forgejo Actions form it showed Credential Token, "Stored in the vault"; saved and connected (11.0.16, dev/demo, build.yml), the profile holds `auth = "token"` and a `secret:` reference, and the token is in no file of the data folder. An SSH form was not opened; the test holds that case
+- [ ] CI and the release pass
+- [x] Docs: spec (docs/06-security.md) · CHANGELOG · CHECKLIST · GOTCHAS
 
 ## v0.22.11 — Done 2026-12-22
 

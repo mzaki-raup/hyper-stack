@@ -434,22 +434,18 @@ impl FilesView {
                     ph::GIT_BRANCH,
                 ))
             };
-            hs_ui::form::mark_combo(
-                ui,
-                egui::ComboBox::from_id_salt(ui.id().with("git-files-branch"))
-                    .width(ui.available_width() - 8.0),
-                mark(),
-                current.unwrap_or("HEAD"),
-                |ui| {
-                    for b in branches.iter().filter(|b| !b.remote) {
-                        if hs_ui::form::mark_selectable(ui, b.current, mark(), &b.name).clicked()
-                            && !b.current
-                        {
-                            checkout = Some(b.name.clone());
-                        }
+            let grown =
+                hs_ui::form::growing_combo(ui, egui::Id::new(ui.id().with("git-files-branch")))
+                    .width(ui.available_width() - 8.0);
+            hs_ui::form::mark_combo(ui, grown, mark(), current.unwrap_or("HEAD"), |ui| {
+                for b in branches.iter().filter(|b| !b.remote) {
+                    if hs_ui::form::mark_selectable(ui, b.current, mark(), &b.name).clicked()
+                        && !b.current
+                    {
+                        checkout = Some(b.name.clone());
                     }
-                },
-            )
+                }
+            })
             .response
             .tip(s.t("git-files-branch-tip"));
         });

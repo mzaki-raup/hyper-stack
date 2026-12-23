@@ -2800,10 +2800,10 @@ impl DbTool {
                                                     let shown = m
                                                         .and_then(|fi| p.headers.get(fi).cloned())
                                                         .unwrap_or_else(|| s.t("db-import-skip"));
-                                                    egui::ComboBox::from_id_salt((
-                                                        "db-import-map",
-                                                        ci,
-                                                    ))
+                                                    hs_ui::form::growing_combo(
+                                                        ui,
+                                                        egui::Id::new(("db-import-map", ci)),
+                                                    )
                                                     .selected_text(shown)
                                                     .width(220.0)
                                                     .show_ui(ui, |ui| {
@@ -3307,23 +3307,20 @@ impl DbTool {
                             .unwrap_or_else(|| s.t("db-cmp-pick-target"));
                         form::field_grid(ui, "db-cmp-pick-grid", |ui| {
                             ui.label(s.t("db-cmp-target"));
-                            hs_ui::form::mark_combo(
-                                ui,
-                                egui::ComboBox::from_id_salt("db-cmp-target").width(260.0),
-                                selected_mark,
-                                selected,
-                                |ui| {
-                                    for (id, name, icon) in &others {
-                                        hs_ui::form::mark_selectable_value(
-                                            ui,
-                                            conn_id,
-                                            id.clone(),
-                                            hs_ui::form::Mark::conn(*icon, theme),
-                                            name,
-                                        );
-                                    }
-                                },
-                            );
+                            let grown =
+                                hs_ui::form::growing_combo(ui, egui::Id::new("db-cmp-target"))
+                                    .width(260.0);
+                            hs_ui::form::mark_combo(ui, grown, selected_mark, selected, |ui| {
+                                for (id, name, icon) in &others {
+                                    hs_ui::form::mark_selectable_value(
+                                        ui,
+                                        conn_id,
+                                        id.clone(),
+                                        hs_ui::form::Mark::conn(*icon, theme),
+                                        name,
+                                    );
+                                }
+                            });
                             ui.end_row();
                             ui.label(s.t("db-cmp-target-schema"));
                             ui.add(

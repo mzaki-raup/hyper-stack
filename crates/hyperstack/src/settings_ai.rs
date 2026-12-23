@@ -1114,7 +1114,7 @@ fn pick_field(
     hs_ui::form::centred_row(ui, |ui| {
         form::text_field_width(ui, value, placeholder, form::FIELD_MIN_WIDTH - 34.0);
         if !options.is_empty() {
-            egui::ComboBox::from_id_salt(id)
+            hs_ui::form::growing_combo(ui, egui::Id::new(id))
                 .width(24.0)
                 .selected_text("")
                 .show_ui(ui, |ui| {

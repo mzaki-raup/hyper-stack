@@ -1044,24 +1044,20 @@ impl GraphicsTool {
                     let mark = |p: &ImageProvider| {
                         form::Mark::conn(hs_ui::icons::ai_provider_icon(p.kind, &p.base_url), theme)
                     };
-                    form::mark_combo(
-                        ui,
-                        egui::ComboBox::from_id_salt("gfx-generate-provider")
-                            .width(ui.available_width()),
-                        mark(&provider),
-                        provider.name.clone(),
-                        |ui| {
-                            for p in providers {
-                                form::mark_selectable_value(
-                                    ui,
-                                    &mut self.generate.provider,
-                                    p.id.clone(),
-                                    mark(p),
-                                    &p.name,
-                                );
-                            }
-                        },
-                    );
+                    let grown =
+                        hs_ui::form::growing_combo(ui, egui::Id::new("gfx-generate-provider"))
+                            .width(ui.available_width());
+                    form::mark_combo(ui, grown, mark(&provider), provider.name.clone(), |ui| {
+                        for p in providers {
+                            form::mark_selectable_value(
+                                ui,
+                                &mut self.generate.provider,
+                                p.id.clone(),
+                                mark(p),
+                                &p.name,
+                            );
+                        }
+                    });
                     ui.end_row();
                     // A self-hosted Upscale runs the provider's upscale
                     // model, not a checkpoint, so the row would mislead.

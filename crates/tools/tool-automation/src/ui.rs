@@ -1667,7 +1667,7 @@ impl AutomationTool {
                         }
                     }
                     ParamKind::Choice(options) => {
-                        egui::ComboBox::from_id_salt(("automation-choice", i))
+                        hs_ui::form::growing_combo(ui, egui::Id::new(("automation-choice", i)))
                             .width(form::FIELD_MIN_WIDTH)
                             .selected_text(value.clone())
                             .show_ui(ui, |ui| {

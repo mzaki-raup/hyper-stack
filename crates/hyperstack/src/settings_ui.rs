@@ -909,9 +909,11 @@ fn workspace(
             }
             form::field_grid(ui, "ws-compare", |ui| {
                 form::label(ui, &s.t("settings-workspace-compare-with"));
+                let grown = hs_ui::form::growing_combo(ui, egui::Id::new("ws-compare-with"))
+                    .width(form::FIELD_MIN_WIDTH);
                 form::mark_combo(
                     ui,
-                    egui::ComboBox::from_id_salt("ws-compare-with").width(form::FIELD_MIN_WIDTH),
+                    grown,
                     ws_dropdown_mark(s, &registry, &state.ws_compare),
                     state.ws_compare.clone(),
                     |ui| {
@@ -1177,9 +1179,11 @@ fn general(ui: &mut egui::Ui, theme: &Theme, s: &Services, effects: &mut Vec<Set
             form::label(ui, &s.t("settings-startup-workspace"));
             let registry = hs_core::workspace::Registry::load_kept(&s.paths);
             let names: Vec<String> = registry.workspaces.iter().map(|w| w.name.clone()).collect();
+            let grown = hs_ui::form::growing_combo(ui, egui::Id::new("startup-ws"))
+                .width(form::FIELD_MIN_WIDTH);
             form::mark_combo(
                 ui,
-                egui::ComboBox::from_id_salt("startup-ws").width(form::FIELD_MIN_WIDTH),
+                grown,
                 ws_dropdown_mark(s, &registry, &settings.general.startup_workspace),
                 settings.general.startup_workspace.clone(),
                 |ui| {
@@ -2128,9 +2132,11 @@ fn appearance(
             .unwrap_or_else(|| open_name.clone());
         form::field_grid(ui, "rail-ws-pick", |ui| {
             form::label(ui, &s.t("settings-rail-workspace"));
+            let grown = hs_ui::form::growing_combo(ui, egui::Id::new("rail-ws"))
+                .width(form::FIELD_MIN_WIDTH);
             form::mark_combo(
                 ui,
-                egui::ComboBox::from_id_salt("rail-ws").width(form::FIELD_MIN_WIDTH),
+                grown,
                 ws_dropdown_mark(s, &registry, &selected),
                 selected.clone(),
                 |ui| {
@@ -2682,36 +2688,32 @@ fn environments(
                     let current = current
                         .map(|(_, n, _)| n.clone())
                         .unwrap_or_else(|| "—".into());
-                    form::mark_combo(
-                        ui,
-                        egui::ComboBox::from_id_salt("env-parent").width(form::FIELD_MIN_WIDTH),
-                        current_mark,
-                        current,
-                        |ui| {
+                    let grown = hs_ui::form::growing_combo(ui, egui::Id::new("env-parent"))
+                        .width(form::FIELD_MIN_WIDTH);
+                    form::mark_combo(ui, grown, current_mark, current, |ui| {
+                        if form::mark_selectable(
+                            ui,
+                            draft.parent.is_none(),
+                            crate::app::env_dropdown_mark(theme, None),
+                            "—",
+                        )
+                        .clicked()
+                        {
+                            draft.parent = None;
+                        }
+                        for (id, name, mark) in &parents {
                             if form::mark_selectable(
                                 ui,
-                                draft.parent.is_none(),
-                                crate::app::env_dropdown_mark(theme, None),
-                                "—",
+                                draft.parent.as_deref() == Some(id.as_str()),
+                                mark.clone(),
+                                name,
                             )
                             .clicked()
                             {
-                                draft.parent = None;
+                                draft.parent = Some(id.clone());
                             }
-                            for (id, name, mark) in &parents {
-                                if form::mark_selectable(
-                                    ui,
-                                    draft.parent.as_deref() == Some(id.as_str()),
-                                    mark.clone(),
-                                    name,
-                                )
-                                .clicked()
-                                {
-                                    draft.parent = Some(id.clone());
-                                }
-                            }
-                        },
-                    );
+                        }
+                    });
                     ui.end_row();
                     form::label(ui, "");
                     ui.checkbox(&mut draft.protected, s.t("env-protected-flag"))
@@ -3075,9 +3077,10 @@ fn collection_copy_dialog(
             .show(ui, |ui| {
                 ui.label(s.t("env-copy-workspace"));
                 hs_ui::form::match_field_height(ui);
+                let grown = hs_ui::form::growing_combo(ui, egui::Id::new("col-copy-ws"));
                 form::mark_combo(
                     ui,
-                    egui::ComboBox::from_id_salt("col-copy-ws"),
+                    grown,
                     ws_dropdown_mark(s, &registry, &cp.source_ws),
                     cp.source_ws.clone(),
                     |ui| {
@@ -3100,7 +3103,7 @@ fn collection_copy_dialog(
                     .map(|(_, n, _)| n.clone())
                     .unwrap_or_else(|| "—".into());
                 hs_ui::form::match_field_height(ui);
-                egui::ComboBox::from_id_salt("col-copy-col")
+                hs_ui::form::growing_combo(ui, egui::Id::new("col-copy-col"))
                     .selected_text(sel_name)
                     .show_ui(ui, |ui| {
                         for (id, name, _) in &sources {
@@ -3381,9 +3384,10 @@ fn env_copy_dialog(
             .show(ui, |ui| {
                 ui.label(s.t("env-copy-workspace"));
                 hs_ui::form::match_field_height(ui);
+                let grown = hs_ui::form::growing_combo(ui, egui::Id::new("env-copy-ws"));
                 form::mark_combo(
                     ui,
-                    egui::ComboBox::from_id_salt("env-copy-ws"),
+                    grown,
                     ws_dropdown_mark(s, &registry, &cp.source_ws),
                     cp.source_ws.clone(),
                     |ui| {
@@ -3406,7 +3410,7 @@ fn env_copy_dialog(
                     .map(|(_, n, _)| n.clone())
                     .unwrap_or_else(|| "—".into());
                 hs_ui::form::match_field_height(ui);
-                egui::ComboBox::from_id_salt("env-copy-env")
+                hs_ui::form::growing_combo(ui, egui::Id::new("env-copy-env"))
                     .selected_text(sel_name)
                     .show_ui(ui, |ui| {
                         for (id, name, _) in &source_envs {
@@ -5108,36 +5112,32 @@ fn etl_detail(
                 .map(|(_, _, m)| m.clone())
                 .unwrap_or_else(|| crate::app::env_dropdown_mark(theme, None));
             let cur = cur.map(|(_, n, _)| n.clone()).unwrap_or_else(|| "—".into());
-            form::mark_combo(
-                ui,
-                egui::ComboBox::from_id_salt("etl-env").width(form::FIELD_MIN_WIDTH),
-                cur_mark,
-                cur,
-                |ui| {
+            let grown = hs_ui::form::growing_combo(ui, egui::Id::new("etl-env"))
+                .width(form::FIELD_MIN_WIDTH);
+            form::mark_combo(ui, grown, cur_mark, cur, |ui| {
+                if form::mark_selectable(
+                    ui,
+                    draft.environment.is_none(),
+                    crate::app::env_dropdown_mark(theme, None),
+                    "—",
+                )
+                .clicked()
+                {
+                    draft.environment = None;
+                }
+                for (id, name, mark) in &envs {
                     if form::mark_selectable(
                         ui,
-                        draft.environment.is_none(),
-                        crate::app::env_dropdown_mark(theme, None),
-                        "—",
+                        draft.environment.as_deref() == Some(id.as_str()),
+                        mark.clone(),
+                        name,
                     )
                     .clicked()
                     {
-                        draft.environment = None;
+                        draft.environment = Some(id.clone());
                     }
-                    for (id, name, mark) in &envs {
-                        if form::mark_selectable(
-                            ui,
-                            draft.environment.as_deref() == Some(id.as_str()),
-                            mark.clone(),
-                            name,
-                        )
-                        .clicked()
-                        {
-                            draft.environment = Some(id.clone());
-                        }
-                    }
-                },
-            );
+                }
+            });
             ui.end_row();
         });
         ui.add_space(form::ROW_GAP);
@@ -5696,9 +5696,11 @@ fn conn_detail(
             // among its own page's kinds only (CR-0044).
             let (family, own_page) = kind_family(&draft.kind);
             let before = draft.kind.clone();
+            let grown = hs_ui::form::growing_combo(ui, egui::Id::new("conn-kind"))
+                .width(form::FIELD_MIN_WIDTH);
             form::mark_combo(
                 ui,
-                egui::ComboBox::from_id_salt("conn-kind").width(form::FIELD_MIN_WIDTH),
+                grown,
                 form::Mark::conn(hs_ui::icons::conn_icon(&draft.kind, ""), theme),
                 hs_core::connections::kind_label(&draft.kind).to_string(),
                 |ui| {
@@ -5760,36 +5762,32 @@ fn conn_detail(
                 .map(|(_, _, m)| m.clone())
                 .unwrap_or_else(|| crate::app::env_dropdown_mark(theme, None));
             let cur = cur.map(|(_, n, _)| n.clone()).unwrap_or_else(|| "—".into());
-            form::mark_combo(
-                ui,
-                egui::ComboBox::from_id_salt("conn-env").width(form::FIELD_MIN_WIDTH),
-                cur_mark,
-                cur,
-                |ui| {
+            let grown = hs_ui::form::growing_combo(ui, egui::Id::new("conn-env"))
+                .width(form::FIELD_MIN_WIDTH);
+            form::mark_combo(ui, grown, cur_mark, cur, |ui| {
+                if form::mark_selectable(
+                    ui,
+                    draft.environment.is_none(),
+                    crate::app::env_dropdown_mark(theme, None),
+                    "—",
+                )
+                .clicked()
+                {
+                    draft.environment = None;
+                }
+                for (id, name, mark) in &envs {
                     if form::mark_selectable(
                         ui,
-                        draft.environment.is_none(),
-                        crate::app::env_dropdown_mark(theme, None),
-                        "—",
+                        draft.environment.as_deref() == Some(id.as_str()),
+                        mark.clone(),
+                        name,
                     )
                     .clicked()
                     {
-                        draft.environment = None;
+                        draft.environment = Some(id.clone());
                     }
-                    for (id, name, mark) in &envs {
-                        if form::mark_selectable(
-                            ui,
-                            draft.environment.as_deref() == Some(id.as_str()),
-                            mark.clone(),
-                            name,
-                        )
-                        .clicked()
-                        {
-                            draft.environment = Some(id.clone());
-                        }
-                    }
-                },
-            );
+                }
+            });
             ui.end_row();
             form::label(ui, "");
             ui.checkbox(&mut draft.read_only, s.t("conn-read-only"));
@@ -7249,9 +7247,11 @@ fn terminal(
                 .or(profiles.first())
                 .map(|p| tool_terminal::shell_conn_icon(&p.id))
                 .unwrap_or(hs_ui::icons::ConnIcon::glyph(hs_ui::icons::ph::TERMINAL));
+            let grown = hs_ui::form::growing_combo(ui, egui::Id::new("term-default"))
+                .width(form::FIELD_MIN_WIDTH);
             form::mark_combo(
                 ui,
-                egui::ComboBox::from_id_salt("term-default").width(form::FIELD_MIN_WIDTH),
+                grown,
                 form::Mark::conn(current_mark, theme),
                 current,
                 |ui| {
@@ -8286,9 +8286,11 @@ fn git_general(ui: &mut egui::Ui, theme: &Theme, s: &Services, effects: &mut Vec
                 .find(|(id, ..)| *id == settings.git.terminal_profile)
                 .map(|(_, n, icon)| (n.clone(), *icon))
                 .unwrap_or_else(|| (s.t("settings-git-terminal-default"), default_mark));
+            let grown = hs_ui::form::growing_combo(ui, egui::Id::new("git-terminal-profile"))
+                .width(form::FIELD_MIN_WIDTH);
             form::mark_combo(
                 ui,
-                egui::ComboBox::from_id_salt("git-terminal-profile").width(form::FIELD_MIN_WIDTH),
+                grown,
                 form::Mark::conn(current_mark, theme),
                 current,
                 |ui| {
@@ -9063,10 +9065,11 @@ fn repo_detail(
                 let current = current
                     .map(|(_, n, _)| n.clone())
                     .unwrap_or_else(|| s.t("settings-git-repo-credential-none"));
+                let grown = hs_ui::form::growing_combo(ui, egui::Id::new("git-repo-credential"))
+                    .width(form::FIELD_MIN_WIDTH);
                 form::mark_combo(
                     ui,
-                    egui::ComboBox::from_id_salt("git-repo-credential")
-                        .width(form::FIELD_MIN_WIDTH),
+                    grown,
                     form::Mark::conn(current_mark, theme),
                     current,
                     |ui| {
@@ -9131,7 +9134,7 @@ fn repo_detail(
                             e.project.clone()
                         };
                         let mut chosen: Option<tool_git::hosts::Project> = None;
-                        egui::ComboBox::from_id_salt("git-repo-project")
+                        hs_ui::form::growing_combo(ui, egui::Id::new("git-repo-project"))
                             .selected_text(shown)
                             .width(360.0)
                             .show_ui(ui, |ui| {
@@ -9571,32 +9574,28 @@ fn editor(
                 .find(|p| p.id == settings.editor.terminal_profile)
                 .map(|p| tool_terminal::shell_conn_icon(&p.id))
                 .unwrap_or(default_mark);
-            form::mark_combo(
-                ui,
-                egui::ComboBox::from_id_salt("editor-terminal-shell").width(260.0),
-                form::Mark::conn(chosen, theme),
-                current,
-                |ui| {
+            let grown =
+                hs_ui::form::growing_combo(ui, egui::Id::new("editor-terminal-shell")).width(260.0);
+            form::mark_combo(ui, grown, form::Mark::conn(chosen, theme), current, |ui| {
+                changed |= form::mark_selectable_value(
+                    ui,
+                    &mut settings.editor.terminal_profile,
+                    String::new(),
+                    form::Mark::conn(default_mark, theme),
+                    s.t("settings-editor-terminal-shell-default"),
+                )
+                .changed();
+                for p in profiles.iter() {
                     changed |= form::mark_selectable_value(
                         ui,
                         &mut settings.editor.terminal_profile,
-                        String::new(),
-                        form::Mark::conn(default_mark, theme),
-                        s.t("settings-editor-terminal-shell-default"),
+                        p.id.clone(),
+                        form::Mark::conn(tool_terminal::shell_conn_icon(&p.id), theme),
+                        &p.name,
                     )
                     .changed();
-                    for p in profiles.iter() {
-                        changed |= form::mark_selectable_value(
-                            ui,
-                            &mut settings.editor.terminal_profile,
-                            p.id.clone(),
-                            form::Mark::conn(tool_terminal::shell_conn_icon(&p.id), theme),
-                            &p.name,
-                        )
-                        .changed();
-                    }
-                },
-            );
+                }
+            });
             ui.end_row();
             if finding {
                 form::row_hint(ui, theme, &s.t("terminal-finding-shells"));
@@ -10889,32 +10888,28 @@ fn ssh_profile_picker(ui: &mut egui::Ui, theme: &Theme, s: &Services, chosen: &m
         .map(|(_, name, _)| name.clone())
         .unwrap_or_else(|| s.t("conn-container-no-ssh"));
     hs_ui::form::match_field_height(ui);
-    form::mark_combo(
-        ui,
-        egui::ComboBox::from_id_salt("container-ssh").width(form::FIELD_MIN_WIDTH),
-        mark,
-        label,
-        |ui| {
-            if form::mark_selectable(
-                ui,
-                chosen.is_empty(),
-                none_mark,
-                s.t("conn-container-no-ssh"),
-            )
-            .clicked()
-            {
-                chosen.clear();
+    let grown =
+        hs_ui::form::growing_combo(ui, egui::Id::new("container-ssh")).width(form::FIELD_MIN_WIDTH);
+    form::mark_combo(ui, grown, mark, label, |ui| {
+        if form::mark_selectable(
+            ui,
+            chosen.is_empty(),
+            none_mark,
+            s.t("conn-container-no-ssh"),
+        )
+        .clicked()
+        {
+            chosen.clear();
+            changed = true;
+        }
+        for (id, name, icon) in &profiles {
+            let mark = form::Mark::conn(*icon, theme);
+            if form::mark_selectable(ui, chosen == id, mark, name).clicked() {
+                *chosen = id.clone();
                 changed = true;
             }
-            for (id, name, icon) in &profiles {
-                let mark = form::Mark::conn(*icon, theme);
-                if form::mark_selectable(ui, chosen == id, mark, name).clicked() {
-                    *chosen = id.clone();
-                    changed = true;
-                }
-            }
-        },
-    );
+        }
+    });
     changed
 }
 
@@ -11073,7 +11068,7 @@ fn db_form(
                     } else {
                         f.odbc_driver.clone()
                     };
-                    egui::ComboBox::from_id_salt("db-odbc-driver")
+                    hs_ui::form::growing_combo(ui, egui::Id::new("db-odbc-driver"))
                         .width(form::FIELD_MIN_WIDTH)
                         .selected_text(shown)
                         .show_ui(ui, |ui| {
@@ -11169,32 +11164,23 @@ fn db_form(
                 let current = current
                     .map(|(_, n, _)| n.clone())
                     .unwrap_or_else(|| none.clone());
-                form::mark_combo(
-                    ui,
-                    egui::ComboBox::from_id_salt("db-tunnel").width(form::FIELD_MIN_WIDTH),
-                    current_mark,
-                    current,
-                    |ui| {
-                        if form::mark_selectable(
-                            ui,
-                            f.tunnel_ssh.is_empty(),
-                            none_mark,
-                            none.clone(),
-                        )
+                let grown = hs_ui::form::growing_combo(ui, egui::Id::new("db-tunnel"))
+                    .width(form::FIELD_MIN_WIDTH);
+                form::mark_combo(ui, grown, current_mark, current, |ui| {
+                    if form::mark_selectable(ui, f.tunnel_ssh.is_empty(), none_mark, none.clone())
                         .clicked()
-                        {
-                            f.tunnel_ssh.clear();
+                    {
+                        f.tunnel_ssh.clear();
+                        changed = true;
+                    }
+                    for (id, name, icon) in hosts {
+                        let mark = form::Mark::conn(icon, theme);
+                        if form::mark_selectable(ui, f.tunnel_ssh == id, mark, name).clicked() {
+                            f.tunnel_ssh = id;
                             changed = true;
                         }
-                        for (id, name, icon) in hosts {
-                            let mark = form::Mark::conn(icon, theme);
-                            if form::mark_selectable(ui, f.tunnel_ssh == id, mark, name).clicked() {
-                                f.tunnel_ssh = id;
-                                changed = true;
-                            }
-                        }
-                    },
-                );
+                    }
+                });
                 ui.end_row();
                 form::row_hint(ui, theme, &s.t("conn-db-auth-hint"));
             });
@@ -11334,27 +11320,23 @@ fn redis_form(
             let current = current
                 .map(|(_, n, _)| n.clone())
                 .unwrap_or_else(|| none.clone());
-            form::mark_combo(
-                ui,
-                egui::ComboBox::from_id_salt("redis-tunnel").width(form::FIELD_MIN_WIDTH),
-                current_mark,
-                current,
-                |ui| {
-                    if form::mark_selectable(ui, f.tunnel_ssh.is_empty(), none_mark, none.clone())
-                        .clicked()
-                    {
-                        f.tunnel_ssh.clear();
+            let grown = hs_ui::form::growing_combo(ui, egui::Id::new("redis-tunnel"))
+                .width(form::FIELD_MIN_WIDTH);
+            form::mark_combo(ui, grown, current_mark, current, |ui| {
+                if form::mark_selectable(ui, f.tunnel_ssh.is_empty(), none_mark, none.clone())
+                    .clicked()
+                {
+                    f.tunnel_ssh.clear();
+                    changed = true;
+                }
+                for (id, name, icon) in hosts {
+                    let mark = form::Mark::conn(icon, theme);
+                    if form::mark_selectable(ui, f.tunnel_ssh == id, mark, name).clicked() {
+                        f.tunnel_ssh = id;
                         changed = true;
                     }
-                    for (id, name, icon) in hosts {
-                        let mark = form::Mark::conn(icon, theme);
-                        if form::mark_selectable(ui, f.tunnel_ssh == id, mark, name).clicked() {
-                            f.tunnel_ssh = id;
-                            changed = true;
-                        }
-                    }
-                },
-            );
+                }
+            });
             ui.end_row();
             form::label(ui, &s.t("conn-redis-delimiter"));
             changed |= form::text_field(ui, &mut f.delimiter, ":").changed();
@@ -11529,32 +11511,23 @@ fn nosql_form(
                 let current = current
                     .map(|(_, n, _)| n.clone())
                     .unwrap_or_else(|| none.clone());
-                form::mark_combo(
-                    ui,
-                    egui::ComboBox::from_id_salt("nosql-tunnel").width(form::FIELD_MIN_WIDTH),
-                    current_mark,
-                    current,
-                    |ui| {
-                        if form::mark_selectable(
-                            ui,
-                            f.tunnel_ssh.is_empty(),
-                            none_mark,
-                            none.clone(),
-                        )
+                let grown = hs_ui::form::growing_combo(ui, egui::Id::new("nosql-tunnel"))
+                    .width(form::FIELD_MIN_WIDTH);
+                form::mark_combo(ui, grown, current_mark, current, |ui| {
+                    if form::mark_selectable(ui, f.tunnel_ssh.is_empty(), none_mark, none.clone())
                         .clicked()
-                        {
-                            f.tunnel_ssh.clear();
+                    {
+                        f.tunnel_ssh.clear();
+                        changed = true;
+                    }
+                    for (id, name, icon) in hosts {
+                        let mark = form::Mark::conn(icon, theme);
+                        if form::mark_selectable(ui, f.tunnel_ssh == id, mark, name).clicked() {
+                            f.tunnel_ssh = id;
                             changed = true;
                         }
-                        for (id, name, icon) in hosts {
-                            let mark = form::Mark::conn(icon, theme);
-                            if form::mark_selectable(ui, f.tunnel_ssh == id, mark, name).clicked() {
-                                f.tunnel_ssh = id;
-                                changed = true;
-                            }
-                        }
-                    },
-                );
+                    }
+                });
                 ui.end_row();
             }
             form::row_hint(ui, theme, &s.t("conn-ssh-secret-hint"));
@@ -11809,7 +11782,7 @@ fn queue_form(
                 _ => "conn-queue-auth-none",
             };
             form::label(ui, &s.t("conn-queue-credential"));
-            egui::ComboBox::from_id_salt("queue-auth-kind")
+            hs_ui::form::growing_combo(ui, egui::Id::new("queue-auth-kind"))
                 .width(form::FIELD_MIN_WIDTH)
                 .selected_text(s.t(auth_key(&f.auth)))
                 .show_ui(ui, |ui| {
@@ -11953,7 +11926,7 @@ fn automation_form(
             };
             let c = &mut f.credential;
             form::label(ui, &s.t("conn-queue-credential"));
-            egui::ComboBox::from_id_salt("automation-auth-kind")
+            hs_ui::form::growing_combo(ui, egui::Id::new("automation-auth-kind"))
                 .width(form::FIELD_MIN_WIDTH)
                 .selected_text(s.t(auth_key(&c.auth)))
                 .show_ui(ui, |ui| {
@@ -12100,7 +12073,7 @@ fn tracker_form(
             };
             let c = &mut f.credential;
             form::label(ui, &s.t("conn-queue-credential"));
-            egui::ComboBox::from_id_salt("tracker-auth-kind")
+            hs_ui::form::growing_combo(ui, egui::Id::new("tracker-auth-kind"))
                 .width(form::FIELD_MIN_WIDTH)
                 .selected_text(s.t(auth_key(&c.auth)))
                 .show_ui(ui, |ui| {
@@ -12479,7 +12452,7 @@ fn analytics_form(
             };
             let c = &mut f.credential;
             form::label(ui, &s.t("conn-idm-auth"));
-            egui::ComboBox::from_id_salt("analytics-auth-kind")
+            hs_ui::form::growing_combo(ui, egui::Id::new("analytics-auth-kind"))
                 .width(form::FIELD_MIN_WIDTH)
                 .selected_text(s.t(auth_key(&c.auth)))
                 .show_ui(ui, |ui| {
@@ -13200,7 +13173,7 @@ fn font_combo(
     let mut changed = false;
     let current = fonts::label(value, default_label);
     hs_ui::form::match_field_height(ui);
-    egui::ComboBox::from_id_salt(salt)
+    hs_ui::form::growing_combo(ui, egui::Id::new(salt))
         .selected_text(current)
         .width(form::FIELD_MIN_WIDTH)
         .show_ui(ui, |ui| {

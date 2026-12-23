@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Fixed
+
+- **A dropdown shows the rows added since it was last opened, in every activity** (BUG-0171): 56 more dropdowns whose list can grow - workspaces, environments, saved connections and SSH hosts, shells, branches, AI providers and models, and the like - are measured afresh at every opening, as Use Saved Credential was in BUG-0170.
 
 ## 0.175.13 — 2026-12-23
 

@@ -2005,24 +2005,19 @@ impl SshTool {
                     hs_ui::form::match_field_height(ui);
                     // Widths below stay inside the sidebar: anything wider
                     // grows the panel a little every frame.
-                    hs_ui::form::mark_combo(
-                        ui,
-                        egui::ComboBox::from_id_salt("ssh-tunnel-host")
-                            .width((ui.available_width() - 24.0).max(60.0)),
-                        current_mark,
-                        current,
-                        |ui| {
-                            for (id, name, icon) in &hosts {
-                                hs_ui::form::mark_selectable_value(
-                                    ui,
-                                    &mut form_state.ssh_id,
-                                    id.clone(),
-                                    hs_ui::form::Mark::conn(*icon, theme),
-                                    name,
-                                );
-                            }
-                        },
-                    );
+                    let grown = hs_ui::form::growing_combo(ui, egui::Id::new("ssh-tunnel-host"))
+                        .width((ui.available_width() - 24.0).max(60.0));
+                    hs_ui::form::mark_combo(ui, grown, current_mark, current, |ui| {
+                        for (id, name, icon) in &hosts {
+                            hs_ui::form::mark_selectable_value(
+                                ui,
+                                &mut form_state.ssh_id,
+                                id.clone(),
+                                hs_ui::form::Mark::conn(*icon, theme),
+                                name,
+                            );
+                        }
+                    });
                     ui.label(egui::RichText::new(s.t("ssh-tunnel-remote-host")).weak());
                     ui.add(
                         hs_ui::form::line_edit(&mut form_state.remote_host)

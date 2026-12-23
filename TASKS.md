@@ -150,13 +150,28 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.22.13
+Version : v0.22.14
 Features : FEAT-0179
-Bugs : BUG-0170
+Bugs : BUG-0171
 Change Request : CR-0115
 ```
 
 ---
+
+## v0.22.14 — In-Progress
+
+> BUG-0170's follow-up, 2026-12-23; the owner: "Go through them".
+
+### BUG-0171 · Every activity: a dropdown whose list can grow is cut at its first opening's height
+- **State:** In-Progress · **Spec:** .claude/rules/ui.md
+- **Source:** BUG-0170 fixed Use Saved Credential only. The same fault is in every `egui::ComboBox` whose list can be longer at a later opening; the owner asked for all of them to be gone through, 2026-12-23
+- **Scope:** all 126 dropdowns in `crates/` were read and sorted by what their rows come from. 69 list a fixed set (a `const`, an enum's variants, literal rows) and are left as they are. 57 can have more rows at a later opening and are `form::growing_combo`: 52 fed by data the user or a server adds to (workspaces, environments, saved connections and SSH hosts, shells, Git credentials, branches, forge projects, AI providers and their models, system fonts, ODBC drivers, API collections and folders, namespaces, Redis databases and stream keys, a tracker's spaces, kinds and priorities, a job's choices, an import's columns, a draw.io file's pages, Grafana data sources), one of them BUG-0170's, and 5 whose fixed rows change with the kind picked above them (a connection's Kind family; the Queue, Automation, Tracker and Analytics credential kinds). Where the dropdown is handed to `form::mark_combo` it is built on the line before, since both take `ui`
+- [x] Found: a search agent's reading of each dropdown's rows, 2026-12-23 (126 sites, none left unsure); the 57 were then switched by script and the workspace compiled
+- [x] Test: the fault and the helper are held by BUG-0170's `a_dropdown_reopened_with_more_rows_shows_them_all`; no test per dropdown was added
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 (2,553 passed) · deny · --self-test. The first run failed on `every_kind_dropdown_wears_its_kinds_marks`, which reads the sources for the text of a plain `ComboBox`; with the owner's yes ("Change the test") it now finds a dropdown in either form and keeps both assertions
+- [x] App: `--data-dir ./tmp-data` — a switched dropdown opens, picks a value and closes as before, and shows a row added since its last opening — 2026-12-23, the debug build of this branch on a scratch folder with three made-up SSH hosts and no vault, five of the 56: the title-bar Environment picker and an environment's Inherits From each showed one row, and two after an environment named Check was saved; a new connection's Environment listed Check; its Kind list opened and Redis, picked, changed the form; the Redis form's SSH Tunnel listed None and the three hosts, and Host 2, picked, showed in the closed box. The other 51 were not opened
+- [ ] CI and the release pass
+- [x] Docs: spec (.claude/rules/ui.md, written with BUG-0170) · CHANGELOG · CHECKLIST · GOTCHAS
 
 ## v0.22.13 — Done 2026-12-23
 

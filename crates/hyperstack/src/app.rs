@@ -2877,26 +2877,21 @@ impl HyperStackApp {
                             Some(n) => mark_of(n),
                             None => none_mark.clone(),
                         };
-                        hs_ui::form::mark_combo(
-                            ui,
-                            egui::ComboBox::from_id_salt("ws-copy-from"),
-                            selected_mark,
-                            selected,
-                            |ui| {
+                        let grown = hs_ui::form::growing_combo(ui, egui::Id::new("ws-copy-from"));
+                        hs_ui::form::mark_combo(ui, grown, selected_mark, selected, |ui| {
+                            hs_ui::form::mark_selectable_value(
+                                ui, copy_from, None, none_mark, &none,
+                            );
+                            for (n, _) in &ws_roots {
                                 hs_ui::form::mark_selectable_value(
-                                    ui, copy_from, None, none_mark, &none,
+                                    ui,
+                                    copy_from,
+                                    Some(n.clone()),
+                                    mark_of(n),
+                                    n,
                                 );
-                                for (n, _) in &ws_roots {
-                                    hs_ui::form::mark_selectable_value(
-                                        ui,
-                                        copy_from,
-                                        Some(n.clone()),
-                                        mark_of(n),
-                                        n,
-                                    );
-                                }
-                            },
-                        );
+                            }
+                        });
                     });
                     ui.add_space(2.0);
                     hs_ui::form::hint(ui, &theme, &s.t("workspace-copy-from-hint"));
@@ -3418,51 +3413,46 @@ impl HyperStackApp {
         };
         // The protected state is the mark's red shield (FEAT-0106).
         let label = egui::RichText::new(active_name).color(active_col);
-        hs_ui::form::mark_combo(
-            ui,
-            egui::ComboBox::from_id_salt("env"),
-            active_mark,
-            label,
-            |ui| {
-                if hs_ui::form::mark_selectable(
-                    ui,
-                    s.environments.read().active.is_none(),
-                    env_dropdown_mark(&self.theme, None),
-                    s.t("env-none"),
-                )
-                .clicked()
+        let grown = hs_ui::form::growing_combo(ui, egui::Id::new("env"));
+        hs_ui::form::mark_combo(ui, grown, active_mark, label, |ui| {
+            if hs_ui::form::mark_selectable(
+                ui,
+                s.environments.read().active.is_none(),
+                env_dropdown_mark(&self.theme, None),
+                s.t("env-none"),
+            )
+            .clicked()
+            {
+                self.pending_actions
+                    .push(Action::RunCommand { id: "env:".into() });
+            }
+            let list: Vec<(String, String, Option<String>, hs_ui::form::Mark)> = s
+                .environments
+                .read()
+                .all()
+                .iter()
+                .map(|e| {
+                    (
+                        e.id.clone(),
+                        e.name.clone(),
+                        e.colour.clone(),
+                        env_dropdown_mark(&self.theme, Some(e)),
+                    )
+                })
+                .collect();
+            let active = s.environments.read().active.clone();
+            for (id, name, colour, mark) in list {
+                let col = self.theme.env_colour(&name, colour.as_deref());
+                let txt = egui::RichText::new(name).color(col);
+                if hs_ui::form::mark_selectable(ui, active.as_deref() == Some(&id), mark, txt)
+                    .clicked()
                 {
-                    self.pending_actions
-                        .push(Action::RunCommand { id: "env:".into() });
+                    self.pending_actions.push(Action::RunCommand {
+                        id: format!("env:{id}"),
+                    });
                 }
-                let list: Vec<(String, String, Option<String>, hs_ui::form::Mark)> = s
-                    .environments
-                    .read()
-                    .all()
-                    .iter()
-                    .map(|e| {
-                        (
-                            e.id.clone(),
-                            e.name.clone(),
-                            e.colour.clone(),
-                            env_dropdown_mark(&self.theme, Some(e)),
-                        )
-                    })
-                    .collect();
-                let active = s.environments.read().active.clone();
-                for (id, name, colour, mark) in list {
-                    let col = self.theme.env_colour(&name, colour.as_deref());
-                    let txt = egui::RichText::new(name).color(col);
-                    if hs_ui::form::mark_selectable(ui, active.as_deref() == Some(&id), mark, txt)
-                        .clicked()
-                    {
-                        self.pending_actions.push(Action::RunCommand {
-                            id: format!("env:{id}"),
-                        });
-                    }
-                }
-            },
-        );
+            }
+        });
     }
 
     fn tab_strip(&mut self, ui: &mut egui::Ui) {

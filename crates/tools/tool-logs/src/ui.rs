@@ -6070,23 +6070,19 @@ impl LogsTool {
                             let current = current
                                 .map(|(_, n, _)| n.clone())
                                 .unwrap_or_else(|| s.t("logs-pick-connection"));
-                            hs_ui::form::mark_combo(
-                                ui,
-                                egui::ComboBox::from_id_salt("logs-add-conn"),
-                                current_mark,
-                                current,
-                                |ui| {
-                                    for (id, name, icon) in &conns {
-                                        hs_ui::form::mark_selectable_value(
-                                            ui,
-                                            &mut a.conn_id,
-                                            id.clone(),
-                                            hs_ui::form::Mark::conn(*icon, theme),
-                                            name,
-                                        );
-                                    }
-                                },
-                            );
+                            let grown =
+                                hs_ui::form::growing_combo(ui, egui::Id::new("logs-add-conn"));
+                            hs_ui::form::mark_combo(ui, grown, current_mark, current, |ui| {
+                                for (id, name, icon) in &conns {
+                                    hs_ui::form::mark_selectable_value(
+                                        ui,
+                                        &mut a.conn_id,
+                                        id.clone(),
+                                        hs_ui::form::Mark::conn(*icon, theme),
+                                        name,
+                                    );
+                                }
+                            });
                             ui.end_row();
                             if a.kind == 1 {
                                 form::label(ui, &s.t("logs-remote-path"));
@@ -6129,33 +6125,29 @@ impl LogsTool {
                             let current = current
                                 .map(|(_, n, _)| n.clone())
                                 .unwrap_or_else(|| s.t("logs-this-machine"));
-                            hs_ui::form::mark_combo(
-                                ui,
-                                egui::ComboBox::from_id_salt("logs-add-conn-j"),
-                                current_mark,
-                                current,
-                                |ui| {
+                            let grown =
+                                hs_ui::form::growing_combo(ui, egui::Id::new("logs-add-conn-j"));
+                            hs_ui::form::mark_combo(ui, grown, current_mark, current, |ui| {
+                                hs_ui::form::mark_selectable_value(
+                                    ui,
+                                    &mut a.conn_id,
+                                    String::new(),
+                                    hs_ui::form::Mark::conn(
+                                        hs_ui::icons::os_conn_icon(std::env::consts::OS),
+                                        theme,
+                                    ),
+                                    s.t("logs-this-machine"),
+                                );
+                                for (id, name, icon) in &conns {
                                     hs_ui::form::mark_selectable_value(
                                         ui,
                                         &mut a.conn_id,
-                                        String::new(),
-                                        hs_ui::form::Mark::conn(
-                                            hs_ui::icons::os_conn_icon(std::env::consts::OS),
-                                            theme,
-                                        ),
-                                        s.t("logs-this-machine"),
+                                        id.clone(),
+                                        hs_ui::form::Mark::conn(*icon, theme),
+                                        name,
                                     );
-                                    for (id, name, icon) in &conns {
-                                        hs_ui::form::mark_selectable_value(
-                                            ui,
-                                            &mut a.conn_id,
-                                            id.clone(),
-                                            hs_ui::form::Mark::conn(*icon, theme),
-                                            name,
-                                        );
-                                    }
-                                },
-                            );
+                                }
+                            });
                             ui.end_row();
                             form::label(ui, &s.t("logs-unit"));
                             form::text_field(ui, &mut a.unit, "nginx.service");
@@ -6191,23 +6183,19 @@ impl LogsTool {
                             let current = current
                                 .map(|(_, n, _)| n.clone())
                                 .unwrap_or_else(|| s.t("logs-pick-connection"));
-                            hs_ui::form::mark_combo(
-                                ui,
-                                egui::ComboBox::from_id_salt("logs-add-conn"),
-                                current_mark,
-                                current,
-                                |ui| {
-                                    for (id, name, icon) in &conns {
-                                        hs_ui::form::mark_selectable_value(
-                                            ui,
-                                            &mut a.conn_id,
-                                            id.clone(),
-                                            hs_ui::form::Mark::conn(*icon, theme),
-                                            name,
-                                        );
-                                    }
-                                },
-                            );
+                            let grown =
+                                hs_ui::form::growing_combo(ui, egui::Id::new("logs-add-conn"));
+                            hs_ui::form::mark_combo(ui, grown, current_mark, current, |ui| {
+                                for (id, name, icon) in &conns {
+                                    hs_ui::form::mark_selectable_value(
+                                        ui,
+                                        &mut a.conn_id,
+                                        id.clone(),
+                                        hs_ui::form::Mark::conn(*icon, theme),
+                                        name,
+                                    );
+                                }
+                            });
                             ui.end_row();
                             ensure_grafana_sources(&a.grafana, &s, &a.conn_id);
                             form::label(ui, &s.t("logs-datasource"));
@@ -6230,7 +6218,7 @@ impl LogsTool {
                                         a.datasource.clone()
                                     }
                                 });
-                            egui::ComboBox::from_id_salt("logs-grafana-ds")
+                            hs_ui::form::growing_combo(ui, egui::Id::new("logs-grafana-ds"))
                                 .selected_text(chosen)
                                 .show_ui(ui, |ui| {
                                     for (uid, name, ty) in &list {
@@ -6369,24 +6357,20 @@ impl LogsTool {
                             let current = current
                                 .map(|(_, n, _)| n.clone())
                                 .unwrap_or_else(|| s.t("logs-pick-connection"));
-                            hs_ui::form::mark_combo(
-                                ui,
-                                egui::ComboBox::from_id_salt("logs-add-conn"),
-                                current_mark,
-                                current,
-                                |ui| {
-                                    for (id, name, icon) in &conns {
-                                        edited |= hs_ui::form::mark_selectable_value(
-                                            ui,
-                                            &mut a.conn_id,
-                                            id.clone(),
-                                            hs_ui::form::Mark::conn(*icon, theme),
-                                            name,
-                                        )
-                                        .changed();
-                                    }
-                                },
-                            );
+                            let grown =
+                                hs_ui::form::growing_combo(ui, egui::Id::new("logs-add-conn"));
+                            hs_ui::form::mark_combo(ui, grown, current_mark, current, |ui| {
+                                for (id, name, icon) in &conns {
+                                    edited |= hs_ui::form::mark_selectable_value(
+                                        ui,
+                                        &mut a.conn_id,
+                                        id.clone(),
+                                        hs_ui::form::Mark::conn(*icon, theme),
+                                        name,
+                                    )
+                                    .changed();
+                                }
+                            });
                             ui.end_row();
                             // A connection just picked: its indices are
                             // read, and its default pattern starts the

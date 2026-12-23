@@ -11,13 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- (nothing yet)
+
+## 0.175.12 — 2026-12-23
+
 ### Fixed
 
-- Use Saved Credential keeps a credential's kind: a saved token or API key says what it is in the list, is offered only to a connection that takes one, and is saved as one - it was listed as a plain credential and saved as a password with no user. A credential reused on a Queue connection is now signed in with; it was saved beside "no sign-in" and never sent (BUG-0169).
-
-### Changed
-
-- Bench kit: smtp4dev has a second mailbox, Sales, for mail to `*@sales.bench.test`, so the Email activity's Mailbox picker has one to pick (FEAT-0152).
+- A reused token or API key keeps its kind (cf4976d5)
 
 ## 0.175.11 — 2026-12-22
 

@@ -2046,7 +2046,7 @@ impl TrackerTool {
             .cloned();
         let mut picked = None;
         hs_ui::form::centred_row(ui, |ui| {
-            egui::ComboBox::from_id_salt("tracker-space")
+            hs_ui::form::growing_combo(ui, egui::Id::new("tracker-space"))
                 .width(ui.available_width() - 30.0)
                 .selected_text(
                     current
@@ -2657,9 +2657,11 @@ impl TrackerTool {
             if !spec.kinds.is_empty() {
                 form::label(ui, &s.t("tracker-f-type"));
                 let at = spec.kinds.iter().position(|k| *k == item.kind).unwrap_or(0);
+                let grown = hs_ui::form::growing_combo(ui, egui::Id::new("tracker-new-kind"))
+                    .width(form::FIELD_MIN_WIDTH);
                 form::mark_combo(
                     ui,
-                    egui::ComboBox::from_id_salt("tracker-new-kind").width(form::FIELD_MIN_WIDTH),
+                    grown,
                     item_kind_mark(&item.kind, at),
                     item.kind.clone(),
                     |ui| {
@@ -2678,7 +2680,7 @@ impl TrackerTool {
             }
             if !spec.priorities.is_empty() {
                 form::label(ui, &s.t("tracker-f-priority"));
-                egui::ComboBox::from_id_salt("tracker-new-priority")
+                hs_ui::form::growing_combo(ui, egui::Id::new("tracker-new-priority"))
                     .width(form::FIELD_MIN_WIDTH)
                     .selected_text(item.priority.clone())
                     .show_ui(ui, |ui| {

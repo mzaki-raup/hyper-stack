@@ -295,9 +295,10 @@ impl GeneratorState {
                                 || hs_ui::form::Mark::glyph(hs_ui::icons::ph::SPARKLE, None),
                                 mark,
                             );
+                            let grown = hs_ui::form::growing_combo(ui, egui::Id::new("gfx-gen-provider"));
                             hs_ui::form::mark_combo(
                                 ui,
-                                egui::ComboBox::from_id_salt("gfx-gen-provider"),
+                                grown,
                                 current_mark,
                                 selected_name,
                                 |ui| {

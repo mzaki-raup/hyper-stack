@@ -1234,7 +1234,7 @@ impl RedisTool {
                 .find(|(n, _)| *n == db)
                 .map(|(_, k)| *k)
                 .unwrap_or(0);
-            egui::ComboBox::from_id_salt("redis-db")
+            hs_ui::form::growing_combo(ui, egui::Id::new("redis-db"))
                 .width(96.0)
                 .selected_text(format!("{db} ({keys_here})"))
                 .show_ui(ui, |ui| {

@@ -994,7 +994,7 @@ impl RedisTool {
                 self.depth.stream_key.clone()
             };
             let mut picked: Option<String> = None;
-            egui::ComboBox::from_id_salt("redis-stream-key")
+            hs_ui::form::growing_combo(ui, egui::Id::new("redis-stream-key"))
                 .selected_text(shown)
                 .width(320.0)
                 .show_ui(ui, |ui| {

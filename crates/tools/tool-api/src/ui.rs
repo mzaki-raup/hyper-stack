@@ -2607,7 +2607,7 @@ fn dialogs(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &The
                 form::text_field(ui, &mut st.name, "");
                 ui.end_row();
                 form::label(ui, &s.t("api-collection"));
-                egui::ComboBox::from_id_salt("api-save-col")
+                hs_ui::form::growing_combo(ui, egui::Id::new("api-save-col"))
                     .selected_text(
                         cols.iter()
                             .find(|c| c.0 == st.collection)
@@ -2626,7 +2626,7 @@ fn dialogs(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &The
                     });
                 ui.end_row();
                 form::label(ui, &s.t("api-folder"));
-                egui::ComboBox::from_id_salt("api-save-folder")
+                hs_ui::form::growing_combo(ui, egui::Id::new("api-save-folder"))
                     .selected_text(
                         st.folder
                             .as_ref()

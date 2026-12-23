@@ -136,27 +136,22 @@ pub(crate) fn run_dialog(
                     .unwrap_or_default();
                 // The server's own mark, in the box and on every row
                 // (CR-0081).
-                form::mark_combo(
-                    ui,
-                    egui::ComboBox::from_id_salt("etl-server-run-server")
-                        .width(form::FIELD_MIN_WIDTH),
-                    form::Mark::conn(mark(), theme),
-                    name,
-                    |ui| {
-                        for (id, n) in list {
-                            if form::mark_selectable(
-                                ui,
-                                id == chosen,
-                                form::Mark::conn(mark(), theme),
-                                n.as_str(),
-                            )
-                            .clicked()
-                            {
-                                *chosen = id.clone();
-                            }
+                let grown = hs_ui::form::growing_combo(ui, egui::Id::new("etl-server-run-server"))
+                    .width(form::FIELD_MIN_WIDTH);
+                form::mark_combo(ui, grown, form::Mark::conn(mark(), theme), name, |ui| {
+                    for (id, n) in list {
+                        if form::mark_selectable(
+                            ui,
+                            id == chosen,
+                            form::Mark::conn(mark(), theme),
+                            n.as_str(),
+                        )
+                        .clicked()
+                        {
+                            *chosen = id.clone();
                         }
-                    },
-                );
+                    }
+                });
                 ui.end_row();
             }
             form::label(ui, &s.t("etl-server-run-kind"));

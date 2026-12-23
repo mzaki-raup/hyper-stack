@@ -174,23 +174,35 @@ fn every_kind_dropdown_wears_its_kinds_marks() {
         ("tools/tool-etl/src/ui/server.rs", "etl-server-run-kind"),
     ] {
         let text = std::fs::read_to_string(crates.join(file)).expect("a source file reads");
-        let at = text
-            .find(&format!("ComboBox::from_id_salt(\"{id}\")"))
+        // A dropdown whose list can grow is built with `growing_combo` on
+        // the lines before its `mark_combo` and handed to it (BUG-0171).
+        let plain = text.find(&format!("ComboBox::from_id_salt(\"{id}\")"));
+        let grown = text.find(&format!("growing_combo(ui, egui::Id::new(\"{id}\"))"));
+        let at = plain
+            .or(grown)
             .unwrap_or_else(|| panic!("{id} not found in {file}"));
-        let before = &text[..at];
-        let opened = before.rfind("mark_combo(").unwrap_or(0);
-        assert!(
-            opened > 0
-                && before[opened..]
-                    .lines()
-                    .filter(|l| !l.trim_start().starts_with("//"))
-                    .count()
-                    <= 3,
-            "{id} in {file} is not a mark_combo"
-        );
+        let near = |code: &str| {
+            code.lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .count()
+                <= 3
+        };
+        let marked = match plain {
+            Some(at) => text[..at]
+                .rfind("mark_combo(")
+                .is_some_and(|opened| near(&text[opened..at])),
+            None => text[at..]
+                .find("mark_combo(")
+                .is_some_and(|opened| near(&text[at..at + opened])),
+        };
+        assert!(marked, "{id} in {file} is not a mark_combo");
         // Its rows: up to the next dropdown.
         let after = &text[at + 1..];
-        let rows = &after[..after.find("ComboBox::").unwrap_or(after.len())];
+        let next = ["ComboBox::", "growing_combo("]
+            .iter()
+            .filter_map(|n| after.find(n))
+            .min();
+        let rows = &after[..next.unwrap_or(after.len())];
         assert!(
             rows.contains("mark_selectable_value(") && !rows.contains("form::selectable_value("),
             "{id}'s rows in {file} carry no mark"

@@ -1197,7 +1197,7 @@ impl DiagramState {
             ui.heading(s.t("gfx-diagram-import"));
             ui.label(s.t("gfx-drawio-choose-page"));
             hs_ui::form::match_field_height(ui);
-            egui::ComboBox::from_id_salt("gfx-drawio-page")
+            hs_ui::form::growing_combo(ui, egui::Id::new("gfx-drawio-page"))
                 .selected_text(&pages[selected].name)
                 .show_ui(ui, |ui| {
                     for (i, page) in pages.iter().enumerate() {
@@ -1269,7 +1269,7 @@ impl DiagramState {
             form::field_grid(ui, "gfx-save-project-grid", |ui| {
                 form::label(ui, &s.t("gfx-diagram-project"));
                 let current = self.save_project.min(projects.len().saturating_sub(1));
-                egui::ComboBox::from_id_salt("gfx-save-project")
+                hs_ui::form::growing_combo(ui, egui::Id::new("gfx-save-project"))
                     .selected_text(
                         projects[current]
                             .file_name()

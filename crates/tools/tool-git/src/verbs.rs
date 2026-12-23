@@ -324,7 +324,7 @@ impl Verbs {
         } else {
             value.clone()
         };
-        egui::ComboBox::from_id_salt(salt)
+        hs_ui::form::growing_combo(ui, egui::Id::new(salt))
             .selected_text(shown)
             .width(220.0)
             .show_ui(ui, |ui| {

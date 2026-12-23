@@ -657,22 +657,19 @@ impl AssistantPanel {
                 || crate::form::Mark::glyph(crate::icons::ph::SPARKLE, None),
                 mark,
             );
-            crate::form::mark_combo(
-                ui,
-                egui::ComboBox::from_id_salt(ui.id().with("assistant-provider")).width(130.0),
-                current_mark,
-                selected,
-                |ui| {
-                    for p in &providers {
-                        if crate::form::mark_selectable(ui, p.id == self.provider, mark(p), &p.name)
-                            .clicked()
-                        {
-                            self.provider = p.id.clone();
-                            self.model = p.model.clone();
-                        }
+            let grown =
+                crate::form::growing_combo(ui, egui::Id::new(ui.id().with("assistant-provider")))
+                    .width(130.0);
+            crate::form::mark_combo(ui, grown, current_mark, selected, |ui| {
+                for p in &providers {
+                    if crate::form::mark_selectable(ui, p.id == self.provider, mark(p), &p.name)
+                        .clicked()
+                    {
+                        self.provider = p.id.clone();
+                        self.model = p.model.clone();
                     }
-                },
-            );
+                }
+            });
             ui.add(
                 crate::form::line_edit(&mut self.model)
                     .hint_text(s.t("ai-model"))

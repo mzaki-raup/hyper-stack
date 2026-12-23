@@ -495,22 +495,17 @@ impl AiPanel {
                     },
                 )
             };
-            hs_ui::form::mark_combo(
-                ui,
-                egui::ComboBox::from_id_salt("ai-provider").width(110.0),
-                mark(&self.provider),
-                name,
-                |ui| {
-                    for (id, name, model) in &providers {
-                        if hs_ui::form::mark_selectable(ui, self.provider == *id, mark(id), name)
-                            .clicked()
-                        {
-                            self.provider = id.clone();
-                            self.model = model.clone();
-                        }
+            let grown = hs_ui::form::growing_combo(ui, egui::Id::new("ai-provider")).width(110.0);
+            hs_ui::form::mark_combo(ui, grown, mark(&self.provider), name, |ui| {
+                for (id, name, model) in &providers {
+                    if hs_ui::form::mark_selectable(ui, self.provider == *id, mark(id), name)
+                        .clicked()
+                    {
+                        self.provider = id.clone();
+                        self.model = model.clone();
                     }
-                },
-            );
+                }
+            });
             if let Some(p) = all.iter().find(|p| p.id == self.provider) {
                 self.model_picker(ui, s, theme, p);
             }
@@ -672,7 +667,7 @@ impl AiPanel {
         // Leave room for the refresh button so the panel never grows.
         let width = (ui.available_width() - 40.0).max(80.0);
         let state = list.lock().clone();
-        egui::ComboBox::from_id_salt("ai-model")
+        hs_ui::form::growing_combo(ui, egui::Id::new("ai-model"))
             .width(width)
             .truncate()
             .height(420.0)

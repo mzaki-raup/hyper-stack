@@ -1319,7 +1319,7 @@ impl ContainersTool {
             };
             let before = self.state.namespace.clone();
             ui.add_enabled_ui(namespaced, |ui| {
-                egui::ComboBox::from_id_salt("cluster-namespace")
+                hs_ui::form::growing_combo(ui, egui::Id::new("cluster-namespace"))
                     .selected_text(current)
                     .show_ui(ui, |ui| {
                         hs_ui::form::selectable_value(

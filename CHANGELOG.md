@@ -11,9 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- (nothing yet)
+
+## 0.175.15 — 2026-12-23
+
 ### Fixed
 
-- **Containers:** a host whose sudo is sudo-rs (Ubuntu 25.10 and later) refuses a missing password as "interactive authentication is required"; the tab now says to set the connection's Sudo Password, as it does for classic sudo (BUG-0172).
+- A sudo-rs refusal names the Sudo Password too (3aaf3b34)
 
 ## 0.175.14 — 2026-12-23
 

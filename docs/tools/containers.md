@@ -227,7 +227,8 @@ in Settings governs, which is honest for a list of containers.
   Logs form); a container shell is typed into the terminal as `sudo
   docker exec …`, where sudo asks and the user answers. sudo's refusals
   read as what to change ("asks this user for a password", "did not
-  accept"), and a plain "permission denied" on the socket names both
+  accept") in classic sudo's words and in sudo-rs's ("interactive
+  authentication is required", BUG-0172), and a plain "permission denied" on the socket names both
   ways out: Run with Sudo, or the `docker` group.
 - *Over TCP the client is local.* `docker -H tcp://…` runs the `docker`
   on this computer, so the TCP form says the client must be installed

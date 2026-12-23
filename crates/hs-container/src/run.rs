@@ -98,7 +98,9 @@ fn sudo_refusal(stderr: &str) -> Option<&'static str> {
     if !s.contains("sudo") {
         return None;
     }
-    if s.contains("a password is required") {
+    // sudo-rs (Ubuntu 25.10 and later) says the second (BUG-0172).
+    if s.contains("a password is required") || s.contains("interactive authentication is required")
+    {
         Some(
             "sudo on the SSH host asks this user for a password: set the connection's Sudo Password, or allow the engine without one (NOPASSWD).",
         )
@@ -591,6 +593,16 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(denied.contains("Run with Sudo"), "{denied}");
+    }
+
+    /// sudo-rs (Ubuntu 25.10 and later) words its refusal its own way
+    /// (BUG-0172).
+    #[test]
+    fn a_sudo_rs_refusal_names_the_setting_too() {
+        assert!(
+            sudo_refusal("sudo: interactive authentication is required")
+                .is_some_and(|m| m.contains("Sudo Password"))
+        );
     }
 
     /// A missing binary is its own case, because its remedy is its own.

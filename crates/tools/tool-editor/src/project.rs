@@ -285,9 +285,20 @@ pub fn run_command_with(
         }
         _ => run_command(p, settings),
     };
+    with_run_settings(p.kind, base, run)
+}
+
+/// `base` with the project's run settings after it: the build profiles,
+/// skip-tests and the extra arguments. Shared by the project's own Run
+/// and the Run of one of its modules (FEAT-0187).
+pub(crate) fn with_run_settings(
+    kind: Kind,
+    base: String,
+    run: &hs_core::projects::RunConfig,
+) -> String {
     let mut parts = vec![base];
     let profiles = run.build_profiles.trim();
-    match p.kind {
+    match kind {
         Kind::Maven => {
             if !profiles.is_empty() {
                 parts.push(format!("-P{}", profiles.replace(' ', "")));

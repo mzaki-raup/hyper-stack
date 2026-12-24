@@ -52,6 +52,41 @@ pub struct ProjectEntry {
     /// written.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
+    /// The run configurations the user saved for this project, in the
+    /// order the Editor's dropdown lists them (FEAT-0188).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub configs: Vec<SavedConfig>,
+    /// The id of the configuration the Editor's toolbar runs: a saved
+    /// one's, or a generated one's (`gen:run:web`). Empty is the first.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub config: String,
+}
+
+/// Whether a configuration runs the program or builds it; it decides the
+/// mark it wears and whether a web application's address is watched for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConfigKind {
+    #[default]
+    Run,
+    Build,
+}
+
+/// A run configuration the user saved: a command, where it runs and what
+/// it runs with (FEAT-0188).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedConfig {
+    pub id: String,
+    pub name: String,
+    pub kind: ConfigKind,
+    /// The folder the command runs in, relative to the project's; empty
+    /// is the project's own.
+    pub folder: String,
+    /// The whole command line, as it is typed in the terminal.
+    pub command: String,
+    /// `KEY=VALUE`, one per line, set in the process the command starts.
+    pub env: String,
 }
 
 /// How a project is run, beyond "the command its build tool implies".
@@ -60,7 +95,7 @@ pub struct ProjectEntry {
 /// handful of environment variables, and more often than not `-DskipTests`
 /// and a JVM flag or two. Those used to need a terminal of one's own;
 /// they live with the project now, and Run applies them.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(default)]
 pub struct RunConfig {
     /// `KEY=VALUE`, one per line, set in the process Run starts.
@@ -138,6 +173,8 @@ impl Default for ProjectEntry {
             git_email: String::new(),
             run: RunConfig::default(),
             environment: None,
+            configs: Vec::new(),
+            config: String::new(),
         }
     }
 }
@@ -479,6 +516,37 @@ mod tests {
         assert_eq!(list.by_root(&repo).unwrap().name, "My Repo");
         let back = Projects::load(&dir.path().join("projects.toml"));
         assert_eq!(back.all().len(), 1, "the entry is written to disk");
+    }
+
+    /// A project's saved run configurations and the one its toolbar runs
+    /// come back from disk as they were written, and a project without
+    /// any writes neither key (FEAT-0188).
+    #[test]
+    fn saved_run_configurations_survive_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("projects.toml");
+        let mut list = Projects::load(&file);
+        let mut plain = ProjectEntry::for_root(dir.path().join("plain"));
+        plain.name = "plain".into();
+        list.upsert(plain).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("configs") && !text.contains("config ="));
+        let mut entry = ProjectEntry::for_root(dir.path().join("shop"));
+        entry.configs.push(SavedConfig {
+            id: "c1".into(),
+            name: "Web on 9090".into(),
+            kind: ConfigKind::Run,
+            folder: "web".into(),
+            command: "mvn spring-boot:run -Dserver.port=9090".into(),
+            env: "SPRING_PROFILES_ACTIVE=local".into(),
+        });
+        entry.config = "c1".into();
+        let root = entry.root.clone();
+        list.upsert(entry.clone()).unwrap();
+        let back = Projects::load(&file);
+        let got = back.by_root(&root).unwrap();
+        assert_eq!(got.configs, entry.configs);
+        assert_eq!(got.config, "c1");
     }
 
     /// Every language the picker offers has to have an icon and a name,

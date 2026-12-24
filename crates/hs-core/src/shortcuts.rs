@@ -235,6 +235,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // tool-local action now, so the editor sees the key itself.
     ("editor.terminal", "Ctrl+`"),
     ("editor.build", "Ctrl+Shift+B"),
+    ("editor.stop", "Ctrl+Shift+F2"),
+    ("editor.configs", "Ctrl+Alt+Shift+F10"),
     ("debug.start", "Ctrl+F5"),
     ("debug.stop", "Shift+F5"),
     ("debug.step_over", "F10"),
@@ -292,6 +294,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("editor/editor.type_definition", "Ctrl+Shift+B"),
     ("editor/editor.references", "Alt+F7"),
     ("editor/editor.build", "Ctrl+F9"),
+    ("editor/editor.stop", "Ctrl+F2"),
+    ("editor/editor.configs", "Alt+Shift+F10"),
     ("editor/editor.recent_files", "Ctrl+E"),
     ("editor/editor.file_structure", "Ctrl+F12"),
     ("editor/editor.back", "Ctrl+Alt+Left"),

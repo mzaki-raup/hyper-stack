@@ -55,6 +55,9 @@ struct Shell {
     /// it names an address, which is then opened in the Browser once.
     /// Owner's requirement, 2026-10-17.
     watch_web: bool,
+    /// Started by Run or Build, with a command of its own: the shell
+    /// the toolbar's Stop interrupts.
+    ran: bool,
 }
 
 /// A shell that was asked for and is not up yet.
@@ -138,6 +141,27 @@ impl TerminalPanel {
             .unwrap_or("run")
             .to_string();
         self.ask(s, root, Some(command.to_string()), env, Some(title), web);
+    }
+
+    /// The shell the last Run or Build started, while it is alive.
+    fn last_run(&self) -> Option<&Shell> {
+        self.shells
+            .iter()
+            .rev()
+            .find(|t| t.ran && t.session.exited().is_none())
+    }
+
+    /// Whether Stop has a shell to interrupt.
+    pub fn can_stop(&self) -> bool {
+        self.last_run().is_some()
+    }
+
+    /// Interrupt what the last Run or Build started: Ctrl+C in its shell,
+    /// as typing it there would. The shell itself stays.
+    pub fn stop(&mut self) {
+        if let Some(t) = self.last_run() {
+            t.session.write(b"\x03");
+        }
     }
 
     /// Open the panel with a shell in `dir`, whatever the project's own
@@ -254,6 +278,7 @@ impl TerminalPanel {
                         session,
                         view,
                         title: ask.title.unwrap_or(name),
+                        ran: ask.pending.is_some(),
                         pending: ask.pending,
                         watch_web: ask.watch_web,
                     });

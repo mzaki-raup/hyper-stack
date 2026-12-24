@@ -1,0 +1,590 @@
+//! The editor's second toolbar (FEAT-0186): the project's branch with
+//! Update, Commit and Push, the run configuration with Run, Debug, Stop
+//! and Build, and Search Everywhere - IntelliJ's main toolbar, under the
+//! editor's own.
+//!
+//! The configurations come from [`crate::runconfigs`]: the file in
+//! front, the ones the user saved (FEAT-0188) and the ones the build
+//! files imply (FEAT-0187). The list is kept between frames and made
+//! again only when something it is made from changes.
+
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use hs_core::Services;
+use hs_core::projects::{ConfigKind, SavedConfig};
+use hs_core::tool::{Action, ToastLevel, ToolContext};
+use hs_ui::egui;
+use hs_ui::form::Mark;
+use hs_ui::icons::ph;
+use hs_ui::theme::Theme;
+use hs_ui::tip::TipExt as _;
+
+use crate::EditorTool;
+use crate::runconfigs::{self, CURRENT_FILE, Config, Facts};
+use crate::toolwindows::Side;
+
+/// The state of one editor tab's run toolbar.
+#[derive(Default)]
+pub(crate) struct RunBar {
+    /// The project folder the rest belongs to.
+    root: Option<PathBuf>,
+    /// The id of the configuration Run starts; empty is the default.
+    config: String,
+    /// The list, and what it was made from.
+    cache: Option<(u64, Arc<Vec<Config>>)>,
+    /// What each module's files say about running it.
+    pub facts: Vec<(PathBuf, Facts)>,
+    /// Bumped when the build's modules are read again.
+    pub model_gen: u64,
+    dialog: Option<Dialog>,
+}
+
+/// Edit Configurations: the saved list as it is being changed.
+struct Dialog {
+    root: PathBuf,
+    configs: Vec<SavedConfig>,
+    at: usize,
+    /// The module folders the Folder field offers.
+    folders: Vec<String>,
+    /// The row Delete was clicked on, until it is confirmed.
+    deleting: Option<usize>,
+}
+
+/// The height of the dialog's list and form: the form's five rows, its
+/// hint and Delete.
+const FORM_HEIGHT: f32 = 350.0;
+
+fn mark(kind: ConfigKind, file: bool, theme: &Theme) -> Mark {
+    if file {
+        return Mark::glyph(ph::FILE_CODE, Some(theme.accent));
+    }
+    match kind {
+        ConfigKind::Run => Mark::glyph(ph::PLAY, Some(theme.success)),
+        ConfigKind::Build => Mark::glyph(ph::HAMMER, Some(theme.warning)),
+    }
+}
+
+/// What the dropdown calls a configuration: its own name when saved,
+/// else what it does to which module.
+fn label(s: &Services, c: &Config) -> String {
+    if c.saved {
+        return c.name.clone();
+    }
+    let key = match (c.id.as_str(), c.kind) {
+        (CURRENT_FILE, _) => "editor-config-file",
+        (_, ConfigKind::Run) => "editor-config-run",
+        (_, ConfigKind::Build) => "editor-config-build",
+    };
+    s.i18n.t_args(key, &[("name", &c.name)])
+}
+
+impl EditorTool {
+    /// Everything Run can start for the project in front: the file in
+    /// front when it runs on its own, the saved configurations, then the
+    /// ones the build files imply.
+    pub(crate) fn configs(&mut self, s: &Services) -> Arc<Vec<Config>> {
+        let root = self.projects[self.active].root.clone();
+        let entry = root
+            .as_ref()
+            .and_then(|r| s.projects.read().by_root(r).cloned());
+        if root != self.rb.root {
+            self.rb.root = root.clone();
+            self.rb.cache = None;
+            self.rb.config = entry.as_ref().map(|e| e.config.clone()).unwrap_or_default();
+        }
+        let project = self.projects[self.active].detected();
+        let file = self.doc().path.clone();
+        let key = {
+            let st = s.settings.read();
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            root.hash(&mut h);
+            file.hash(&mut h);
+            self.rb.model_gen.hash(&mut h);
+            entry.as_ref().map(|e| (&e.run, &e.configs)).hash(&mut h);
+            project
+                .as_ref()
+                .map(|p| (p.kind as u8, p.spring_boot, p.web, &p.wrapper))
+                .hash(&mut h);
+            st.editor.maven_command.hash(&mut h);
+            st.editor.gradle_command.hash(&mut h);
+            st.editor.prefer_wrapper.hash(&mut h);
+            h.finish()
+        };
+        if let Some((k, list)) = &self.rb.cache
+            && *k == key
+        {
+            return list.clone();
+        }
+        let st = s.settings.read();
+        let mut out = Vec::new();
+        if let Some(path) = &file
+            && let Some((cwd, command)) =
+                crate::run_plan_with(path, root.as_deref(), project.as_ref(), &st.editor)
+            // A file the project owns runs as the project, below.
+            && !(project.is_some() && root.as_deref() == Some(cwd.as_path()))
+        {
+            out.push(Config {
+                id: CURRENT_FILE.into(),
+                name: path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default(),
+                kind: ConfigKind::Run,
+                cwd,
+                command,
+                env: Vec::new(),
+                web: false,
+                saved: false,
+            });
+        }
+        if let Some(r) = &root {
+            if let Some(e) = &entry {
+                out.extend(
+                    e.configs
+                        .iter()
+                        .map(|c| runconfigs::from_saved(r, project.as_ref(), c)),
+                );
+            }
+            if let Some(p) = &project {
+                let model = self
+                    .tw
+                    .model()
+                    .filter(|m| m.root.dir == *r)
+                    .map(|m| m.as_ref());
+                let run = entry.map(|e| e.run).unwrap_or_default();
+                out.extend(runconfigs::generated(
+                    r,
+                    p,
+                    model,
+                    &self.rb.facts,
+                    &st.editor,
+                    &run,
+                ));
+            }
+        }
+        let list = Arc::new(out);
+        self.rb.cache = Some((key, list.clone()));
+        list
+    }
+
+    /// The configuration Run starts: the chosen one, else the file in
+    /// front, else the first the build files imply.
+    pub(crate) fn selected_config(&mut self, s: &Services) -> Option<Config> {
+        let list = self.configs(s);
+        list.iter()
+            .find(|c| c.id == self.rb.config)
+            .or_else(|| list.iter().find(|c| !c.saved))
+            .or_else(|| list.first())
+            .cloned()
+    }
+
+    /// Choose the configuration Run starts, and remember it with the
+    /// project when the project is a saved one.
+    fn pick_config(&mut self, cx: &mut ToolContext, id: &str) {
+        self.rb.config = id.to_string();
+        let Some(root) = self.rb.root.clone() else {
+            return;
+        };
+        let entry = cx.services.projects.read().by_root(&root).cloned();
+        if let Some(mut e) = entry
+            && e.config != id
+        {
+            e.config = id.to_string();
+            if let Err(err) = cx.services.projects.write().upsert(e) {
+                cx.toast(ToastLevel::Error, err.to_string());
+            }
+        }
+    }
+
+    /// The second row of the editor's toolbar.
+    pub(crate) fn run_bar(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        let s = cx.services;
+        let theme = Theme::from_settings(&s.settings.read().appearance);
+        let root = self.projects[self.active].root.clone();
+        if let Some(commit) = self.git.toolbar_ui(ui, s, &theme, root.as_deref()) {
+            if commit && self.side() != Side::Commit {
+                self.toggle_side(Side::Commit);
+            } else if commit {
+                self.tw.closed = false;
+                self.show_column = true;
+            }
+            ui.separator();
+        }
+        let list = self.configs(s);
+        let selected = self.selected_config(s);
+        let mut pick: Option<String> = None;
+        let mut edit = false;
+        if let Some(sel) = &selected {
+            // A dropdown never moves to the next row of a wrapping
+            // toolbar on its own; its caption does, and takes it along.
+            hs_ui::toolbar::label(ui, s.t("editor-config-caption"));
+            let combo = hs_ui::form::growing_combo(ui, self.id.with("run-config"))
+                .width(230.0)
+                .height(420.0);
+            hs_ui::form::mark_combo(
+                ui,
+                combo,
+                mark(sel.kind, sel.id == CURRENT_FILE, &theme),
+                label(s, sel),
+                |ui| {
+                    for c in list.iter() {
+                        let r = hs_ui::form::mark_selectable(
+                            ui,
+                            c.id == sel.id,
+                            mark(c.kind, c.id == CURRENT_FILE, &theme),
+                            label(s, c),
+                        )
+                        .tip(c.command.clone());
+                        if r.clicked() {
+                            pick = Some(c.id.clone());
+                        }
+                    }
+                    ui.separator();
+                    if hs_ui::form::mark_selectable(
+                        ui,
+                        false,
+                        Mark::glyph(ph::SLIDERS, Some(theme.secondary)),
+                        s.t("editor-configs-edit"),
+                    )
+                    .clicked()
+                    {
+                        edit = true;
+                    }
+                },
+            )
+            .response
+            .tip(sel.command.clone());
+        }
+        let run_tip = match &selected {
+            Some(c) => s.i18n.t_args("editor-run-tip", &[("command", &c.command)]),
+            None => s.t("editor-run-none"),
+        };
+        if ui
+            .add_enabled(selected.is_some(), |ui: &mut egui::Ui| {
+                hs_ui::toolbar::btn(ui, &theme, ph::PLAY, &s.t("editor-run"))
+            })
+            .tip(run_tip)
+            .clicked()
+        {
+            self.run_current(cx);
+        }
+        let file = self.doc().path.clone();
+        let in_session = self.debug.active();
+        self.debug
+            .toolbar(ui, s, &theme, root.as_deref(), file.as_deref());
+        // A debug session has a Stop of its own among its controls.
+        if !in_session
+            && ui
+                .add_enabled(self.terminal.can_stop(), |ui: &mut egui::Ui| {
+                    hs_ui::toolbar::btn(ui, &theme, ph::STOP, &s.t("editor-stop"))
+                })
+                .tip(s.t("editor-stop-tip"))
+                .clicked()
+        {
+            self.terminal.stop();
+        }
+        // Build, for a folder that is a project: the command says which
+        // build tool was found. Owner's requirement, 2026-10-17.
+        if let Some(p) = self.project() {
+            let cmd = crate::project::build_command(&p, &s.settings.read().editor);
+            if hs_ui::toolbar::btn(ui, &theme, ph::HAMMER, &s.t("editor-build"))
+                .tip(s.i18n.t_args(
+                    "editor-build-tip",
+                    &[("tool", p.kind.label()), ("command", &cmd)],
+                ))
+                .clicked()
+            {
+                self.build_now(cx);
+            }
+        }
+        ui.separator();
+        if hs_ui::toolbar::btn(ui, &theme, ph::BINOCULARS, &s.t("cmd-search-everywhere"))
+            .tip(s.t("editor-search-everywhere-tip"))
+            .clicked()
+        {
+            cx.actions.push(Action::RunCommand {
+                id: "palette.everywhere".into(),
+            });
+        }
+        if let Some(id) = pick {
+            self.pick_config(cx, &id);
+        }
+        if edit {
+            self.edit_configs(cx);
+        }
+    }
+
+    /// Stop what Run started: the debug session when there is one, else
+    /// the program in the run's shell.
+    pub(crate) fn stop_run(&mut self) {
+        if self.debug.active() {
+            self.debug.stop();
+        } else {
+            self.terminal.stop();
+        }
+    }
+
+    /// Open Edit Configurations for the project in front. Configurations
+    /// are saved with the project, so the folder has to be a saved one.
+    pub(crate) fn edit_configs(&mut self, cx: &mut ToolContext) {
+        let s = cx.services;
+        let root = self.projects[self.active].root.clone();
+        let entry = root
+            .as_ref()
+            .and_then(|r| s.projects.read().by_root(r).cloned());
+        let (Some(root), Some(entry)) = (root, entry) else {
+            cx.toast(ToastLevel::Info, s.t("editor-configs-need-project"));
+            return;
+        };
+        let folders = self
+            .tw
+            .model()
+            .filter(|m| m.root.dir == root)
+            .map(|m| {
+                m.modules()
+                    .into_iter()
+                    .filter_map(|module| module.dir.strip_prefix(&root).ok())
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .filter(|p| !p.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let at = entry
+            .configs
+            .iter()
+            .position(|c| c.id == self.rb.config)
+            .unwrap_or(0);
+        self.rb.dialog = Some(Dialog {
+            root,
+            configs: entry.configs,
+            at,
+            folders,
+            deleting: None,
+        });
+    }
+
+    /// The Edit Configurations dialog, while it is open.
+    pub(crate) fn configs_dialog(&mut self, ui: &egui::Ui, cx: &mut ToolContext) {
+        let Some(mut d) = self.rb.dialog.take() else {
+            return;
+        };
+        let s = cx.services;
+        let theme = Theme::from_settings(&s.settings.read().appearance);
+        let current = self.selected_config(s);
+        let mut save = false;
+        let mut cancel = false;
+        // A list with a form beside it and an empty list are two heights:
+        // each is a modal of its own, so neither opens in the other's box.
+        let id = self.id.with(("run-configs", d.configs.is_empty()));
+        let modal = egui::Modal::new(id).show(ui.ctx(), |ui| {
+            ui.set_width(780.0);
+            ui.heading(s.t("editor-configs-title"));
+            ui.add_space(hs_ui::form::ROW_GAP / 2.0);
+            hs_ui::form::hint(ui, &theme, &s.t("editor-configs-about"));
+            ui.add_space(hs_ui::form::ROW_GAP);
+            ui.horizontal_wrapped(|ui| {
+                if hs_ui::form::button(ui, &theme, ph::PLUS, &s.t("editor-configs-add")).clicked() {
+                    d.configs.push(runconfigs::copy_of(
+                        &d.root,
+                        None,
+                        s.t("editor-configs-new-name"),
+                    ));
+                    d.at = d.configs.len() - 1;
+                }
+                ui.add_space(hs_ui::form::BUTTON_GAP - ui.spacing().item_spacing.x);
+                if ui
+                    .add_enabled(current.is_some(), |ui: &mut egui::Ui| {
+                        hs_ui::form::button(ui, &theme, ph::COPY, &s.t("editor-configs-copy"))
+                    })
+                    .tip(s.t("editor-configs-copy-tip"))
+                    .clicked()
+                    && let Some(c) = &current
+                {
+                    let name = s
+                        .i18n
+                        .t_args("editor-configs-copy-name", &[("name", &label(s, c))]);
+                    d.configs.push(runconfigs::copy_of(&d.root, Some(c), name));
+                    d.at = d.configs.len() - 1;
+                }
+            });
+            ui.add_space(hs_ui::form::PANE_GAP);
+            ui.separator();
+            ui.add_space(hs_ui::form::PANE_GAP);
+            if d.configs.is_empty() {
+                ui.label(egui::RichText::new(s.t("editor-configs-empty")).color(theme.text_muted));
+            } else {
+                d.at = d.at.min(d.configs.len() - 1);
+                // A set height: a modal has no height of its own to give,
+                // and the rule between the columns would take all of it.
+                let size = egui::vec2(ui.available_width(), FORM_HEIGHT);
+                let across = egui::Layout::left_to_right(egui::Align::Min);
+                ui.allocate_ui_with_layout(size, across, |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(210.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("run-configs-list")
+                            .max_height(FORM_HEIGHT)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                for (i, c) in d.configs.iter().enumerate() {
+                                    let name = if c.name.trim().is_empty() {
+                                        s.t("editor-configs-unnamed")
+                                    } else {
+                                        c.name.clone()
+                                    };
+                                    if hs_ui::form::mark_selectable(
+                                        ui,
+                                        i == d.at,
+                                        mark(c.kind, false, &theme),
+                                        name,
+                                    )
+                                    .clicked()
+                                    {
+                                        d.at = i;
+                                    }
+                                }
+                            });
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        let at = d.at;
+                        let c = &mut d.configs[at];
+                        hs_ui::form::field_grid(ui, "run-config-form", |ui| {
+                            hs_ui::form::label(ui, &s.t("editor-configs-name"));
+                            hs_ui::form::text_field(ui, &mut c.name, "");
+                            ui.end_row();
+                            hs_ui::form::label(ui, &s.t("editor-configs-kind"));
+                            let kind_name = |k: ConfigKind| match k {
+                                ConfigKind::Run => s.t("editor-run"),
+                                ConfigKind::Build => s.t("editor-build"),
+                            };
+                            hs_ui::form::mark_combo(
+                                ui,
+                                egui::ComboBox::from_id_salt("run-config-kind").width(160.0),
+                                mark(c.kind, false, &theme),
+                                kind_name(c.kind),
+                                |ui| {
+                                    for k in [ConfigKind::Run, ConfigKind::Build] {
+                                        hs_ui::form::mark_selectable_value(
+                                            ui,
+                                            &mut c.kind,
+                                            k,
+                                            mark(k, false, &theme),
+                                            kind_name(k),
+                                        );
+                                    }
+                                },
+                            );
+                            ui.end_row();
+                            hs_ui::form::label(ui, &s.t("editor-configs-folder"));
+                            hs_ui::form::pick_field(
+                                ui,
+                                &theme,
+                                &mut c.folder,
+                                &d.folders,
+                                &s.t("editor-configs-folder-hint"),
+                            );
+                            ui.end_row();
+                            hs_ui::form::label(ui, &s.t("editor-configs-command"));
+                            hs_ui::form::text_field(
+                                ui,
+                                &mut c.command,
+                                &s.t("editor-configs-command-hint"),
+                            );
+                            ui.end_row();
+                            hs_ui::form::label(ui, &s.t("editor-configs-env"));
+                            hs_ui::form::code_field(ui, &mut c.env, 4);
+                            ui.end_row();
+                            hs_ui::form::row_hint(ui, &theme, &s.t("editor-configs-env-hint"));
+                            ui.end_row();
+                        });
+                        ui.add_space(hs_ui::form::ROW_GAP);
+                        if hs_ui::form::danger_button(
+                            ui,
+                            &theme,
+                            &format!("{} {}", ph::TRASH, s.t("delete")),
+                        )
+                        .clicked()
+                        {
+                            d.deleting = Some(at);
+                        }
+                    });
+                });
+            }
+            ui.add_space(hs_ui::form::ROW_GAP);
+            let complete = d
+                .configs
+                .iter()
+                .all(|c| !c.name.trim().is_empty() && !c.command.trim().is_empty());
+            if !complete {
+                hs_ui::form::hint(ui, &theme, &s.t("editor-configs-incomplete"));
+                ui.add_space(hs_ui::form::ROW_GAP / 2.0);
+            }
+            hs_ui::dialog::button_row(ui, |ui| {
+                if ui
+                    .add_enabled(complete, |ui: &mut egui::Ui| {
+                        hs_ui::form::primary_button(
+                            ui,
+                            &theme,
+                            &format!("{} {}", ph::FLOPPY_DISK, s.t("save")),
+                        )
+                    })
+                    .clicked()
+                {
+                    save = true;
+                }
+                ui.add_space(hs_ui::form::BUTTON_GAP - ui.spacing().item_spacing.x);
+                if hs_ui::form::button(ui, &theme, ph::X, &s.t("cancel")).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if let Some(i) = d.deleting {
+            let name = d.configs.get(i).map(|c| c.name.clone()).unwrap_or_default();
+            match hs_ui::dialog::confirm(
+                ui.ctx(),
+                &theme,
+                "editor-configs-delete",
+                &s.t("editor-configs-delete-title"),
+                &s.i18n
+                    .t_args("editor-configs-delete-body", &[("name", &name)]),
+                &s.t("delete"),
+                &s.t("cancel"),
+                true,
+            ) {
+                hs_ui::dialog::DialogResult::Ok => {
+                    if i < d.configs.len() {
+                        d.configs.remove(i);
+                    }
+                    d.at = d.at.min(d.configs.len().saturating_sub(1));
+                    d.deleting = None;
+                }
+                hs_ui::dialog::DialogResult::Cancel => d.deleting = None,
+                hs_ui::dialog::DialogResult::Open => {}
+            }
+        } else if modal.should_close() {
+            cancel = true;
+        }
+        if save {
+            let entry = s.projects.read().by_root(&d.root).cloned();
+            if let Some(mut e) = entry {
+                // The row in front is the one the toolbar runs next.
+                if let Some(c) = d.configs.get(d.at) {
+                    e.config = c.id.clone();
+                    self.rb.config = c.id.clone();
+                }
+                e.configs = d.configs;
+                match s.projects.write().upsert(e) {
+                    Ok(()) => cx.toast(ToastLevel::Success, s.t("editor-configs-saved")),
+                    Err(err) => cx.toast(ToastLevel::Error, err.to_string()),
+                }
+            }
+            return;
+        }
+        if !cancel {
+            self.rb.dialog = Some(d);
+        }
+    }
+}

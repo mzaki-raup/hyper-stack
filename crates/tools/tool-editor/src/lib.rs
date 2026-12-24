@@ -36,6 +36,8 @@ mod langver;
 mod lsp;
 mod modules;
 pub mod project;
+mod runbar;
+mod runconfigs;
 mod terminal;
 mod toolwindows;
 use notify::Watcher;
@@ -1195,6 +1197,8 @@ pub struct EditorTool {
     /// The tool windows: which view the column shows, the build's
     /// modules, Recent Files and the Back history.
     tw: toolwindows::ToolWindows,
+    /// The second toolbar: the run configuration and what it was made from.
+    rb: runbar::RunBar,
     /// This tab is the activity's dashboard. The shell says so once, when
     /// the tab is made; it cannot arrive through `ToolContext`, because a
     /// tab nobody draws would never hear it.
@@ -1244,6 +1248,7 @@ impl EditorTool {
                 toolwindows::Side::from_id(&state.side),
                 state.side_closed,
             ),
+            rb: runbar::RunBar::default(),
             is_home: false,
             proj_name: String::new(),
             proj_lang: String::new(),
@@ -2990,42 +2995,6 @@ impl EditorTool {
 }
 
 impl EditorTool {
-    /// What Run would do for the active file: the project's own runner
-    /// when the root has one, else the interpreter for the file type.
-    fn run_plan(&mut self, s: &Services) -> Option<(PathBuf, String)> {
-        let project = self.projects[self.active].detected();
-        let root = self.projects[self.active].root.clone();
-        let run = self.run_config(s);
-        let st = s.settings.read();
-        if let Some(path) = self.doc().path.clone()
-            && let Some(plan) = run_plan_with(&path, root.as_deref(), project.as_ref(), &st.editor)
-        {
-            // A file the project owns runs as the project: its run
-            // settings apply there too.
-            if let (Some(p), Some(r)) = (project.as_ref(), root.as_ref())
-                && plan.0 == *r
-            {
-                return Some((plan.0, project::run_command_with(p, &st.editor, &run)));
-            }
-            return Some(plan);
-        }
-        // No runnable file in front, but the folder is a project: run
-        // the project. A web application was unrunnable with its YAML
-        // open and only Build on offer (owner's report, 2026-10-29).
-        let (root, p) = (root?, project?);
-        Some((root, project::run_command_with(&p, &st.editor, &run)))
-    }
-
-    /// The saved run settings for this tab's project, if it is in the
-    /// workspace's list; a folder opened without being saved runs bare.
-    fn run_config(&self, s: &Services) -> hs_core::projects::RunConfig {
-        self.projects[self.active]
-            .root
-            .as_ref()
-            .and_then(|r| s.projects.read().by_root(r).map(|e| e.run.clone()))
-            .unwrap_or_default()
-    }
-
     /// Ctrl+F5: continue a stopped session, start the last configuration
     /// again, or open the picker.
     fn debug_start(&mut self, cx: &mut ToolContext) {
@@ -3075,7 +3044,9 @@ impl EditorTool {
     }
 
     fn run_now(&mut self, cx: &mut ToolContext) {
-        let Some((cwd, cmd)) = self.run_plan(cx.services) else {
+        // The configuration the toolbar shows: the file in front, a
+        // module of the build, or one the user saved (FEAT-0186).
+        let Some(c) = self.selected_config(cx.services) else {
             cx.toast(ToastLevel::Info, cx.services.t("editor-run-none"));
             return;
         };
@@ -3083,10 +3054,8 @@ impl EditorTool {
         // activity: running a project is editing work, and changing
         // activity to watch it is what interrupts it.
         // Owner's report, 2026-10-18.
-        let web = self.project().is_some_and(|p| p.web);
-        let env = self.run_config(cx.services).environment();
         self.terminal
-            .run_with_env(cx.services, Some(&cwd), &cmd, web, &env);
+            .run_with_env(cx.services, Some(&c.cwd), &c.command, c.web, &c.env);
     }
 
     /// The project this tab's folder holds (Maven, Gradle, Cargo, npm, …).
@@ -3941,40 +3910,23 @@ impl Tool for EditorTool {
             d.view.goto_open = true;
             d.view.goto_text.clear();
         }
-        if let Some((_, cmd)) = self.run_plan(s) {
-            ui.separator();
-            if hs_ui::toolbar::btn(ui, &theme, ph::PLAY, &s.t("editor-run"))
-                .tip(s.i18n.t_args("editor-run-tip", &[("command", &cmd)]))
-                .clicked()
-            {
-                self.run_current(cx);
-            }
-        }
-        // Build, for a folder that is a project: the command says which
-        // build tool was found. Owner's requirement, 2026-10-17.
-        if let Some(p) = self.project() {
-            let cmd = {
-                let st = s.settings.read();
-                project::build_command(&p, &st.editor)
-            };
-            if hs_ui::toolbar::btn(ui, &theme, ph::HAMMER, &s.t("editor-build"))
-                .tip(s.i18n.t_args(
-                    "editor-build-tip",
-                    &[("tool", p.kind.label()), ("command", &cmd)],
-                ))
-                .clicked()
-            {
-                self.build_now(cx);
-            }
-        }
-        {
-            let (theme, _) = Self::theme(s);
-            let root = self.projects[self.active].root.clone();
-            let file = self.doc().path.clone();
-            ui.separator();
-            self.debug
-                .toolbar(ui, s, &theme, root.as_deref(), file.as_deref());
-        }
+        // Run, Debug, Stop and Build are on the second row, beside the
+        // configuration they act on (FEAT-0186).
+        hs_ui::toolbar::row_break(ui, &theme);
+        // The first row stops short of the AI Assistant's corner; this
+        // one starts under it and has the toolbar's whole width.
+        let right = hs_ui::toolbar::outer_rect(ui)
+            .map(|o| o.right())
+            .unwrap_or(ui.max_rect().right());
+        let size = egui::vec2(
+            (right - ui.max_rect().left()).max(1.0),
+            ui.spacing().interact_size.y,
+        );
+        ui.allocate_ui_with_layout(
+            size,
+            egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+            |ui| self.run_bar(ui, cx),
+        );
         hs_ui::toolbar::hard_right(ui, |ui| {
             // The assistant is the same control in every tool, so it sits in
             // the same place: hard right of the toolbar.
@@ -4181,6 +4133,14 @@ impl Tool for EditorTool {
         self.delete_dialog(ui, cx);
         self.close_dialog(ui, s);
         self.unsaved_before_running(ui, cx);
+        self.configs_dialog(ui, cx);
+        {
+            let (theme, _) = Self::theme(s);
+            self.git.run_queued(ui, s, &theme);
+        }
+        for (level, text) in self.git.take_toasts() {
+            cx.toast(level, text);
+        }
         self.ensure_doc(s);
         self.lsp.poll(s);
         self.lsp_sync_docs();
@@ -4602,6 +4562,16 @@ impl Tool for EditorTool {
                 "Editor: Build the Project",
                 Some("editor.build"),
             ),
+            c(
+                "editor.stop",
+                "Editor: Stop the Running Program",
+                Some("editor.stop"),
+            ),
+            c(
+                "editor.configs",
+                "Editor: Edit Run Configurations",
+                Some("editor.configs"),
+            ),
             c("editor.ai", "AI: Toggle Assistant", Some("editor.ai")),
             c(
                 "git.source_control",
@@ -4763,6 +4733,8 @@ impl Tool for EditorTool {
                 self.terminal.toggle(s, cwd.as_deref());
             }
             "editor.build" => self.build_now(cx),
+            "editor.stop" => self.stop_run(),
+            "editor.configs" => self.edit_configs(cx),
             "git.source_control" => self.toggle_side(toolwindows::Side::Commit),
             "git.history" => {
                 let path = self

@@ -11,7 +11,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Editor: a second toolbar row under the editor's own, like IntelliJ's - the Git branch with Update, Commit and Push, a run configuration dropdown with Run, Debug, Stop and Build, and Search Everywhere. Run, Build, Debug and Debug Panel moved there from the first row (FEAT-0186)
+- Editor: Stop (Ctrl+F2 in Editor tabs, Ctrl+Shift+F2 elsewhere) interrupts what Run or Build started (FEAT-0186)
+- Editor: a Maven or Gradle build with modules gets its run and build configurations by itself - a Run for every module with a Spring Boot application or a `main`, a Build for every module (FEAT-0187)
+- Editor: Run (F5) starts the configuration chosen in the toolbar; with none chosen it runs what it did before (FEAT-0187)
+- Editor: your own run configurations, saved with the project in Edit Configurations (Alt+Shift+F10 in Editor tabs) (FEAT-0188)
 
 ## 0.177.0 — 2026-12-24
 

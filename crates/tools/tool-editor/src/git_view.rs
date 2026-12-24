@@ -535,6 +535,9 @@ pub(crate) struct Git {
     toasts: Vec<(hs_core::tool::ToastLevel, String)>,
     /// A push waiting for the protected-remote confirmation.
     pending_push: Option<crate::git_ops::Request>,
+    /// What the toolbar's buttons asked for; run by the next
+    /// [`Git::run_queued`].
+    queued: Vec<(PathBuf, crate::git_ops::Request, bool)>,
 }
 
 impl Git {
@@ -551,6 +554,7 @@ impl Git {
             project_repos: Vec::new(),
             toasts: Vec::new(),
             pending_push: None,
+            queued: Vec::new(),
         }
     }
 
@@ -1243,6 +1247,115 @@ impl Git {
                     ui.add_space(8.0);
                 }
             });
+        self.queued.extend(requests);
+        if refresh {
+            self.refresh_all();
+        }
+        if let Some(root) = history {
+            self.main = Some(MainView::History(HistoryPane::new(root, s)));
+        }
+        if let Some(c) = show {
+            self.show_change(c, s);
+        }
+        actions
+    }
+
+    /// The results of finished operations, once, for the editor to toast.
+    pub fn take_toasts(&mut self) -> Vec<(hs_core::tool::ToastLevel, String)> {
+        std::mem::take(&mut self.toasts)
+    }
+
+    /// The repository of the project at `root`, when its status is known.
+    fn project_repo(&mut self, root: &Path) -> Option<&mut Repo> {
+        let repo = self
+            .project_repos
+            .iter()
+            .find(|(p, _)| p == root)
+            .and_then(|(_, r)| r.clone())?;
+        self.repos
+            .iter_mut()
+            .find(|r| r.root == repo && r.status.is_some())
+    }
+
+    /// The Git part of the editor's second toolbar (FEAT-0186): the
+    /// branch of the project at `root`, then Update, Commit and Push.
+    /// Nothing is drawn for a folder that is not in a repository.
+    /// `Some(true)` when Commit was clicked or New Branch was chosen: the
+    /// caller shows the Commit view, where both are finished.
+    pub fn toolbar_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        s: &Services,
+        theme: &Theme,
+        root: Option<&Path>,
+    ) -> Option<bool> {
+        let r = self.project_repo(root?)?;
+        let st = r.status.clone()?;
+        r.ops.ensure_lists(s, &r.root);
+        let protected = r
+            .ops
+            .protected(&s.settings.read().git, st.branch.as_deref());
+        let idle = r.ops.busy.is_none();
+        let mut out = Vec::new();
+        let naming = r.ops.new_branch.is_some();
+        // Straight into the row: a control shut in a `Ui` of its own
+        // cannot move to the next row of a wrapping toolbar (BUG-0124).
+        // A request made while another runs is dropped by `Ops::start`.
+        crate::git_ops::branch_button(&mut r.ops, ui, s, theme, &st, &mut out);
+        let named = !naming && r.ops.new_branch.is_some();
+        let count = |label: String, n: usize| {
+            if n > 0 { format!("{label} {n}") } else { label }
+        };
+        if ui
+            .add_enabled(idle, |ui: &mut egui::Ui| {
+                hs_ui::toolbar::btn(
+                    ui,
+                    theme,
+                    ph::ARROW_DOWN,
+                    &count(s.t("editor-git-update"), st.behind as usize),
+                )
+            })
+            .tip(s.t("editor-git-update-tip"))
+            .clicked()
+        {
+            out.push(crate::git_ops::Request::Pull);
+        }
+        let changes = st.files.len();
+        let commit = hs_ui::toolbar::btn(ui, theme, ph::CHECK, &count(s.t("git-commit"), changes))
+            .tip(s.t("editor-git-commit-tip"))
+            .clicked();
+        if ui
+            .add_enabled(idle, |ui: &mut egui::Ui| {
+                hs_ui::toolbar::btn(
+                    ui,
+                    theme,
+                    ph::ARROW_UP,
+                    &count(s.t("git-push"), st.ahead as usize),
+                )
+            })
+            .tip(if protected {
+                s.t("git-push-protected-tip")
+            } else {
+                s.t("editor-git-push-tip")
+            })
+            .clicked()
+        {
+            out.push(crate::git_ops::Request::Push);
+        }
+        if let Some(label) = &r.ops.busy {
+            ui.spinner();
+            hs_ui::toolbar::label(ui, egui::RichText::new(label).color(theme.text_muted));
+        }
+        let root = r.root.clone();
+        self.queued
+            .extend(out.into_iter().map(|req| (root.clone(), req, protected)));
+        Some(commit || named)
+    }
+
+    /// Ask what has to be asked first, then run what the Commit view and
+    /// the toolbar asked for. Call once a frame.
+    pub fn run_queued(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+        let mut requests = std::mem::take(&mut self.queued);
         // A question first, where one is due; then whatever was asked.
         let mut pending_push = self.pending_push.take();
         for r in &mut self.repos {
@@ -1267,16 +1380,6 @@ impl Git {
             }
             crate::git_ops::run(&mut r.ops, s, &root, &st, req);
         }
-        if refresh {
-            self.refresh_all();
-        }
-        if let Some(root) = history {
-            self.main = Some(MainView::History(HistoryPane::new(root, s)));
-        }
-        if let Some(c) = show {
-            self.show_change(c, s);
-        }
-        actions
     }
 
     // ---- main area -----------------------------------------------------------

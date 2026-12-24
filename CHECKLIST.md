@@ -770,3 +770,6 @@ and ADR-025.
 | Palette: the list keeps the height of its narrowest query (BUG-0173) | Completed | Test first, fixed, gate run and seen in Search Everywhere 2026-12-24 |
 | Editor tabs: Go to Implementation is Ctrl+Alt+I (CR-0116) | Completed | Gate run and the key seen in the app with rust-analyzer 2026-12-24 |
 | Editor: Ctrl+Alt+click goes to the implementation (FEAT-0185) | Completed | Test first, gate run and seen in the app with rust-analyzer 2026-12-24 |
+| Editor: the run toolbar, a second row under the editor's own (FEAT-0186) | Completed | Tests, gate run and seen in the app 2026-12-24; what was not looked at is in the item's Notes |
+| Editor: run and build configurations made from the build files (FEAT-0187) | Completed | Tests, gate run and seen in the app 2026-12-24; what was not looked at is in the item's Notes |
+| Editor: saved run configurations and Edit Configurations (FEAT-0188) | Completed | Tests, gate run and seen in the app 2026-12-24; what was not looked at is in the item's Notes |

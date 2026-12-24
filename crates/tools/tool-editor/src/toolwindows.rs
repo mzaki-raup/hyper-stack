@@ -109,8 +109,13 @@ struct Popup {
     enc: hs_lsp::text::Encoding,
 }
 
-/// A build read off the UI thread: its modules and the tree's marks.
-type ModelRead = (Option<modules::Model>, Vec<(PathBuf, Mark)>);
+/// A build read off the UI thread: its modules, the tree's marks and
+/// what each module says about running it.
+type ModelRead = (
+    Option<modules::Model>,
+    Vec<(PathBuf, Mark)>,
+    Vec<(PathBuf, crate::runconfigs::Facts)>,
+);
 
 /// The state of the tool windows of one editor tab.
 #[derive(Default)]
@@ -143,6 +148,11 @@ impl ToolWindows {
             closed,
             ..Default::default()
         }
+    }
+
+    /// The build of the project folder, once it has been read.
+    pub(crate) fn model(&self) -> Option<&Arc<modules::Model>> {
+        self.model.as_ref()
     }
 
     /// The project folder is a Maven or Gradle build.
@@ -597,9 +607,13 @@ impl EditorTool {
             self.tw.build_open.clear();
             self.tw.model_job = None;
             self.tw.model_dirty = root.is_some();
+            self.rb.facts.clear();
+            self.rb.model_gen += 1;
         }
-        if let Some((model, marks)) = self.tw.model_job.as_ref().and_then(Offload::take) {
+        if let Some((model, marks, facts)) = self.tw.model_job.as_ref().and_then(Offload::take) {
             self.tw.model_job = None;
+            self.rb.facts = facts;
+            self.rb.model_gen += 1;
             self.tw.marks = marks
                 .into_iter()
                 .map(|(dir, mark)| (dir.to_string_lossy().to_string(), mark))
@@ -623,7 +637,11 @@ impl EditorTool {
                     .as_ref()
                     .map(modules::Model::marks)
                     .unwrap_or_default();
-                (model, marks)
+                let facts = model
+                    .as_ref()
+                    .map(crate::runconfigs::facts)
+                    .unwrap_or_default();
+                (model, marks, facts)
             }));
         }
     }

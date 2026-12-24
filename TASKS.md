@@ -158,7 +158,9 @@ Change Request : CR-0116
 
 ---
 
-## v0.24.0 — In-Progress
+## v0.24.0 — Done 2026-12-24
+
+> **Shipped in:** app v0.178.0, 2026-12-24 (CI run 908 on the branch, release run 909 on `main`)
 
 > The owner, 2026-12-24, after v0.177.0: "still not done yet. I want also the toolbar like from openidea/jetbrain. It should be below the current editor toolbar. How about java detect multi module project with auto generate the maven run, build config?" Asked the same day, the owner chose: the Git branch with Update, Commit and Push, the run configuration with Run, Debug, Stop and Build, and Search Everywhere; Run, Build and Debug move down from the top toolbar; configurations are generated from the build files and the user can save their own.
 

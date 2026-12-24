@@ -34,8 +34,10 @@ mod git_ops;
 mod git_view;
 mod langver;
 mod lsp;
+mod modules;
 pub mod project;
 mod terminal;
+mod toolwindows;
 use notify::Watcher;
 use serde::{Deserialize, Serialize};
 
@@ -86,6 +88,16 @@ struct State {
     /// The sidebar shows Source Control instead of the project tree.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     source_control: bool,
+    /// The side column's view when it is not Source Control: empty for
+    /// the project tree, else `structure` or `build` (FEAT-0180).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    side: String,
+    /// The side column is collapsed; its stripe stays.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    side_closed: bool,
+    /// The side column and its stripe are both hidden.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    column_hidden: bool,
     /// Diffs side by side rather than inline.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     side_by_side: bool,
@@ -1176,10 +1188,13 @@ pub struct EditorTool {
     lsp: lsp::Lsp,
     /// The debug session, breakpoints and the debug panel.
     debug: debug::Debugger,
-    /// Whether the work pane's left column (Project / Source Control) is
-    /// showing. A toolbar toggle, because an editor on a narrow screen
-    /// wants all the width it can get.
+    /// Whether the work pane's left column and its stripe are showing. A
+    /// toolbar toggle, because an editor on a narrow screen wants all the
+    /// width it can get.
     show_column: bool,
+    /// The tool windows: which view the column shows, the build's
+    /// modules, Recent Files and the Back history.
+    tw: toolwindows::ToolWindows,
     /// This tab is the activity's dashboard. The shell says so once, when
     /// the tab is made; it cannot arrive through `ToolContext`, because a
     /// tab nobody draws would never hear it.
@@ -1224,7 +1239,11 @@ impl EditorTool {
             saving_for: None,
             after_save_as: None,
             file_ask: Default::default(),
-            show_column: true,
+            show_column: !state.column_hidden,
+            tw: toolwindows::ToolWindows::new(
+                toolwindows::Side::from_id(&state.side),
+                state.side_closed,
+            ),
             is_home: false,
             proj_name: String::new(),
             proj_lang: String::new(),
@@ -2230,6 +2249,9 @@ impl EditorTool {
             );
             for p in &ev.paths {
                 self.git.on_fs_event(p);
+                if toolwindows::is_build_file(p) {
+                    self.tw.model_dirty = true;
+                }
                 if structural {
                     if let Some(parent) = p.parent()
                         && !dirs_to_refresh.iter().any(|d| d == parent)
@@ -2280,6 +2302,7 @@ impl EditorTool {
         for p in &mut self.projects {
             p.index_dirty = true;
         }
+        self.tw.model_dirty = true;
     }
 
     fn apply_git(
@@ -3542,42 +3565,9 @@ impl EditorTool {
         at
     }
 
-    /// The column's two tab labels and their Material pictures, computed
-    /// once for the tabs and for the column's minimum width (CR-0069).
-    fn column_tabs(&self, s: &Services) -> ([String; 2], [Option<egui::ImageSource<'static>>; 2]) {
-        let changes = self.git.change_count();
-        // With Material icons on the pictures are drawn beside the words,
-        // so the labels drop the glyph they carry inline (FEAT-0084).
-        let arts: [Option<egui::ImageSource<'static>>; 2] = if self.material {
-            [
-                fileicons::for_kind("project"),
-                fileicons::for_kind("source-control"),
-            ]
-        } else {
-            [None, None]
-        };
-        let lead = |glyph: &str, i: usize| -> String {
-            if arts[i].is_some() {
-                String::new()
-            } else {
-                format!("{glyph} ")
-            }
-        };
-        let git_label = if changes > 0 {
-            format!(
-                "{}{} ({changes})",
-                lead(ph::GIT_BRANCH, 1),
-                s.t("git-source-control")
-            )
-        } else {
-            format!("{}{}", lead(ph::GIT_BRANCH, 1), s.t("git-source-control"))
-        };
-        let files_label = format!("{}{}", lead(ph::FOLDERS, 0), s.t("editor-project"));
-        ([files_label, git_label], arts)
-    }
-
-    /// The work pane's left column: Project (the file tree) and Source
-    /// Control, the two views of the folder this tab has open.
+    /// The work pane's left column: the view its stripe picked - Project
+    /// (the file tree), Commit (Source Control), Structure or the build
+    /// tool's modules (FEAT-0180).
     ///
     /// This used to be the activity sidebar. The sidebar now lists every
     /// project in the workspace, which is a different question - "what
@@ -3587,18 +3577,17 @@ impl EditorTool {
     fn workspace_column(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) -> bool {
         let s = cx.services;
         let (theme, _) = Self::theme(s);
-        let ([files_label, git_label], arts) = self.column_tabs(s);
-        if let Some(i) = hs_ui::tabs::segmented(
-            ui,
-            &theme,
-            &[&files_label, &git_label],
-            &arts,
-            &[],
-            usize::from(self.git.sidebar),
-        ) {
-            self.git.sidebar = i == 1;
+        match self.side() {
+            toolwindows::Side::Structure => {
+                self.structure_column(ui, s, &theme);
+                return true;
+            }
+            toolwindows::Side::Build => {
+                self.build_column(ui, cx);
+                return true;
+            }
+            toolwindows::Side::Project | toolwindows::Side::Commit => {}
         }
-        ui.add_space(2.0);
         if self.git.sidebar {
             let projects: Vec<(PathBuf, String)> = self
                 .projects
@@ -3699,6 +3688,7 @@ impl EditorTool {
             return true;
         }
         self.git.decorate(&mut self.nodes, &theme);
+        self.decorate_tree(&theme);
         let resp = egui::ScrollArea::both()
             .id_salt(self.id.with("tree"))
             .auto_shrink([false, false])
@@ -4198,6 +4188,9 @@ impl Tool for EditorTool {
         self.debug.poll(s);
         self.debug_apply_actions(cx);
         self.sync_project(s);
+        self.poll_modules(s);
+        self.track_recent();
+        self.popups(ui, cx);
         // Asks the toolchain once per language, on the blocking pool;
         // every later frame reads the cached answer.
         langver::ensure(&s.runtime, &self.proj_lang);
@@ -4218,17 +4211,22 @@ impl Tool for EditorTool {
         // tab strip, the path row and the editor lay out in what is
         // left - the toolbar above them spans both, because the shell
         // draws it outside this pane (owner's requirement, 2026-10-26).
-        // Never narrower than its two tabs, icon and label whole (CR-0069).
-        let ([files_label, git_label], arts) = self.column_tabs(s);
-        let min = (hs_ui::tabs::segmented_min_width(ui, &[&files_label, &git_label], &arts, &[])
-            + egui::Frame::side_top_panel(ui.style()).inner_margin.sum().x)
-            .max(180.0);
+        // Left of it, the stripe that picks the column's view and stays
+        // when the column is collapsed (FEAT-0180).
+        let min = 200.0_f32;
+        if self.show_column {
+            egui::Panel::left(self.id.with("stripe"))
+                .exact_size(hs_ui::stripe::WIDTH)
+                .resizable(false)
+                .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(0))
+                .show(ui, |ui| self.stripe(ui, s, &theme));
+        }
         let column = egui::Panel::left(self.id.with("workspace-column"))
             .default_size(260.0_f32.max(min))
             .size_range(min..=(ui.available_width() * 0.5).max(min))
             .resizable(true);
         let mut column_actions = Vec::new();
-        if self.show_column {
+        if self.show_column && !self.tw.closed {
             column.show(ui, |ui| {
                 let mut inner = ToolContext {
                     services: cx.services,
@@ -4502,6 +4500,57 @@ impl Tool for EditorTool {
                 Some("editor.references"),
             ),
             c(
+                "editor.implementation",
+                "Editor: Go to Implementation",
+                Some("editor.implementation"),
+            ),
+            c(
+                "editor.type_definition",
+                "Editor: Go to Type Declaration",
+                Some("editor.type_definition"),
+            ),
+            c("editor.back", "Editor: Navigate Back", Some("editor.back")),
+            c(
+                "editor.forward",
+                "Editor: Navigate Forward",
+                Some("editor.forward"),
+            ),
+            c(
+                "editor.recent_files",
+                "Editor: Recent Files",
+                Some("editor.recent_files"),
+            ),
+            c(
+                "editor.file_structure",
+                "Editor: File Structure",
+                Some("editor.file_structure"),
+            ),
+            c(
+                "editor.tool.project",
+                "Editor: Project Tool Window",
+                Some("editor.tool.project"),
+            ),
+            c(
+                "editor.tool.commit",
+                "Editor: Commit Tool Window",
+                Some("editor.tool.commit"),
+            ),
+            c(
+                "editor.tool.structure",
+                "Editor: Structure Tool Window",
+                Some("editor.tool.structure"),
+            ),
+            c(
+                "editor.tool.build",
+                "Editor: Maven or Gradle Tool Window",
+                Some("editor.tool.build"),
+            ),
+            c(
+                "editor.hide_tool_window",
+                "Editor: Hide the Side Tool Window",
+                Some("editor.hide_tool_window"),
+            ),
+            c(
                 "editor.rename_symbol",
                 "Editor: Rename Symbol",
                 Some("editor.rename_symbol"),
@@ -4625,6 +4674,38 @@ impl Tool for EditorTool {
                         .request_references(&path, &d.buf, d.cursors.primary().head);
                 }
             }
+            "editor.implementation" | "editor.type_definition" => {
+                let what = if id == "editor.implementation" {
+                    lsp::Target::Implementation
+                } else {
+                    lsp::Target::TypeDefinition
+                };
+                let ok = match Self::lsp_target(&self.projects, self.active) {
+                    Some((path, d)) => {
+                        self.lsp
+                            .request_target(what, &path, &d.buf, d.cursors.primary().head)
+                    }
+                    None => false,
+                };
+                if !ok {
+                    cx.toast(ToastLevel::Info, s.t("editor-navigate-unsupported"));
+                }
+            }
+            "editor.back" => self.navigate(true, cx),
+            "editor.forward" => self.navigate(false, cx),
+            "editor.recent_files" => self.open_popup(toolwindows::PopupKind::RecentFiles, cx),
+            "editor.file_structure" => self.open_popup(toolwindows::PopupKind::FileStructure, cx),
+            "editor.tool.project" => self.toggle_side(toolwindows::Side::Project),
+            "editor.tool.commit" => self.toggle_side(toolwindows::Side::Commit),
+            "editor.tool.structure" => self.toggle_side(toolwindows::Side::Structure),
+            "editor.tool.build" => {
+                if self.tw.has_build() {
+                    self.toggle_side(toolwindows::Side::Build);
+                } else {
+                    cx.toast(ToastLevel::Info, s.t("editor-build-none"));
+                }
+            }
+            "editor.hide_tool_window" => self.tw.closed = true,
             "editor.rename_symbol" => {
                 let ok = match Self::lsp_target(&self.projects, self.active) {
                     Some((path, d)) => self.lsp.start_rename(&path, &d.buf, &d.cursors),
@@ -4682,7 +4763,7 @@ impl Tool for EditorTool {
                 self.terminal.toggle(s, cwd.as_deref());
             }
             "editor.build" => self.build_now(cx),
-            "git.source_control" => self.git.sidebar = !self.git.sidebar,
+            "git.source_control" => self.toggle_side(toolwindows::Side::Commit),
             "git.history" => {
                 let path = self
                     .doc()
@@ -4852,6 +4933,9 @@ impl Tool for EditorTool {
             projects,
             active: self.active,
             source_control: self.git.sidebar,
+            side: self.tw.side.id().into(),
+            side_closed: self.tw.closed,
+            column_hidden: !self.show_column,
             side_by_side: self.git.side_by_side,
             breakpoints: self.debug.saved_breakpoints(),
             ..Default::default()
@@ -5240,6 +5324,7 @@ impl EditorTool {
                     col,
                     enc,
                 } => {
+                    self.record_jump();
                     self.open_path(path.clone(), Some(line + 1), cx);
                     if let Some((pi, di)) = self.find_doc(&path) {
                         let d = &mut self.projects[pi].docs[di];

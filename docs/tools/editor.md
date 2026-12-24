@@ -107,8 +107,9 @@ same day). Two multi-row tab strips:
   detected automatically; BOM-less UTF-16 BE must be selected manually.
 - The AI assistant panel is one per editor tab and works on the active file.
 - **Git** (docs/tools/git.md §3a): branch and change letters in the tree, a
-  Source Control list in the sidebar (switch at its top), diffs and history
-  in the main area, change markers in the gutter.
+  Source Control list in the side column (the stripe's Commit button,
+  §18.1), diffs and history in the main area, change markers in the
+  gutter.
 
 ## 4. Engine (`hs-editor`)
 
@@ -255,6 +256,10 @@ Makefile, Diff, Log/logfmt, CSV (coloured columns).
 | Alt+Z | toggle word wrap |
 | Ctrl+` | the editor's terminal (§13) |
 | Ctrl+Shift+B | build the project (§14) |
+| Shift, Shift · Ctrl+Alt+A | Search Everywhere (§18.3) |
+| Ctrl+Alt+F12 · Ctrl+Shift+F12 | go to implementation · go to type declaration (§18.4) |
+
+An Editor tab has IntelliJ's keys on top of these (§18.2).
 
 ## 8. Settings
 
@@ -662,6 +667,164 @@ root, language, order and the repository identity).
 ## 17. List rows and project cards (CR-0067, CR-0068, 2026-11-06)
 
 Project cards on the dashboard have a right-click **Remove From List**, as the sidebar row does. Project and branch rows wear their Material pictures when Material icons are on.
+
+## 18. The IntelliJ-style workbench (FEAT-0180 to FEAT-0184, 2026-12-24)
+
+Owner's request, 2026-12-24: the Editor should look and work like IntelliJ
+IDEA and OpenIDEA (<https://github.com/l0ng-ai/openidea>) - a stripe of
+tool windows beside the file list, Search Everywhere on Shift, Shift, Go to
+Implementation, and a project that knows its Maven modules. OpenIDEA
+(Apache-2.0) was read for its behaviour only: **no code, icon or other
+file of it or of the IntelliJ Platform is in HyperStack**, so it adds no
+licence text or notice here. The icons are the Phosphor glyphs and
+Material pictures the app already ships.
+
+### 18.1 The tool-window stripe (FEAT-0180)
+
+```
+┌──┬ Project ────────────┬ main ───────────────────────────┐
+│▣ │ ▾ shop-parent  ⬚    │ App.java × │ pom.xml ×          │
+│⎇ │   ▾ api  ⬚ shop-api │                                  │
+│☷ │     ▾ src/main/java │                                  │
+│⬚ │   ▸ web  ⬚          │                                  │
+│  │                     │                                  │
+│──│                     │                                  │
+│▭ │                     │                                  │
+│⚠ │                     │                                  │
+│🐞│                     │                                  │
+└──┴─────────────────────┴──────────────────────────────────┘
+ stripe   side column          editor
+```
+
+- A stripe 40 px wide (`hs_ui::stripe`) sits left of the side column. Its
+  upper group picks the column's view: **Project** (the file tree),
+  **Commit** (Source Control, with the number of waiting changes in its
+  tooltip), **Structure** (§18.4) and, for a Maven or Gradle build,
+  **Maven** / **Gradle** (§18.5). Its lower group, under a rule, shows or
+  hides the bottom panels: **Terminal**, **Problems**, **Debug**.
+- Each button is an icon with a tooltip that carries the view's name and
+  its keys; each wears its own palette colour, or its Material picture
+  when Material icons are on (Project, Commit, the build file). The view
+  that is showing is filled with the accent.
+- **Clicking the button of the view that is showing collapses the
+  column; the stripe stays.** Clicking another button shows that view.
+  The toolbar's first toggle (Folder) still hides the column **and** the
+  stripe together, for an editor at full width. Shift+Escape collapses
+  the column from the keyboard.
+- The segmented Project / Source Control switch at the top of the column
+  is gone: the stripe replaces it. The column is never narrower than
+  200 px.
+- The view, whether the column is collapsed and whether it is hidden are
+  saved with the tab's layout (`side`, `side_closed`, `column_hidden`).
+
+### 18.2 IntelliJ's keys in Editor tabs (FEAT-0181)
+
+The keymap has **scopes**: a binding named `editor/<action>` applies
+while an Editor tab is in front, wins there over a global binding with
+the same keys, and does not exist anywhere else. Other activities keep
+their keys. Every row is rebindable in Settings → Shortcuts like any
+other, and a scoped key is taken out of the frame's input, so it never
+also reaches the text.
+
+| Keys (Editor tabs) | Action | Elsewhere |
+|---|---|---|
+| Ctrl+B | go to declaration | F12 (Ctrl+B toggles the sidebar) |
+| Ctrl+Alt+B | go to implementation | Ctrl+Alt+F12 |
+| Ctrl+Shift+B | go to type declaration | Ctrl+Shift+F12 |
+| Alt+F7 | find usages (references) | Shift+F12 |
+| Ctrl+E | recent files | — |
+| Ctrl+F12 | file structure | — |
+| Ctrl+Alt+Left / Right | navigate back / forward | — |
+| Ctrl+Shift+N | go to file (Quick Open) | Ctrl+P |
+| Ctrl+Shift+A | find action (the command palette) | Ctrl+Shift+P |
+| Ctrl+Alt+L | reformat | Shift+Alt+F |
+| Ctrl+Q | quick documentation (hover) | Ctrl+Shift+Space |
+| Ctrl+F9 | build the project | Ctrl+Shift+B |
+| Alt+1 · Alt+0 · Alt+7 · Alt+8 | Project · Commit · Structure · Maven/Gradle | — |
+| Alt+5 · Alt+6 · Alt+F12 | Debug · Problems · Terminal | Ctrl+Shift+D · Ctrl+Shift+J · Ctrl+` |
+| Shift+Escape | hide the side tool window | — |
+
+The global keys of §7 keep working in an Editor tab wherever a scoped
+key does not take them (F12 still goes to the declaration). Left out on
+purpose: Ctrl+N (it stays New File), Ctrl+Shift+V (egui's paste) and the
+actions the editor does not have yet (hierarchies, intentions).
+
+### 18.3 Search Everywhere (FEAT-0182)
+
+- **Shift, Shift** - Shift pressed twice on its own - opens one list over
+  the window from any activity; **Ctrl+Alt+A** (`palette.everywhere`,
+  rebindable) and the palette command *Search Everywhere* open it too.
+- The double press is down, up, down, up, each step within 300 ms of the
+  one before (`hs_core::shortcuts::DoubleTap`). Any other key, a mouse
+  button, Ctrl or Alt, or the window losing focus in between cancels it,
+  so Shift+A, Shift+click and a held Shift never open the list.
+  Settings → General → *Open Search Everywhere With Shift, Shift* turns
+  the gesture off; the key and the command stay.
+- Three tabs above the field - **All**, **Files**, **Actions** - turned
+  with Tab and Shift+Tab or a click. Files are the files of every open
+  project (what Quick Open lists) and, on All, the saved connections;
+  Actions are the command palette's rows, with their keys. Ranking and
+  the row layout are the palette's.
+- Not there yet: Classes, Symbols and Text tabs. They need a symbol
+  index or `workspace/symbol`, which the client does not ask for.
+
+### 18.4 Navigation (FEAT-0183)
+
+- **Go to Implementation** and **Go to Type Declaration** ask the
+  language server (`textDocument/implementation`, `typeDefinition`). One
+  answer is a jump; several are listed in the bottom panel that shows
+  References, titled *Implementations (n)*; none is a toast. A server
+  that cannot answer, or no server, says so.
+- **Back / Forward**: every jump (declaration, implementation, a
+  location row, a symbol, a recent file) remembers where it left from -
+  the file and the cursor - up to 50 places per tab. Back returns there,
+  Forward undoes Back, and a new jump forgets the way forward.
+- **Recent Files**: the files that have been in front in this tab, most
+  recent first, in a list over the editor with a filter; Enter on the
+  first row is "the file I was just in".
+- **Structure**: the outline of the file in front, from the server's
+  `textDocument/documentSymbol` (both answer shapes), as a tree of rows -
+  kind glyph, name, detail - in the side column, and as a filterable list
+  over the editor (**File Structure**). A click or Enter jumps to the
+  symbol. It is asked for again once changed text has reached the
+  server, and the outline before stays on screen until the new one
+  arrives. A file with no server says where servers are set up.
+
+### 18.5 The project model: Maven and Gradle modules (FEAT-0184)
+
+- A folder with a `pom.xml` is read as a **Maven build**
+  (`tool-editor::modules`, on the blocking pool, never while drawing):
+  each POM's `artifactId`, `packaging` (`jar` when it names none) and its
+  `<modules>` - Maven 4's `<subprojects>` and the modules a profile adds
+  too - followed module by module, a module being a folder or the path
+  of a POM in one. A module named twice is read once; at most 500
+  modules, 12 deep. Nothing runs Maven. A POM that is not well-formed is
+  still a module, with its folder's name.
+- A folder with a `settings.gradle[.kts]` or `build.gradle[.kts]` is a
+  **Gradle build**: the projects its settings file `include`s (never an
+  `includeBuild`) whose folders exist.
+- **The project tree shows it.** A module's folder wears a package badge,
+  with its `artifactId` when that is not the folder's name. The source
+  folders that exist are coloured by kind: `src/main/<java|kotlin|groovy|
+  scala>` as sources, `src/test/<lang>` as tests, `src/main/resources`
+  and `src/test/resources` as resources, `target` (Gradle: `build`) as
+  excluded. Git's badge and colour win where it has one.
+- **The build window** (the stripe's Maven or Gradle button) lists the
+  modules as a tree; an open module lists its goals - Maven's nine
+  lifecycle phases, or Gradle's `clean`, `assemble`, `build`, `check`,
+  `test`. A goal runs in the editor's terminal (§13) from the build's
+  root, with the wrapper or command §14 would use: a Maven module through
+  its own POM (`mvn -f web/admin/pom.xml test`), a Gradle project by its
+  path (`gradle :web:admin:build`). **Skip Tests** and **Offline** add
+  `-DskipTests` / `-o` (Gradle: `-x test` / `--offline`). The arrow runs a
+  goal on one click, the row on a double-click, because `deploy` is not
+  something to start by brushing past it.
+- The model is read when the tab gets its folder, again when a build
+  file (`pom.xml`, `settings.gradle*`, `build.gradle*`) changes on disk,
+  and on the window's Reload or the tree's Refresh.
+- Not there yet: profiles, plugin goals, dependencies, Gradle's own task
+  list, Cargo and npm workspaces, and Run / Build for the module of the
+  file in front (both still act on the root, §14).
 
 ## Addendum (2026-12-02): large files and the terminal panel leave the UI thread (BUG-0085, BUG-0096)
 

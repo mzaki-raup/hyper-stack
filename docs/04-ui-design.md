@@ -430,6 +430,11 @@ MongoDB, …) are drawn muted, are not clickable, and say so in their tooltip.
 - **Ctrl+P** — quick-open items: project files, connections, saved queries,
   requests, hosts, buckets, snippets, recent files. Prefix filters: `>`
   commands, `@` connections, `#` saved queries, `:` go to line (editor).
+- **Shift, Shift** (and Ctrl+Alt+A, `palette.everywhere`) — Search
+  Everywhere: the same overlay with **All / Files / Actions** tabs above
+  the field, turned with Tab and Shift+Tab; files and saved connections
+  from quick-open, actions from the command list
+  (docs/tools/editor.md §18.3, FEAT-0182).
 - Both share one fuzzy ranker (`hs-core::fuzzy`: subsequence match with
   bonuses for word starts, camel humps and recency) and one renderer, with a
   provider trait so tools register their own item sources.
@@ -592,6 +597,7 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Alt+PageDown / Alt+PageUp | the next / the previous activity on the rail, round the ends |
 | Ctrl+1…9 | switch tabs |
 | Ctrl+Shift+P, Ctrl+P | palette, quick-open |
+| Shift, Shift · Ctrl+Alt+A | Search Everywhere |
 | Ctrl+B | toggle sidebar |
 | Ctrl+J | toggle bottom dock |
 | Ctrl+` | quick terminal in dock |
@@ -635,6 +641,13 @@ shortcuts page.
   keyboard then.
 - All of them are in Settings → Shortcuts like every other binding, and
   Next Activity and Previous Activity are in the command palette.
+- **A binding can belong to one activity** (FEAT-0181): a row named
+  `<tool id>/<action>` (`editor/editor.definition = Ctrl+B`) applies
+  while a tab of that tool is in front, wins there over a global row with
+  the same keys, and is unknown elsewhere. Two rows conflict only within
+  one scope. A scoped key is taken out of the frame's input when it
+  triggers. The Editor's rows are IntelliJ's keys
+  (docs/tools/editor.md §18.2).
 
 The workspace switcher shows each workspace with its own logo (the
 folder glyph when none is set) and a trash icon on every row while more

@@ -481,6 +481,8 @@ pub struct General {
     /// The lowest level the app's log records and the Logs dock shows:
     /// `error`, `warn`, `info`, `debug` or `trace`.
     pub log_level: String,
+    /// Shift pressed twice on its own opens Search Everywhere (FEAT-0182).
+    pub double_shift_search: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1003,6 +1005,7 @@ impl Default for General {
             show_fallback_notice: true,
             undo_limit: 20,
             log_level: "info".into(),
+            double_shift_search: true,
         }
     }
 }

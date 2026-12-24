@@ -80,6 +80,9 @@ pub struct Capabilities {
     pub hover: bool,
     pub definition: bool,
     pub references: bool,
+    pub implementation: bool,
+    pub type_definition: bool,
+    pub document_symbol: bool,
     pub formatting: bool,
     pub rename: bool,
     /// 0 none, 1 full, 2 incremental (the client always sends full text).
@@ -95,6 +98,9 @@ impl Default for Capabilities {
             hover: false,
             definition: false,
             references: false,
+            implementation: false,
+            type_definition: false,
+            document_symbol: false,
             formatting: false,
             rename: false,
             sync_kind: 1,
@@ -137,6 +143,9 @@ impl Capabilities {
             hover: has("hoverProvider"),
             definition: has("definitionProvider"),
             references: has("referencesProvider"),
+            implementation: has("implementationProvider"),
+            type_definition: has("typeDefinitionProvider"),
+            document_symbol: has("documentSymbolProvider"),
             formatting: has("documentFormattingProvider"),
             rename: has("renameProvider"),
             sync_kind,
@@ -300,6 +309,9 @@ impl Client {
                     "hover": {"contentFormat": ["markdown", "plaintext"]},
                     "definition": {"linkSupport": true},
                     "references": {},
+                    "implementation": {"linkSupport": true},
+                    "typeDefinition": {"linkSupport": true},
+                    "documentSymbol": {"hierarchicalDocumentSymbolSupport": true},
                     "publishDiagnostics": {"relatedInformation": false},
                     "formatting": {},
                     "rename": {"prepareSupport": false}
@@ -459,6 +471,34 @@ impl Client {
         self.request(
             "textDocument/references",
             json!({"textDocument": {"uri": uri}, "position": pos, "context": {"includeDeclaration": true}}),
+            cb,
+        );
+    }
+
+    /// The implementations of the interface, trait or abstract method at
+    /// `pos`.
+    pub fn implementation(&self, uri: &str, pos: Position, cb: Callback) {
+        self.request(
+            "textDocument/implementation",
+            json!({"textDocument": {"uri": uri}, "position": pos}),
+            cb,
+        );
+    }
+
+    /// Where the type of the symbol at `pos` is declared.
+    pub fn type_definition(&self, uri: &str, pos: Position, cb: Callback) {
+        self.request(
+            "textDocument/typeDefinition",
+            json!({"textDocument": {"uri": uri}, "position": pos}),
+            cb,
+        );
+    }
+
+    /// The document's outline: classes, methods, fields.
+    pub fn document_symbols(&self, uri: &str, cb: Callback) {
+        self.request(
+            "textDocument/documentSymbol",
+            json!({"textDocument": {"uri": uri}}),
             cb,
         );
     }

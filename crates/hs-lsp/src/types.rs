@@ -259,6 +259,111 @@ fn marked_text(v: &Value) -> String {
     }
 }
 
+/// One entry of a document's outline, nested as the server nested it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Symbol {
+    pub name: String,
+    /// The signature or type the server adds, when it does.
+    pub detail: String,
+    /// The LSP `SymbolKind` number (5 class, 6 method, 8 field, ...).
+    pub kind: u8,
+    /// Where the name is: the place to jump to.
+    pub at: Position,
+    pub children: Vec<Symbol>,
+}
+
+/// The name of an LSP `SymbolKind`, lower-case; "symbol" for one unknown.
+pub fn symbol_kind_name(kind: u8) -> &'static str {
+    const NAMES: [&str; 26] = [
+        "file",
+        "module",
+        "namespace",
+        "package",
+        "class",
+        "method",
+        "property",
+        "field",
+        "constructor",
+        "enum",
+        "interface",
+        "function",
+        "variable",
+        "constant",
+        "string",
+        "number",
+        "boolean",
+        "array",
+        "object",
+        "key",
+        "null",
+        "enum member",
+        "struct",
+        "event",
+        "operator",
+        "type parameter",
+    ];
+    NAMES
+        .get(usize::from(kind).wrapping_sub(1))
+        .copied()
+        .unwrap_or("symbol")
+}
+
+/// A `textDocument/documentSymbol` answer as a tree. Servers answer in
+/// two shapes: nested `DocumentSymbol`s, or a flat list of
+/// `SymbolInformation` whose `containerName` says where each belongs; the
+/// flat one is nested under its containers here.
+pub fn document_symbols(v: &Value) -> Vec<Symbol> {
+    fn position(v: Option<&Value>) -> Position {
+        v.and_then(|p| serde_json::from_value(p.clone()).ok())
+            .unwrap_or(Position::new(0, 0))
+    }
+    fn nested(v: &Value) -> Symbol {
+        Symbol {
+            name: v.get("name").and_then(Value::as_str).unwrap_or("").into(),
+            detail: v.get("detail").and_then(Value::as_str).unwrap_or("").into(),
+            kind: v.get("kind").and_then(Value::as_u64).unwrap_or(0) as u8,
+            at: position(
+                v.get("selectionRange")
+                    .or_else(|| v.get("range"))
+                    .and_then(|r| r.get("start")),
+            ),
+            children: v
+                .get("children")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().map(nested).collect())
+                .unwrap_or_default(),
+        }
+    }
+    let Some(list) = v.as_array() else {
+        return Vec::new();
+    };
+    if list.iter().all(|s| s.get("location").is_none()) {
+        return list.iter().map(nested).collect();
+    }
+    let mut out: Vec<Symbol> = Vec::new();
+    for s in list {
+        let sym = Symbol {
+            name: s.get("name").and_then(Value::as_str).unwrap_or("").into(),
+            detail: String::new(),
+            kind: s.get("kind").and_then(Value::as_u64).unwrap_or(0) as u8,
+            at: position(
+                s.get("location")
+                    .and_then(|l| l.get("range"))
+                    .and_then(|r| r.get("start")),
+            ),
+            children: Vec::new(),
+        };
+        let container = s.get("containerName").and_then(Value::as_str).unwrap_or("");
+        // The list comes in document order, so a symbol's container is
+        // the nearest one of that name before it.
+        match out.iter_mut().rev().find(|p| p.name == container) {
+            Some(parent) if !container.is_empty() => parent.children.push(sym),
+            _ => out.push(sym),
+        }
+    }
+    out
+}
+
 /// `Location | Location[] | LocationLink[]` to locations.
 pub fn locations(v: &Value) -> Vec<Location> {
     let one = |v: &Value| -> Option<Location> {
@@ -361,6 +466,39 @@ mod tests {
         let l = locations(&link);
         assert_eq!(l[0].range.start.line, 2);
         assert!(locations(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn an_outline_is_a_tree_in_either_shape() {
+        let nested = json!([{"name": "Shop", "kind": 5,
+            "range": {"start": {"line": 2, "character": 0}, "end": {"line": 9, "character": 1}},
+            "selectionRange": {"start": {"line": 2, "character": 13}, "end": {"line": 2, "character": 17}},
+            "children": [{"name": "total()", "detail": "int", "kind": 6,
+                "range": {"start": {"line": 4, "character": 4}, "end": {"line": 6, "character": 5}},
+                "selectionRange": {"start": {"line": 4, "character": 8}, "end": {"line": 4, "character": 13}}}]}]);
+        let t = document_symbols(&nested);
+        assert_eq!(t.len(), 1);
+        assert_eq!(
+            (t[0].name.as_str(), t[0].at),
+            ("Shop", Position::new(2, 13))
+        );
+        assert_eq!(t[0].children[0].detail, "int");
+        assert_eq!(symbol_kind_name(t[0].children[0].kind), "method");
+        let loc = |line: u32| {
+            json!({"uri": "file:///a.java",
+            "range": {"start": {"line": line, "character": 0}, "end": {"line": line, "character": 1}}})
+        };
+        let flat = json!([
+            {"name": "Shop", "kind": 5, "location": loc(2)},
+            {"name": "total", "kind": 6, "containerName": "Shop", "location": loc(4)},
+            {"name": "main", "kind": 12, "location": loc(12)}
+        ]);
+        let t = document_symbols(&flat);
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[0].children[0].name, "total");
+        assert_eq!(t[1].at.line, 12);
+        assert!(document_symbols(&Value::Null).is_empty());
+        assert_eq!(symbol_kind_name(0), "symbol");
     }
 
     #[test]

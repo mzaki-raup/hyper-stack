@@ -21,6 +21,7 @@ pub mod mic;
 pub mod palette;
 pub mod palette8;
 pub mod reorder;
+pub mod stripe;
 pub mod table;
 pub mod tabs;
 pub mod texfit;

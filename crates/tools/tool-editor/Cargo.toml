@@ -25,6 +25,7 @@ tracing = { workspace = true }
 zip = { workspace = true }
 notify = { workspace = true }
 parking_lot = { workspace = true }
+roxmltree = { workspace = true }
 secrecy = { workspace = true }
 tokio = { workspace = true }
 

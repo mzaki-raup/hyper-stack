@@ -150,11 +150,69 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.22.15
-Features : FEAT-0179
+Version : v0.23.0
+Features : FEAT-0184
 Bugs : BUG-0172
 Change Request : CR-0115
 ```
+
+---
+
+## v0.23.0 — In-Progress
+
+> The owner, 2026-12-24: "I want to revamp Editor Activity. I want its look and feel similar like IntelliJ Idea and OpenIdea (https://github.com/l0ng-ai/openidea). This includes shortcut button (Shift,Shift), jump to Code Implementation, etc. If possible, you need to add one column pane on the left of file/folder list, where it has its own sidebar toolbox. Hiding/showing file/folder list will also follow by the sidebar. And editor will detect project language such as java multi module and automatically detect pom file with build script." Asked the same day, the owner chose the stripe that stays when the column collapses ("IDEA way") and IntelliJ's keys in Editor tabs only ("IDEA keys in Editor tabs").
+>
+> OpenIDEA (Apache-2.0) was read for behaviour only; no code or icon of it or of the IntelliJ Platform was copied, so no licence text is added.
+
+### FEAT-0180 · Editor: a stripe of tool windows beside the side column
+- **State:** In-Progress · **Spec:** docs/tools/editor.md §18.1 · .claude/rules/ui.md
+- **Branch:** feat/editor-idea-revamp
+- **Scope:** `hs_ui::stripe`; the Editor's side column shows the view its stripe picks (Project, Commit, Structure, Maven/Gradle) and the stripe's lower group toggles Terminal, Problems and Debug. The view that is showing collapses the column on a second click; the toolbar's Folder toggle hides column and stripe. The segmented Project / Source Control switch is removed. View, collapsed and hidden are saved with the tab
+- [x] Test: `a_stripe_button_is_found_by_its_name_and_clicks`, `a_saved_side_view_comes_back`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, after the last fix)
+- [x] App: 2026-12-24, scratch `--data-dir`, a three-module Maven folder: Project, Structure and Maven each show from their stripe button and from Alt+1 / Alt+8; the showing view's button collapses the column and the stripe stays; Folder hides both; the Terminal button opens the panel; the view comes back after a restart. The title row of the three views is one height (it was not, and was fixed). Not checked: the Commit view (the sample is not a repository), Problems and Debug buttons, and a narrow window - the app's own minimum width kept it at the default size
+- **Notes:** README screenshots are not retaken; the Docs box stays open for them
+- [ ] Docs: spec · ui.md · README (text and screenshots) · CHANGELOG · CHECKLIST
+
+### FEAT-0181 · Shortcuts: a binding can belong to one activity; IntelliJ's keys in Editor tabs
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md §7 · docs/tools/editor.md §18.2
+- **Branch:** feat/editor-idea-revamp
+- **Scope:** `Keymap::triggered_in` / `get_in` and `scope/action` rows; conflicts are counted within a scope; the shell passes the active tab's tool id and takes a scoped key out of the frame's input; the palette shows a tab's own keys
+- [x] Test: `a_scoped_binding_wins_in_its_scope_only`, and `the_defaults_parse_and_do_not_collide` still holds with the scoped rows
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, after the last fix)
+- [ ] App: partly, 2026-12-24 - in an Editor tab Ctrl+E, Ctrl+F12, Ctrl+Alt+Left, Alt+1 and Alt+8 ran their Editor actions and typed nothing into the file. Not checked: Ctrl+B against a declaration (no language server on this machine), the same keys in another activity, and the rows in Settings → Shortcuts
+- [ ] Docs: specs · CHANGELOG · CHECKLIST
+
+### FEAT-0182 · Search Everywhere on Shift, Shift
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md §4 · docs/tools/editor.md §18.3
+- **Branch:** feat/editor-idea-revamp
+- **Depends on:** FEAT-0181
+- **Scope:** `DoubleTap`; `PaletteMode::Everywhere` with All / Files / Actions tabs; `palette.everywhere` on Ctrl+Alt+A and in the command list; Settings → General switch for the gesture. Classes, Symbols and Text tabs are not in this item
+- [x] Test: `a_double_tap_is_two_clean_taps_in_time`, `search_everywhere_shows_its_tabs_and_tab_turns_them` (which found Shift+Tab going forward)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, after the last fix)
+- [ ] App: partly, 2026-12-24 - Shift, Shift opens the list in an Editor tab with a file in front, Tab turns to Files, typing narrows it and Enter opens the file; Ctrl+Alt+A opens it too. Three faults were found there and fixed: Shift's own key event cancelled the tap, Tab took the keyboard out of the field, and Ctrl+Alt+Space (the first key) is another program's global hotkey on this machine. Not checked: from another activity, Shift+A then Shift, an action chosen from the list, the Settings switch
+- [ ] Docs: specs · GOTCHAS · README · CHANGELOG · CHECKLIST
+
+### FEAT-0183 · Editor: Go to Implementation, Type Declaration, Back / Forward, Recent Files, Structure
+- **State:** In-Progress · **Spec:** docs/tools/editor.md §18.4
+- **Branch:** feat/editor-idea-revamp
+- **Depends on:** FEAT-0180, FEAT-0181
+- **Scope:** `textDocument/implementation`, `typeDefinition` and `documentSymbol` in `hs-lsp`; one answer jumps, several are listed; a 50-place Back history per tab; Recent Files and File Structure as lists over the editor; the Structure view
+- [x] Test: `an_outline_is_a_tree_in_either_shape`, `back_and_forward_walk_the_jumps`, `the_back_history_is_capped_and_does_not_repeat_a_place`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, after the last fix)
+- [ ] App: partly, 2026-12-24 - Recent Files lists the other file and opens it, Navigate Back returns; without a server the Structure view and File Structure each say so. Not checked: Go to Implementation, Type Declaration and an outline's rows - this machine has no language server installed (`rust-analyzer` is a rustup shim without its component, `jdtls` is absent)
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST
+
+### FEAT-0184 · Editor: Maven and Gradle modules - the tree's marks and the build window
+- **State:** In-Progress · **Spec:** docs/tools/editor.md §18.5
+- **Branch:** feat/editor-idea-revamp
+- **Depends on:** FEAT-0180
+- **Scope:** `tool-editor::modules` reads a Maven build from its POMs (`roxmltree`, already a workspace dependency) and a Gradle build from its settings file, off the UI thread; module and source folders are marked in the project tree; the build window runs a goal for one module in the editor's terminal. Profiles, plugin goals, dependencies, Cargo and npm workspaces and module-aware Run are not in this item
+- [x] Test: the seven tests of `modules` (nested modules, a profile's module, a module named twice, a broken POM, the marks, the goal commands, Gradle includes) and `module_and_source_folders_are_marked_in_the_tree`, `only_build_files_reload_the_modules`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, after the last fix)
+- [x] App: 2026-12-24, scratch `--data-dir`, a parent POM with three modules, one nested: the tree shows each module's `artifactId` and colours `src/main/java`, `resources` and `test`; the stripe gains Maven; the window lists the modules with their packaging and nine phases; `validate` on shop-core ran `mvn -f core/pom.xml validate` in the terminal to BUILD SUCCESS. The first check showed nothing at all - the model was read from the file group in front, not the tab's project folder - and was fixed. Not checked: Reload after adding a module, a Gradle build on screen
+- **Notes:** the first goal run after a start opened the terminal but its command did not appear; a second run, and the toolbar's Build, did. Not traced: the toolbar's Build goes through the same `TerminalPanel::run`
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST
 
 ---
 
@@ -1760,7 +1818,7 @@ Change Request : CR-0115
 - [ ] Reproduced: the watch names the call and its time on the Hop samples project
 - [ ] The work moved off the UI thread, Loading shown meanwhile
 - [ ] Test that reproduces it
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, after the last fix)
 - [ ] App: `--data-dir ./tmp-data` — the project opened with the log clean
 - [ ] Docs: CHANGELOG · GOTCHAS
 - **Notes:** **Closed by the owner, 2026-12-23** ("Close as not reproduced"): nothing was changed, so the boxes stay open; to be reopened if the freeze is seen again. **Not reproduced, 2026-12-02.** Timed in the harness (`an_etl_project_opens_without_holding_the_window`, `HS_HOP_PROJECT`): the Hop samples (538 files) read by frame 9 with no call over 5 ms, also with a 40 KB pipeline picked so the canvas is drawn; a made-up project of 20,000 pipelines, one frame of 32 ms when the tree is built, in a debug build. In the running app both projects were opened from the sidebar, the 20,000-file one read to the end and a pipeline shown on the canvas: the log has no `stall` line for ETL, for a frame or for the shell around it. What the walk itself takes (about 50 s for 20,000 files here) is a job with its percentage, not a hold. The watch ships with this batch, so the owner's own log names the call if it happens there: `HyperStackData/logs/`, lines with `stall`. The fixes that could have been it - a shell started on the UI thread (BUG-0083), the logo read per frame (BUG-0080), the first web view (BUG-0095, open) - are not ETL's. **Seen once, 2026-12-06, cause not shown.** The watch named a call: `the UI thread was held 628 ms by etl create`, at one start of the scratch app (0.167.1, a debug build, a workspace restoring an ETL tab among some twenty tabs that connect at start). It is one line in 29 starts of that data folder from 2026-12-06 to 2026-12-08; the owner's installed app has no `stall` line for ETL in its log. Timed again on 2026-12-09 on the Hop samples with a pipeline picked (`an_etl_project_opens_without_holding_the_window`): create 0 ms, no frame over 6 ms. What `create` does on the UI thread is small: the tab's defaults, the first read of the ETL project list file (`project::list`, a file read on the UI thread, once per workspace), two shared locks (workspace, settings) and the Job's spawn; the walk itself is the Job. A file read or a lock waiting on a busy disk would fit a one-off at start-up, and nothing proves it. Owner, 2026-12-09: record this and keep the item open; no code change without a reproduction. If it shows again, the next step is to time the parts of `create` apart.

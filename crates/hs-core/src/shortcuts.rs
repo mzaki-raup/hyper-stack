@@ -279,7 +279,99 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("zoom.out", "Ctrl+-"),
     ("snip.tab", "Ctrl+Alt+S"),
     ("print.tab", "Ctrl+Alt+P"),
+    // Search Everywhere also opens on Shift, Shift ([`DoubleTap`]), which
+    // a combo cannot say.
+    ("palette.everywhere", "Ctrl+Alt+A"),
+    ("editor.implementation", "Ctrl+Alt+F12"),
+    ("editor.type_definition", "Ctrl+Shift+F12"),
+    // IntelliJ's keys, while an Editor tab is in front (FEAT-0181). A
+    // `scope/action` row wins over a global one with the same keys there
+    // and is unknown everywhere else.
+    ("editor/editor.definition", "Ctrl+B"),
+    ("editor/editor.implementation", "Ctrl+Alt+B"),
+    ("editor/editor.type_definition", "Ctrl+Shift+B"),
+    ("editor/editor.references", "Alt+F7"),
+    ("editor/editor.build", "Ctrl+F9"),
+    ("editor/editor.recent_files", "Ctrl+E"),
+    ("editor/editor.file_structure", "Ctrl+F12"),
+    ("editor/editor.back", "Ctrl+Alt+Left"),
+    ("editor/editor.forward", "Ctrl+Alt+Right"),
+    ("editor/editor.format", "Ctrl+Alt+L"),
+    ("editor/editor.hover", "Ctrl+Q"),
+    ("editor/palette.quick_open", "Ctrl+Shift+N"),
+    ("editor/palette.commands", "Ctrl+Shift+A"),
+    ("editor/editor.tool.project", "Alt+1"),
+    ("editor/debug.panel", "Alt+5"),
+    ("editor/editor.problems", "Alt+6"),
+    ("editor/editor.tool.structure", "Alt+7"),
+    ("editor/editor.tool.build", "Alt+8"),
+    ("editor/editor.tool.commit", "Alt+0"),
+    ("editor/editor.terminal", "Alt+F12"),
+    ("editor/editor.hide_tool_window", "Shift+Escape"),
 ];
+
+/// The scope and the action of a binding's id: `editor/editor.back` is
+/// `editor.back` while an Editor tab is in front; an id with no `/` is
+/// global.
+pub fn split_scope(id: &str) -> (Option<&str>, &str) {
+    match id.split_once('/') {
+        Some((scope, action)) => (Some(scope), action),
+        None => (None, id),
+    }
+}
+
+/// How long each step of a double tap may take, in seconds.
+const DOUBLE_TAP_STEP: f64 = 0.3;
+
+/// A modifier pressed twice on its own (Shift, Shift): down, up, down, up,
+/// each step within [`DOUBLE_TAP_STEP`] of the one before, and nothing
+/// else in between. Fed once a frame.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DoubleTap {
+    /// Steps done so far (0-3) and when the last one was.
+    step: u8,
+    at: f64,
+    was_down: bool,
+}
+
+impl DoubleTap {
+    /// One frame: the time, whether the modifier is down, and whether
+    /// anything else happened (a key, a click, another modifier, text,
+    /// the window losing focus). True on the frame the second tap ends.
+    pub fn frame(&mut self, now: f64, down: bool, disturbed: bool) -> bool {
+        if disturbed {
+            self.step = 0;
+            // A modifier held through the disturbance (Shift+A) is not
+            // the start of a tap when it is let go.
+            self.was_down = down;
+            return false;
+        }
+        let changed = down != self.was_down;
+        self.was_down = down;
+        if !changed {
+            if self.step > 0 && now - self.at > DOUBLE_TAP_STEP {
+                self.step = 0;
+            }
+            return false;
+        }
+        let in_time = self.step == 0 || now - self.at <= DOUBLE_TAP_STEP;
+        // Even steps are waiting for a press, odd ones for a release.
+        let expected = self.step.is_multiple_of(2);
+        if !in_time || down != expected {
+            // A press that came too late starts a new tap.
+            self.step = u8::from(down);
+            self.at = now;
+            return false;
+        }
+        self.step += 1;
+        self.at = now;
+        if self.step == 4 {
+            self.step = 0;
+            return true;
+        }
+        false
+    }
+}
 
 impl Keymap {
     pub fn load(path: &Path) -> Self {
@@ -339,11 +431,16 @@ impl Keymap {
         self.bindings.iter()
     }
 
-    /// Actions bound to the same combo (shown on the shortcuts page).
+    /// Actions bound to the same combo (shown on the shortcuts page). A
+    /// scoped binding shadows a global one on purpose, so only bindings of
+    /// one scope are compared.
     pub fn conflicts(&self) -> Vec<(KeyCombo, Vec<String>)> {
-        let mut by_combo: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut by_combo: BTreeMap<(Option<&str>, String), Vec<String>> = BTreeMap::new();
         for (a, c) in &self.bindings {
-            by_combo.entry(c.display()).or_default().push(a.clone());
+            by_combo
+                .entry((split_scope(a).0, c.display()))
+                .or_default()
+                .push(a.clone());
         }
         by_combo
             .into_values()
@@ -354,10 +451,37 @@ impl Keymap {
 
     /// Which action (if any) the current frame's input triggers.
     pub fn triggered(&self, input: &egui::InputState) -> Option<&str> {
-        self.bindings
-            .iter()
-            .find(|(_, c)| c.matches(input))
-            .map(|(a, _)| a.as_str())
+        self.triggered_in(input, None).map(|(a, _)| a)
+    }
+
+    /// The action the frame's input triggers while a tab of `scope` (a
+    /// tool's id) is in front, and whether it was one of that scope's own
+    /// bindings, which win over the global ones.
+    pub fn triggered_in(
+        &self,
+        input: &egui::InputState,
+        scope: Option<&str>,
+    ) -> Option<(&str, bool)> {
+        let hit = |want: Option<&str>| {
+            self.bindings
+                .iter()
+                .filter(|(a, _)| split_scope(a).0 == want)
+                .find(|(_, c)| c.matches(input))
+                .map(|(a, _)| split_scope(a).1)
+        };
+        if scope.is_some()
+            && let Some(a) = hit(scope)
+        {
+            return Some((a, true));
+        }
+        hit(None).map(|a| (a, false))
+    }
+
+    /// The keys of `action` while a tab of `scope` is in front: the
+    /// scope's own binding, else the global one.
+    pub fn get_in(&self, scope: &str, action: &str) -> Option<KeyCombo> {
+        self.get(&format!("{scope}/{action}"))
+            .or_else(|| self.get(action))
     }
 }
 
@@ -402,6 +526,109 @@ mod tests {
         ] {
             assert_eq!(km.get(action).map(|c| c.display()).as_deref(), Some(combo));
         }
+    }
+
+    /// FEAT-0181: an Editor tab's own keys win there and nowhere else.
+    #[test]
+    fn a_scoped_binding_wins_in_its_scope_only() {
+        let km = Keymap::load(Path::new("no-such-folder/shortcuts.toml"));
+        assert_eq!(km.get("view.sidebar").unwrap().display(), "Ctrl+B");
+        assert_eq!(
+            km.get_in("editor", "editor.definition").unwrap().display(),
+            "Ctrl+B"
+        );
+        assert_eq!(
+            km.get_in("db", "editor.definition").unwrap().display(),
+            "F12"
+        );
+        let press = |scope: Option<&str>| {
+            let ctx = egui::Context::default();
+            let mut found = None;
+            let raw = egui::RawInput {
+                modifiers: egui::Modifiers::COMMAND | egui::Modifiers::CTRL,
+                events: vec![egui::Event::Key {
+                    key: egui::Key::B,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND | egui::Modifiers::CTRL,
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(raw, |ui| {
+                found = ui.input(|i| {
+                    km.triggered_in(i, scope)
+                        .map(|(a, scoped)| (a.to_string(), scoped))
+                });
+            });
+            found
+        };
+        assert_eq!(
+            press(Some("editor")),
+            Some(("editor.definition".into(), true))
+        );
+        assert_eq!(press(Some("db")), Some(("view.sidebar".into(), false)));
+        assert_eq!(press(None), Some(("view.sidebar".into(), false)));
+    }
+
+    /// FEAT-0182: Shift, Shift - and nothing that only looks like it.
+    #[test]
+    fn a_double_tap_is_two_clean_taps_in_time() {
+        let mut d = DoubleTap::default();
+        let seq = |d: &mut DoubleTap, steps: &[(f64, bool, bool)]| -> bool {
+            steps.iter().any(|(t, down, dis)| d.frame(*t, *down, *dis))
+        };
+        // Down, up, down, up.
+        assert!(seq(
+            &mut d,
+            &[
+                (0.0, true, false),
+                (0.1, false, false),
+                (0.2, true, false),
+                (0.3, false, false)
+            ]
+        ));
+        // Too slow between the taps.
+        assert!(!seq(
+            &mut d,
+            &[
+                (1.0, true, false),
+                (1.1, false, false),
+                (1.6, true, false),
+                (1.7, false, false)
+            ]
+        ));
+        // Shift+A, then Shift: a key came between.
+        assert!(!seq(
+            &mut d,
+            &[
+                (3.0, true, false),
+                (3.05, true, true),
+                (3.1, false, false),
+                (3.2, true, false),
+                (3.3, false, false)
+            ]
+        ));
+        // A held modifier is one long press, not two.
+        assert!(!seq(
+            &mut d,
+            &[
+                (5.0, true, false),
+                (5.9, false, false),
+                (6.0, true, false),
+                (6.1, false, false)
+            ]
+        ));
+        // And it works again afterwards.
+        assert!(seq(
+            &mut d,
+            &[
+                (8.0, true, false),
+                (8.1, false, false),
+                (8.2, true, false),
+                (8.3, false, false)
+            ]
+        ));
     }
 
     #[test]

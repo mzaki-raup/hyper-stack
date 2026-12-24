@@ -223,7 +223,7 @@ pub fn is_manifest(kind: Kind, file: &str) -> bool {
 /// The command that starts Maven or Gradle: the project's wrapper when it
 /// has one and the setting allows it, then whatever Settings → Editor says,
 /// then the bare name from PATH.
-fn tool(p: &Project, settings: &EditorSettings) -> String {
+pub(crate) fn tool(p: &Project, settings: &EditorSettings) -> String {
     let configured = match p.kind {
         Kind::Maven => settings.maven_command.trim(),
         Kind::Gradle => settings.gradle_command.trim(),

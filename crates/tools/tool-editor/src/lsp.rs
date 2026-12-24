@@ -95,6 +95,54 @@ pub struct Install {
     pub url: String,
 }
 
+/// What Go to Implementation and Go to Type Declaration ask for: one
+/// request shape, two questions (FEAT-0183).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Implementation,
+    TypeDefinition,
+}
+
+/// One row of a document's outline: a symbol and how deep it is nested.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlineRow {
+    pub depth: usize,
+    pub name: String,
+    pub detail: String,
+    /// The symbol's kind, as [`hs_lsp::types::symbol_kind_name`] names it.
+    pub kind: &'static str,
+    /// Where the name is, as the server said it (0-based).
+    pub line: u32,
+    pub col: u32,
+}
+
+/// The outline of one document, for the Structure view and the File
+/// Structure list.
+struct Outline {
+    path: PathBuf,
+    /// The buffer version the rows were asked for.
+    asked: u64,
+    /// The server has answered for this file at least once.
+    loaded: bool,
+    rows: Arc<Vec<OutlineRow>>,
+    enc: Encoding,
+}
+
+/// A symbol tree as rows, parents before their children.
+fn outline_rows(symbols: &[hs_lsp::types::Symbol], depth: usize, out: &mut Vec<OutlineRow>) {
+    for sym in symbols {
+        out.push(OutlineRow {
+            depth,
+            name: sym.name.clone(),
+            detail: sym.detail.clone(),
+            kind: hs_lsp::types::symbol_kind_name(sym.kind),
+            line: sym.at.line,
+            col: sym.at.character,
+        });
+        outline_rows(&sym.children, depth + 1, out);
+    }
+}
+
 /// A location for the References list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Loc {
@@ -178,6 +226,17 @@ enum Reply {
         enc: Encoding,
         result: Result<Value, RpcError>,
     },
+    Targets {
+        what: Target,
+        enc: Encoding,
+        result: Result<Value, RpcError>,
+    },
+    Symbols {
+        path: PathBuf,
+        version: u64,
+        enc: Encoding,
+        result: Result<Value, RpcError>,
+    },
     Formatting {
         path: PathBuf,
         enc: Encoding,
@@ -224,6 +283,7 @@ pub struct Lsp {
     hover_range_pending: Option<Range>,
     hover_pending: Option<HoverPending>,
     rename: Option<RenamePrompt>,
+    outline: Option<Outline>,
     pub panel_open: bool,
     panel: PanelMode,
     actions: Vec<LspAction>,
@@ -294,6 +354,7 @@ impl Lsp {
             hover_range_pending: None,
             hover_pending: None,
             rename: None,
+            outline: None,
             panel_open: false,
             panel: PanelMode::Problems,
             actions: Vec::new(),
@@ -741,6 +802,75 @@ impl Lsp {
                     .actions
                     .push(LspAction::Toast(ToastLevel::Warning, e.message)),
             },
+            Reply::Targets { what, enc, result } => match result {
+                Ok(v) => {
+                    let items: Vec<Loc> = hs_lsp::types::locations(&v)
+                        .into_iter()
+                        .filter_map(|l| {
+                            Some(Loc {
+                                path: crate::normalize_path(hs_lsp::uri::to_path(&l.uri)?),
+                                line: l.range.start.line,
+                                col: l.range.start.character,
+                                enc,
+                            })
+                        })
+                        .collect();
+                    let (none, title) = match what {
+                        Target::Implementation => {
+                            ("editor-implementation-none", "editor-implementations-title")
+                        }
+                        Target::TypeDefinition => (
+                            "editor-type-definition-none",
+                            "editor-type-definitions-title",
+                        ),
+                    };
+                    match items.as_slice() {
+                        [] => self
+                            .actions
+                            .push(LspAction::Toast(ToastLevel::Info, s.t(none))),
+                        // One answer is a jump; several are a list to
+                        // choose from.
+                        [one] => self.actions.push(LspAction::GoTo {
+                            path: one.path.clone(),
+                            line: one.line,
+                            col: one.col,
+                            enc,
+                        }),
+                        _ => {
+                            self.panel = PanelMode::Locations {
+                                title: s.i18n.t_args(title, &[("n", &items.len().to_string())]),
+                                items,
+                            };
+                            self.panel_open = true;
+                        }
+                    }
+                }
+                Err(e) => self
+                    .actions
+                    .push(LspAction::Toast(ToastLevel::Warning, e.message)),
+            },
+            Reply::Symbols {
+                path,
+                version,
+                enc,
+                result,
+            } => {
+                if let Some(o) = self.outline.as_mut()
+                    && o.path == path
+                    && o.asked == version
+                {
+                    let mut rows = Vec::new();
+                    match result {
+                        Ok(v) => {
+                            outline_rows(&hs_lsp::types::document_symbols(&v), 0, &mut rows);
+                        }
+                        Err(e) => tracing::debug!("documentSymbol: {e}"),
+                    }
+                    o.rows = Arc::new(rows);
+                    o.enc = enc;
+                    o.loaded = true;
+                }
+            }
             Reply::Formatting { path, enc, result } => match result {
                 Ok(v) => {
                     let edits: Vec<TextEdit> = serde_json::from_value(v).unwrap_or_default();
@@ -784,6 +914,16 @@ impl Lsp {
                 )),
             },
         }
+    }
+
+    /// Jump to a place the server named (an outline row).
+    pub fn go_to(&mut self, path: PathBuf, line: u32, col: u32, enc: Encoding) {
+        self.actions.push(LspAction::GoTo {
+            path,
+            line,
+            col,
+            enc,
+        });
     }
 
     /// What the tool has to do (opened files, edits, toasts).
@@ -1015,6 +1155,185 @@ impl Lsp {
                 wake();
             }),
         );
+    }
+
+    /// Go to the implementations, or to the declaration of the type, of
+    /// the symbol at `at`. False when the file's server cannot say.
+    pub fn request_target(&mut self, what: Target, path: &Path, buf: &Buffer, at: usize) -> bool {
+        self.flush(path, buf);
+        let Some(client) = self.client_for(path) else {
+            return false;
+        };
+        let caps = client.capabilities();
+        let able = match what {
+            Target::Implementation => caps.implementation,
+            Target::TypeDefinition => caps.type_definition,
+        };
+        if !able {
+            return false;
+        }
+        let enc = client.encoding();
+        let tx = self.reply_tx.clone();
+        let wake = self.wake.clone();
+        let uri = hs_lsp::uri::from_path(path);
+        let pos = Self::position(buf, at, enc);
+        let cb: hs_lsp::client::Callback = Box::new(move |result| {
+            let _ = tx.send(Reply::Targets { what, enc, result });
+            wake();
+        });
+        match what {
+            Target::Implementation => client.implementation(&uri, pos, cb),
+            Target::TypeDefinition => client.type_definition(&uri, pos, cb),
+        }
+        true
+    }
+
+    /// Whether the file's server can list its symbols.
+    pub fn can_outline(&self, path: &Path) -> bool {
+        self.client_for(path)
+            .is_some_and(|c| c.capabilities().document_symbol)
+    }
+
+    /// The outline of `path`: its rows and whether the server has answered
+    /// yet. Asked for again once changed text has reached the server; the
+    /// rows of the answer before are shown until the next one arrives.
+    pub fn outline(
+        &mut self,
+        path: &Path,
+        buf: &Buffer,
+    ) -> Option<(Arc<Vec<OutlineRow>>, Encoding, bool)> {
+        let client = self.client_for(path)?;
+        if !client.capabilities().document_symbol {
+            return None;
+        }
+        let version = buf.version();
+        let synced = self
+            .docs
+            .get(path)
+            .is_some_and(|d| d.sent_version == version || d.sent_version == u64::MAX);
+        let asked = self
+            .outline
+            .as_ref()
+            .is_some_and(|o| o.path == path && o.asked == version);
+        if synced && !asked {
+            let enc = client.encoding();
+            let tx = self.reply_tx.clone();
+            let wake = self.wake.clone();
+            let owned = path.to_path_buf();
+            client.document_symbols(
+                &hs_lsp::uri::from_path(path),
+                Box::new(move |result| {
+                    let _ = tx.send(Reply::Symbols {
+                        path: owned,
+                        version,
+                        enc,
+                        result,
+                    });
+                    wake();
+                }),
+            );
+            let before = self.outline.take().filter(|o| o.path == path);
+            self.outline = Some(Outline {
+                path: path.to_path_buf(),
+                asked: version,
+                loaded: before.as_ref().is_some_and(|o| o.loaded),
+                rows: before.map(|o| o.rows).unwrap_or_default(),
+                enc,
+            });
+        }
+        self.outline
+            .as_ref()
+            .filter(|o| o.path == path)
+            .map(|o| (o.rows.clone(), o.enc, o.loaded))
+    }
+
+    /// The Structure view: the active file's outline, a click away from
+    /// each symbol.
+    pub fn structure_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        s: &Services,
+        theme: &Theme,
+        path: Option<&Path>,
+        buf: &Buffer,
+    ) {
+        let outline = path.and_then(|p| self.outline(p, buf));
+        let Some((rows, enc, loaded)) = outline else {
+            hs_ui::form::note(ui, theme, ph::LIGHTBULB, &s.t("editor-structure-none"));
+            return;
+        };
+        if !loaded {
+            hs_ui::form::centred_row(ui, |ui| {
+                ui.spinner();
+                ui.label(s.t("editor-structure-loading"));
+            });
+            return;
+        }
+        if rows.is_empty() {
+            ui.label(egui::RichText::new(s.t("editor-structure-empty")).color(theme.text_muted));
+            return;
+        }
+        const ROW: f32 = 24.0;
+        let mut go: Option<&OutlineRow> = None;
+        egui::ScrollArea::both()
+            .id_salt(self.id.with("structure"))
+            .auto_shrink([false, false])
+            .show_rows(ui, ROW, rows.len(), |ui, range| {
+                for row in &rows[range] {
+                    let (rect, resp) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), ROW),
+                        egui::Sense::click(),
+                    );
+                    if resp.hovered() {
+                        ui.painter().rect_filled(rect, 4.0, theme.surface_hover);
+                    }
+                    let mut x = rect.left() + 6.0 + row.depth as f32 * 14.0;
+                    let mid = rect.center().y;
+                    let font = egui::FontId::proportional(14.0);
+                    ui.painter().text(
+                        egui::pos2(x, mid),
+                        egui::Align2::LEFT_CENTER,
+                        kind_icon(row.kind),
+                        font.clone(),
+                        kind_colour(row.kind, theme),
+                    );
+                    x += 22.0;
+                    let name = ui.painter().text(
+                        egui::pos2(x, mid),
+                        egui::Align2::LEFT_CENTER,
+                        &row.name,
+                        font,
+                        theme.text,
+                    );
+                    if !row.detail.is_empty() {
+                        ui.painter().text(
+                            egui::pos2(name.right() + 8.0, mid),
+                            egui::Align2::LEFT_CENTER,
+                            &row.detail,
+                            egui::FontId::proportional(12.0),
+                            theme.text_muted,
+                        );
+                    }
+                    let label = row.name.clone();
+                    resp.widget_info(move || {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label)
+                    });
+                    if resp
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        go = Some(row);
+                    }
+                }
+            });
+        if let (Some(row), Some(path)) = (go, path) {
+            self.actions.push(LspAction::GoTo {
+                path: path.to_path_buf(),
+                line: row.line,
+                col: row.col,
+                enc,
+            });
+        }
     }
 
     /// Format the whole document through the server. Returns false when
@@ -1884,7 +2203,7 @@ fn is_subsequence(needle: &str, hay: &str) -> bool {
     needle.chars().all(|c| it.any(|h| h == c))
 }
 
-fn kind_icon(kind: &str) -> &'static str {
+pub(crate) fn kind_icon(kind: &str) -> &'static str {
     match kind {
         "method" | "function" | "constructor" => ph::FUNCTION,
         "field" | "property" => ph::TAG,
@@ -1899,7 +2218,7 @@ fn kind_icon(kind: &str) -> &'static str {
     }
 }
 
-fn kind_colour(kind: &str, theme: &Theme) -> egui::Color32 {
+pub(crate) fn kind_colour(kind: &str, theme: &Theme) -> egui::Color32 {
     match kind {
         "method" | "function" | "constructor" => theme.secondary,
         "class" | "struct" | "interface" | "enum" | "type parameter" => theme.warning,

@@ -26,6 +26,9 @@ pub struct PaletteItem {
 pub enum PaletteMode {
     Commands,
     QuickOpen,
+    /// Search Everywhere: files and actions in one list, narrowed by the
+    /// tabs above the field ([`PaletteState::tab`]) (FEAT-0182).
+    Everywhere,
 }
 
 #[derive(Debug, Clone)]
@@ -34,6 +37,13 @@ pub struct PaletteState {
     pub mode: PaletteMode,
     pub query: String,
     pub selected: usize,
+    /// The tab of [`PaletteMode::Everywhere`] in front: the caller hands
+    /// [`show`] the items of this tab.
+    pub tab: usize,
+    /// The overlay's own id. A second list that can be open while the
+    /// app's palette is (the Editor's Recent Files) takes another, or the
+    /// two are drawn as one area.
+    pub area: &'static str,
     just_opened: bool,
     /// Suppress the outside-click handler on the same frame that opened the
     /// popup (for example, a click on the Quick Open toolbar button).
@@ -47,6 +57,8 @@ impl Default for PaletteState {
             mode: PaletteMode::Commands,
             query: String::new(),
             selected: 0,
+            tab: 0,
+            area: "hs-palette",
             just_opened: false,
             opened_this_frame: false,
         }
@@ -59,6 +71,7 @@ impl PaletteState {
         self.mode = mode;
         self.query.clear();
         self.selected = 0;
+        self.tab = 0;
         self.just_opened = true;
         self.opened_this_frame = true;
     }
@@ -77,6 +90,9 @@ impl PaletteState {
 pub struct PaletteLabels {
     pub placeholder_commands: String,
     pub placeholder_quick_open: String,
+    pub placeholder_everywhere: String,
+    /// The tabs of Search Everywhere, in order (All, Files, Actions).
+    pub everywhere_tabs: Vec<String>,
     pub no_results: String,
 }
 
@@ -120,6 +136,26 @@ pub fn show(
         state.close();
         return None;
     }
+    if state.mode == PaletteMode::Everywhere && !labels.everywhere_tabs.is_empty() {
+        // Tab turns the tabs; left to the field it would move the focus.
+        let n = labels.everywhere_tabs.len();
+        // Shift+Tab is asked for first: a pattern with no modifiers takes
+        // a shifted key too.
+        let (prev, next) = ctx.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::SHIFT, Key::Tab),
+                i.consume_key(egui::Modifiers::NONE, Key::Tab),
+            )
+        });
+        if next {
+            state.tab = (state.tab + 1) % n;
+        } else if prev {
+            state.tab = (state.tab + n - 1) % n;
+        }
+        if next || prev {
+            state.selected = 0;
+        }
+    }
     if down && !ranked.is_empty() {
         state.selected = (state.selected + 1) % ranked.len();
     }
@@ -135,8 +171,10 @@ pub fn show(
     }
 
     let screen = ctx.content_rect();
-    let width = (screen.width() * 0.6).clamp(360.0, 720.0);
-    let area = egui::Area::new(egui::Id::new("hs-palette"))
+    let width = (screen.width() * 0.6)
+        .clamp(360.0, 720.0)
+        .min(screen.width() - 24.0);
+    let area = egui::Area::new(egui::Id::new(state.area))
         .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 80.0))
         .interactable(true);
@@ -154,9 +192,21 @@ pub fn show(
             })
             .show(ui, |ui| {
                 ui.set_width(width);
+                if state.mode == PaletteMode::Everywhere && !labels.everywhere_tabs.is_empty() {
+                    let tabs: Vec<&str> =
+                        labels.everywhere_tabs.iter().map(String::as_str).collect();
+                    if let Some(i) = crate::tabs::segmented(ui, theme, &tabs, &[], &[], state.tab) {
+                        state.tab = i;
+                        state.selected = 0;
+                        // The click took the focus from the field.
+                        state.just_opened = true;
+                    }
+                    ui.add_space(6.0);
+                }
                 let placeholder = match state.mode {
                     PaletteMode::Commands => &labels.placeholder_commands,
                     PaletteMode::QuickOpen => &labels.placeholder_quick_open,
+                    PaletteMode::Everywhere => &labels.placeholder_everywhere,
                 };
                 let edit = egui::TextEdit::singleline(&mut state.query)
                     .hint_text(placeholder.as_str())
@@ -167,6 +217,19 @@ pub fn show(
                     r.request_focus();
                     state.just_opened = false;
                 }
+                if r.has_focus() {
+                    // Tab turns the tabs; it does not take the keyboard
+                    // out of the field.
+                    ui.memory_mut(|m| {
+                        m.set_focus_lock_filter(
+                            r.id,
+                            egui::EventFilter {
+                                tab: true,
+                                ..Default::default()
+                            },
+                        );
+                    });
+                }
                 if r.changed() {
                     state.selected = 0;
                 }
@@ -175,8 +238,12 @@ pub fn show(
                     ui.colored_label(theme.text_muted, &labels.no_results);
                     return;
                 }
+                // As tall as its rows, to 400: left to the room the popup
+                // had last frame it never grows back from a narrow query
+                // (BUG-0173).
                 egui::ScrollArea::vertical()
                     .max_height(400.0)
+                    .min_scrolled_height(400.0)
                     .show(ui, |ui| {
                         for (row, (idx, positions)) in ranked.iter().enumerate() {
                             let item = &items[*idx];
@@ -299,6 +366,8 @@ mod tests {
         let labels = PaletteLabels {
             placeholder_commands: "Type a command…".into(),
             placeholder_quick_open: "Quick Open".into(),
+            placeholder_everywhere: "Search everywhere".into(),
+            everywhere_tabs: vec!["All".into(), "Files".into(), "Actions".into()],
             no_results: "Nothing matches.".into(),
         };
         let items = [PaletteItem {
@@ -323,5 +392,99 @@ mod tests {
         harness.get_by_label("Quick Open").click();
         harness.run();
         assert!(harness.state().palette.open);
+    }
+
+    /// FEAT-0182: Search Everywhere has tabs, and Tab turns them.
+    #[test]
+    fn search_everywhere_shows_its_tabs_and_tab_turns_them() {
+        let theme = Theme::dark();
+        let labels = PaletteLabels {
+            placeholder_commands: String::new(),
+            placeholder_quick_open: String::new(),
+            placeholder_everywhere: "Search everywhere".into(),
+            everywhere_tabs: vec!["All".into(), "Files".into(), "Actions".into()],
+            no_results: "Nothing matches.".into(),
+        };
+        let mut state = State::default();
+        state.palette.open(PaletteMode::Everywhere);
+        let mut harness = Harness::new_ui_state(
+            |ui, state: &mut State| {
+                show(ui.ctx(), &theme, &mut state.palette, &[], &labels);
+            },
+            state,
+        );
+        harness.run();
+        harness.get_by_label("Files");
+        harness.get_by_label("Actions");
+        harness.key_press(Key::Tab);
+        harness.run();
+        assert_eq!(harness.state().palette.tab, 1);
+        // Typing still reaches the field after Tab.
+        harness.event(egui::Event::Text("po".into()));
+        harness.run();
+        assert_eq!(harness.state().palette.query, "po");
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, Key::Tab);
+        harness.run();
+        assert_eq!(harness.state().palette.tab, 0);
+        // The other modes have no tabs.
+        harness.state_mut().palette.open(PaletteMode::Commands);
+        harness.run();
+        assert!(harness.query_by_label("Files").is_none());
+    }
+
+    /// BUG-0173: a list that a query narrowed grows again with the next,
+    /// wider one; it kept the height of the narrowest.
+    #[test]
+    fn the_list_grows_again_after_a_narrow_query() {
+        let theme = Theme::dark();
+        let labels = PaletteLabels {
+            placeholder_commands: String::new(),
+            placeholder_quick_open: String::new(),
+            placeholder_everywhere: String::new(),
+            everywhere_tabs: Vec::new(),
+            no_results: "Nothing matches.".into(),
+        };
+        let items: Vec<PaletteItem> = (0..8)
+            .map(|i| PaletteItem {
+                id: format!("f{i}"),
+                title: if i == 0 {
+                    "unique.rs".into()
+                } else {
+                    "pom.xml".into()
+                },
+                subtitle: None,
+                icon: None,
+                shortcut: None,
+                image: None,
+                colour: None,
+            })
+            .collect();
+        let mut state = State::default();
+        state.palette.open(PaletteMode::QuickOpen);
+        state.palette.query = "unique".into();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1200.0, 800.0))
+            .build_ui_state(
+                |ui, state: &mut State| {
+                    show(ui.ctx(), &theme, &mut state.palette, &items, &labels);
+                },
+                state,
+            );
+        harness.run();
+        let height = |h: &Harness<'_, State>| {
+            h.ctx
+                .memory(|m| m.area_rect(egui::Id::new("hs-palette")))
+                .expect("the list is drawn")
+                .height()
+        };
+        let narrow = height(&harness);
+        harness.state_mut().palette.query = "pom".into();
+        harness.run();
+        let wide = height(&harness);
+        // Seven rows where there was one.
+        assert!(
+            wide >= narrow + 6.0 * 30.0 - 1.0,
+            "one row: {narrow}, seven rows: {wide}"
+        );
     }
 }

@@ -1234,6 +1234,13 @@ fn general(ui: &mut egui::Ui, theme: &Theme, s: &Services, effects: &mut Vec<Set
                 &s.t("settings-restore-tabs"),
             )
             .changed();
+            changed |= form::checkbox_row(
+                ui,
+                &mut settings.general.double_shift_search,
+                &s.t("settings-double-shift"),
+            )
+            .changed();
+            form::row_hint(ui, theme, &s.t("settings-double-shift-hint"));
         });
         window_size(ui, theme, s);
     });

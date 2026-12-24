@@ -344,6 +344,15 @@ look for it in `crates/hs-ui/src/` first.
   column whose content is wider than the column - a table's columns, a
   long form - scrolls sideways inside it (owner, 2026-11-14: the
   Identity list ran under the user's page).
+- **A side column with several views has a stripe:** where a work pane's
+  side column can show more than one view (the Editor's Project, Commit,
+  Structure, Maven), a `hs_ui::stripe` of icon buttons left of it picks
+  the view - never a row of tabs inside the column. The button of the
+  view that is showing collapses the column and the stripe stays; the
+  toolbar's first toggle hides both. Each button wears its own colour (or
+  Material picture) and a tooltip with its name and keys; panels at the
+  pane's foot have their buttons in the stripe's lower group (owner,
+  2026-12-24) (FEAT-0180).
 - **Scope of these rules:** every rule here applies to every pane,
   component, row, table and activity, not only the one it was found in.
   When the owner states a UI rule for one place that applies broadly, it

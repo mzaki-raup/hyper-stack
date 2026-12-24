@@ -9918,6 +9918,7 @@ dependencies = [
  "hs-ui",
  "notify",
  "parking_lot",
+ "roxmltree",
  "secrecy",
  "serde",
  "serde_json",

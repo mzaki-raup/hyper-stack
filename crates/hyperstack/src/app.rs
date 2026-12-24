@@ -353,6 +353,8 @@ pub struct HyperStackApp {
     window_poll: Instant,
     launcher: LauncherState,
     palette: PaletteState,
+    /// Shift pressed twice on its own opens Search Everywhere (FEAT-0182).
+    double_shift: hs_core::shortcuts::DoubleTap,
     /// The palette's list as it was last built, with its mode and when:
     /// built when the palette opens and once a second while it stays
     /// open, not on every frame (BUG-0093).
@@ -558,6 +560,7 @@ impl HyperStackApp {
             window_poll: Instant::now(),
             launcher: LauncherState::default(),
             palette: PaletteState::default(),
+            double_shift: Default::default(),
             palette_list: None,
             toasts: Toasts::default(),
             background_said: Default::default(),
@@ -1637,6 +1640,7 @@ impl HyperStackApp {
             "activity.prev" => self.cycle_activity(-1),
             "palette.commands" => self.palette.toggle(PaletteMode::Commands),
             "palette.quick_open" => self.palette.toggle(PaletteMode::QuickOpen),
+            "palette.everywhere" => self.palette.toggle(PaletteMode::Everywhere),
             "view.sidebar" => self.sidebar_open = !self.sidebar_open,
             "view.dock" => self.dock_open = !self.dock_open,
             "terminal.new" => self.open_tool("terminal", None),
@@ -1982,6 +1986,10 @@ impl HyperStackApp {
     }
 
     fn palette_items(&self) -> Vec<PaletteItem> {
+        self.palette_items_for(self.palette.mode)
+    }
+
+    fn palette_items_for(&self, mode: PaletteMode) -> Vec<PaletteItem> {
         let s = &self.services;
         let km = s.shortcuts.read();
         let sc = |a: &str| km.get(a).map(|c| c.display());
@@ -1999,9 +2007,31 @@ impl HyperStackApp {
         };
         let tint = |id: &str| rail_coloured.then(|| activity_colour(id));
         let material = |id: &str| s.settings.read().appearance.material_icons(id);
-        match self.palette.mode {
+        match mode {
+            // Search Everywhere is the other two lists in one, narrowed
+            // by its tab: All, Files, Actions (FEAT-0182).
+            PaletteMode::Everywhere => {
+                let tab = self.palette.tab;
+                if tab != 2 {
+                    items.extend(
+                        self.palette_items_for(PaletteMode::QuickOpen)
+                            .into_iter()
+                            .filter(|i| {
+                                i.id.starts_with("qo:") || (tab == 0 && i.id.starts_with("conn:"))
+                            }),
+                    );
+                }
+                if tab != 1 {
+                    items.extend(self.palette_items_for(PaletteMode::Commands));
+                }
+            }
             PaletteMode::Commands => {
                 let shell = [
+                    (
+                        "palette.everywhere",
+                        "cmd-search-everywhere",
+                        hs_ui::icons::ph::MAGNIFYING_GLASS,
+                    ),
                     // Every row has a glyph, so the names line up (CR-0066).
                     ("tab.new", "cmd-new-tab", hs_ui::icons::ph::PLUS),
                     ("tab.close", "cmd-close-tab", hs_ui::icons::ph::X),
@@ -2098,7 +2128,13 @@ impl HyperStackApp {
                             title: c.title,
                             subtitle: Some(t.tool.title().to_string()),
                             icon: Some(t.tool.descriptor().icon.into()),
-                            shortcut: c.shortcut_action.as_deref().and_then(sc),
+                            // The tab's own keys where it has them
+                            // (FEAT-0181).
+                            shortcut: c
+                                .shortcut_action
+                                .as_deref()
+                                .and_then(|a| km.get_in(&t.factory_id, a))
+                                .map(|c| c.display()),
                             image: None,
                             colour: tint(&t.factory_id),
                         });
@@ -5031,22 +5067,43 @@ impl eframe::App for HyperStackApp {
 
         // Global shortcuts (not while typing in the palette).
         if !self.palette.open {
+            // The tab in front has keys of its own (an Editor tab has
+            // IntelliJ's), which win over the global ones there
+            // (FEAT-0181).
+            let scope: Option<String> = self.tabs.active.and_then(|a| {
+                self.tabs
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == a)
+                    .map(|t| t.factory_id.clone())
+            });
             let triggered = ctx.input(|i| {
                 self.services
                     .shortcuts
                     .read()
-                    .triggered(i)
-                    .map(str::to_string)
+                    .triggered_in(i, scope.as_deref())
+                    .map(|(a, scoped)| (a.to_string(), scoped))
             });
-            if let Some(a) = triggered {
+            if let Some((a, scoped)) = triggered {
                 // The keys that turn tabs and activities are taken out of
                 // the frame's input: left in, Ctrl+Tab also puts a tab
                 // character into a focused multi-line field, and a tab or
-                // a page key into a shell.
-                if matches!(
-                    a.as_str(),
-                    "tab.cycle" | "tab.cycle_back" | "activity.next" | "activity.prev"
-                ) && let Some(c) = self.services.shortcuts.read().get(&a)
+                // a page key into a shell. A tab's own keys are taken out
+                // too, so Ctrl+Alt+Left goes back and does not also move
+                // the cursor a word.
+                let combo = {
+                    let km = self.services.shortcuts.read();
+                    match (&scope, scoped) {
+                        (Some(scope), true) => km.get_in(scope, &a),
+                        _ => km.get(&a),
+                    }
+                };
+                if (scoped
+                    || matches!(
+                        a.as_str(),
+                        "tab.cycle" | "tab.cycle_back" | "activity.next" | "activity.prev"
+                    ))
+                    && let Some(c) = combo
                 {
                     let mut mods = egui::Modifiers::NONE;
                     if c.ctrl {
@@ -5061,6 +5118,40 @@ impl eframe::App for HyperStackApp {
                     ctx.input_mut(|i| i.consume_key(mods, c.key));
                 }
                 self.run_action(&a);
+            }
+        }
+        // Shift, Shift: Search Everywhere, from any activity (FEAT-0182).
+        {
+            let (now, shift, disturbed) = ctx.input(|i| {
+                let other = i.modifiers.ctrl || i.modifiers.alt || i.modifiers.mac_cmd;
+                // What the user did besides Shift. Shift's own press and
+                // release arrive as key events too, and are not "another
+                // key".
+                let busy = i.events.iter().any(|e| {
+                    if let egui::Event::Key { key, .. } = e {
+                        return !matches!(key, egui::Key::ShiftLeft | egui::Key::ShiftRight);
+                    }
+                    matches!(
+                        e,
+                        egui::Event::Text(_)
+                            | egui::Event::Paste(_)
+                            | egui::Event::Copy
+                            | egui::Event::Cut
+                            | egui::Event::PointerButton { .. }
+                            | egui::Event::MouseWheel { .. }
+                            | egui::Event::Touch { .. }
+                    )
+                });
+                (
+                    i.time,
+                    i.modifiers.shift,
+                    other || busy || !i.focused || i.pointer.any_down(),
+                )
+            });
+            if self.double_shift.frame(now, shift, disturbed)
+                && self.services.settings.read().general.double_shift_search
+            {
+                self.palette.toggle(PaletteMode::Everywhere);
             }
         }
 
@@ -5250,6 +5341,12 @@ impl eframe::App for HyperStackApp {
         let labels = PaletteLabels {
             placeholder_commands: self.services.t("palette-placeholder"),
             placeholder_quick_open: self.services.t("quick-open-placeholder"),
+            placeholder_everywhere: self.services.t("search-everywhere-placeholder"),
+            everywhere_tabs: vec![
+                self.services.t("search-everywhere-all"),
+                self.services.t("search-everywhere-files"),
+                self.services.t("search-everywhere-actions"),
+            ],
             no_results: self.services.t("palette-no-results"),
         };
         if !self.palette.open {
@@ -5266,8 +5363,13 @@ impl eframe::App for HyperStackApp {
                 .as_ref()
                 .map(|(_, _, items)| items.as_slice())
                 .unwrap_or_default();
-            if let Some(chosen) = palette::show(ctx, &self.theme, &mut self.palette, items, &labels)
-            {
+            let tab = self.palette.tab;
+            let chosen = palette::show(ctx, &self.theme, &mut self.palette, items, &labels);
+            if self.palette.tab != tab {
+                // Another tab of Search Everywhere is another list.
+                self.palette_list = None;
+            }
+            if let Some(chosen) = chosen {
                 if let Some(c) = chosen.strip_prefix("conn:") {
                     let kind = self
                         .services

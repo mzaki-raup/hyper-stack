@@ -158,7 +158,9 @@ Change Request : CR-0116
 
 ---
 
-## v0.23.1 — In-Progress
+## v0.23.1 — Done 2026-12-24
+
+> **Shipped in:** app v0.177.0, 2026-12-24 (CI run 905 on the branch, release run 906 on `main`)
 
 > The owner, 2026-12-24, after v0.176.0: "Change the Go to Implementation default key from Ctrl+Alt+B. and user can shift+click on the implementation method and it will open a new tab (if not open yet) of the implementation". Asked the same day - Shift+click extends the selection in the editor - the owner chose Ctrl+Alt+click for the gesture and Ctrl+Alt+I for the key.
 

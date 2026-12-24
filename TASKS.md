@@ -158,7 +158,9 @@ Change Request : CR-0116
 
 ---
 
-## v0.24.1 — In-Progress
+## v0.24.1 — Done 2026-12-24
+
+> **Shipped in:** app v0.179.0, 2026-12-24 (CI run 911 on the branch, release run 912 on `main`)
 
 > The owner, 2026-12-24, after v0.178.0: "Check them now" (the parts of the run toolbar FEAT-0186 to FEAT-0188 list as not looked at), then "can you make also user can run maven with profiles, active profiles, spring profiles, etc? And WHen shift click an implementation, nothing happens, it should be go to the source of implementation code", "make in editor -> project pane, user can collapse/expand all the directory hierarchy" and "can you make the run configuration wider to accomodate the profiles settings?". The click on a name did nothing because the Java language server never started on the owner's machine (BUG-0175, BUG-0176); the gesture itself is still Ctrl+Alt+click (FEAT-0185) until the owner says otherwise.
 

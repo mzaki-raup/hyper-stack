@@ -773,3 +773,8 @@ and ADR-025.
 | Editor: the run toolbar, a second row under the editor's own (FEAT-0186) | Completed | Tests, gate run and seen in the app 2026-12-24; what was not looked at is in the item's Notes |
 | Editor: run and build configurations made from the build files (FEAT-0187) | Completed | Tests, gate run and seen in the app 2026-12-24; what was not looked at is in the item's Notes |
 | Editor: saved run configurations and Edit Configurations (FEAT-0188) | Completed | Tests, gate run and seen in the app 2026-12-24; what was not looked at is in the item's Notes |
+| Terminal: Stop and Ctrl+C reach the program when the app was started ignoring Ctrl+C (BUG-0174) | Completed | Test first, fixed, gate run and seen in the app 2026-12-24 |
+| Language servers: a `.py` launcher is started through Python (BUG-0175) | Completed | Test first, fixed, gate run and seen in the app's log 2026-12-24 |
+| Language servers: the Java server is started on its jar (BUG-0176) | Completed | Test first, fixed, gate run; the server seen ready in the app 2026-12-24, the click in a Java file not pressed (the item's Notes) |
+| Editor: profiles and run options in Edit Configurations (FEAT-0189) | Completed | Tests, gate run and seen in the app 2026-12-24; what was not looked at is in the item's Notes |
+| Editor: Expand All and Collapse All in the Project pane (FEAT-0190) | Completed | Tests, gate run and seen in the app 2026-12-24; what was not looked at is in the item's Notes |

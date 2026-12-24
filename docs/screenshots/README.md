@@ -37,6 +37,28 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-24: the Editor's workbench and Search Everywhere (FEAT-0180 … FEAT-0184)
+
+Taken from the debug build of `feat/editor-idea-revamp` on a scratch
+`--data-dir` at 1736x900 with `scripts/gui-smoke.ps1`, quantised with
+`magick -colors 256 -depth 8`. The projects are samples made for the
+pictures under the ignored `target/demo/`: `shop`, a parent POM with
+three modules (one nested), and `pricing`, a Rust crate with a trait and
+two implementations, with rust-analyzer 1.100.1 running.
+
+- `editor-maven.png` - the stripe with the Maven window showing: Skip
+  Tests, Offline, the parent's nine phases and the three modules.
+- `editor-modules.png` - the Project view of the same folder: each
+  module's `artifactId` badge and the coloured source and resource
+  folders.
+- `search-everywhere.png` - Shift, Shift with `pom` typed: the five POMs,
+  then the matching actions with their keys.
+- `editor-implementations.png` - Go to Implementation on a trait's
+  method: the two implementations listed at the foot, the Structure view
+  beside the file.
+- `editor-file-structure.png` - File Structure (Ctrl+F12) over the same
+  file.
+
 ## 2026-12-15: Email's pictures and the prompt grid (FEAT-0178, CR-0113)
 
 Taken from the release build of `batch/v0.22.3` on a scratch `--data-dir`

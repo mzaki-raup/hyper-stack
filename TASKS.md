@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.23.0
 Features : FEAT-0184
-Bugs : BUG-0172
+Bugs : BUG-0173
 Change Request : CR-0115
 ```
 
@@ -165,54 +165,66 @@ Change Request : CR-0115
 > OpenIDEA (Apache-2.0) was read for behaviour only; no code or icon of it or of the IntelliJ Platform was copied, so no licence text is added.
 
 ### FEAT-0180 · Editor: a stripe of tool windows beside the side column
-- **State:** In-Progress · **Spec:** docs/tools/editor.md §18.1 · .claude/rules/ui.md
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.1 · .claude/rules/ui.md
 - **Branch:** feat/editor-idea-revamp
 - **Scope:** `hs_ui::stripe`; the Editor's side column shows the view its stripe picks (Project, Commit, Structure, Maven/Gradle) and the stripe's lower group toggles Terminal, Problems and Debug. The view that is showing collapses the column on a second click; the toolbar's Folder toggle hides column and stripe. The segmented Project / Source Control switch is removed. View, collapsed and hidden are saved with the tab
 - [x] Test: `a_stripe_button_is_found_by_its_name_and_clicks`, `a_saved_side_view_comes_back`
-- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, after the last fix)
-- [x] App: 2026-12-24, scratch `--data-dir`, a three-module Maven folder: Project, Structure and Maven each show from their stripe button and from Alt+1 / Alt+8; the showing view's button collapses the column and the stripe stays; Folder hides both; the Terminal button opens the panel; the view comes back after a restart. The title row of the three views is one height (it was not, and was fixed). Not checked: the Commit view (the sample is not a repository), Problems and Debug buttons, and a narrow window - the app's own minimum width kept it at the default size
-- **Notes:** README screenshots are not retaken; the Docs box stays open for them
-- [ ] Docs: spec · ui.md · README (text and screenshots) · CHANGELOG · CHECKLIST
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, run again after BUG-0173's fix)
+- [x] App: 2026-12-24, scratch `--data-dir`, a three-module Maven folder: Project, Structure and Maven each show from their stripe button and from Alt+1 / Alt+8; the showing view's button collapses the column and the stripe stays; Folder hides both; the Terminal, Problems and Debug buttons each open their panel; the Commit view shows the sample repository's branch, its untracked files and the commit box; the view comes back after a restart. The title row of the three views is one height (it was not, and was fixed)
+- **Notes:** a narrow window was not checked: the app holds its window at 1720 x 860 or more, which is the size every check above was made at
+- [x] Docs: spec · ui.md · README (text, `editor-maven.png`, `editor-modules.png`) · CHANGELOG · CHECKLIST
 
 ### FEAT-0181 · Shortcuts: a binding can belong to one activity; IntelliJ's keys in Editor tabs
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md §7 · docs/tools/editor.md §18.2
+- **State:** Completed · **Spec:** docs/04-ui-design.md §7 · docs/tools/editor.md §18.2
 - **Branch:** feat/editor-idea-revamp
 - **Scope:** `Keymap::triggered_in` / `get_in` and `scope/action` rows; conflicts are counted within a scope; the shell passes the active tab's tool id and takes a scoped key out of the frame's input; the palette shows a tab's own keys
 - [x] Test: `a_scoped_binding_wins_in_its_scope_only`, and `the_defaults_parse_and_do_not_collide` still holds with the scoped rows
-- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, after the last fix)
-- [ ] App: partly, 2026-12-24 - in an Editor tab Ctrl+E, Ctrl+F12, Ctrl+Alt+Left, Alt+1 and Alt+8 ran their Editor actions and typed nothing into the file. Not checked: Ctrl+B against a declaration (no language server on this machine), the same keys in another activity, and the rows in Settings → Shortcuts
-- [ ] Docs: specs · CHANGELOG · CHECKLIST
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, run again after BUG-0173's fix)
+- [x] App: 2026-12-24, scratch `--data-dir` - in an Editor tab Ctrl+E, Ctrl+F12, Ctrl+Alt+Left, Alt+1 and Alt+8 ran their Editor actions and typed nothing into the file; with rust-analyzer running, Ctrl+B on a call of a trait's method went to its declaration in the trait and Ctrl+Shift+B listed a variable's type declarations; in Settings, Ctrl+B kept its global meaning and hid the sidebar; Settings → Shortcuts lists the `editor/…` rows, and `editor/editor.hover` rebound to Ctrl+Alt+Q was written to `shortcuts.toml`
+- [x] Docs: specs · CHANGELOG · CHECKLIST
+- **Notes:** Ctrl+Alt+B is another program's global hotkey on this machine (it opened that program's list of apps), so Go to Implementation was checked on its global key, Ctrl+Alt+F12; the scoped row is the same action
 
 ### FEAT-0182 · Search Everywhere on Shift, Shift
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md §4 · docs/tools/editor.md §18.3
+- **State:** Completed · **Spec:** docs/04-ui-design.md §4 · docs/tools/editor.md §18.3
 - **Branch:** feat/editor-idea-revamp
 - **Depends on:** FEAT-0181
 - **Scope:** `DoubleTap`; `PaletteMode::Everywhere` with All / Files / Actions tabs; `palette.everywhere` on Ctrl+Alt+A and in the command list; Settings → General switch for the gesture. Classes, Symbols and Text tabs are not in this item
 - [x] Test: `a_double_tap_is_two_clean_taps_in_time`, `search_everywhere_shows_its_tabs_and_tab_turns_them` (which found Shift+Tab going forward)
-- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, after the last fix)
-- [ ] App: partly, 2026-12-24 - Shift, Shift opens the list in an Editor tab with a file in front, Tab turns to Files, typing narrows it and Enter opens the file; Ctrl+Alt+A opens it too. Three faults were found there and fixed: Shift's own key event cancelled the tap, Tab took the keyboard out of the field, and Ctrl+Alt+Space (the first key) is another program's global hotkey on this machine. Not checked: from another activity, Shift+A then Shift, an action chosen from the list, the Settings switch
-- [ ] Docs: specs · GOTCHAS · README · CHANGELOG · CHECKLIST
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, run again after BUG-0173's fix)
+- [x] App: 2026-12-24, scratch `--data-dir` - Shift, Shift opens the list in an Editor tab and on Home; Tab turns to Files and to Actions, typing narrows, Enter opens the file, and Open Settings chosen from Actions opened Settings; Ctrl+Alt+A opens it too; Shift+A then Shift typed an A and opened nothing; with the Settings → General switch off Shift, Shift did nothing, and on again it worked. Faults found there and fixed: Shift's own key event cancelled the tap, Tab took the keyboard out of the field, Ctrl+Alt+Space (the first key) is another program's global hotkey on this machine, and the list stayed three rows tall after a narrow query (BUG-0173)
+- [x] Docs: specs · GOTCHAS · README (text, `search-everywhere.png`) · CHANGELOG · CHECKLIST
 
 ### FEAT-0183 · Editor: Go to Implementation, Type Declaration, Back / Forward, Recent Files, Structure
-- **State:** In-Progress · **Spec:** docs/tools/editor.md §18.4
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.4
 - **Branch:** feat/editor-idea-revamp
 - **Depends on:** FEAT-0180, FEAT-0181
 - **Scope:** `textDocument/implementation`, `typeDefinition` and `documentSymbol` in `hs-lsp`; one answer jumps, several are listed; a 50-place Back history per tab; Recent Files and File Structure as lists over the editor; the Structure view
 - [x] Test: `an_outline_is_a_tree_in_either_shape`, `back_and_forward_walk_the_jumps`, `the_back_history_is_capped_and_does_not_repeat_a_place`
-- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, after the last fix)
-- [ ] App: partly, 2026-12-24 - Recent Files lists the other file and opens it, Navigate Back returns; without a server the Structure view and File Structure each say so. Not checked: Go to Implementation, Type Declaration and an outline's rows - this machine has no language server installed (`rust-analyzer` is a rustup shim without its component, `jdtls` is absent)
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, run again after BUG-0173's fix)
+- [x] App: 2026-12-24, scratch `--data-dir`, a Rust crate with a trait and two implementations, rust-analyzer 1.100.1 (installed that day with the owner's yes): the Structure view shows the trait, the structs, both `impl` blocks and their methods with signatures; File Structure lists the same and filters; Go to Implementation on the trait's method lists both implementations and a row jumps to its line; Navigate Back returns; Go to Declaration on a call goes to the method in the trait; Go to Type Declaration lists a variable's types; Recent Files lists the other file and opens it. Without a server the Structure view and File Structure each say so
+- [x] Docs: spec · README (text, `editor-implementations.png`, `editor-file-structure.png`) · CHANGELOG · CHECKLIST
 
 ### FEAT-0184 · Editor: Maven and Gradle modules - the tree's marks and the build window
-- **State:** In-Progress · **Spec:** docs/tools/editor.md §18.5
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.5
 - **Branch:** feat/editor-idea-revamp
 - **Depends on:** FEAT-0180
 - **Scope:** `tool-editor::modules` reads a Maven build from its POMs (`roxmltree`, already a workspace dependency) and a Gradle build from its settings file, off the UI thread; module and source folders are marked in the project tree; the build window runs a goal for one module in the editor's terminal. Profiles, plugin goals, dependencies, Cargo and npm workspaces and module-aware Run are not in this item
 - [x] Test: the seven tests of `modules` (nested modules, a profile's module, a module named twice, a broken POM, the marks, the goal commands, Gradle includes) and `module_and_source_folders_are_marked_in_the_tree`, `only_build_files_reload_the_modules`
-- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, after the last fix)
-- [x] App: 2026-12-24, scratch `--data-dir`, a parent POM with three modules, one nested: the tree shows each module's `artifactId` and colours `src/main/java`, `resources` and `test`; the stripe gains Maven; the window lists the modules with their packaging and nine phases; `validate` on shop-core ran `mvn -f core/pom.xml validate` in the terminal to BUILD SUCCESS. The first check showed nothing at all - the model was read from the file group in front, not the tab's project folder - and was fixed. Not checked: Reload after adding a module, a Gradle build on screen
-- **Notes:** the first goal run after a start opened the terminal but its command did not appear; a second run, and the toolbar's Build, did. Not traced: the toolbar's Build goes through the same `TerminalPanel::run`
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, run again after BUG-0173's fix)
+- [x] App: 2026-12-24, scratch `--data-dir`, a parent POM with three modules, one nested: the tree shows each module's `artifactId` and colours `src/main/java`, `resources` and `test`; the stripe gains Maven; the window lists the modules with their packaging and nine phases; `validate` on shop-core ran `mvn -f core/pom.xml validate` in the terminal to BUILD SUCCESS; a fourth module added to the parent POM appeared after Reload; a Gradle folder (`settings.gradle` with two includes) shows the Gradle window with its five tasks and `:app`, `:lib`. The first check showed nothing at all - the model was read from the file group in front, not the tab's project folder - and was fixed
+- **Notes:** the first goal run after a start opened the terminal but its command did not appear; a second run, and the toolbar's Build, did. Not traced: the toolbar's Build goes through the same `TerminalPanel::run`. A module's badge gives way to Git's while the folder has changes, as the spec says (Git's badge and colour win)
+- [x] Docs: spec · README (text, `editor-maven.png`, `editor-modules.png`) · CHANGELOG · CHECKLIST
+
+### BUG-0173 · Palette: the list keeps the height of its narrowest query
+- **State:** Completed · **Spec:** docs/04-ui-design.md §4
+- **Branch:** feat/editor-idea-revamp
+- **Source:** FEAT-0182's README picture, 2026-12-24: Search Everywhere showed two of a sample's five `pom.xml` files and Quick Open three; the others were below the popup's edge, reachable with the arrow keys only
+- **Scope:** the command palette, Quick Open and Search Everywhere share one list. Its scroll area took the room the popup had on the frame before, so once a query had narrowed it to a row or two it never grew again, in that opening or the next. It is as tall as its rows now, to 400 px. Old code, not this batch's; found because Search Everywhere puts files and actions in one list
+- [x] Test: `the_list_grows_again_after_a_narrow_query` - failed before the fix (one row 82 px, seven rows 116 px)
+- [x] Fix: `min_scrolled_height` on the list's scroll area
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24)
+- [x] App: 2026-12-24, scratch `--data-dir` - after a one-row query, `pom` in Search Everywhere lists all five files and the matching actions under them
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
 
 ---
 

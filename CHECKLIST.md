@@ -762,8 +762,9 @@ and ADR-025.
 
 | Item | State | Notes |
 |---|---|---|
-| Editor: a stripe of tool windows beside the side column (FEAT-0180) | In-Progress | Built, gate run and checked on screen 2026-12-24; README screenshots to retake |
-| Shortcuts: a binding can belong to one activity; IntelliJ's keys in Editor tabs (FEAT-0181) | In-Progress | Built and gate run 2026-12-24; the keys in other activities and Settings → Shortcuts still to check on screen |
-| Search Everywhere on Shift, Shift (FEAT-0182) | In-Progress | Built and gate run 2026-12-24; opens and searches on screen; other activities and the setting still to check |
-| Editor: Go to Implementation, Type Declaration, Back / Forward, Recent Files, Structure (FEAT-0183) | In-Progress | Built and gate run 2026-12-24; needs a machine with a language server for the on-screen check |
-| Editor: Maven and Gradle modules - the tree's marks and the build window (FEAT-0184) | In-Progress | Built, gate run and checked on screen with a Maven build 2026-12-24; Gradle and Reload still to check |
+| Editor: a stripe of tool windows beside the side column (FEAT-0180) | Completed | Built, gate run and checked on screen 2026-12-24, the Commit view and the Problems and Debug buttons too; README pictures taken |
+| Shortcuts: a binding can belong to one activity; IntelliJ's keys in Editor tabs (FEAT-0181) | Completed | Built, gate run and checked on screen 2026-12-24: the keys in an Editor tab, Ctrl+B elsewhere, the rows in Settings → Shortcuts and a rebind |
+| Search Everywhere on Shift, Shift (FEAT-0182) | Completed | Built, gate run and checked on screen 2026-12-24 from an Editor tab and Home, with the Settings switch off and on |
+| Editor: Go to Implementation, Type Declaration, Back / Forward, Recent Files, Structure (FEAT-0183) | Completed | Built, gate run and checked on screen 2026-12-24 with rust-analyzer on a trait and its two implementations |
+| Editor: Maven and Gradle modules - the tree's marks and the build window (FEAT-0184) | Completed | Built, gate run and checked on screen 2026-12-24 with a Maven build (Reload too) and a Gradle one |
+| Palette: the list keeps the height of its narrowest query (BUG-0173) | Completed | Test first, fixed, gate run and seen in Search Everywhere 2026-12-24 |

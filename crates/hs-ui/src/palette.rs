@@ -238,8 +238,12 @@ pub fn show(
                     ui.colored_label(theme.text_muted, &labels.no_results);
                     return;
                 }
+                // As tall as its rows, to 400: left to the room the popup
+                // had last frame it never grows back from a narrow query
+                // (BUG-0173).
                 egui::ScrollArea::vertical()
                     .max_height(400.0)
+                    .min_scrolled_height(400.0)
                     .show(ui, |ui| {
                         for (row, (idx, positions)) in ranked.iter().enumerate() {
                             let item = &items[*idx];
@@ -426,5 +430,61 @@ mod tests {
         harness.state_mut().palette.open(PaletteMode::Commands);
         harness.run();
         assert!(harness.query_by_label("Files").is_none());
+    }
+
+    /// BUG-0173: a list that a query narrowed grows again with the next,
+    /// wider one; it kept the height of the narrowest.
+    #[test]
+    fn the_list_grows_again_after_a_narrow_query() {
+        let theme = Theme::dark();
+        let labels = PaletteLabels {
+            placeholder_commands: String::new(),
+            placeholder_quick_open: String::new(),
+            placeholder_everywhere: String::new(),
+            everywhere_tabs: Vec::new(),
+            no_results: "Nothing matches.".into(),
+        };
+        let items: Vec<PaletteItem> = (0..8)
+            .map(|i| PaletteItem {
+                id: format!("f{i}"),
+                title: if i == 0 {
+                    "unique.rs".into()
+                } else {
+                    "pom.xml".into()
+                },
+                subtitle: None,
+                icon: None,
+                shortcut: None,
+                image: None,
+                colour: None,
+            })
+            .collect();
+        let mut state = State::default();
+        state.palette.open(PaletteMode::QuickOpen);
+        state.palette.query = "unique".into();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1200.0, 800.0))
+            .build_ui_state(
+                |ui, state: &mut State| {
+                    show(ui.ctx(), &theme, &mut state.palette, &items, &labels);
+                },
+                state,
+            );
+        harness.run();
+        let height = |h: &Harness<'_, State>| {
+            h.ctx
+                .memory(|m| m.area_rect(egui::Id::new("hs-palette")))
+                .expect("the list is drawn")
+                .height()
+        };
+        let narrow = height(&harness);
+        harness.state_mut().palette.query = "pom".into();
+        harness.run();
+        let wide = height(&harness);
+        // Seven rows where there was one.
+        assert!(
+            wide >= narrow + 6.0 * 30.0 - 1.0,
+            "one row: {narrow}, seven rows: {wide}"
+        );
     }
 }

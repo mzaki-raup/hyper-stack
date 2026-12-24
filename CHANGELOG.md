@@ -16,6 +16,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Search Everywhere: Shift, Shift (or Ctrl+Alt+A) opens one list of files and actions from any activity, with All, Files and Actions tabs; Settings → General turns the gesture off (FEAT-0182)
 - Editor: Go to Implementation, Go to Type Declaration, Navigate Back and Forward, Recent Files, and the file's outline as the Structure view and the File Structure list (FEAT-0183)
 - Editor: a Maven build's modules are read from its POMs (and a Gradle build's from its settings file); the project tree marks module and source folders, and the build window runs a lifecycle phase or task for one module in the editor's terminal, with Skip Tests and Offline (FEAT-0184)
+- Fixed: the command palette, Quick Open and Search Everywhere kept the height of their narrowest query - after a search that left one or two rows, a wider one showed three rows and hid the rest below the popup's edge. The list is as tall as its rows again, to 400 px (BUG-0173)
 
 ## 0.175.15 — 2026-12-23
 

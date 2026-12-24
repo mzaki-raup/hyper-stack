@@ -768,5 +768,5 @@ and ADR-025.
 | Editor: Go to Implementation, Type Declaration, Back / Forward, Recent Files, Structure (FEAT-0183) | Completed | Built, gate run and checked on screen 2026-12-24 with rust-analyzer on a trait and its two implementations |
 | Editor: Maven and Gradle modules - the tree's marks and the build window (FEAT-0184) | Completed | Built, gate run and checked on screen 2026-12-24 with a Maven build (Reload too) and a Gradle one |
 | Palette: the list keeps the height of its narrowest query (BUG-0173) | Completed | Test first, fixed, gate run and seen in Search Everywhere 2026-12-24 |
-| Editor tabs: Go to Implementation is Ctrl+Alt+I (CR-0116) | In-Progress | Built and gate run 2026-12-24; the key still to press in the app |
+| Editor tabs: Go to Implementation is Ctrl+Alt+I (CR-0116) | Completed | Gate run and the key seen in the app with rust-analyzer 2026-12-24 |
 | Editor: Ctrl+Alt+click goes to the implementation (FEAT-0185) | Completed | Test first, gate run and seen in the app with rust-analyzer 2026-12-24 |

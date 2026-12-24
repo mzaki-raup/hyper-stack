@@ -163,15 +163,15 @@ Change Request : CR-0116
 > The owner, 2026-12-24, after v0.176.0: "Change the Go to Implementation default key from Ctrl+Alt+B. and user can shift+click on the implementation method and it will open a new tab (if not open yet) of the implementation". Asked the same day - Shift+click extends the selection in the editor - the owner chose Ctrl+Alt+click for the gesture and Ctrl+Alt+I for the key.
 
 ### CR-0116 · Editor tabs: Go to Implementation is Ctrl+Alt+I
-- **State:** In-Progress · **Spec:** docs/tools/editor.md §18.2
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.2
 - **Branch:** feat/goto-implementation-click
 - **Source:** FEAT-0183's app check: Ctrl+Alt+B is another program's global hotkey on the owner's machine and never reached the app
 - **Scope:** the default of `editor/editor.implementation` only. The global Ctrl+Alt+F12 stays; a key the user has set in `shortcuts.toml` is kept
 - [x] Test: `a_scoped_binding_wins_in_its_scope_only` reads the new default; `the_defaults_parse_and_do_not_collide` still holds
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24)
-- [ ] App: `--data-dir` on a scratch folder — Ctrl+Alt+I on a trait's method lists its implementations; Ctrl+Alt+B does nothing in the app
+- [x] App: 2026-12-24, scratch `--data-dir`, rust-analyzer 1.100.1 - with the cursor on a trait's method that has one implementation in another file, Ctrl+Alt+I opened that file in a new tab at the method and typed nothing; no other program took the key. Ctrl+Alt+B was not pressed again: it is the other program's
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST
-- **Notes:** the App box is open: the key was pressed once on 2026-12-24, and at that moment another program's windows came to the front of the owner's screen, so nothing could be read from the picture and the screen was left alone after that
+- **Notes:** a first press the same day could not be read: another program's windows had come to the front of the owner's screen
 
 ### FEAT-0185 · Editor: Ctrl+Alt+click goes to the implementation
 - **State:** Completed · **Spec:** docs/tools/editor.md §18.4

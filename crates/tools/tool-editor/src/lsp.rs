@@ -1469,6 +1469,14 @@ impl Lsp {
         if resp.ctrl_clicked {
             self.request_definition(path, buf, cursors.primary().head);
         }
+        if resp.ctrl_alt_clicked
+            && !self.request_target(Target::Implementation, path, buf, cursors.primary().head)
+        {
+            self.actions.push(LspAction::Toast(
+                ToastLevel::Info,
+                s.t("editor-navigate-unsupported"),
+            ));
+        }
         // A cursor that left the completion's line closes it.
         if let Some(c) = &self.completion {
             let head = cursors.primary().head;

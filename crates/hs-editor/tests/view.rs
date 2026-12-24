@@ -13,6 +13,9 @@ struct State {
     last: EditorResponse,
     /// `EditorResponse::copied` is set on the click frame only; keep it until read.
     copied: Option<String>,
+    /// The modified clicks are set on the click frame only too.
+    ctrl_clicked: bool,
+    ctrl_alt_clicked: bool,
     /// The harness runs a frame while it is built, before fonts can be installed.
     fonts_ready: bool,
 }
@@ -30,6 +33,8 @@ fn harness<'a>() -> Harness<'a, State> {
         cursors: Cursors::default(),
         last: EditorResponse::default(),
         copied: None,
+        ctrl_clicked: false,
+        ctrl_alt_clicked: false,
         fonts_ready: false,
     };
     Harness::new_ui_state(
@@ -49,6 +54,8 @@ fn harness<'a>() -> Harness<'a, State> {
             if let Some(c) = state.last.copied.clone() {
                 state.copied = Some(c);
             }
+            state.ctrl_clicked |= state.last.ctrl_clicked;
+            state.ctrl_alt_clicked |= state.last.ctrl_alt_clicked;
         },
         state,
     )
@@ -96,6 +103,66 @@ fn typing_select_all_right_click_copy_and_undo() {
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
     harness.run();
     assert_eq!(harness.state().buf.text(), "");
+}
+
+/// A click at `pos` with `modifiers` held, as the mouse sends it.
+fn click_with(harness: &mut Harness<'_, State>, pos: egui::Pos2, modifiers: egui::Modifiers) {
+    harness.event(egui::Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        harness.event_modifiers(
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers,
+            },
+            modifiers,
+        );
+    }
+    harness.run();
+}
+
+/// FEAT-0185: Ctrl+Alt+click asks for the implementation and leaves one
+/// cursor where it landed; Alt+click still adds a cursor and Ctrl+click
+/// still asks for the declaration.
+#[test]
+fn a_ctrl_alt_click_asks_for_the_implementation_and_adds_no_cursor() {
+    let mut harness = harness();
+    harness.run();
+    harness.state_mut().buf = Buffer::from_text("alpha beta gamma\n");
+    harness.run();
+    let rect = harness.get_by_label("editor").rect();
+    let far = egui::pos2(rect.left() + 150.0, rect.top() + 8.0);
+    let near = egui::pos2(rect.left() + 90.0, rect.top() + 8.0);
+
+    click_with(&mut harness, near, egui::Modifiers::NONE);
+    assert_eq!(harness.state().cursors.list.len(), 1);
+    assert!(!harness.state().ctrl_clicked && !harness.state().ctrl_alt_clicked);
+    let first = harness.state().cursors.primary().head;
+
+    click_with(
+        &mut harness,
+        far,
+        egui::Modifiers::COMMAND | egui::Modifiers::ALT,
+    );
+    let state = harness.state();
+    assert!(
+        state.ctrl_alt_clicked,
+        "the click asks for the implementation"
+    );
+    assert!(!state.ctrl_clicked, "and not for the declaration as well");
+    assert_eq!(state.cursors.list.len(), 1, "no second cursor");
+    assert_ne!(state.cursors.primary().head, first, "the cursor went there");
+    assert!(!state.cursors.has_selection());
+
+    harness.state_mut().ctrl_alt_clicked = false;
+    click_with(&mut harness, near, egui::Modifiers::ALT);
+    assert_eq!(harness.state().cursors.list.len(), 2, "Alt+click adds one");
+    assert!(!harness.state().ctrl_alt_clicked);
+
+    click_with(&mut harness, far, egui::Modifiers::COMMAND);
+    assert!(harness.state().ctrl_clicked);
+    assert!(!harness.state().ctrl_alt_clicked);
 }
 
 /// A text the frame painted: what it says, where it starts and where the

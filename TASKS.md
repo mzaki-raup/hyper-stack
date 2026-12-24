@@ -150,15 +150,43 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.23.0
-Features : FEAT-0184
+Version : v0.23.1
+Features : FEAT-0185
 Bugs : BUG-0173
-Change Request : CR-0115
+Change Request : CR-0116
 ```
 
 ---
 
-## v0.23.0 — In-Progress
+## v0.23.1 — In-Progress
+
+> The owner, 2026-12-24, after v0.176.0: "Change the Go to Implementation default key from Ctrl+Alt+B. and user can shift+click on the implementation method and it will open a new tab (if not open yet) of the implementation". Asked the same day - Shift+click extends the selection in the editor - the owner chose Ctrl+Alt+click for the gesture and Ctrl+Alt+I for the key.
+
+### CR-0116 · Editor tabs: Go to Implementation is Ctrl+Alt+I
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.2
+- **Branch:** feat/goto-implementation-click
+- **Source:** FEAT-0183's app check: Ctrl+Alt+B is another program's global hotkey on the owner's machine and never reached the app
+- **Scope:** the default of `editor/editor.implementation` only. The global Ctrl+Alt+F12 stays; a key the user has set in `shortcuts.toml` is kept
+- [x] Test: `a_scoped_binding_wins_in_its_scope_only` reads the new default; `the_defaults_parse_and_do_not_collide` still holds
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24)
+- [x] App: 2026-12-24, scratch `--data-dir`, rust-analyzer 1.100.1 - with the cursor on a trait's method that has one implementation in another file, Ctrl+Alt+I opened that file in a new tab at the method and typed nothing; no other program took the key. Ctrl+Alt+B was not pressed again: it is the other program's
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
+- **Notes:** a first press the same day could not be read: another program's windows had come to the front of the owner's screen
+
+### FEAT-0185 · Editor: Ctrl+Alt+click goes to the implementation
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.4
+- **Branch:** feat/goto-implementation-click
+- **Scope:** `EditorResponse::ctrl_alt_clicked`; the click puts the one cursor on the name and asks as the key does - one implementation opens its file (in a tab of its own when it is not open yet) at the method, several are listed, none is a toast. Alt+click still adds a cursor, Ctrl+click still goes to the declaration, Shift+click still extends the selection
+- [x] Test: `a_ctrl_alt_click_asks_for_the_implementation_and_adds_no_cursor` - failed before the change
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24)
+- [x] App: 2026-12-24, scratch `--data-dir`, rust-analyzer 1.100.1, a crate with a trait implemented once in another file and a trait implemented twice: Ctrl+Alt+click on the first trait's method opened `vat.rs` in a new tab with the cursor on the method; on the second it listed *Implementations (2)* and the cursor stayed, one, on the name
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
+
+---
+
+## v0.23.0 — Done 2026-12-24
+
+> **Shipped in:** app v0.176.0, 2026-12-24 (CI run 901 on the branch, release run 902 on `main`)
 
 > The owner, 2026-12-24: "I want to revamp Editor Activity. I want its look and feel similar like IntelliJ Idea and OpenIdea (https://github.com/l0ng-ai/openidea). This includes shortcut button (Shift,Shift), jump to Code Implementation, etc. If possible, you need to add one column pane on the left of file/folder list, where it has its own sidebar toolbox. Hiding/showing file/folder list will also follow by the sidebar. And editor will detect project language such as java multi module and automatically detect pom file with build script." Asked the same day, the owner chose the stripe that stays when the column collapses ("IDEA way") and IntelliJ's keys in Editor tabs only ("IDEA keys in Editor tabs").
 >

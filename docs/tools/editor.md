@@ -250,6 +250,7 @@ Makefile, Diff, Log/logfmt, CSV (coloured columns).
 | Ctrl+Shift+G / Ctrl+Shift+H | Source Control in the sidebar / repository history (docs/tools/git.md §3a) |
 | Ctrl+Space · Ctrl+Shift+Space | completions · hover for the symbol at the cursor (§11) |
 | F12 · Shift+F12 · Ctrl+click | go to definition · references · go to definition |
+| Ctrl+Alt+click | go to implementation (§18.4) |
 | F2 · Shift+Alt+F · Ctrl+Shift+J | rename symbol · format document · Problems panel |
 | Ctrl+F5 · F9 · Ctrl+Shift+D | start or continue debugging · toggle breakpoint · debug panel (§12) |
 | F5 (paused) · F10 · F11 · Shift+F11 · Shift+F5 | continue · step over · step into · step out · stop |
@@ -729,7 +730,7 @@ also reaches the text.
 | Keys (Editor tabs) | Action | Elsewhere |
 |---|---|---|
 | Ctrl+B | go to declaration | F12 (Ctrl+B toggles the sidebar) |
-| Ctrl+Alt+B | go to implementation | Ctrl+Alt+F12 |
+| Ctrl+Alt+I | go to implementation (CR-0116; Ctrl+Alt+click too, §18.4) | Ctrl+Alt+F12 |
 | Ctrl+Shift+B | go to type declaration | Ctrl+Shift+F12 |
 | Alt+F7 | find usages (references) | Shift+F12 |
 | Ctrl+E | recent files | — |
@@ -775,6 +776,11 @@ actions the editor does not have yet (hierarchies, intentions).
   answer is a jump; several are listed in the bottom panel that shows
   References, titled *Implementations (n)*; none is a toast. A server
   that cannot answer, or no server, says so.
+  **Ctrl+Alt+click** on a name asks for its implementations too
+  (FEAT-0185): the click puts the one cursor there, and an
+  implementation in a file that is not open opens it in a tab of its
+  own. Alt+click alone still adds a cursor, Ctrl+click alone still goes
+  to the declaration, and Shift+click still extends the selection.
 - **Back / Forward**: every jump (declaration, implementation, a
   location row, a symbol, a recent file) remembers where it left from -
   the file and the cursor - up to 50 places per tab. Back returns there,

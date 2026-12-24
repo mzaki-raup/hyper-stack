@@ -288,7 +288,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // `scope/action` row wins over a global one with the same keys there
     // and is unknown everywhere else.
     ("editor/editor.definition", "Ctrl+B"),
-    ("editor/editor.implementation", "Ctrl+Alt+B"),
+    ("editor/editor.implementation", "Ctrl+Alt+I"),
     ("editor/editor.type_definition", "Ctrl+Shift+B"),
     ("editor/editor.references", "Alt+F7"),
     ("editor/editor.build", "Ctrl+F9"),
@@ -540,6 +540,13 @@ mod tests {
         assert_eq!(
             km.get_in("db", "editor.definition").unwrap().display(),
             "F12"
+        );
+        // CR-0116: Ctrl+Alt+B was another program's on the owner's machine.
+        assert_eq!(
+            km.get_in("editor", "editor.implementation")
+                .unwrap()
+                .display(),
+            "Ctrl+Alt+I"
         );
         let press = |scope: Option<&str>| {
             let ctx = egui::Context::default();

@@ -118,6 +118,8 @@ pub struct EditorResponse {
     pub clicked: bool,
     /// Ctrl+click placed the cursor (go to definition).
     pub ctrl_clicked: bool,
+    /// Ctrl+Alt+click placed the cursor (go to implementation).
+    pub ctrl_alt_clicked: bool,
     /// A click in the gutter (left of the line numbers): the 0-based line
     /// (toggles a breakpoint).
     pub gutter_clicked: Option<usize>,
@@ -448,7 +450,11 @@ impl EditorView {
             {
                 let at = pos_to_char(p);
                 let mods = ui.input(|i| i.modifiers);
-                if mods.alt {
+                if mods.command && mods.alt {
+                    // Asked for before Alt alone, which adds a cursor.
+                    cursors.set_single(Cursor::at(at));
+                    resp.ctrl_alt_clicked = true;
+                } else if mods.alt {
                     cursors.list.push(Cursor::at(at));
                 } else if mods.shift {
                     cursors.list.last_mut().unwrap().head = at;

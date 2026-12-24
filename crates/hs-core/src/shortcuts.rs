@@ -237,6 +237,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("editor.build", "Ctrl+Shift+B"),
     ("editor.stop", "Ctrl+Shift+F2"),
     ("editor.configs", "Ctrl+Alt+Shift+F10"),
+    ("editor.tree.expand_all", "Ctrl+Alt+="),
+    ("editor.tree.collapse_all", "Ctrl+Alt+-"),
     ("debug.start", "Ctrl+F5"),
     ("debug.stop", "Shift+F5"),
     ("debug.step_over", "F10"),

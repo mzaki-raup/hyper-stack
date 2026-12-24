@@ -115,6 +115,7 @@ type ModelRead = (
     Option<modules::Model>,
     Vec<(PathBuf, Mark)>,
     Vec<(PathBuf, crate::runconfigs::Facts)>,
+    crate::runconfigs::Found,
 );
 
 /// The state of the tool windows of one editor tab.
@@ -608,11 +609,15 @@ impl EditorTool {
             self.tw.model_job = None;
             self.tw.model_dirty = root.is_some();
             self.rb.facts.clear();
+            self.rb.found = Default::default();
             self.rb.model_gen += 1;
         }
-        if let Some((model, marks, facts)) = self.tw.model_job.as_ref().and_then(Offload::take) {
+        if let Some((model, marks, facts, found)) =
+            self.tw.model_job.as_ref().and_then(Offload::take)
+        {
             self.tw.model_job = None;
             self.rb.facts = facts;
+            self.rb.found = found;
             self.rb.model_gen += 1;
             self.tw.marks = marks
                 .into_iter()
@@ -641,7 +646,11 @@ impl EditorTool {
                     .as_ref()
                     .map(crate::runconfigs::facts)
                     .unwrap_or_default();
-                (model, marks, facts)
+                let found = model
+                    .as_ref()
+                    .map(crate::runconfigs::found)
+                    .unwrap_or_default();
+                (model, marks, facts, found)
             }));
         }
     }

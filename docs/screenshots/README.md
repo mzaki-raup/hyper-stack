@@ -37,6 +37,18 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-24: profiles and the expanded tree (FEAT-0189, FEAT-0190)
+
+Retaken from the debug build of `batch/v0.24.1` the same way, on the
+`shop` sample with three `<profile>`s in its parent POM and
+`application-local.properties` and `application-uat.yml` in `web`.
+
+- `editor-run-configs.png` - Edit Configurations, 960 px wide: Project
+  Defaults first in the list, and a saved configuration with its Build
+  Profiles, Spring Profiles and Skip Tests set.
+- `editor-modules.png` - the Project pane after Expand All, its header
+  with the two new buttons.
+
 ## 2026-12-24: the Editor's run toolbar (FEAT-0186 … FEAT-0188)
 
 Taken from the debug build of `feat/editor-run-toolbar` the same way

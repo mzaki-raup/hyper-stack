@@ -150,11 +150,74 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.24.0
-Features : FEAT-0188
-Bugs : BUG-0173
+Version : v0.24.1
+Features : FEAT-0190
+Bugs : BUG-0176
 Change Request : CR-0116
 ```
+
+---
+
+## v0.24.1 — In-Progress
+
+> The owner, 2026-12-24, after v0.178.0: "Check them now" (the parts of the run toolbar FEAT-0186 to FEAT-0188 list as not looked at), then "can you make also user can run maven with profiles, active profiles, spring profiles, etc? And WHen shift click an implementation, nothing happens, it should be go to the source of implementation code", "make in editor -> project pane, user can collapse/expand all the directory hierarchy" and "can you make the run configuration wider to accomodate the profiles settings?". The click on a name did nothing because the Java language server never started on the owner's machine (BUG-0175, BUG-0176); the gesture itself is still Ctrl+Alt+click (FEAT-0185) until the owner says otherwise.
+
+### BUG-0174 · Terminal: Stop and Ctrl+C do not reach the program when the app was started ignoring Ctrl+C
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.6, docs/tools/terminal.md
+- **Branch:** batch/v0.24.1
+- **Source:** FEAT-0186's app check, 2026-12-24: Stop (the button and Ctrl+F2) left a running `ping -n 60` running
+- **Scope:** `hs_term::pty`. Windows keeps an "ignore Ctrl+C" flag per process and every child inherits it; a launcher that starts HyperStack with it set (a script host, a scheduled task, this project's own GUI harness) made every shell in the app, and every program in those shells, deaf to Ctrl+C, typed or sent by Stop. The flag is cleared before a shell is spawned
+- [x] Test: `ctrl_c_interrupts_a_program_when_the_app_was_started_ignoring_it` (`crates/hs-term/tests/interrupt.rs`) - failed before the fix (the marker written after Ctrl+C never appeared while `ping` ran on)
+- [x] Fix: `SetConsoleCtrlHandler(NULL, FALSE)` in `Pty::spawn`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, 133 test binaries)
+- [x] App: 2026-12-24, scratch `--data-dir`: a saved configuration running `ping -n 60 127.0.0.1` - the Stop button ended it (its process id gone), and again with Ctrl+F2
+- [x] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the harness's `keys '^c'` reaches egui as a Copy event, not as Ctrl+C in the shell, so typed Ctrl+C in the terminal was not checked on screen; the test writes the byte the terminal writes
+
+### BUG-0175 · Language servers: a `.py` launcher is handed to CreateProcess
+- **State:** Completed · **Spec:** docs/tools/editor.md §11
+- **Branch:** batch/v0.24.1
+- **Source:** the owner, 2026-12-24: going to an implementation in a Java project did nothing. The log said "could not start jdtls: %1 is not a valid Win32 application (os error 193)"
+- **Scope:** `hs_lsp::registry`. With `.PY` in `PATHEXT` (Python's installer adds it) and a server folder that holds `jdtls` and `jdtls.py` but no `.bat`, the lookup chose `jdtls.py` and started it as a program. A `.py` launcher is now started as `python <launcher>`; of `PATHEXT` only `.exe`, `.com`, `.cmd` and `.bat` are tried, then `.py`, so a file Windows opens rather than runs (`.js`, `.vbs`, `.msc`) is never taken for the server
+- [x] Test: `a_python_launcher_is_started_through_python` - failed before the fix (`jdtls.js` was chosen)
+- [x] Fix: `registry::launch`, and the extension list in `candidates`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, 133 test binaries)
+- [x] App: 2026-12-24, scratch `--data-dir`, the owner's `C:\ls\java\bin` on `PATH`: the log no longer has "not a valid Win32 application"; the server was started and then left by itself, which is BUG-0176
+- [x] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0176 · Language servers: the Java server's own launcher never starts it on Windows
+- **State:** Completed · **Spec:** docs/tools/editor.md §11
+- **Branch:** batch/v0.24.1
+- **Depends on:** BUG-0175
+- **Source:** BUG-0175's app check: "jdtls exited: initialize failed: server exited". Run by hand, the Eclipse JDT LS 1.9 tarball's `bin/jdtls.py` builds one command line with its paths in single quotes and runs it through `cmd`, which hands the quotes to Java: "Unable to access jarfile 'C:\ls\java\plugins\…jar'", and the script still exits 0
+- **Scope:** `hs_lsp::registry::launch`. A `jdtls.py` with the server's `plugins/org.eclipse.equinox.launcher_*.jar` and `config_win` beside its folder is not run: Java (`JAVA_HOME`'s, else the one on `PATH`) is started on the jar with the launcher's own options. The install is read only; the server's configuration and its workspace for the project go under the data folder's `cache/lsp/jdtls/`, never the system temp folder. An install with `jdtls.bat` is started as before
+- [x] Test: `a_jdtls_launcher_with_its_jar_is_started_with_java` - failed before the fix (Python was started on the launcher)
+- [x] Fix: `registry::jdtls_direct`; `tool-editor`'s server manager passes the project's root and `cache/lsp`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, 133 test binaries)
+- [x] App: 2026-12-24, scratch `--data-dir`, the owner's install in `C:\ls\java` and `JAVA_HOME` on Java 21: opening the `shop` sample logged "started jdtls" and five seconds later "jdtls ready", and `cache/lsp/jdtls` in the scratch data folder holds `config` and `shop-ff5705887c02df0c`. Driven by hand with the same command line, the server reports `implementationProvider` and answers `textDocument/implementation` on `Pricing.priceOf` with `FlatPricing.java:11`
+- [x] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** not checked in the app: Ctrl+Alt+click and Ctrl+Alt+I pressed in a Java file - the owner's own window was in front of the scratch app by then, and the screen was left alone. The editor's side of the gesture was seen with rust-analyzer (FEAT-0185); the Java server's side is the hand-driven request above. Java 25 (the `java` first on the owner's `PATH`) was not tried: `JAVA_HOME` wins
+
+### FEAT-0189 · Editor: profiles and run options in Edit Configurations
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.8, docs/05-data-model-and-storage.md
+- **Branch:** batch/v0.24.1
+- **Depends on:** FEAT-0188
+- **Scope:** a saved configuration gains Build Profiles (`-P` for a `mvn` or `gradle` command), Spring Profiles (`SPRING_PROFILES_ACTIVE`), JVM Arguments (`JAVA_TOOL_OPTIONS`) and Skip Tests. The dialog's list starts with **Project Defaults**, the project's own run settings (§14) that Run and every generated configuration use, so they no longer have to be set in Settings. The two profile fields list what the build names: the POMs' `<profile>` ids and the `application-<profile>` files of each module's resources. The dialog is 960 px wide (the owner, 2026-12-24) and its form scrolls inside a fixed height
+- [x] Test: `a_saved_configuration_carries_its_profiles`; `the_builds_files_name_its_profiles`; `saved_run_configurations_survive_a_reload` with the new keys
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, 133 test binaries)
+- [x] App: 2026-12-24, scratch `--data-dir`, 1736x900, the `shop` sample with three POM profiles and two `application-*` files: Build Profiles listed dev, docker, prod and Spring Profiles local, uat; ticking wrote `dev, prod` and `local` into the fields; Save wrote `build_profiles`, `spring_profiles` and `skip_tests` to the scratch `projects.toml`; Run typed `mvn -q validate -Pdev,prod -DskipTests` (read back from the shell's history) with `SPRING_PROFILES_ACTIVE=local` (read back from the shell); Project Defaults shows its seven rows and its hint; every field hint is shown whole at 960 px; Delete sits under the form and asks first
+- [x] Docs: spec · docs/05 · README (text, `editor-run-configs.png`) · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** not checked in the app: a Gradle command with profiles (the unit test covers `-Pa -Pb` and `-x test`), JVM Arguments read back from a running JVM, and saving a change made in Project Defaults (it is the same `RunConfig` Settings writes). The first build drew Delete beside the form instead of under it (a scroll area inside a row lays out sideways); recorded in GOTCHAS
+
+### FEAT-0190 · Editor: Expand All and Collapse All in the Project pane
+- **State:** Completed · **Spec:** docs/tools/editor.md §16
+- **Branch:** batch/v0.24.1
+- **Scope:** two buttons in the Project pane's header, between New File and Refresh, with palette commands `editor.tree.expand_all` (Ctrl+Alt+=) and `editor.tree.collapse_all` (Ctrl+Alt+-). Expand All reads the whole hierarchy on the blocking pool, parents first, leaves what a build or a package manager writes closed (`node_modules`, `target`, `build`, `dist`, `out`, `.gradle`, `.venv`, `venv`, `__pycache__`) and stops at 2000 folders with a toast. Collapse All closes everything under the project's root
+- [x] Test: `expand_all_reads_the_hierarchy_parents_first`; `the_defaults_parse_and_do_not_collide` with the two new keys
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, 133 test binaries)
+- [x] App: 2026-12-24, scratch `--data-dir`, the `shop` sample: Expand All opened every module down to its `.java` files; Collapse All left the root with its four modules closed; the header shows the title whole with its five icons at the column's default width
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
+- **Notes:** not checked in the app: the two keys pressed, the cap's toast (the unit test covers the cap), and a project with a skipped folder
 
 ---
 
@@ -173,7 +236,7 @@ Change Request : CR-0116
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, 132 test binaries)
 - [x] App: 2026-12-24, scratch `--data-dir`, 1736x900, the `shop` Maven sample in its own repository: the second row on one line - `master`, Update, Commit, Push, Configuration, Run, Debug, Debug Panel, Stop, Build, Search Everywhere; Run typed the chosen module's `mvn` line in the terminal and Stop brought the prompt back; Commit opened the Commit view; Search Everywhere opened the palette
 - [x] Docs: spec · README (text, `editor-run-toolbar.png`) · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** not checked in the app: Update and Push (the sample has no remote), the branch menu's items, a folder with no repository or no project, the two new keys pressed, and a window narrower than the app's minimum. The first build drew the branch menu as a sliver at the far right (it was inside `add_enabled_ui`, BUG-0124's trap) and wrapped Search Everywhere to a third row; both fixed before the check above and recorded in GOTCHAS
+- **Notes:** not checked in the app: Update and Push (the sample has no remote), the branch menu's items, a folder with no repository or no project, the two new keys pressed, and a window narrower than the app's minimum. The first build drew the branch menu as a sliver at the far right (it was inside `add_enabled_ui`, BUG-0124's trap) and wrapped Search Everywhere to a third row; both fixed before the check above and recorded in GOTCHAS. Checked on `batch/v0.24.1`, 2026-12-24: the branch menu lists New Branch…, Remotes, Merge / Rebase, the branch and its remote one; Update fast-forwarded a commit made in another clone and Push sent one back ("Pushed.", the count cleared); a folder with no repository has no Git group; Alt+Shift+F10 and Ctrl+F2 pressed. Stop did not end a running program: BUG-0174
 
 ### FEAT-0187 · Editor: run and build configurations made from the build files
 - **State:** Completed · **Spec:** docs/tools/editor.md §18.7
@@ -184,7 +247,7 @@ Change Request : CR-0116
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, 132 test binaries)
 - [x] App: 2026-12-24, same session: the dropdown listed Run shop-batch (a `main`) and Run shop-web (`@SpringBootApplication`), then Build shop-parent and a Build for each of the five modules, with Edit Configurations last; Run shop-web was chosen, ran `mvn -f web/pom.xml spring-boot:run`, and was still the choice after the app was restarted
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST
-- **Notes:** the Gradle sample and a Kotlin entry point were not looked at in the app (their tests pass). The program itself was not run to the end: Maven had started downloading the Spring Boot plugin when Stop was pressed
+- **Notes:** the Gradle sample and a Kotlin entry point were not looked at in the app (their tests pass). The program itself was not run to the end: Maven had started downloading the Spring Boot plugin when Stop was pressed. Checked on `batch/v0.24.1`, 2026-12-24: a Kotlin `main` is found (Run shop-cli, `shop.cli.MainKt`); the Gradle sample lists Run :app, Run :web, Build for the build and for each of its three projects; a plain folder has Current File and no Build
 
 ### FEAT-0188 · Editor: saved run configurations and Edit Configurations
 - **State:** Completed · **Spec:** docs/tools/editor.md §18.8, docs/05-data-model-and-storage.md
@@ -195,7 +258,7 @@ Change Request : CR-0116
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, 132 test binaries)
 - [x] App: 2026-12-24, same session: the empty dialog says there are none; Copy Current made "Run shop-web (Copy)" with its command filled in; Save wrote it to the scratch `projects.toml` and the dropdown listed it first, selected; Delete asked first and Cancel kept it
 - [x] Docs: spec · docs/05 · README (text, `editor-run-configs.png`) · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** not checked in the app: Add, typing in the fields, the Folder picker's list, a confirmed Delete followed by Save, running the saved one, and the message for a folder that is not a saved project. The dialog first opened taller than the window (a rule between two columns in a modal); fixed and recorded in GOTCHAS
+- **Notes:** not checked in the app: Add, typing in the fields, the Folder picker's list, a confirmed Delete followed by Save, running the saved one, and the message for a folder that is not a saved project. The dialog first opened taller than the window (a rule between two columns in a modal); fixed and recorded in GOTCHAS. Checked on `batch/v0.24.1`, 2026-12-24: Add makes "New Configuration" with Save off until it has a command; the Folder picker lists the build's modules; a confirmed Delete and Save; the saved one ran in its module's folder with its environment (read back from the shell); a folder that is not a saved project gets the toast naming Add Project Folder
 
 ---
 

@@ -384,6 +384,11 @@ an LSP client (`hs-lsp`, ADR-023) and the user installs the servers.
   "%1 is not a valid Win32 application" from `CreateProcess`. Elsewhere
   the bare name is the program. A command the user types with a path or
   an extension is taken as it is.
+  Of `PATHEXT`, only `.exe`, `.com`, `.cmd` and `.bat` are tried, and
+  then `.py`: Python's installer adds `.PY` to `PATHEXT`, and the list
+  also names what Windows opens rather than runs (`.js`, `.vbs`,
+  `.msc`). A `.py` launcher is started as `python <launcher>` - `python`
+  from `PATH`, else `py` (`registry::launch`, BUG-0175).
   `PATH` itself is whatever the process inherited at start, but it can be
   read again: **Refresh Status** in both settings tables calls
   `hs_core::env_path::refresh`, which on Windows re-reads the machine and
@@ -395,10 +400,21 @@ an LSP client (`hs-lsp`, ADR-023) and the user installs the servers.
   such store and the inherited value stands.
 - **jdtls on Windows** needs more than its own folder on `PATH`:
   `bin/jdtls.bat` runs `python bin/jdtls`, so Python has to be on `PATH`
-  too, and the server itself needs Java 21 or newer. It keeps its
-  workspace under the system temp folder, keyed on the project folder's
-  name - that is the server's own choice, not something HyperStack
-  configures.
+  too, and the server itself needs Java 21 or newer. Started that way it
+  keeps its workspace under the system temp folder, keyed on the project
+  folder's name - that is the server's own choice, not something
+  HyperStack configures.
+  An install with **no `.bat`** (the 1.9 tarball: `bin/jdtls` and
+  `bin/jdtls.py`) is not started through its launcher, which wraps its
+  paths in single quotes that `cmd` hands to Java as they are ("Unable
+  to access jarfile") and still exits 0. When `plugins/
+  org.eclipse.equinox.launcher_*.jar` and `config_win` sit beside the
+  launcher's folder, HyperStack starts Java on that jar with the
+  launcher's own options (BUG-0176): Java is `JAVA_HOME`'s, else the one
+  on `PATH`; the install is read only (`osgi.sharedConfiguration.area`);
+  the server's configuration is `cache/lsp/jdtls/config` in the data
+  folder and its workspace `cache/lsp/jdtls/<folder name>-<hash of the
+  project's path>`. Python is not needed for it.
 - **Lifecycle**: one server process per server id and project root,
   started when the first file of that language opens in the tab, stopped
   with `shutdown`/`exit` when the tab closes or the settings table changes
@@ -651,11 +667,21 @@ root, language, order and the repository identity).
 
 ## 16. The folder column and the toolbar (CR-0035, 2026-11-04)
 
-- The folder column's header holds **New Folder**, **New File** and
-  **Refresh**, in that order: inside the selected folder, beside the
-  selected file, or at the project's root. Closing a project and opening a
+- The folder column's header holds **New Folder**, **New File**,
+  **Expand All**, **Collapse All** and **Refresh**, in that order. The
+  first two act inside the selected folder, beside the selected file, or
+  at the project's root. Closing a project and opening a
   folder as another project left the header: the project list and the
   palette (`file.open_folder`) do those.
+- **Expand All** (`editor.tree.expand_all`, Ctrl+Alt+=) opens the whole
+  hierarchy; **Collapse All** (`editor.tree.collapse_all`, Ctrl+Alt+-)
+  closes everything under the project's root (FEAT-0190). Expand All
+  reads the folders on the blocking pool, a parent before its children,
+  and the tree opens when the read is back. It leaves closed what a
+  build or a package manager writes - `node_modules`, `target`, `build`,
+  `dist`, `out`, `.gradle`, `.venv`, `venv`, `__pycache__` - which can
+  still be opened by hand, and it stops at 2000 folders with a toast
+  that says so.
 - The header is **responsive**: the buttons carry their labels while the
   column has room for them and a few characters of the title, and become
   icon buttons with tooltips when it does not; the title truncates rather
@@ -743,6 +769,7 @@ also reaches the text.
 | Ctrl+F9 | build the project | Ctrl+Shift+B |
 | Ctrl+F2 | stop what Run or Build started (§18.6) | Ctrl+Shift+F2 |
 | Alt+Shift+F10 | edit the run configurations (§18.8) | Ctrl+Alt+Shift+F10 |
+| Ctrl+Alt+= · Ctrl+Alt+- | expand · collapse the whole project tree (§16) | the same |
 | Alt+1 · Alt+0 · Alt+7 · Alt+8 | Project · Commit · Structure · Maven/Gradle | — |
 | Alt+5 · Alt+6 · Alt+F12 | Debug · Problems · Terminal | Ctrl+Shift+D · Ctrl+Shift+J · Ctrl+` |
 | Shift+Escape | hide the side tool window | — |
@@ -868,6 +895,11 @@ Stop is offered while that shell is alive. During a debug session the
 debugger's own Stop is shown instead, and `editor.stop` ends the
 session.
 
+Ctrl+C reaches the program whatever started HyperStack: Windows keeps
+an "ignore Ctrl+C" flag per process that every child inherits, and a
+launcher that sets it would leave every shell in the app deaf to
+Ctrl+C. `hs_term::pty` clears it before it spawns a shell (BUG-0174).
+
 ### 18.7 Run configurations made from the build files (FEAT-0187)
 
 Owner's request, 2026-12-24: a Java multi-module project should get
@@ -916,8 +948,17 @@ to make them.
 ### 18.8 Saved run configurations (FEAT-0188)
 
 **Edit Configurations…** (the dropdown's last row, `editor.configs`)
-opens a dialog with the project's saved configurations beside the form
-of the one that is selected:
+opens a dialog, 960 px wide, with **Project Defaults** and the
+project's saved configurations in a list beside the form of the row
+that is selected. The form scrolls inside a fixed height.
+
+**Project Defaults** (FEAT-0189) is the project's run settings of §14 -
+Build Profiles, Spring Profiles, Goal or Task, Extra Arguments, JVM
+Arguments, Skip Tests, Environment Variables - which Run and every
+configuration made from the build files (§18.7) use. Settings →
+Projects edits the same values.
+
+A saved configuration has:
 
 | Field | |
 |---|---|
@@ -925,7 +966,18 @@ of the one that is selected:
 | Kind | Run or Build: the mark it wears; a Run of a web project has its address opened in the Browser |
 | Folder | where the command runs, relative to the project; a module of the build can be picked; empty is the project's folder |
 | Command | the whole command line, as it would be typed in the terminal |
-| Environment | `KEY=VALUE` lines set for the program, as §14's |
+| Build Profiles | comma-separated; added to a `mvn`, `mvnw`, `mvnd`, `gradle` or `gradlew` command as §14 does (`-Pa,b` for Maven, `-Pa -Pb` for Gradle), and to no other command |
+| Spring Profiles | comma-separated; sets `SPRING_PROFILES_ACTIVE` |
+| JVM Arguments | sets `JAVA_TOOL_OPTIONS` |
+| Skip Tests | `-DskipTests` for a Maven command, `-x test` for a Gradle one |
+| Environment | `KEY=VALUE` lines set for the program, as §14's; a line here wins over the two variables above |
+
+Both profile fields are typed or picked (`form::multi_pick_field`):
+Build Profiles lists the `<profile>` ids of the build's POMs, Spring
+Profiles the `application-<profile>.properties`, `.yml` and `.yaml`
+files in each module's `src/main/resources` and its `config` folder.
+They are read with the project model (§18.5), on the blocking pool. A
+profile the build does not name can still be typed.
 
 - **Add** makes an empty one; **Copy Current** starts from the
   configuration the toolbar shows, generated or saved, with its
@@ -934,9 +986,9 @@ of the one that is selected:
   (docs/05) and makes the selected row the toolbar's choice; a
   configuration without a name or a command cannot be saved, and the
   dialog says so. Cancel and Escape change nothing.
-- Saved configurations are listed before the generated ones. The
-  project's run settings (§14) do not apply to them: a saved
-  configuration says everything it runs with.
+- Saved configurations are listed before the generated ones. Project
+  Defaults do not apply to them: a saved configuration says everything
+  it runs with, its profiles included.
 - They belong to a saved project: for a folder that is not in the
   project list the command says to add it first.
 - Like §14's run settings, the Environment is stored as written. A

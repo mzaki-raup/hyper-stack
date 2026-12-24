@@ -1199,6 +1199,8 @@ pub struct EditorTool {
     tw: toolwindows::ToolWindows,
     /// The second toolbar: the run configuration and what it was made from.
     rb: runbar::RunBar,
+    /// Expand All, while its folders are being read off the UI thread.
+    expand_job: Option<hs_core::runtime::Offload<ExpandRead>>,
     /// This tab is the activity's dashboard. The shell says so once, when
     /// the tab is made; it cannot arrive through `ToolContext`, because a
     /// tab nobody draws would never hear it.
@@ -1249,6 +1251,7 @@ impl EditorTool {
                 state.side_closed,
             ),
             rb: runbar::RunBar::default(),
+            expand_job: None,
             is_home: false,
             proj_name: String::new(),
             proj_lang: String::new(),
@@ -2155,6 +2158,61 @@ impl EditorTool {
             }
             self.tree.expanded.insert(id);
         }
+    }
+
+    /// Expand every folder of the project in front (FEAT-0190). The
+    /// folders are read on the blocking pool; [`Self::poll_expand`] opens
+    /// them when they arrive.
+    fn expand_all(&mut self, s: &Services) {
+        let Some(root) = self.projects[self.active].root.clone() else {
+            return;
+        };
+        let material = self.material;
+        self.expand_job = Some(
+            s.runtime
+                .offload(move || expand_walk(&root, material, EXPAND_CAP)),
+        );
+    }
+
+    /// Open the folders Expand All read, parents before their children.
+    fn poll_expand(&mut self, cx: &mut ToolContext) {
+        let Some((folders, capped)) = self
+            .expand_job
+            .as_ref()
+            .and_then(hs_core::runtime::Offload::take)
+        else {
+            return;
+        };
+        self.expand_job = None;
+        for (id, children) in folders {
+            if !node_has_children(&self.nodes, &id) {
+                set_children(&mut self.nodes, &id, children);
+            }
+            self.tree.expanded.insert(id);
+        }
+        if capped {
+            let s = cx.services;
+            cx.toast(
+                ToastLevel::Info,
+                s.i18n.t_args(
+                    "editor-expand-capped",
+                    &[("count", &EXPAND_CAP.to_string())],
+                ),
+            );
+        }
+    }
+
+    /// Close every folder but the projects' own, so each project still
+    /// shows its first level (FEAT-0190).
+    fn collapse_all(&mut self) {
+        self.expand_job = None;
+        let roots: Vec<String> = self
+            .projects
+            .iter()
+            .filter_map(|p| p.root.as_ref())
+            .map(|r| r.to_string_lossy().to_string())
+            .collect();
+        self.tree.expanded.retain(|id| roots.contains(id));
     }
 
     /// The expanded folders under `root` in a stable order, for the layout.
@@ -3584,6 +3642,8 @@ impl EditorTool {
         let actions = [
             (ph::FOLDER_PLUS, s.t("editor-new-folder")),
             (ph::FILE_PLUS, s.t("editor-new-file")),
+            (ph::ARROWS_OUT_LINE_VERTICAL, s.t("editor-expand-all")),
+            (ph::ARROWS_IN_LINE_VERTICAL, s.t("editor-collapse-all")),
             (ph::ARROW_CLOCKWISE, s.t("editor-refresh")),
         ];
         let mut clicked: Option<usize> = None;
@@ -3592,6 +3652,11 @@ impl EditorTool {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if has_folder {
                     let labelled = column_header_buttons_fit(ui, &title, &actions);
+                    if !labelled {
+                        // Five icons and the title share a narrow column:
+                        // the icons close up so the title is shown whole.
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                    }
                     // Right to left: Refresh is drawn first and ends up last.
                     for (i, (icon, label)) in actions.iter().enumerate().rev() {
                         let r = if labelled {
@@ -3615,7 +3680,9 @@ impl EditorTool {
             });
         });
         match clicked {
-            Some(2) => self.refresh_tree(),
+            Some(2) => self.expand_all(s),
+            Some(3) => self.collapse_all(),
+            Some(4) => self.refresh_tree(),
             Some(i) => {
                 let root = self.projects[self.active]
                     .root
@@ -4149,6 +4216,7 @@ impl Tool for EditorTool {
         self.debug_apply_actions(cx);
         self.sync_project(s);
         self.poll_modules(s);
+        self.poll_expand(cx);
         self.track_recent();
         self.popups(ui, cx);
         // Asks the toolchain once per language, on the blocking pool;
@@ -4491,6 +4559,16 @@ impl Tool for EditorTool {
                 Some("editor.tool.project"),
             ),
             c(
+                "editor.tree.expand_all",
+                "Editor: Expand All Folders in the Project Tree",
+                Some("editor.tree.expand_all"),
+            ),
+            c(
+                "editor.tree.collapse_all",
+                "Editor: Collapse All Folders in the Project Tree",
+                Some("editor.tree.collapse_all"),
+            ),
+            c(
                 "editor.tool.commit",
                 "Editor: Commit Tool Window",
                 Some("editor.tool.commit"),
@@ -4666,6 +4744,8 @@ impl Tool for EditorTool {
             "editor.recent_files" => self.open_popup(toolwindows::PopupKind::RecentFiles, cx),
             "editor.file_structure" => self.open_popup(toolwindows::PopupKind::FileStructure, cx),
             "editor.tool.project" => self.toggle_side(toolwindows::Side::Project),
+            "editor.tree.expand_all" => self.expand_all(s),
+            "editor.tree.collapse_all" => self.collapse_all(),
             "editor.tool.commit" => self.toggle_side(toolwindows::Side::Commit),
             "editor.tool.structure" => self.toggle_side(toolwindows::Side::Structure),
             "editor.tool.build" => {
@@ -5091,6 +5171,48 @@ fn column_header_buttons_fit(ui: &egui::Ui, title: &str, actions: &[(&str, Strin
     buttons + title_room <= ui.available_width()
 }
 
+/// What Expand All read: each folder with its rows, parents first, and
+/// whether it stopped at the cap.
+type ExpandRead = (Vec<(String, Vec<TreeNode>)>, bool);
+
+/// The most folders Expand All opens at once.
+const EXPAND_CAP: usize = 2000;
+
+/// Folders Expand All leaves closed: what a build or a package manager
+/// writes, thousands of folders nobody reads. Each opens by hand as before.
+const EXPAND_SKIP: [&str; 9] = [
+    "node_modules",
+    "target",
+    "build",
+    "dist",
+    "out",
+    ".gradle",
+    ".venv",
+    "venv",
+    "__pycache__",
+];
+
+/// Every folder under `root` with its rows, level by level so a parent
+/// comes before its children, up to `cap` folders. Reads the disk:
+/// blocking pool only.
+fn expand_walk(root: &Path, material: bool, cap: usize) -> ExpandRead {
+    let mut out = Vec::new();
+    let mut queue = std::collections::VecDeque::from([root.to_path_buf()]);
+    while let Some(dir) = queue.pop_front() {
+        if out.len() >= cap {
+            return (out, true);
+        }
+        let children = load_children(&dir, material);
+        for c in children.iter().filter(|c| !c.leaf) {
+            if !EXPAND_SKIP.contains(&c.label.as_str()) {
+                queue.push_back(PathBuf::from(&c.id));
+            }
+        }
+        out.push((dir.to_string_lossy().to_string(), children));
+    }
+    (out, false)
+}
+
 fn load_children(dir: &Path, material: bool) -> Vec<TreeNode> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -5435,6 +5557,38 @@ fn bottom_panel_max(ui: &egui::Ui) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Expand All reads every folder, a parent before its children, leaves
+    /// what a build writes closed, and stops at the cap (FEAT-0190).
+    #[test]
+    fn expand_all_reads_the_hierarchy_parents_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for d in ["a/b/c", "a/d", "e", "node_modules/x/y", "target/debug"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join("a/b/c/f.txt"), "").unwrap();
+        let (folders, capped) = expand_walk(root, false, 100);
+        assert!(!capped);
+        let ids: Vec<String> = folders
+            .iter()
+            .map(|(id, _)| {
+                Path::new(id)
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        assert_eq!(ids, ["", "a", "e", "a/b", "a/d", "a/b/c"]);
+        // The skipped folders are still rows of their parent.
+        let top: Vec<&str> = folders[0].1.iter().map(|n| n.label.as_str()).collect();
+        assert_eq!(top, ["a", "e", "node_modules", "target"]);
+        assert_eq!(folders[5].1[0].label, "f.txt");
+        let (some, capped) = expand_walk(root, false, 2);
+        assert!(capped);
+        assert_eq!(some.len(), 2);
+    }
 
     #[test]
     fn tree_children_sort_folders_first_and_nested_set_works() {

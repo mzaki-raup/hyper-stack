@@ -11,8 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Editor tabs: Go to Implementation is Ctrl+Alt+I by default; it was Ctrl+Alt+B. Ctrl+Alt+F12 still works everywhere, and a key you set yourself is kept (CR-0116)
-- Editor: Ctrl+Alt+click on a name goes to its implementation - one opens its file, in a new tab when it is not open yet; several are listed (FEAT-0185)
+- (nothing yet)
+
+## 0.177.0 — 2026-12-24
+
+### Added
+
+- Ctrl+Alt+click goes to the implementation; the key is Ctrl+Alt+I (f4269f2c)
 
 ## 0.176.0 — 2026-12-24
 

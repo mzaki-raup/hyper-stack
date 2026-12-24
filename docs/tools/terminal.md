@@ -42,6 +42,11 @@ Font fallback) but no code is taken from them.
   `DockerExec` (`bollard` exec with TTY), `KubectlExec` (via `kube` attach),
   `Process` (no PTY, for task output). All implement `read → bytes`,
   `write(bytes)`, `resize(cols, rows)`, `kill`.
+  On Windows `Pty` clears the process's "ignore Ctrl+C" flag before it
+  spawns a shell (`SetConsoleCtrlHandler(NULL, FALSE)`): the flag is
+  inherited from whatever started HyperStack and passed on to every
+  child, and with it set no program in a shell would see Ctrl+C
+  (BUG-0174).
 - **Input**: key → bytes encoding table (xterm sequences), including application cursor mode,
   modifiers, kitty keyboard protocol (P2); IME composition.
 - **Selection**: character/word/line/block, copy (plain or with ANSI), copy on

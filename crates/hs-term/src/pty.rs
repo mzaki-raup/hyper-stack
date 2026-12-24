@@ -14,6 +14,25 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system}
 
 use crate::shells::ShellProfile;
 
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetConsoleCtrlHandler(handler: *const std::ffi::c_void, add: i32) -> i32;
+}
+
+/// Make Ctrl+C reach what the shells run. A process started by a
+/// launcher that ignores Ctrl+C inherits that, and so does every shell it
+/// starts: the program in the terminal then cannot be interrupted, by a
+/// typed Ctrl+C or the editor's Stop (BUG-0174).
+fn heed_ctrl_c() {
+    #[cfg(windows)]
+    // SAFETY: a null handler with FALSE only clears this process's
+    // "ignore Ctrl+C" flag; it adds and removes no handler.
+    unsafe {
+        SetConsoleCtrlHandler(std::ptr::null(), 0);
+    }
+}
+
 const DSR_REQUEST: &[u8] = b"\x1b[6n";
 const DSR_REPLY: &[u8] = b"\x1b[1;1R";
 
@@ -31,6 +50,7 @@ impl Pty {
         cols: u16,
         rows: u16,
     ) -> Result<(Self, Box<dyn Read + Send>), String> {
+        heed_ctrl_c();
         let pty = native_pty_system();
         let pair = pty
             .openpty(PtySize {

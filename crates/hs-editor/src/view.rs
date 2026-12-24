@@ -116,8 +116,13 @@ pub struct EditorResponse {
     pub hover_pos: Option<Pos2>,
     /// A plain click in the text (closes popups).
     pub clicked: bool,
-    /// Ctrl+click placed the cursor (go to definition).
+    /// Ctrl+click placed the cursor (go to the implementation, else the
+    /// definition).
     pub ctrl_clicked: bool,
+    /// The word under the mouse while Ctrl is held and
+    /// [`EditorView::link_hover`] is on, as a char range: it is drawn
+    /// underlined, a link a Ctrl+click follows (CR-0117).
+    pub link_word: Option<(usize, usize)>,
     /// Ctrl+Alt+click placed the cursor (go to implementation).
     pub ctrl_alt_clicked: bool,
     /// A click in the gutter (left of the line numbers): the 0-based line
@@ -260,6 +265,10 @@ pub struct EditorView {
     /// by default; an owner whose text takes `{{}}` variables (an API
     /// body, a script) turns it on.
     pub var_tips: bool,
+    /// Underline the word under the mouse while Ctrl is held, with a
+    /// pointing hand: the owner follows a Ctrl+click on it. Off by
+    /// default; on where something answers the click (CR-0117).
+    pub link_hover: bool,
     highlighter: LineHighlighter,
     scroll_to_cursor: bool,
     last_version: u64,
@@ -292,6 +301,7 @@ impl EditorView {
             line_marks: Vec::new(),
             cursor_rect: None,
             var_tips: false,
+            link_hover: false,
             highlighter,
             scroll_to_cursor: false,
             last_version: u64::MAX,
@@ -519,6 +529,27 @@ impl EditorView {
             {
                 resp.hover_char = Some(pos_to_char(p));
                 resp.hover_pos = Some(p);
+                if self.link_hover && ui.input(|i| i.modifiers.command) {
+                    // The cell under the pointer (not the nearest gap).
+                    let line = ((p.y - origin.y) / cell.y).floor().max(0.0) as usize;
+                    let col = ((p.x - text_x) / cell.x).floor().max(0.0) as usize;
+                    if line < total_lines && col < buf.line_len(line) {
+                        let at = buf.line_col_to_char(line, col);
+                        if buf.char_at(at).is_some_and(Buffer::is_word_char) {
+                            let (from, to) = (buf.word_start(at), buf.word_end(at));
+                            let first = buf.char_to_line_col(from).1;
+                            let y = origin.y + (line + 1) as f32 * cell.y - 1.0;
+                            ui.painter().hline(
+                                text_x + first as f32 * cell.x
+                                    ..=text_x + (first + (to - from)) as f32 * cell.x,
+                                y,
+                                egui::Stroke::new(1.0, theme.info),
+                            );
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            resp.link_word = Some((from, to));
+                        }
+                    }
+                }
                 if self.var_tips {
                     // The cell under the pointer (not the nearest gap).
                     let line = ((p.y - origin.y) / cell.y).floor().max(0.0) as usize;

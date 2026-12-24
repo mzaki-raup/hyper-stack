@@ -103,6 +103,20 @@ pub enum Target {
     TypeDefinition,
 }
 
+/// Whether the declaration a server answered with is the very name that
+/// was clicked: the same file, and the click inside the answer's range.
+fn on_declaration(
+    answer: &hs_lsp::types::Location,
+    path: &Path,
+    pos: hs_lsp::types::Position,
+) -> bool {
+    let (from, to) = (answer.range.start, answer.range.end);
+    hs_lsp::uri::to_path(&answer.uri)
+        .is_some_and(|p| crate::normalize_path(p) == crate::normalize_path(path.to_path_buf()))
+        && (from.line, from.character) <= (pos.line, pos.character)
+        && (pos.line, pos.character) <= (to.line, to.character)
+}
+
 /// One row of a document's outline: a symbol and how deep it is nested.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutlineRow {
@@ -221,6 +235,9 @@ enum Reply {
     Definition {
         enc: Encoding,
         result: Result<Value, RpcError>,
+        /// Set for a Ctrl+click: where it was. A click on the
+        /// declaration itself lists its usages (CR-0117).
+        click: Option<(PathBuf, hs_lsp::types::Position)>,
     },
     References {
         enc: Encoding,
@@ -750,10 +767,15 @@ impl Lsp {
                     self.hover_range_pending = h.range;
                 }
             }
-            Reply::Definition { enc, result } => match result {
+            Reply::Definition { enc, result, click } => match result {
                 Ok(v) => {
                     let locs = hs_lsp::types::locations(&v);
                     match locs.first() {
+                        Some(l)
+                            if click
+                                .as_ref()
+                                .is_some_and(|(path, pos)| on_declaration(l, path, *pos))
+                                && self.references_at(click.as_ref()) => {}
                         Some(l) => {
                             if let Some(path) = hs_lsp::uri::to_path(&l.uri) {
                                 self.actions.push(LspAction::GoTo {
@@ -1121,6 +1143,48 @@ impl Lsp {
     }
 
     pub fn request_definition(&mut self, path: &Path, buf: &Buffer, at: usize) {
+        self.ask_definition(path, buf, at, false);
+    }
+
+    /// A Ctrl+click on a name: its declaration, and on the declaration
+    /// itself the list of its usages, as IntelliJ does (CR-0117).
+    pub fn request_click(&mut self, path: &Path, buf: &Buffer, at: usize) {
+        self.ask_definition(path, buf, at, true);
+    }
+
+    /// Whether a Ctrl+click on a name in this file goes anywhere.
+    pub fn can_follow(&self, path: &Path) -> bool {
+        self.client_for(path)
+            .is_some_and(|c| c.capabilities().definition)
+    }
+
+    /// List the usages of the name a Ctrl+click on its declaration was
+    /// on. False when the file's server cannot list them.
+    fn references_at(&mut self, click: Option<&(PathBuf, hs_lsp::types::Position)>) -> bool {
+        let Some((path, pos)) = click else {
+            return false;
+        };
+        let Some(client) = self.client_for(path) else {
+            return false;
+        };
+        if !client.capabilities().references {
+            return false;
+        }
+        let enc = client.encoding();
+        let tx = self.reply_tx.clone();
+        let wake = self.wake.clone();
+        client.references(
+            &hs_lsp::uri::from_path(path),
+            *pos,
+            Box::new(move |result| {
+                let _ = tx.send(Reply::References { enc, result });
+                wake();
+            }),
+        );
+        true
+    }
+
+    fn ask_definition(&mut self, path: &Path, buf: &Buffer, at: usize, click: bool) {
         self.flush(path, buf);
         let Some(client) = self.client_for(path) else {
             return;
@@ -1131,11 +1195,13 @@ impl Lsp {
         let enc = client.encoding();
         let tx = self.reply_tx.clone();
         let wake = self.wake.clone();
+        let pos = Self::position(buf, at, enc);
+        let click = click.then(|| (path.to_path_buf(), pos));
         client.definition(
             &hs_lsp::uri::from_path(path),
-            Self::position(buf, at, enc),
+            pos,
             Box::new(move |result| {
-                let _ = tx.send(Reply::Definition { enc, result });
+                let _ = tx.send(Reply::Definition { enc, result, click });
                 wake();
             }),
         );
@@ -1472,7 +1538,7 @@ impl Lsp {
             self.hover = None;
         }
         if resp.ctrl_clicked {
-            self.request_definition(path, buf, cursors.primary().head);
+            self.request_click(path, buf, cursors.primary().head);
         }
         if resp.ctrl_alt_clicked
             && !self.request_target(Target::Implementation, path, buf, cursors.primary().head)
@@ -2334,6 +2400,37 @@ mod tests {
         cache.clear();
         cache.get("rust", later(7), ask("third"));
         assert_eq!(asked.get(), 3);
+    }
+
+    /// CR-0117: a Ctrl+click on a use goes to the declaration; on the
+    /// declaration itself - the server answers with where the click
+    /// already is - it lists the usages instead.
+    #[test]
+    fn a_ctrl_click_on_the_declaration_itself_asks_for_its_usages() {
+        use hs_lsp::types::{Location, Position, Range};
+        let here = std::env::temp_dir().join("Pricing.java");
+        let answer = |path: &Path| Location {
+            uri: hs_lsp::uri::from_path(path),
+            range: Range {
+                start: Position::new(3, 9),
+                end: Position::new(3, 16),
+            },
+        };
+        // Inside the declared name, and at either end of it.
+        for col in [9, 12, 16] {
+            assert!(on_declaration(&answer(&here), &here, Position::new(3, col)));
+        }
+        // A use on another line, or past the name, goes to the declaration.
+        assert!(!on_declaration(&answer(&here), &here, Position::new(8, 12)));
+        assert!(!on_declaration(&answer(&here), &here, Position::new(3, 17)));
+        assert!(!on_declaration(&answer(&here), &here, Position::new(3, 8)));
+        // The same place in another file is a use too.
+        let other = std::env::temp_dir().join("FlatPricing.java");
+        assert!(!on_declaration(
+            &answer(&other),
+            &here,
+            Position::new(3, 12)
+        ));
     }
 
     #[test]

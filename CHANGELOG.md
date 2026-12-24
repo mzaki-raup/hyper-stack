@@ -11,7 +11,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Editor: **Ctrl+click** on a declaration lists its usages, as in
+  IntelliJ; on a use it still goes to the declaration. With Ctrl held,
+  the word under the mouse is underlined (CR-0117).
+- Fixed: the build under Rust 1.101, whose Clippy rejects a test module
+  that is not last in its file (BUG-0177).
 
 ## 0.179.0 — 2026-12-24
 

@@ -4408,6 +4408,7 @@ impl Tool for EditorTool {
                 d.view.exec_line = None;
             }
         }
+        d.view.link_hover = d.path.as_deref().is_some_and(|p| self.lsp.can_follow(p));
         let r = d.view.show(ui, &mut d.buf, &mut d.cursors, &ed_theme);
         let path = d.path.clone();
         if let Some(line) = r.gutter_clicked

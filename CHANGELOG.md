@@ -11,25 +11,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Editor: a saved run configuration takes **Build Profiles** (`-P` for a
-  `mvn` or `gradle` command), **Spring Profiles**
-  (`SPRING_PROFILES_ACTIVE`), **JVM Arguments** and **Skip Tests**, and
-  Edit Configurations starts with **Project Defaults**, the run settings
-  Run and every generated configuration use. The profile fields list the
-  POMs' profiles and the `application-<profile>` files; the dialog is
-  wider (FEAT-0189).
-- Editor: **Expand All** and **Collapse All** in the Project pane's header
-  (Ctrl+Alt+= and Ctrl+Alt+-) (FEAT-0190).
-- Fixed: Stop, and Ctrl+C typed in a terminal, did not reach the program
-  when HyperStack had been started by something that ignores Ctrl+C
-  (BUG-0174).
-- Fixed: a language server installed with only a `.py` launcher (the Java
-  server's `jdtls.py`) was started as a program and failed with "not a
-  valid Win32 application" (BUG-0175).
-- Fixed: the Java language server never started on Windows from the
-  Eclipse JDT LS 1.9 tarball, whose launcher quotes its paths wrongly;
-  HyperStack starts Java on the server's jar itself, and the server's
-  workspace is kept under the data folder (BUG-0176).
+- (nothing yet)
+
+## 0.179.0 — 2026-12-24
+
+### Added
+
+- Expand All and Collapse All in the Project pane (2748900a)
+- Profiles and run options in Edit Configurations (dede78b5)
+
+### Fixed
+
+- Start the Java server from an install with only a .py launcher (3ca4fcae)
+- Ctrl+C reaches the program when the app was started ignoring it (f3c1ecfc)
 
 ## 0.178.0 — 2026-12-24
 

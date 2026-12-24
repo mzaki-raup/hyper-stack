@@ -270,6 +270,9 @@ pub struct Lsp {
     /// Files `open_doc` was asked about, server or not, so the tool asks
     /// once per file instead of once per frame.
     attempted: std::collections::HashSet<PathBuf>,
+    /// Where a server we start ourselves keeps what it writes: the data
+    /// folder's `cache/lsp`.
+    state: PathBuf,
     diagnostics: HashMap<PathBuf, (Encoding, Vec<Diagnostic>)>,
     diag_gen: u64,
     replies: mpsc::Receiver<Reply>,
@@ -343,6 +346,7 @@ impl Lsp {
             servers: HashMap::new(),
             docs: HashMap::new(),
             attempted: std::collections::HashSet::new(),
+            state: s.paths.cache_dir().join("lsp"),
             diagnostics: HashMap::new(),
             diag_gen: 0,
             replies,
@@ -451,7 +455,8 @@ impl Lsp {
         let key = format!("{}@{}", spec.id, root.display());
         if !self.servers.contains_key(&key) {
             let (tx, rx) = mpsc::channel();
-            match Client::spawn(&spec.id, &exe, &spec.args, &root, tx, self.wake.clone()) {
+            let (exe, args) = hs_lsp::registry::launch(&exe, &spec.args, &root, &self.state);
+            match Client::spawn(&spec.id, &exe, &args, &root, tx, self.wake.clone()) {
                 Ok(client) => {
                     tracing::info!("started {} for {}", spec.id, root.display());
                     self.servers.insert(

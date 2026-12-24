@@ -421,6 +421,120 @@ pub fn on_path(command: &str) -> Option<PathBuf> {
     None
 }
 
+/// What to start for the server found at `path`: the file itself, or
+/// on Windows Python with the file for a `.py` launcher, which
+/// CreateProcess cannot start (BUG-0175) - or Java itself for the Java
+/// server's launcher (BUG-0176). `root` is the project the server is
+/// for and `state` a folder it may write under.
+pub fn launch(path: &Path, args: &[String], root: &Path, state: &Path) -> (PathBuf, Vec<String>) {
+    let python = cfg!(windows)
+        && path
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("py") || x.eq_ignore_ascii_case("pyw"));
+    if !python {
+        return (path.to_path_buf(), args.to_vec());
+    }
+    if let Some(direct) = jdtls_direct(path, args, root, state) {
+        return direct;
+    }
+    let program = on_path("python")
+        .or_else(|| on_path("py"))
+        .unwrap_or_else(|| PathBuf::from("python"));
+    let mut all = vec![path.to_string_lossy().to_string()];
+    all.extend(args.iter().cloned());
+    (program, all)
+}
+
+/// The Eclipse JDT language server started on its own jar, for a
+/// `jdtls.py` with the server's `plugins` and `config_win` beside its
+/// folder. The 1.9 tarball's launcher wraps its paths in single quotes
+/// and runs the line through `cmd`, which hands them to Java as they
+/// are, so that launcher never starts the server on Windows. Java is
+/// `JAVA_HOME`'s, else the one on `PATH`. The install is read only: the
+/// server's configuration and its workspace for `root` go under `state`.
+fn jdtls_direct(
+    path: &Path,
+    args: &[String],
+    root: &Path,
+    state: &Path,
+) -> Option<(PathBuf, Vec<String>)> {
+    if !path
+        .file_stem()
+        .is_some_and(|s| s.eq_ignore_ascii_case("jdtls"))
+    {
+        return None;
+    }
+    let base = path.parent()?.parent()?;
+    let shared = base.join("config_win");
+    let jar = std::fs::read_dir(base.join("plugins"))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name().is_some_and(|n| {
+                let n = n.to_string_lossy();
+                n.starts_with("org.eclipse.equinox.launcher_") && n.ends_with(".jar")
+            })
+        })?;
+    if !shared.is_dir() {
+        return None;
+    }
+    let java = std::env::var_os("JAVA_HOME")
+        .map(|home| PathBuf::from(home).join("bin").join("java.exe"))
+        .filter(|p| p.is_file())
+        .or_else(|| on_path("java"))
+        .unwrap_or_else(|| PathBuf::from("java"));
+    // FNV-1a of the project's path: two projects of one name do not
+    // share a workspace, and the name stays the same across versions.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in root.to_string_lossy().to_lowercase().bytes() {
+        hash = (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let name = root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let state = state.join("jdtls");
+    let mut all: Vec<String> = [
+        "-Declipse.application=org.eclipse.jdt.ls.core.id1",
+        "-Dosgi.bundles.defaultStartLevel=4",
+        "-Declipse.product=org.eclipse.jdt.ls.core.product",
+        "-Dosgi.checkConfiguration=true",
+    ]
+    .map(String::from)
+    .to_vec();
+    all.push(format!(
+        "-Dosgi.sharedConfiguration.area={}",
+        shared.display()
+    ));
+    all.extend(
+        [
+            "-Dosgi.sharedConfiguration.area.readOnly=true",
+            "-Dosgi.configuration.cascaded=true",
+            "-Xms1G",
+            "--add-modules=ALL-SYSTEM",
+            "--add-opens",
+            "java.base/java.util=ALL-UNNAMED",
+            "--add-opens",
+            "java.base/java.lang=ALL-UNNAMED",
+            "-jar",
+        ]
+        .map(String::from),
+    );
+    all.push(jar.to_string_lossy().to_string());
+    all.push("-configuration".into());
+    all.push(state.join("config").to_string_lossy().to_string());
+    all.push("-data".into());
+    all.push(
+        state
+            .join(format!("{name}-{hash:016x}"))
+            .to_string_lossy()
+            .to_string(),
+    );
+    all.extend(args.iter().cloned());
+    Some((java, all))
+}
+
 fn candidates(p: &Path) -> Vec<PathBuf> {
     // Windows resolves an extensionless command through PATHEXT, and a file
     // with no extension is not executable there: jdtls ships bin/jdtls (a
@@ -428,13 +542,21 @@ fn candidates(p: &Path) -> Vec<PathBuf> {
     // "%1 is not a valid Win32 application" from CreateProcess. So the
     // shims come first, and the bare name is not a candidate at all.
     if cfg!(windows) && p.extension().is_none() {
+        // `PATHEXT` also names what Windows opens rather than runs
+        // (`.JS`, `.VBS`, `.MSC`): only a program, a shim or a Python
+        // launcher is a server, and the launcher last (BUG-0175).
         let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".into());
-        return exts
+        let mut exts: Vec<String> = exts
             .split(';')
-            .filter(|e| !e.is_empty())
+            .map(str::to_ascii_lowercase)
+            .filter(|e| matches!(e.as_str(), ".exe" | ".com" | ".cmd" | ".bat"))
+            .collect();
+        exts.push(".py".into());
+        return exts
+            .iter()
             .map(|ext| {
                 let mut s = p.as_os_str().to_os_string();
-                s.push(ext.to_ascii_lowercase());
+                s.push(ext);
                 PathBuf::from(s)
             })
             .collect();
@@ -542,6 +664,104 @@ mod tests {
         } else {
             assert_eq!(found(&bare).as_deref(), Some("jdtls"));
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A jdtls unpacked without its `.bat` has only `bin/jdtls` and
+    /// `bin/jdtls.py`. `.PY` is in a usual `PATHEXT`, so the script was
+    /// found and handed to CreateProcess, which cannot start it: the Java
+    /// server never came up (BUG-0175). It is started through Python, and
+    /// a file Windows opens rather than runs is never the server.
+    #[test]
+    fn a_python_launcher_is_started_through_python() {
+        if !cfg!(windows) {
+            return;
+        }
+        let dir = std::env::temp_dir().join("hs-lsp-python-launcher-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("jdtls"), "#!/usr/bin/env python3\n").unwrap();
+        std::fs::write(dir.join("jdtls.js"), "").unwrap();
+        std::fs::write(dir.join("jdtls.py"), "").unwrap();
+        let found = candidates(&dir.join("jdtls"))
+            .into_iter()
+            .find(|c| c.is_file())
+            .expect("the Python launcher");
+        assert_eq!(found.file_name().unwrap(), "jdtls.py");
+        let (program, args) = launch(&found, &["-data".to_string()], &dir, &dir);
+        let stem = program
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .to_lowercase();
+        assert!(stem == "python" || stem == "py", "{program:?}");
+        assert_eq!(args, [found.to_string_lossy().to_string(), "-data".into()]);
+        // A program is started as it is.
+        let exe = dir.join("server.exe");
+        assert_eq!(
+            launch(&exe, &[], &dir, &dir),
+            (exe.clone(), Vec::<String>::new())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// The Eclipse JDT LS 1.9 tarball's `bin/jdtls.py` quotes its paths
+    /// with single quotes, which `cmd` hands to Java as they are: "Unable
+    /// to access jarfile", and the Java server never came up on Windows
+    /// (BUG-0176). With the server's jar beside it, Java is started on
+    /// the jar, and what the server writes goes under `state`.
+    #[test]
+    fn a_jdtls_launcher_with_its_jar_is_started_with_java() {
+        if !cfg!(windows) {
+            return;
+        }
+        let dir = std::env::temp_dir().join("hs-lsp-jdtls-direct-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::create_dir_all(dir.join("plugins")).unwrap();
+        std::fs::create_dir_all(dir.join("config_win")).unwrap();
+        let script = dir.join("bin").join("jdtls.py");
+        std::fs::write(&script, "").unwrap();
+        let jar = dir
+            .join("plugins")
+            .join("org.eclipse.equinox.launcher_1.6.400.jar");
+        std::fs::write(&jar, "").unwrap();
+        let state = dir.join("state");
+        let root = dir.join("work").join("shop");
+        let (program, args) = launch(&script, &["--x".to_string()], &root, &state);
+        let stem = program
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .to_lowercase();
+        assert_eq!(stem, "java", "{program:?}");
+        let at = |flag: &str| {
+            let i = args.iter().position(|a| a == flag).expect(flag);
+            PathBuf::from(&args[i + 1])
+        };
+        assert_eq!(at("-jar"), jar);
+        assert!(at("-configuration").starts_with(&state));
+        let data = at("-data");
+        assert!(data.starts_with(&state), "{data:?}");
+        assert!(
+            data.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("shop-")
+        );
+        // Another project of the same name has a workspace of its own.
+        let (_, other) = launch(&script, &[], &dir.join("else").join("shop"), &state);
+        let i = other.iter().position(|a| a == "-data").unwrap();
+        assert_ne!(PathBuf::from(&other[i + 1]), data);
+        assert!(
+            args.contains(&format!(
+                "-Dosgi.sharedConfiguration.area={}",
+                dir.join("config_win").display()
+            )),
+            "{args:?}"
+        );
+        assert_eq!(args.last().unwrap(), "--x");
+        // No quote reaches Java.
+        assert!(args.iter().all(|a| !a.contains('\'')));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -76,6 +76,76 @@ pub fn facts(model: &Model) -> Vec<(PathBuf, Facts)> {
         .collect()
 }
 
+/// The profiles a build's own files name, for the fields that take them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Found {
+    /// The `<profile>` ids of the build's POMs.
+    pub build_profiles: Vec<String>,
+    /// The `application-<profile>` files among the modules' resources.
+    pub spring_profiles: Vec<String>,
+}
+
+/// The profiles `model`'s files name. Reads the POMs and lists the
+/// resource folders: blocking pool only.
+pub fn found(model: &Model) -> Found {
+    let mut out = Found::default();
+    let add = |list: &mut Vec<String>, name: String| {
+        if !list.contains(&name) {
+            list.push(name);
+        }
+    };
+    for m in model.modules() {
+        if model.build == Build::Maven
+            && let Ok(pom) = std::fs::read_to_string(m.dir.join("pom.xml"))
+        {
+            for id in crate::modules::profile_ids(&pom) {
+                add(&mut out.build_profiles, id);
+            }
+        }
+        let resources = m.dir.join("src").join("main").join("resources");
+        for dir in [resources.clone(), resources.join("config")] {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                if let Some(profile) = spring_profile(&e.file_name().to_string_lossy()) {
+                    add(&mut out.spring_profiles, profile);
+                }
+            }
+        }
+    }
+    out.build_profiles.sort();
+    out.spring_profiles.sort();
+    out
+}
+
+/// The profile an `application-<profile>.properties` (or `.yml`, `.yaml`)
+/// file is for.
+fn spring_profile(file: &str) -> Option<String> {
+    let (stem, ext) = file.rsplit_once('.')?;
+    if !matches!(ext, "properties" | "yml" | "yaml") {
+        return None;
+    }
+    let profile = stem.strip_prefix("application-")?;
+    (!profile.is_empty()).then(|| profile.to_string())
+}
+
+/// The build tool a command line starts: `mvn`, `mvnw`, `mvnd`, `gradle`
+/// or `gradlew`, with or without a folder before it and `.cmd` after.
+fn command_kind(command: &str) -> Option<Kind> {
+    let first = command.split_whitespace().next()?.trim_matches('"');
+    let name = first.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+    let name = name
+        .strip_suffix(".cmd")
+        .or_else(|| name.strip_suffix(".bat"))
+        .unwrap_or(&name);
+    match name {
+        "mvn" | "mvnw" | "mvnd" => Some(Kind::Maven),
+        "gradle" | "gradlew" => Some(Kind::Gradle),
+        _ => None,
+    }
+}
+
 fn maven_facts(m: &Module) -> Facts {
     // A `pom` module is a parent or an aggregator: it has nothing to run.
     if m.packaging == "pom" {
@@ -316,6 +386,15 @@ pub fn generated(
 /// A saved configuration as the toolbar runs it.
 pub fn from_saved(root: &Path, project: Option<&Project>, saved: &SavedConfig) -> Config {
     let folder = saved.folder.trim();
+    let run = RunConfig {
+        env: saved.env.clone(),
+        spring_profiles: saved.spring_profiles.clone(),
+        build_profiles: saved.build_profiles.clone(),
+        jvm_args: saved.jvm_args.clone(),
+        skip_tests: saved.skip_tests,
+        ..Default::default()
+    };
+    let base = saved.command.trim().to_string();
     Config {
         id: saved.id.clone(),
         name: saved.name.clone(),
@@ -325,12 +404,13 @@ pub fn from_saved(root: &Path, project: Option<&Project>, saved: &SavedConfig) -
         } else {
             root.join(folder)
         },
-        command: saved.command.trim().to_string(),
-        env: RunConfig {
-            env: saved.env.clone(),
-            ..Default::default()
-        }
-        .environment(),
+        // The build profiles and skip-tests are flags of the build tool:
+        // another command is run as it is written.
+        command: match command_kind(&base) {
+            Some(kind) => project::with_run_settings(kind, base, &run),
+            None => base,
+        },
+        env: run.environment(),
         web: saved.kind == ConfigKind::Run && project.is_some_and(|p| p.web),
         saved: true,
     }
@@ -363,6 +443,7 @@ pub fn copy_of(root: &Path, from: Option<&Config>, name: String) -> SavedConfig 
             .map(|(k, v)| format!("{k}={v}"))
             .collect::<Vec<_>>()
             .join("\n"),
+        ..Default::default()
     }
 }
 
@@ -579,6 +660,81 @@ mod tests {
 
     /// A saved configuration runs its command in its folder with its
     /// variables, and a copy of a generated one starts with the same.
+    /// A saved configuration's profiles: `-P` and skip-tests on a build
+    /// tool's command, the Spring profiles and JVM flags in the
+    /// environment of any command (FEAT-0189).
+    #[test]
+    fn a_saved_configuration_carries_its_profiles() {
+        let root = Path::new("/p");
+        let mut saved = SavedConfig {
+            id: "a".into(),
+            name: "Web".into(),
+            command: "mvn -pl web spring-boot:run".into(),
+            build_profiles: "dev, docker".into(),
+            spring_profiles: "local".into(),
+            jvm_args: "-Xmx1g".into(),
+            skip_tests: true,
+            ..Default::default()
+        };
+        let c = from_saved(root, None, &saved);
+        assert_eq!(
+            c.command,
+            "mvn -pl web spring-boot:run -Pdev,docker -DskipTests"
+        );
+        assert!(
+            c.env
+                .contains(&("SPRING_PROFILES_ACTIVE".into(), "local".into()))
+        );
+        assert!(
+            c.env
+                .contains(&("JAVA_TOOL_OPTIONS".into(), "-Xmx1g".into()))
+        );
+        saved.command = r".\gradlew.bat :web:bootRun".into();
+        assert_eq!(
+            from_saved(root, None, &saved).command,
+            r".\gradlew.bat :web:bootRun -Pdev -Pdocker -x test"
+        );
+        // Not a build tool: its flags would mean something else.
+        saved.command = "java -jar web.jar".into();
+        let c = from_saved(root, None, &saved);
+        assert_eq!(c.command, "java -jar web.jar");
+        assert!(
+            c.env
+                .contains(&("SPRING_PROFILES_ACTIVE".into(), "local".into()))
+        );
+    }
+
+    /// The pick lists: the POMs' profile ids and the `application-*`
+    /// files of the modules' resources.
+    #[test]
+    fn the_builds_files_name_its_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            &root.join("pom.xml"),
+            "<project><artifactId>shop</artifactId><packaging>pom</packaging>\
+             <modules><module>web</module></modules>\
+             <profiles><profile><id>prod</id></profile><profile><id>dev</id></profile></profiles>\
+             </project>",
+        );
+        write(
+            &root.join("web/pom.xml"),
+            "<project><artifactId>web</artifactId>\
+             <profiles><profile><id>docker</id></profile><profile><id>dev</id></profile></profiles>\
+             </project>",
+        );
+        let res = root.join("web/src/main/resources");
+        write(&res.join("application.properties"), "");
+        write(&res.join("application-local.properties"), "");
+        write(&res.join("application-uat.yml"), "");
+        write(&res.join("config/application-prod.yaml"), "");
+        write(&res.join("application-notes.txt"), "");
+        let model = crate::modules::read(root).unwrap();
+        let got = found(&model);
+        assert_eq!(got.build_profiles, ["dev", "docker", "prod"]);
+        assert_eq!(got.spring_profiles, ["local", "prod", "uat"]);
+    }
+
     #[test]
     fn a_saved_configuration_runs_in_its_folder_and_a_copy_starts_the_same() {
         let root = Path::new("/work/shop");
@@ -589,6 +745,7 @@ mod tests {
             folder: "web".into(),
             command: "  mvn spring-boot:run  ".into(),
             env: "PORT=9090\n# note\nMODE=dev".into(),
+            ..Default::default()
         };
         let c = from_saved(root, None, &saved);
         assert_eq!(c.cwd, root.join("web"));

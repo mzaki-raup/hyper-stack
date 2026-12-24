@@ -250,6 +250,27 @@ fn parse_pom(text: &str) -> Pom {
     }
 }
 
+/// The ids of the profiles a POM declares, in the file's order.
+pub fn profile_ids(pom: &str) -> Vec<String> {
+    let Ok(doc) = roxmltree::Document::parse(pom) else {
+        return Vec::new();
+    };
+    let named = |n: &roxmltree::Node, name: &str| n.is_element() && n.tag_name().name() == name;
+    doc.root_element()
+        .children()
+        .filter(|c| named(c, "profiles"))
+        .flat_map(|list| list.children().filter(|c| named(c, "profile")))
+        .filter_map(|profile| {
+            profile
+                .children()
+                .find(|c| named(c, "id"))
+                .and_then(|id| id.text())
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+        })
+        .collect()
+}
+
 /// The project paths a `settings.gradle` includes: `include 'a', ':b:c'`
 /// and `include("a")`, comments left out. `includeBuild` is another build,
 /// not a project of this one.

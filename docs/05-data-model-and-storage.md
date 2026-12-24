@@ -421,7 +421,8 @@ list of references that never owns a folder, like `projects.toml`.
 
 An Editor project's entry in `<workspace>/projects.toml` also holds its
 saved run configurations (`configs`: id, name, kind `run` or `build`,
-folder, command, env) and the id of the configuration its toolbar runs
+folder, command, env, and - written only when set - `build_profiles`,
+`spring_profiles`, `jvm_args` and `skip_tests`, FEAT-0189) and the id of the configuration its toolbar runs
 (`config`: a saved one's id, or a generated one's such as
 `gen:run:web`); neither key is written while it is empty
 (docs/tools/editor.md §18.7, §18.8).

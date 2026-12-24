@@ -87,6 +87,19 @@ pub struct SavedConfig {
     pub command: String,
     /// `KEY=VALUE`, one per line, set in the process the command starts.
     pub env: String,
+    /// Maven or Gradle `-P` profiles, comma-separated, put on a `mvn` or
+    /// `gradle` command (FEAT-0189).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub build_profiles: String,
+    /// `SPRING_PROFILES_ACTIVE`, comma-separated.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub spring_profiles: String,
+    /// JVM flags for the program, through `JAVA_TOOL_OPTIONS`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub jvm_args: String,
+    /// `-DskipTests` on a `mvn` command, `-x test` on a `gradle` one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub skip_tests: bool,
 }
 
 /// How a project is run, beyond "the command its build tool implies".
@@ -539,6 +552,9 @@ mod tests {
             folder: "web".into(),
             command: "mvn spring-boot:run -Dserver.port=9090".into(),
             env: "SPRING_PROFILES_ACTIVE=local".into(),
+            build_profiles: "dev".into(),
+            skip_tests: true,
+            ..Default::default()
         });
         entry.config = "c1".into();
         let root = entry.root.clone();

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use hs_core::Services;
-use hs_core::projects::{ConfigKind, SavedConfig};
+use hs_core::projects::{ConfigKind, RunConfig, SavedConfig};
 use hs_core::tool::{Action, ToastLevel, ToolContext};
 use hs_ui::egui;
 use hs_ui::form::Mark;
@@ -22,7 +22,7 @@ use hs_ui::theme::Theme;
 use hs_ui::tip::TipExt as _;
 
 use crate::EditorTool;
-use crate::runconfigs::{self, CURRENT_FILE, Config, Facts};
+use crate::runconfigs::{self, CURRENT_FILE, Config, Facts, Found};
 use crate::toolwindows::Side;
 
 /// The state of one editor tab's run toolbar.
@@ -36,6 +36,8 @@ pub(crate) struct RunBar {
     cache: Option<(u64, Arc<Vec<Config>>)>,
     /// What each module's files say about running it.
     pub facts: Vec<(PathBuf, Facts)>,
+    /// The profiles the build's files name.
+    pub found: Found,
     /// Bumped when the build's modules are read again.
     pub model_gen: u64,
     dialog: Option<Dialog>,
@@ -44,17 +46,44 @@ pub(crate) struct RunBar {
 /// Edit Configurations: the saved list as it is being changed.
 struct Dialog {
     root: PathBuf,
+    /// The project's own run settings: what Run and the configurations
+    /// made from the build files run with.
+    run: RunConfig,
     configs: Vec<SavedConfig>,
+    /// The row in front: 0 is the project's defaults, then the saved
+    /// configurations in order.
     at: usize,
+    /// The profiles the profile fields offer.
+    found: Found,
     /// The module folders the Folder field offers.
     folders: Vec<String>,
     /// The row Delete was clicked on, until it is confirmed.
     deleting: Option<usize>,
 }
 
-/// The height of the dialog's list and form: the form's five rows, its
-/// hint and Delete.
-const FORM_HEIGHT: f32 = 350.0;
+/// The height of the dialog's list and form; a longer form scrolls.
+const FORM_HEIGHT: f32 = 490.0;
+
+/// Wide enough for a profile field to show its hint whole (owner,
+/// 2026-12-24).
+const DIALOG_WIDTH: f32 = 960.0;
+
+/// Kept clear at the form's right for its scroll bar.
+const SCROLL_ROOM: f32 = 14.0;
+
+/// A comma-separated list of profiles, the known ones behind a caret.
+fn profiles_field(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    value: &mut String,
+    options: &[String],
+    hint: &str,
+) {
+    let width = ui
+        .available_width()
+        .clamp(hs_ui::form::FIELD_MIN_WIDTH, hs_ui::form::FIELD_MAX_WIDTH);
+    hs_ui::form::multi_pick_field_width(ui, theme, value, options, hint, width);
+}
 
 fn mark(kind: ConfigKind, file: bool, theme: &Theme) -> Mark {
     if file {
@@ -355,11 +384,13 @@ impl EditorTool {
             .configs
             .iter()
             .position(|c| c.id == self.rb.config)
-            .unwrap_or(0);
+            .map_or(0, |i| i + 1);
         self.rb.dialog = Some(Dialog {
             root,
+            run: entry.run,
             configs: entry.configs,
             at,
+            found: self.rb.found.clone(),
             folders,
             deleting: None,
         });
@@ -375,11 +406,9 @@ impl EditorTool {
         let current = self.selected_config(s);
         let mut save = false;
         let mut cancel = false;
-        // A list with a form beside it and an empty list are two heights:
-        // each is a modal of its own, so neither opens in the other's box.
-        let id = self.id.with(("run-configs", d.configs.is_empty()));
+        let id = self.id.with("run-configurations");
         let modal = egui::Modal::new(id).show(ui.ctx(), |ui| {
-            ui.set_width(780.0);
+            ui.set_width(DIALOG_WIDTH);
             ui.heading(s.t("editor-configs-title"));
             ui.add_space(hs_ui::form::ROW_GAP / 2.0);
             hs_ui::form::hint(ui, &theme, &s.t("editor-configs-about"));
@@ -391,7 +420,7 @@ impl EditorTool {
                         None,
                         s.t("editor-configs-new-name"),
                     ));
-                    d.at = d.configs.len() - 1;
+                    d.at = d.configs.len();
                 }
                 ui.add_space(hs_ui::form::BUTTON_GAP - ui.spacing().item_spacing.x);
                 if ui
@@ -406,16 +435,14 @@ impl EditorTool {
                         .i18n
                         .t_args("editor-configs-copy-name", &[("name", &label(s, c))]);
                     d.configs.push(runconfigs::copy_of(&d.root, Some(c), name));
-                    d.at = d.configs.len() - 1;
+                    d.at = d.configs.len();
                 }
             });
             ui.add_space(hs_ui::form::PANE_GAP);
             ui.separator();
             ui.add_space(hs_ui::form::PANE_GAP);
-            if d.configs.is_empty() {
-                ui.label(egui::RichText::new(s.t("editor-configs-empty")).color(theme.text_muted));
-            } else {
-                d.at = d.at.min(d.configs.len() - 1);
+            {
+                d.at = d.at.min(d.configs.len());
                 // A set height: a modal has no height of its own to give,
                 // and the rule between the columns would take all of it.
                 let size = egui::vec2(ui.available_width(), FORM_HEIGHT);
@@ -428,6 +455,16 @@ impl EditorTool {
                             .max_height(FORM_HEIGHT)
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
+                                if hs_ui::form::mark_selectable(
+                                    ui,
+                                    d.at == 0,
+                                    Mark::glyph(ph::SLIDERS, Some(theme.secondary)),
+                                    s.t("editor-configs-defaults"),
+                                )
+                                .clicked()
+                                {
+                                    d.at = 0;
+                                }
                                 for (i, c) in d.configs.iter().enumerate() {
                                     let name = if c.name.trim().is_empty() {
                                         s.t("editor-configs-unnamed")
@@ -436,80 +473,183 @@ impl EditorTool {
                                     };
                                     if hs_ui::form::mark_selectable(
                                         ui,
-                                        i == d.at,
+                                        i + 1 == d.at,
                                         mark(c.kind, false, &theme),
                                         name,
                                     )
                                     .clicked()
                                     {
-                                        d.at = i;
+                                        d.at = i + 1;
                                     }
                                 }
                             });
                     });
                     ui.separator();
+                    // A column of its own: the row beside the list lays its
+                    // parts out sideways, and a scroll area keeps that.
                     ui.vertical(|ui| {
-                        let at = d.at;
-                        let c = &mut d.configs[at];
-                        hs_ui::form::field_grid(ui, "run-config-form", |ui| {
-                            hs_ui::form::label(ui, &s.t("editor-configs-name"));
-                            hs_ui::form::text_field(ui, &mut c.name, "");
-                            ui.end_row();
-                            hs_ui::form::label(ui, &s.t("editor-configs-kind"));
-                            let kind_name = |k: ConfigKind| match k {
-                                ConfigKind::Run => s.t("editor-run"),
-                                ConfigKind::Build => s.t("editor-build"),
-                            };
-                            hs_ui::form::mark_combo(
-                                ui,
-                                egui::ComboBox::from_id_salt("run-config-kind").width(160.0),
-                                mark(c.kind, false, &theme),
-                                kind_name(c.kind),
-                                |ui| {
-                                    for k in [ConfigKind::Run, ConfigKind::Build] {
-                                        hs_ui::form::mark_selectable_value(
-                                            ui,
-                                            &mut c.kind,
-                                            k,
-                                            mark(k, false, &theme),
-                                            kind_name(k),
-                                        );
-                                    }
-                                },
-                            );
-                            ui.end_row();
-                            hs_ui::form::label(ui, &s.t("editor-configs-folder"));
-                            hs_ui::form::pick_field(
+                        let form = egui::ScrollArea::vertical()
+                            .id_salt(("run-config-form", d.at == 0))
+                            .max_height(FORM_HEIGHT)
+                            .auto_shrink([false, true]);
+                        if d.at == 0 {
+                            form.show(ui, |ui| {
+                                ui.set_width(ui.available_width() - SCROLL_ROOM);
+                                let run = &mut d.run;
+                                hs_ui::form::hint(
+                                    ui,
+                                    &theme,
+                                    &s.t("editor-configs-defaults-about"),
+                                );
+                                ui.add_space(hs_ui::form::ROW_GAP);
+                                hs_ui::form::field_grid(ui, "run-defaults-form", |ui| {
+                                    hs_ui::form::label(ui, &s.t("settings-project-run-profiles"));
+                                    profiles_field(
+                                        ui,
+                                        &theme,
+                                        &mut run.build_profiles,
+                                        &d.found.build_profiles,
+                                        &s.t("settings-project-run-profiles-hint"),
+                                    );
+                                    ui.end_row();
+                                    hs_ui::form::label(ui, &s.t("settings-project-run-spring"));
+                                    profiles_field(
+                                        ui,
+                                        &theme,
+                                        &mut run.spring_profiles,
+                                        &d.found.spring_profiles,
+                                        &s.t("settings-project-run-spring-hint"),
+                                    );
+                                    ui.end_row();
+                                    hs_ui::form::label(ui, &s.t("settings-project-run-goal"));
+                                    hs_ui::form::text_field(
+                                        ui,
+                                        &mut run.goal,
+                                        &s.t("settings-project-run-goal-hint"),
+                                    );
+                                    ui.end_row();
+                                    hs_ui::form::label(ui, &s.t("settings-project-run-args"));
+                                    hs_ui::form::text_field(
+                                        ui,
+                                        &mut run.args,
+                                        &s.t("settings-project-run-args-hint"),
+                                    );
+                                    ui.end_row();
+                                    hs_ui::form::label(ui, &s.t("settings-project-run-jvm"));
+                                    hs_ui::form::text_field(
+                                        ui,
+                                        &mut run.jvm_args,
+                                        &s.t("settings-project-run-jvm-hint"),
+                                    );
+                                    ui.end_row();
+                                    hs_ui::form::label(ui, &s.t("settings-project-run-skip-tests"));
+                                    ui.checkbox(&mut run.skip_tests, "");
+                                    ui.end_row();
+                                    hs_ui::form::label(ui, &s.t("settings-project-run-env"));
+                                    hs_ui::form::code_field(ui, &mut run.env, 4);
+                                    ui.end_row();
+                                    hs_ui::form::row_hint(
+                                        ui,
+                                        &theme,
+                                        &s.t("settings-project-run-env-hint"),
+                                    );
+                                    ui.end_row();
+                                });
+                            });
+                            return;
+                        }
+                        form.show(ui, |ui| {
+                            ui.set_width(ui.available_width() - SCROLL_ROOM);
+                            let at = d.at - 1;
+                            let c = &mut d.configs[at];
+                            hs_ui::form::field_grid(ui, "run-config-form", |ui| {
+                                hs_ui::form::label(ui, &s.t("editor-configs-name"));
+                                hs_ui::form::text_field(ui, &mut c.name, "");
+                                ui.end_row();
+                                hs_ui::form::label(ui, &s.t("editor-configs-kind"));
+                                let kind_name = |k: ConfigKind| match k {
+                                    ConfigKind::Run => s.t("editor-run"),
+                                    ConfigKind::Build => s.t("editor-build"),
+                                };
+                                hs_ui::form::mark_combo(
+                                    ui,
+                                    egui::ComboBox::from_id_salt("run-config-kind").width(160.0),
+                                    mark(c.kind, false, &theme),
+                                    kind_name(c.kind),
+                                    |ui| {
+                                        for k in [ConfigKind::Run, ConfigKind::Build] {
+                                            hs_ui::form::mark_selectable_value(
+                                                ui,
+                                                &mut c.kind,
+                                                k,
+                                                mark(k, false, &theme),
+                                                kind_name(k),
+                                            );
+                                        }
+                                    },
+                                );
+                                ui.end_row();
+                                hs_ui::form::label(ui, &s.t("editor-configs-folder"));
+                                hs_ui::form::pick_field(
+                                    ui,
+                                    &theme,
+                                    &mut c.folder,
+                                    &d.folders,
+                                    &s.t("editor-configs-folder-hint"),
+                                );
+                                ui.end_row();
+                                hs_ui::form::label(ui, &s.t("editor-configs-command"));
+                                hs_ui::form::text_field(
+                                    ui,
+                                    &mut c.command,
+                                    &s.t("editor-configs-command-hint"),
+                                );
+                                ui.end_row();
+                                hs_ui::form::label(ui, &s.t("settings-project-run-profiles"));
+                                profiles_field(
+                                    ui,
+                                    &theme,
+                                    &mut c.build_profiles,
+                                    &d.found.build_profiles,
+                                    &s.t("editor-configs-profiles-hint"),
+                                );
+                                ui.end_row();
+                                hs_ui::form::label(ui, &s.t("settings-project-run-spring"));
+                                profiles_field(
+                                    ui,
+                                    &theme,
+                                    &mut c.spring_profiles,
+                                    &d.found.spring_profiles,
+                                    &s.t("settings-project-run-spring-hint"),
+                                );
+                                ui.end_row();
+                                hs_ui::form::label(ui, &s.t("settings-project-run-jvm"));
+                                hs_ui::form::text_field(
+                                    ui,
+                                    &mut c.jvm_args,
+                                    &s.t("settings-project-run-jvm-hint"),
+                                );
+                                ui.end_row();
+                                hs_ui::form::label(ui, &s.t("settings-project-run-skip-tests"));
+                                ui.checkbox(&mut c.skip_tests, "");
+                                ui.end_row();
+                                hs_ui::form::label(ui, &s.t("editor-configs-env"));
+                                hs_ui::form::code_field(ui, &mut c.env, 4);
+                                ui.end_row();
+                                hs_ui::form::row_hint(ui, &theme, &s.t("editor-configs-env-hint"));
+                                ui.end_row();
+                            });
+                            ui.add_space(hs_ui::form::ROW_GAP);
+                            if hs_ui::form::danger_button(
                                 ui,
                                 &theme,
-                                &mut c.folder,
-                                &d.folders,
-                                &s.t("editor-configs-folder-hint"),
-                            );
-                            ui.end_row();
-                            hs_ui::form::label(ui, &s.t("editor-configs-command"));
-                            hs_ui::form::text_field(
-                                ui,
-                                &mut c.command,
-                                &s.t("editor-configs-command-hint"),
-                            );
-                            ui.end_row();
-                            hs_ui::form::label(ui, &s.t("editor-configs-env"));
-                            hs_ui::form::code_field(ui, &mut c.env, 4);
-                            ui.end_row();
-                            hs_ui::form::row_hint(ui, &theme, &s.t("editor-configs-env-hint"));
-                            ui.end_row();
+                                &format!("{} {}", ph::TRASH, s.t("delete")),
+                            )
+                            .clicked()
+                            {
+                                d.deleting = Some(at);
+                            }
                         });
-                        ui.add_space(hs_ui::form::ROW_GAP);
-                        if hs_ui::form::danger_button(
-                            ui,
-                            &theme,
-                            &format!("{} {}", ph::TRASH, s.t("delete")),
-                        )
-                        .clicked()
-                        {
-                            d.deleting = Some(at);
-                        }
                     });
                 });
             }
@@ -558,7 +698,7 @@ impl EditorTool {
                     if i < d.configs.len() {
                         d.configs.remove(i);
                     }
-                    d.at = d.at.min(d.configs.len().saturating_sub(1));
+                    d.at = d.at.min(d.configs.len());
                     d.deleting = None;
                 }
                 hs_ui::dialog::DialogResult::Cancel => d.deleting = None,
@@ -571,10 +711,11 @@ impl EditorTool {
             let entry = s.projects.read().by_root(&d.root).cloned();
             if let Some(mut e) = entry {
                 // The row in front is the one the toolbar runs next.
-                if let Some(c) = d.configs.get(d.at) {
+                if let Some(c) = d.at.checked_sub(1).and_then(|i| d.configs.get(i)) {
                     e.config = c.id.clone();
                     self.rb.config = c.id.clone();
                 }
+                e.run = d.run;
                 e.configs = d.configs;
                 match s.projects.write().upsert(e) {
                     Ok(()) => cx.toast(ToastLevel::Success, s.t("editor-configs-saved")),

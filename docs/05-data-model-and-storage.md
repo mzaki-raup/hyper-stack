@@ -419,6 +419,13 @@ list of references that never owns a folder, like `projects.toml`.
 `<workspace>/git/icons/<id>.<ext>` holds an uploaded repository icon
 (`GitRepos::set_icon`), one file per entry, removed with the entry.
 
+An Editor project's entry in `<workspace>/projects.toml` also holds its
+saved run configurations (`configs`: id, name, kind `run` or `build`,
+folder, command, env) and the id of the configuration its toolbar runs
+(`config`: a saved one's id, or a generated one's such as
+`gen:run:web`); neither key is written while it is empty
+(docs/tools/editor.md §18.7, §18.8).
+
 `HyperStackData/globals.json` holds the one application-wide variable
 set (`hs_core::globals::Globals`: `{schema, values: [{enabled, key,
 value, description}]}`). It is deliberately *not* under a workspace: a

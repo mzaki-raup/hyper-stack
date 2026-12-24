@@ -1520,6 +1520,37 @@ fn branch_menu(
     out: &mut Vec<Request>,
 ) {
     let branches_label = format!("{} {}", ph::GIT_BRANCH, s.t("git-branches"));
+    branch_menu_named(branches_label, ops, ui, s, theme, status, out);
+}
+
+/// The branch menu under the name of the branch that is checked out: the
+/// editor's second toolbar (FEAT-0186).
+pub(crate) fn branch_button(
+    ops: &mut Ops,
+    ui: &mut egui::Ui,
+    s: &Services,
+    theme: &Theme,
+    status: &hs_git::Status,
+    out: &mut Vec<Request>,
+) {
+    let branch = match (&status.branch, &status.head) {
+        (Some(b), _) => b.clone(),
+        (None, Some(h)) => h.clone(),
+        (None, None) => s.t("git-branches"),
+    };
+    let label = format!("{} {branch}", ph::GIT_BRANCH);
+    branch_menu_named(label, ops, ui, s, theme, status, out);
+}
+
+fn branch_menu_named(
+    branches_label: String,
+    ops: &mut Ops,
+    ui: &mut egui::Ui,
+    s: &Services,
+    theme: &Theme,
+    status: &hs_git::Status,
+    out: &mut Vec<Request>,
+) {
     ui.menu_button(branches_label, |ui| {
         ui.set_min_width(220.0);
         ui.horizontal_wrapped(|ui| {

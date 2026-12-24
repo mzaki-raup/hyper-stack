@@ -150,11 +150,50 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.23.1
-Features : FEAT-0185
+Version : v0.24.0
+Features : FEAT-0188
 Bugs : BUG-0173
 Change Request : CR-0116
 ```
+
+---
+
+## v0.24.0 — In-Progress
+
+> The owner, 2026-12-24, after v0.177.0: "still not done yet. I want also the toolbar like from openidea/jetbrain. It should be below the current editor toolbar. How about java detect multi module project with auto generate the maven run, build config?" Asked the same day, the owner chose: the Git branch with Update, Commit and Push, the run configuration with Run, Debug, Stop and Build, and Search Everywhere; Run, Build and Debug move down from the top toolbar; configurations are generated from the build files and the user can save their own.
+
+### FEAT-0186 · Editor: the run toolbar, a second row under the editor's own
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.6
+- **Branch:** feat/editor-run-toolbar
+- **Depends on:** FEAT-0180, FEAT-0182
+- **Scope:** `tool-editor::runbar`. A second toolbar row: the project's branch (the branch menu under the branch's name), Update, Commit and Push; a Configuration dropdown, Run, the debugger's controls, Stop and Build; Search Everywhere. Run, Build, Debug and Debug Panel leave the first row. Run (F5) starts the chosen configuration; Stop sends Ctrl+C to the shell the last Run or Build started. `editor.stop` (Ctrl+F2 in Editor tabs, Ctrl+Shift+F2 elsewhere) and `editor.configs` (Alt+Shift+F10, Ctrl+Alt+Shift+F10). The Commit view's requests and the toolbar's go through one `Git::run_queued`
+- [x] Test: `the_defaults_parse_and_do_not_collide` holds with the four new keys; the toolbar-row source test (`no_control_is_shut_in_a_ui_of_its_own_inside_a_wrapping_row`) still passes
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, 132 test binaries)
+- [x] App: 2026-12-24, scratch `--data-dir`, 1736x900, the `shop` Maven sample in its own repository: the second row on one line - `master`, Update, Commit, Push, Configuration, Run, Debug, Debug Panel, Stop, Build, Search Everywhere; Run typed the chosen module's `mvn` line in the terminal and Stop brought the prompt back; Commit opened the Commit view; Search Everywhere opened the palette
+- [x] Docs: spec · README (text, `editor-run-toolbar.png`) · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** not checked in the app: Update and Push (the sample has no remote), the branch menu's items, a folder with no repository or no project, the two new keys pressed, and a window narrower than the app's minimum. The first build drew the branch menu as a sliver at the far right (it was inside `add_enabled_ui`, BUG-0124's trap) and wrapped Search Everywhere to a third row; both fixed before the check above and recorded in GOTCHAS
+
+### FEAT-0187 · Editor: run and build configurations made from the build files
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.7
+- **Branch:** feat/editor-run-toolbar
+- **Depends on:** FEAT-0184, FEAT-0186
+- **Scope:** `tool-editor::runconfigs`. Read with the modules, off the UI thread: a Maven module's Spring Boot application class or `main` (Java, Kotlin), a Gradle project's Spring Boot or `application` plugin. A build with modules gets a Run for every module that can run and a Build for every module, and one for the whole build; a project of one module keeps §14's Run and Build; the file in front is Current File when it runs on its own. The project's run settings (§14) apply to every generated Run
+- [x] Test: `runconfigs`: `a_maven_build_gets_a_run_per_runnable_module_and_a_build_per_module`, `a_modules_run_carries_the_projects_run_settings`, `a_single_module_project_keeps_its_own_run_and_build`, `a_gradle_build_runs_its_projects_by_path`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, 132 test binaries)
+- [x] App: 2026-12-24, same session: the dropdown listed Run shop-batch (a `main`) and Run shop-web (`@SpringBootApplication`), then Build shop-parent and a Build for each of the five modules, with Edit Configurations last; Run shop-web was chosen, ran `mvn -f web/pom.xml spring-boot:run`, and was still the choice after the app was restarted
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
+- **Notes:** the Gradle sample and a Kotlin entry point were not looked at in the app (their tests pass). The program itself was not run to the end: Maven had started downloading the Spring Boot plugin when Stop was pressed
+
+### FEAT-0188 · Editor: saved run configurations and Edit Configurations
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.8, docs/05-data-model-and-storage.md
+- **Branch:** feat/editor-run-toolbar
+- **Depends on:** FEAT-0186
+- **Scope:** `hs_core::projects::SavedConfig` (name, kind, folder, command, environment) in the project's entry of `projects.toml`, with the id of the configuration the toolbar runs. The Edit Configurations dialog adds, copies the current one, changes and deletes (behind a confirmation); a configuration needs a name and a command to be saved
+- [x] Test: `saved_run_configurations_survive_a_reload`; `a_saved_configuration_runs_in_its_folder_and_a_copy_starts_the_same`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-24, 132 test binaries)
+- [x] App: 2026-12-24, same session: the empty dialog says there are none; Copy Current made "Run shop-web (Copy)" with its command filled in; Save wrote it to the scratch `projects.toml` and the dropdown listed it first, selected; Delete asked first and Cancel kept it
+- [x] Docs: spec · docs/05 · README (text, `editor-run-configs.png`) · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** not checked in the app: Add, typing in the fields, the Folder picker's list, a confirmed Delete followed by Save, running the saved one, and the message for a folder that is not a saved project. The dialog first opened taller than the window (a rule between two columns in a modal); fixed and recorded in GOTCHAS
 
 ---
 

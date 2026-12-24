@@ -37,6 +37,18 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-24: the Editor's run toolbar (FEAT-0186 … FEAT-0188)
+
+Taken from the debug build of `feat/editor-run-toolbar` the same way
+(scratch `--data-dir`, 1736x900, `magick -colors 256 -depth 8`), on the
+`shop` sample with a Spring Boot class in `web` and a `main` in `batch`.
+
+- `editor-run-toolbar.png` - the second toolbar row with the
+  Configuration dropdown open: a saved configuration, the two modules
+  that can run, a Build for each module and Edit Configurations.
+- `editor-run-configs.png` - Edit Configurations with one saved
+  configuration copied from the toolbar's.
+
 ## 2026-12-24: the Editor's workbench and Search Everywhere (FEAT-0180 … FEAT-0184)
 
 Taken from the debug build of `feat/editor-idea-revamp` on a scratch

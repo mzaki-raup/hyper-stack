@@ -669,7 +669,7 @@ root, language, order and the repository identity).
 
 Project cards on the dashboard have a right-click **Remove From List**, as the sidebar row does. Project and branch rows wear their Material pictures when Material icons are on.
 
-## 18. The IntelliJ-style workbench (FEAT-0180 to FEAT-0184, 2026-12-24)
+## 18. The IntelliJ-style workbench (FEAT-0180 to FEAT-0188, 2026-12-24)
 
 Owner's request, 2026-12-24: the Editor should look and work like IntelliJ
 IDEA and OpenIDEA (<https://github.com/l0ng-ai/openidea>) - a stripe of
@@ -741,6 +741,8 @@ also reaches the text.
 | Ctrl+Alt+L | reformat | Shift+Alt+F |
 | Ctrl+Q | quick documentation (hover) | Ctrl+Shift+Space |
 | Ctrl+F9 | build the project | Ctrl+Shift+B |
+| Ctrl+F2 | stop what Run or Build started (§18.6) | Ctrl+Shift+F2 |
+| Alt+Shift+F10 | edit the run configurations (§18.8) | Ctrl+Alt+Shift+F10 |
 | Alt+1 · Alt+0 · Alt+7 · Alt+8 | Project · Commit · Structure · Maven/Gradle | — |
 | Alt+5 · Alt+6 · Alt+F12 | Debug · Problems · Terminal | Ctrl+Shift+D · Ctrl+Shift+J · Ctrl+` |
 | Shift+Escape | hide the side tool window | — |
@@ -829,8 +831,116 @@ actions the editor does not have yet (hierarchies, intentions).
   file (`pom.xml`, `settings.gradle*`, `build.gradle*`) changes on disk,
   and on the window's Reload or the tree's Refresh.
 - Not there yet: profiles, plugin goals, dependencies, Gradle's own task
-  list, Cargo and npm workspaces, and Run / Build for the module of the
-  file in front (both still act on the root, §14).
+  list, Cargo and npm workspaces. Run and Build for one module are the
+  run configurations of §18.7.
+
+### 18.6 The run toolbar (FEAT-0186)
+
+Owner's request, 2026-12-24: "the toolbar like from openidea/jetbrain
+... below the current editor toolbar". The editor's toolbar has a
+**second row** under a rule (`toolbar::row_break`), left to right:
+
+- **Git**, when the project's folder is in a repository: the branch
+  menu under the name of the branch that is checked out (the same menu
+  as the Commit view's Branches), **Update** (pull; the number of
+  commits behind when there are any), **Commit** (opens the stripe's
+  Commit view; the number of changed files) and **Push** (the number of
+  commits ahead; a protected remote asks first, as in the Commit view).
+  New Branch opens the Commit view too, where the name is typed. A
+  folder that is not in a repository shows none of it.
+- **Configuration**: a dropdown of what Run can start (§18.7, §18.8),
+  each row with a green play mark for a Run, a hammer for a Build and a
+  file mark for the file in front, and its command as the tooltip;
+  **Edit Configurations…** is its last row. Then **Run** (F5) for the
+  chosen one, the debugger's **Debug** and **Debug Panel** (§12; its
+  own picker, not the dropdown), **Stop** and **Build** (the whole
+  project, §14).
+- **Search Everywhere** (§18.3).
+
+Run, Build, Debug and Debug Panel are no longer on the first row. The
+row wraps like any toolbar; the dropdown has a caption so it moves to
+the next row whole.
+
+**Stop** interrupts what the last Run or Build started: Ctrl+C in that
+shell, as typing it there would. The shell stays, so its output can
+still be read; a shell is not told apart from the program in it, so
+Stop is offered while that shell is alive. During a debug session the
+debugger's own Stop is shown instead, and `editor.stop` ends the
+session.
+
+### 18.7 Run configurations made from the build files (FEAT-0187)
+
+Owner's request, 2026-12-24: a Java multi-module project should get
+its Maven run and build configurations by itself. Nothing is written
+to disk for these: they are made each time the build files are read
+(§18.5), in `tool-editor::runconfigs`, and nothing runs the build tool
+to make them.
+
+| The folder is | The dropdown lists |
+|---|---|
+| a file that runs on its own (a script outside the project) | **Current File** |
+| a project of one module, of any kind of §14 | **Run** and **Build**, as §14 has them |
+| a Maven build with modules | a **Run** for every module that can run, then a **Build** for the whole build and for every module |
+| a Gradle build with included projects | the same |
+
+- **A Maven module can run** when its packaging is not `pom` and its
+  own `src/main/java` or `src/main/kotlin` has an entry point (the
+  first 4,000 source files are read, names in order): a class
+  annotated `@SpringBootApplication` runs as `mvn -f web/pom.xml
+  spring-boot:run` and is a web application (its address opens in the
+  Browser, §14); else a class with `static void main(` (Kotlin: a
+  file with `fun main(`, as `<File>Kt`) runs as `mvn -q -f
+  batch/pom.xml compile exec:java -Dexec.mainClass=<package.Class>`.
+  A library has no Run. Like the build window's goals (§18.5) a
+  module's Run goes through its own POM, so the sibling modules it
+  needs come from the local repository - build them first.
+- **A Maven module's Build** is `mvn -pl web -am package -DskipTests`:
+  the module and the siblings it needs.
+- **A Gradle project can run** when its build file names the Spring
+  Boot plugin (`gradle :web:bootRun`) or the `application` plugin
+  (`gradle :cli:run`); its Build is `gradle :web:build -x test`.
+- Every command starts from the build's root with the wrapper or
+  command §14 would use, and every generated Run takes the project's
+  run settings (§14: build profiles, skip tests, arguments, Spring
+  profiles, JVM flags, environment). A goal override there applies to
+  the project's own Run only.
+- **The choice is the project's**: it is written to the project's
+  entry (`config`) when the folder is a saved project, and kept for the
+  tab when it is not. With no choice, Run starts the file in front
+  when it runs on its own, else the first generated configuration -
+  what Run did before the toolbar.
+- The list is kept between frames and made again when the build files,
+  the project's run settings, the saved configurations, the file in
+  front or the build-tool settings change.
+
+### 18.8 Saved run configurations (FEAT-0188)
+
+**Edit Configurations…** (the dropdown's last row, `editor.configs`)
+opens a dialog with the project's saved configurations beside the form
+of the one that is selected:
+
+| Field | |
+|---|---|
+| Name | what the dropdown shows |
+| Kind | Run or Build: the mark it wears; a Run of a web project has its address opened in the Browser |
+| Folder | where the command runs, relative to the project; a module of the build can be picked; empty is the project's folder |
+| Command | the whole command line, as it would be typed in the terminal |
+| Environment | `KEY=VALUE` lines set for the program, as §14's |
+
+- **Add** makes an empty one; **Copy Current** starts from the
+  configuration the toolbar shows, generated or saved, with its
+  command, folder and environment filled in. **Delete** asks first.
+- **Save** writes the list to the project's entry in `projects.toml`
+  (docs/05) and makes the selected row the toolbar's choice; a
+  configuration without a name or a command cannot be saved, and the
+  dialog says so. Cancel and Escape change nothing.
+- Saved configurations are listed before the generated ones. The
+  project's run settings (§14) do not apply to them: a saved
+  configuration says everything it runs with.
+- They belong to a saved project: for a folder that is not in the
+  project list the command says to add it first.
+- Like §14's run settings, the Environment is stored as written. A
+  secret does not belong in it.
 
 ## Addendum (2026-12-02): large files and the terminal panel leave the UI thread (BUG-0085, BUG-0096)
 

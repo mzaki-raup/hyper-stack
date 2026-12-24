@@ -11,12 +11,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Editor: a stripe of tool windows left of the side column - Project, Commit, Structure and, for a Maven or Gradle build, its own window; Terminal, Problems and Debug below. Clicking the view that is showing collapses the column and the stripe stays; the toolbar's Folder toggle hides both. The segmented Project / Source Control switch is gone (FEAT-0180)
-- Shortcuts: a binding can belong to one activity (`editor/<action>`), winning there over a global one with the same keys. Editor tabs get IntelliJ's keys: Ctrl+B, Ctrl+Alt+B, Ctrl+Shift+B, Alt+F7, Ctrl+E, Ctrl+F12, Ctrl+Alt+Left/Right, Ctrl+Shift+N, Ctrl+Shift+A, Ctrl+Alt+L, Ctrl+Q, Ctrl+F9, Alt+0/1/5/6/7/8, Alt+F12, Shift+Escape (FEAT-0181)
-- Search Everywhere: Shift, Shift (or Ctrl+Alt+A) opens one list of files and actions from any activity, with All, Files and Actions tabs; Settings → General turns the gesture off (FEAT-0182)
-- Editor: Go to Implementation, Go to Type Declaration, Navigate Back and Forward, Recent Files, and the file's outline as the Structure view and the File Structure list (FEAT-0183)
-- Editor: a Maven build's modules are read from its POMs (and a Gradle build's from its settings file); the project tree marks module and source folders, and the build window runs a lifecycle phase or task for one module in the editor's terminal, with Skip Tests and Offline (FEAT-0184)
-- Fixed: the command palette, Quick Open and Search Everywhere kept the height of their narrowest query - after a search that left one or two rows, a wider one showed three rows and hid the rest below the popup's edge. The list is as tall as its rows again, to 400 px (BUG-0173)
+- (nothing yet)
+
+## 0.176.0 — 2026-12-24
+
+### Added
+
+- An IntelliJ-style workbench - tool-window stripe, IDEA keys, Search Everywhere, navigation, Maven modules (fd4b9740)
+
+### Fixed
+
+- The list grows again after a narrow query; the workbench's app checks and pictures (05fb6cbe)
 
 ## 0.175.15 — 2026-12-23
 

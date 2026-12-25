@@ -39,8 +39,11 @@ pub(crate) struct RunBar {
     /// The debug configurations the folder's own files imply (a Cargo
     /// package, a Go module), read with the modules off the UI thread.
     pub root_launches: Vec<hs_dap::adapters::LaunchConfig>,
-    /// What the debugger starts for each Debug of the list, by its id.
-    launches: Vec<(String, hs_dap::adapters::LaunchConfig)>,
+    /// The debug configurations made from the build files, in the
+    /// user's order: the Debug button lists them (FEAT-0197).
+    pub(crate) launches: Vec<hs_dap::adapters::LaunchConfig>,
+    /// Edit Debug Configurations, while it is open.
+    pub(crate) debug_dialog: Option<crate::debugconfigs::Dialog>,
     /// The profiles the build's files name.
     pub found: Found,
     /// Bumped when the build's modules are read again.
@@ -210,7 +213,7 @@ impl EditorTool {
             self.rb.root_launches.len().hash(&mut h);
             entry
                 .as_ref()
-                .map(|e| (&e.run, &e.configs, &e.config_order))
+                .map(|e| (&e.run, &e.configs, &e.config_order, &e.debug_order))
                 .hash(&mut h);
             project
                 .as_ref()
@@ -261,6 +264,10 @@ impl EditorTool {
                 .as_ref()
                 .map(|e| e.config_order.clone())
                 .unwrap_or_default();
+            let debug_order = entry
+                .as_ref()
+                .map(|e| e.debug_order.clone())
+                .unwrap_or_default();
             let first_generated = out.len();
             if let Some(p) = &project {
                 let model = self
@@ -284,19 +291,22 @@ impl EditorTool {
                 .model()
                 .filter(|m| m.root.dir == *r)
                 .map(|m| m.as_ref());
-            for (config, launch) in runconfigs::generated_debug(
-                r,
-                project.as_ref(),
-                model,
-                &self.rb.facts,
-                &self.rb.root_launches,
-                file.as_deref(),
-            ) {
-                launches.push((config.id.clone(), launch));
-                out.push(config);
-            }
+            // Listed by the Debug button, not here (FEAT-0197).
+            launches.extend(
+                runconfigs::generated_debug(
+                    r,
+                    project.as_ref(),
+                    model,
+                    &self.rb.facts,
+                    &self.rb.root_launches,
+                    file.as_deref(),
+                )
+                .into_iter()
+                .map(|(_, launch)| launch),
+            );
             // The order the user dragged them into (FEAT-0196).
             runconfigs::in_order(&mut out[first_generated..], &order);
+            crate::debugconfigs::in_order(&mut launches, &debug_order);
         }
         self.rb.launches = launches;
         let list = Arc::new(out);
@@ -420,9 +430,6 @@ impl EditorTool {
             .tip(sel.command.clone());
         }
         let run_tip = match &selected {
-            Some(c) if c.kind == ConfigKind::Debug => s
-                .i18n
-                .t_args("editor-run-debug-tip", &[("what", &c.command)]),
             Some(c) => s.i18n.t_args("editor-run-tip", &[("command", &c.command)]),
             None => s.t("editor-run-none"),
         };
@@ -437,8 +444,14 @@ impl EditorTool {
         }
         let file = self.doc().path.clone();
         let in_session = self.debug.active();
-        self.debug
-            .toolbar(ui, s, &theme, root.as_deref(), file.as_deref());
+        self.debug.toolbar(
+            ui,
+            s,
+            &theme,
+            root.as_deref(),
+            file.as_deref(),
+            &self.rb.launches,
+        );
         // A debug session has a Stop of its own among its controls.
         if !in_session
             && ui
@@ -479,16 +492,6 @@ impl EditorTool {
         if edit {
             self.edit_configs(cx);
         }
-    }
-
-    /// What the debugger is started with for the Debug configuration
-    /// `id` of the list.
-    pub(crate) fn debug_launch(&self, id: &str) -> Option<hs_dap::adapters::LaunchConfig> {
-        self.rb
-            .launches
-            .iter()
-            .find(|(i, _)| i == id)
-            .map(|(_, l)| l.clone())
     }
 
     /// Stop what Run started: the debug session when there is one, else
@@ -831,24 +834,14 @@ impl EditorTool {
                                 }
                                 hs_ui::form::detail_table(ui, &theme, "run-config-generated", rows);
                                 ui.add_space(hs_ui::form::ROW_GAP);
-                                // A Debug is not a command to change: it
-                                // is changed in debug.json.
-                                let debug = c.kind == ConfigKind::Debug;
-                                copy = ui
-                                    .add_enabled(!debug, |ui: &mut egui::Ui| {
-                                        hs_ui::form::button(
-                                            ui,
-                                            &theme,
-                                            ph::COPY,
-                                            &s.t("editor-configs-copy-edit"),
-                                        )
-                                    })
-                                    .tip(s.t(if debug {
-                                        "editor-configs-copy-debug-tip"
-                                    } else {
-                                        "editor-configs-copy-edit-tip"
-                                    }))
-                                    .clicked();
+                                copy = hs_ui::form::button(
+                                    ui,
+                                    &theme,
+                                    ph::COPY,
+                                    &s.t("editor-configs-copy-edit"),
+                                )
+                                .tip(s.t("editor-configs-copy-edit-tip"))
+                                .clicked();
                             });
                             if copy {
                                 let c = &d.generated[i];

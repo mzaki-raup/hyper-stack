@@ -37,6 +37,23 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-25: the Debug button's list and its Edit Configurations (batch v0.24.5)
+
+Taken from the debug build of `batch/v0.24.5` the same way (scratch
+`--data-dir`, 1736x900, `magick -colors 256 -depth 8`), on the `shop`
+sample.
+
+- `editor-debug-list.png` - new: the Debug button's list with one
+  configuration of the user's own, the three made from the build files
+  under a rule, Edit Configurations… and Edit debug.json….
+- `editor-debug-configs.png` - new: Edit Debug Configurations with the
+  user's own "My Nightly" in front (java-debug, Launch, its main class)
+  and the generated ones under From the Build Files.
+- `editor-run-toolbar.png` - retaken: the Configuration dropdown has
+  Run and Build sub menus only; the Build one is open.
+- `editor-run-configs.png` - retaken: Edit Configurations lists Run and
+  Build groups, no Debug; Project Defaults is in front.
+
 ## 2026-12-25: the gutter arrows, Show Usages, the generated rows, the sub menus and picked goals (batch v0.24.3)
 
 Taken from the debug build of `batch/v0.24.3` the same way (scratch

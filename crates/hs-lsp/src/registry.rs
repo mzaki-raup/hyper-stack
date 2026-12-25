@@ -431,11 +431,16 @@ pub fn launch(path: &Path, args: &[String], root: &Path, state: &Path) -> (PathB
         && path
             .extension()
             .is_some_and(|x| x.eq_ignore_ascii_case("py") || x.eq_ignore_ascii_case("pyw"));
+    // Whatever the Java server's launcher is - `jdtls.py`, or the
+    // `jdtls.bat` newer releases put beside it, which starts that script
+    // on `JAVA_HOME`'s Java whatever the server needs (BUG-0179).
+    if cfg!(windows)
+        && let Some(direct) = jdtls_direct(path, args, root, state)
+    {
+        return direct;
+    }
     if !python {
         return (path.to_path_buf(), args.to_vec());
-    }
-    if let Some(direct) = jdtls_direct(path, args, root, state) {
-        return direct;
     }
     let program = on_path("python")
         .or_else(|| on_path("py"))
@@ -450,7 +455,7 @@ pub fn launch(path: &Path, args: &[String], root: &Path, state: &Path) -> (PathB
 /// folder. The 1.9 tarball's launcher wraps its paths in single quotes
 /// and runs the line through `cmd`, which hands them to Java as they
 /// are, so that launcher never starts the server on Windows. Java is
-/// `JAVA_HOME`'s, else the one on `PATH`. The install is read only: the
+/// [`jdtls_java`]'s. The install is read only: the
 /// server's configuration and its workspace for `root` go under `state`.
 fn jdtls_direct(
     path: &Path,
@@ -479,11 +484,7 @@ fn jdtls_direct(
     if !shared.is_dir() {
         return None;
     }
-    let java = std::env::var_os("JAVA_HOME")
-        .map(|home| PathBuf::from(home).join("bin").join("java.exe"))
-        .filter(|p| p.is_file())
-        .or_else(|| on_path("java"))
-        .unwrap_or_else(|| PathBuf::from("java"));
+    let java = jdtls_java(base);
     // FNV-1a of the project's path: two projects of one name do not
     // share a workspace, and the name stays the same across versions.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -523,7 +524,22 @@ fn jdtls_direct(
     );
     all.push(jar.to_string_lossy().to_string());
     all.push("-configuration".into());
-    all.push(state.join("config").to_string_lossy().to_string());
+    // A folder a version of the server: the framework caches what it
+    // resolved there, and a newer server unpacked over the old one's
+    // folder exits at start on the older one's cache (BUG-0179).
+    let version = jar
+        .file_stem()
+        .map(|n| {
+            n.to_string_lossy()
+                .replace("org.eclipse.equinox.launcher_", "")
+        })
+        .unwrap_or_default();
+    all.push(
+        state
+            .join(format!("config-{version}"))
+            .to_string_lossy()
+            .to_string(),
+    );
     all.push("-data".into());
     all.push(
         state
@@ -533,6 +549,144 @@ fn jdtls_direct(
     );
     all.extend(args.iter().cloned());
     Some((java, all))
+}
+
+/// The Java that runs the server installed in `base`: `JAVA_HOME`'s,
+/// else the one on `PATH` - unless the server needs a newer Java than
+/// that to start (JDT LS 1.64 needs 25), when it is the oldest JDK beside
+/// those two that is new enough (BUG-0179). The project is still built
+/// and read with `JAVA_HOME`'s JDK: this is only what the server runs on.
+fn jdtls_java(base: &Path) -> PathBuf {
+    let exe = |home: &Path| home.join("bin").join("java.exe");
+    let home = std::env::var_os("JAVA_HOME")
+        .map(PathBuf::from)
+        .filter(|h| exe(h).is_file());
+    let on_path = on_path("java");
+    let usual = home
+        .as_deref()
+        .map(exe)
+        .or_else(|| on_path.clone())
+        .unwrap_or_else(|| PathBuf::from("java"));
+    let Some(need) = jdtls_needs(base) else {
+        return usual;
+    };
+    // `JAVA_HOME`, then the JDK of the `java` on PATH, then the JDKs in
+    // the folders those two are in (`C:\Java\jdk-17`, `jdk-21`, ...).
+    let mut homes: Vec<PathBuf> = home.into_iter().collect();
+    homes.extend(
+        on_path
+            .as_deref()
+            .and_then(|j| Some(j.parent()?.parent()?.to_path_buf())),
+    );
+    let mut beside: Vec<(u32, PathBuf)> = homes
+        .iter()
+        .filter_map(|h| std::fs::read_dir(h.parent()?).ok())
+        .flat_map(|dir| dir.flatten().map(|e| e.path()))
+        .filter(|h| exe(h).is_file())
+        .filter_map(|h| Some((jdk_version(&h)?, h)))
+        .collect();
+    beside.sort();
+    let known: Vec<(u32, PathBuf)> = homes
+        .into_iter()
+        .filter_map(|h| Some((jdk_version(&h)?, h)))
+        .chain(beside)
+        .collect();
+    match pick_jdk(need, &known) {
+        Some(h) => exe(h),
+        None => {
+            tracing::warn!("the Java language server needs Java {need}; no such JDK was found");
+            usual
+        }
+    }
+}
+
+/// The first of `known` (version, home) that is Java `need` or newer:
+/// they are given in the order of preference.
+fn pick_jdk(need: u32, known: &[(u32, PathBuf)]) -> Option<&Path> {
+    known
+        .iter()
+        .find(|(v, _)| *v >= need)
+        .map(|(_, h)| h.as_path())
+}
+
+/// The Java release of the JDK in `home`, from its `release` file.
+fn jdk_version(home: &Path) -> Option<u32> {
+    release_version(&std::fs::read_to_string(home.join("release")).ok()?)
+}
+
+/// `25` from a `release` file's `JAVA_VERSION="25.0.1"`, `8` from
+/// `"1.8.0_392"`.
+fn release_version(release: &str) -> Option<u32> {
+    let v = release
+        .lines()
+        .find_map(|l| l.strip_prefix("JAVA_VERSION="))?
+        .trim()
+        .trim_matches('"');
+    let mut parts = v.split(['.', '_', '-', '+']).map(|p| p.parse::<u32>().ok());
+    match parts.next()?? {
+        1 => parts.next()?,
+        major => Some(major),
+    }
+}
+
+/// The Java the server installed in `base` needs to start: the newest
+/// its three core bundles ask for. A handful of jars, not the whole
+/// `plugins` folder, which takes a second to read.
+fn jdtls_needs(base: &Path) -> Option<u32> {
+    const CORE: [&str; 3] = [
+        "org.eclipse.jdt.core_",
+        "org.eclipse.core.resources_",
+        "org.eclipse.jdt.ls.core_",
+    ];
+    std::fs::read_dir(base.join("plugins"))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name().is_some_and(|n| {
+                let n = n.to_string_lossy();
+                n.ends_with(".jar") && CORE.iter().any(|c| n.starts_with(c))
+            })
+        })
+        .filter_map(|jar| {
+            use std::io::Read as _;
+            let mut zip = zip::ZipArchive::new(std::fs::File::open(jar).ok()?).ok()?;
+            let mut text = String::new();
+            zip.by_name("META-INF/MANIFEST.MF")
+                .ok()?
+                .read_to_string(&mut text)
+                .ok()?;
+            manifest_java(&text)
+        })
+        .max()
+}
+
+/// The newest Java a bundle's manifest asks for: `JavaSE-25` in
+/// `Bundle-RequiredExecutionEnvironment`, or `(version=25)` beside
+/// `osgi.ee=JavaSE` in `Require-Capability`. A long header is folded onto
+/// lines that start with a space.
+fn manifest_java(manifest: &str) -> Option<u32> {
+    let text = manifest.replace("\r\n ", "").replace("\n ", "");
+    let number = |rest: &str| {
+        let digits: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
+        let mut parts = digits.split('.').map(|p| p.parse::<u32>().ok());
+        match parts.next()?? {
+            1 => parts.next()?,
+            major => Some(major),
+        }
+    };
+    let after = |mark: &'static str| {
+        text.match_indices(mark)
+            .filter_map(|(i, _)| number(&text[i + mark.len()..]))
+            .collect::<Vec<_>>()
+    };
+    after("JavaSE-")
+        .into_iter()
+        .chain(after("(osgi.ee=JavaSE)(version="))
+        .max()
 }
 
 /// Microsoft's Java debug plugin for the Java server whose launcher is
@@ -588,6 +742,41 @@ fn candidates(p: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0179: a server that needs a newer Java than `JAVA_HOME`'s is
+    /// run on the first known JDK that is new enough; what a bundle and
+    /// a JDK say about their Java is read as they write it.
+    #[test]
+    fn the_java_server_runs_on_a_jdk_it_can_start_on() {
+        let known = [
+            (21, PathBuf::from("jdk-21")),
+            (17, PathBuf::from("jdk-17")),
+            (25, PathBuf::from("jdk-25")),
+        ];
+        assert_eq!(pick_jdk(11, &known), Some(Path::new("jdk-21")));
+        assert_eq!(pick_jdk(21, &known), Some(Path::new("jdk-21")));
+        assert_eq!(pick_jdk(25, &known), Some(Path::new("jdk-25")));
+        assert_eq!(pick_jdk(26, &known), None);
+
+        assert_eq!(
+            release_version("IMPLEMENTOR=\"x\"\nJAVA_VERSION=\"25.0.1\"\n"),
+            Some(25)
+        );
+        assert_eq!(release_version("JAVA_VERSION=\"1.8.0_392\"\r\n"), Some(8));
+        assert_eq!(release_version("JAVA_VERSION=\"21\""), Some(21));
+        assert_eq!(release_version("OS_NAME=\"Windows\""), None);
+
+        let old =
+            "Bundle-RequiredExecutionEnvironment: JavaSE-11\r\nBundle-Localization: plugin\r\n";
+        assert_eq!(manifest_java(old), Some(11));
+        // Folded in the middle of the number's filter, as jars have it.
+        let new =
+            "Require-Capability: osgi.ee;filter:=\"(&(osgi.ee=Java\r\n SE)(version=25))\"\r\n";
+        assert_eq!(manifest_java(new), Some(25));
+        let osgi = "Bundle-RequiredExecutionEnvironment: JavaSE-1.8\nRequire-Capability: osgi.ee;filter:=\"(&(osgi.ee=JavaSE)(version=9))\"\n";
+        assert_eq!(manifest_java(osgi), Some(9));
+        assert_eq!(manifest_java("Bundle-Name: x\n"), None);
+    }
 
     /// FEAT-0193: the debug plugin is the newest jar in `bundles` beside
     /// the server's `bin`; without the folder there is none.
@@ -786,7 +975,16 @@ mod tests {
             PathBuf::from(&args[i + 1])
         };
         assert_eq!(at("-jar"), jar);
-        assert!(at("-configuration").starts_with(&state));
+        // BUG-0179: the `.bat` beside the script is started the same way.
+        let bat = dir.join("bin").join("jdtls.bat");
+        std::fs::write(&bat, "").unwrap();
+        let (by_bat, _) = launch(&bat, &[], &root, &state);
+        assert_eq!(by_bat, program);
+        // BUG-0179: a configuration folder a version of the server.
+        assert_eq!(
+            at("-configuration"),
+            state.join("jdtls").join("config-1.6.400")
+        );
         let data = at("-data");
         assert!(data.starts_with(&state), "{data:?}");
         assert!(

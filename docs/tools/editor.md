@@ -407,12 +407,23 @@ an LSP client (`hs-lsp`, ADR-023) and the user installs the servers.
   An install with **no `.bat`** (the 1.9 tarball: `bin/jdtls` and
   `bin/jdtls.py`) is not started through its launcher, which wraps its
   paths in single quotes that `cmd` hands to Java as they are ("Unable
-  to access jarfile") and still exits 0. When `plugins/
+  to access jarfile") and still exits 0; an install **with** one
+  (`bin/jdtls.bat`, newer releases) is not either, because that
+  launcher starts on `JAVA_HOME`'s Java whatever the server needs
+  (BUG-0179). When `plugins/
   org.eclipse.equinox.launcher_*.jar` and `config_win` sit beside the
   launcher's folder, HyperStack starts Java on that jar with the
   launcher's own options (BUG-0176): Java is `JAVA_HOME`'s, else the one
-  on `PATH`; the install is read only (`osgi.sharedConfiguration.area`);
-  the server's configuration is `cache/lsp/jdtls/config` in the data
+  on `PATH` - unless the server needs a newer Java than that to start
+  (JDT LS 1.64 needs Java 25; what it needs is read from the manifests of
+  its `org.eclipse.jdt.core`, `org.eclipse.core.resources` and
+  `org.eclipse.jdt.ls.core` bundles). Then it is the first JDK that is
+  new enough among `JAVA_HOME`, the JDK of PATH's `java` and the JDKs in
+  the folders those two are in, oldest first, by each one's `release`
+  file (BUG-0179). Only the server runs on it: the project is still
+  read and built with `JAVA_HOME`'s JDK. The install is read only (`osgi.sharedConfiguration.area`);
+  the server's configuration is `cache/lsp/jdtls/config-<launcher
+  version>` (a folder a version of the server, BUG-0179) in the data
   folder and its workspace `cache/lsp/jdtls/<folder name>-<hash of the
   project's path>`. Python is not needed for it.
 - **Lifecycle**: one server process per server id and project root,
@@ -517,6 +528,34 @@ language servers.
   then the binary under `target/debug` with the first installed adapter),
   the open Python file, a Go module. **Edit debug.json…** creates the file
   from the generated entries and opens it.
+  The list has the user's own first (`debug.json`, then `launch.json`),
+  a rule, then the ones made from the build files - a Maven or Gradle
+  module's, a Cargo package's, a Go module's, the Python file's (§18.7) -
+  in the order the user dragged them into; rows are `form::MENU_ROW_GAP`
+  apart, each with the bug mark (FEAT-0197).
+- **Edit Configurations…** (FEAT-0197; the last rows of the button's
+  list, `editor.debug_configs`, Alt+Shift+F9 in Editor tabs) is the
+  Debug button's own dialog, shaped like the run configurations' (§18.8):
+  a list beside the form of the row in front, 960 px wide.
+  - **Your own** are the entries of the project's `debug.json`. **Add**
+    makes one; its form has Name, Adapter (a dropdown of
+    `ADAPTERS`, each with the languages it serves), Request (Launch or
+    Attach), Program - **Main Class** for `java-debug` - Arguments
+    (separated by spaces) and Folder. Delete asks first. They are
+    dragged by a grip into any order, which is the file's order and the
+    button's. Every one needs a name and an adapter before Save.
+  - **From the Build Files** lists the generated ones under them: read,
+    not edited (name, adapter, request, program, folder), dragged into
+    order among themselves, and **Copy to Edit** makes one of your own
+    from it. Their order is kept as their names in the project's
+    `debug_order` when the folder is a saved project; one the order does
+    not name follows.
+  - **Save** writes `debug.json` (`hs_dap::adapters::write_own`): the
+    form's fields, and everything else an entry had - a build step,
+    `env`, an adapter's own settings - as it was. Comments in the file
+    are not kept. With no configuration of one's own and no file,
+    nothing is written. **Edit debug.json…** is in the dialog too, for
+    what the form does not show. `launch.json` is read, never written.
 - **Session**: a build step runs first, its output in the console; the
   adapter is started on a thread (stdio, or a TCP port polled until it
   listens), `initialize` → `launch`/`attach` → on `initialized` every
@@ -795,6 +834,7 @@ also reaches the text.
 | Ctrl+F9 | build the project | Ctrl+Shift+B |
 | Ctrl+F2 | stop what Run or Build started (§18.6) | Ctrl+Shift+F2 |
 | Alt+Shift+F10 | edit the run configurations (§18.8) | Ctrl+Alt+Shift+F10 |
+| Alt+Shift+F9 | edit the debug configurations (§12) | Ctrl+Alt+Shift+F9 |
 | Ctrl+Alt+= · Ctrl+Alt+- | expand · collapse the whole project tree (§16) | the same |
 | Alt+1 · Alt+0 · Alt+7 · Alt+8 | Project · Commit · Structure · Maven/Gradle | — |
 | Alt+5 · Alt+6 · Alt+F12 | Debug · Problems · Terminal | Ctrl+Shift+D · Ctrl+Shift+J · Ctrl+` |
@@ -955,8 +995,9 @@ Owner's request, 2026-12-24: "the toolbar like from openidea/jetbrain
   file mark for the file in front, and its command as the tooltip;
   **Edit Configurations…** is its last row. Then **Run** (F5) for the
   chosen one, the debugger's **Debug** and **Debug Panel** (§12; its
-  own picker, not the dropdown), **Stop** and **Build** (the whole
-  project, §14).
+  own list, which holds every debug configuration - the generated ones
+  too - and its own Edit Configurations, FEAT-0197), **Stop** and
+  **Build** (the whole project, §14).
 - **Search Everywhere** (§18.3).
 
 Run, Build, Debug and Debug Panel are no longer on the first row. The
@@ -1000,10 +1041,12 @@ project of another kind has two entries and keeps them in the list
 (`runbar::menu_rows`, `form::mark_menu_button`).
 
 **Debug** (FEAT-0193): everything that has a generated Run has a
-generated Debug too, with the bug mark - in a Maven or Gradle project
-a third sub menu, **Debug**, after Run and Build; in another project a
-row of the list. Choosing one and pressing Run starts a session of the
-debugger (§12), not a command in the terminal.
+generated Debug too, with the bug mark. They are not in this dropdown:
+the toolbar's **Debug** button lists them, after the user's own debug
+configurations, and its Edit Configurations orders them (§12,
+FEAT-0197; owner, 2026-12-25 - until then they were a third sub menu
+here and Run started them). Choosing one starts a session of the
+debugger (§12).
 
 | The folder is | Its Debug |
 |---|---|
@@ -1059,13 +1102,11 @@ kind, folder, command and environment in a table - because it follows
 the build files and Project Defaults; **Copy to Edit** saves a copy that
 can be changed. The dialog opens on the row the toolbar shows, and Save
 makes the row in front the toolbar's configuration, saved or generated.
-A generated **Debug** (§18.7) is listed too, its Command a line that
-says what it debugs (`java-debug shop.batch.Nightly`); Copy to Edit is
-drawn disabled for it - it is no command, and a debug configuration of
-one's own goes in `debug.json` (§12).
+The generated Debug configurations are not listed here: they have the
+Debug button's own dialog (§12, FEAT-0197).
 
-The generated rows are in a group a kind - **Run**, **Build**,
-**Debug** - each under a rule, with a header that folds it (a caret and
+The generated rows are in a group a kind - **Run** and **Build** -
+each under a rule, with a header that folds it (a caret and
 how many it holds); **Expand All** and **Collapse All** are above the
 groups. What is folded is kept while the dialog is open (FEAT-0196).
 

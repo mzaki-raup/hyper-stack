@@ -348,6 +348,148 @@ pub fn read_project_file(root: &Path, file: Option<&Path>) -> Vec<LaunchConfig> 
         .collect()
 }
 
+/// A configuration of `.hyperstack/debug.json` as the editor's form
+/// changes it (FEAT-0197): the fields the form has, as the file writes
+/// them (`${workspaceFolder}` and all), and everything else of the entry
+/// (a build step, environment, an adapter's own settings) kept in `rest`
+/// as it is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OwnConfig {
+    pub label: String,
+    pub adapter: String,
+    /// `launch` or `attach`.
+    pub request: String,
+    /// The program to start; a Java configuration's main class.
+    pub program: String,
+    /// The program's arguments, separated by spaces.
+    pub args: String,
+    pub cwd: String,
+    pub rest: Map<String, Value>,
+}
+
+/// The key a configuration's program is written under: a Java session
+/// is given a main class, every other adapter a program.
+fn program_key(adapter: &str) -> &'static str {
+    if adapter == "java-debug" {
+        "mainClass"
+    } else {
+        "program"
+    }
+}
+
+/// An entry of `debug.json` as [`OwnConfig`]; `None` for one without a
+/// label, which the picker does not list either.
+pub fn own_from(entry: &Value) -> Option<OwnConfig> {
+    let obj = entry.as_object()?;
+    let text = |k: &str| obj.get(k).and_then(Value::as_str).unwrap_or_default();
+    let label = obj.get("label")?.as_str()?.to_string();
+    let adapter = text("adapter").to_string();
+    let key = program_key(&adapter);
+    let args = match obj.get("args") {
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(" "),
+        Some(Value::String(a)) => a.clone(),
+        _ => String::new(),
+    };
+    let rest = obj
+        .iter()
+        .filter(|(k, _)| {
+            !matches!(k.as_str(), "label" | "adapter" | "request" | "args" | "cwd") && *k != key
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    Some(OwnConfig {
+        label,
+        request: obj
+            .get("request")
+            .and_then(Value::as_str)
+            .unwrap_or("launch")
+            .to_string(),
+        program: text(key).to_string(),
+        args,
+        cwd: text("cwd").to_string(),
+        adapter,
+        rest,
+    })
+}
+
+/// [`OwnConfig`] as the entry `debug.json` keeps: an empty field is left
+/// out, and what the form does not show follows as it was.
+pub fn own_to(c: &OwnConfig) -> Value {
+    let mut obj = Map::new();
+    obj.insert("label".into(), c.label.trim().into());
+    obj.insert("adapter".into(), c.adapter.trim().into());
+    obj.insert("request".into(), c.request.as_str().into());
+    if !c.program.trim().is_empty() {
+        obj.insert(program_key(&c.adapter).into(), c.program.trim().into());
+    }
+    let args: Vec<Value> = c.args.split_whitespace().map(Value::from).collect();
+    if !args.is_empty() {
+        obj.insert("args".into(), Value::Array(args));
+    }
+    if !c.cwd.trim().is_empty() {
+        obj.insert("cwd".into(), c.cwd.trim().into());
+    }
+    for (k, v) in &c.rest {
+        obj.insert(k.clone(), v.clone());
+    }
+    Value::Object(obj)
+}
+
+/// A configuration the picker lists - one made from the build files -
+/// as one of the user's own to change (FEAT-0197).
+pub fn own_of(launch: &LaunchConfig, label: String) -> OwnConfig {
+    let mut entry = launch.arguments.clone();
+    entry.insert("label".into(), label.into());
+    entry.insert("adapter".into(), launch.adapter.as_str().into());
+    entry.insert("request".into(), launch.request.as_str().into());
+    // The folder it starts in: a module's, which a Java session without
+    // a main class is searched in.
+    if !entry.contains_key("cwd") && !launch.cwd.as_os_str().is_empty() {
+        entry.insert(
+            "cwd".into(),
+            launch.cwd.to_string_lossy().into_owned().into(),
+        );
+    }
+    if let Some(b) = &launch.build {
+        entry.insert(
+            "build".into(),
+            serde_json::json!({ "command": b.command, "args": b.args }),
+        );
+    }
+    own_from(&Value::Object(entry)).unwrap_or_default()
+}
+
+/// The user's own configurations of `root`, as its `debug.json` writes
+/// them. An entry without a label is not one of them.
+pub fn own_configs(root: &Path) -> Vec<OwnConfig> {
+    let path = root.join(".hyperstack").join("debug.json");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Value>(&strip_comments(&text))
+        .ok()
+        .and_then(|v| {
+            v.as_array()
+                .map(|a| a.iter().filter_map(own_from).collect())
+        })
+        .unwrap_or_default()
+}
+
+/// Write `configs` as `root`'s `debug.json`, in their order. Comments
+/// the file had are not kept: JSON has none to write back.
+pub fn write_own(root: &Path, configs: &[OwnConfig]) -> std::io::Result<()> {
+    let dir = root.join(".hyperstack");
+    std::fs::create_dir_all(&dir)?;
+    let entries: Vec<Value> = configs.iter().map(own_to).collect();
+    let mut text = serde_json::to_string_pretty(&entries).map_err(std::io::Error::other)?;
+    text.push('\n');
+    std::fs::write(dir.join("debug.json"), text)
+}
+
 /// VS Code's `.vscode/launch.json`: `configurations` with `name`, `type`
 /// (mapped to an adapter), `request` and adapter fields.
 pub fn read_vscode_file(root: &Path, file: Option<&Path>) -> Vec<LaunchConfig> {
@@ -872,5 +1014,66 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// FEAT-0197: the form's fields are read from and written to
+    /// `debug.json` as the picker reads it, in the order given, and what
+    /// the form does not show is kept.
+    #[test]
+    fn own_configurations_are_written_as_the_picker_reads_them() {
+        let dir = std::env::temp_dir().join(format!("hs-dap-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.as_path();
+        std::fs::create_dir_all(root.join(".hyperstack")).unwrap();
+        std::fs::write(
+            root.join(".hyperstack/debug.json"),
+            r#"[
+              // the app
+              {"label": "App", "adapter": "codelldb", "program": "${workspaceFolder}/target/debug/app",
+               "build": {"command": "cargo", "args": ["build"]}, "args": ["--fast", "-v"], "env": {"A": "1"}},
+              {"label": "Nightly", "adapter": "java-debug", "mainClass": "shop.batch.Nightly"},
+              {"adapter": "gdb"}
+            ]"#,
+        )
+        .unwrap();
+        let mut own = own_configs(root);
+        assert_eq!(own.len(), 2, "an entry without a label is not listed");
+        assert_eq!(own[0].program, "${workspaceFolder}/target/debug/app");
+        assert_eq!(own[0].args, "--fast -v");
+        assert_eq!(own[0].request, "launch");
+        assert!(own[0].rest.contains_key("build") && own[0].rest.contains_key("env"));
+        assert_eq!(own[1].program, "shop.batch.Nightly");
+
+        own[0].args = "--slow".into();
+        own.swap(0, 1);
+        own.push(OwnConfig {
+            label: "Attach".into(),
+            adapter: "debugpy".into(),
+            request: "attach".into(),
+            ..OwnConfig::default()
+        });
+        write_own(root, &own).unwrap();
+        assert_eq!(own_configs(root), own, "what is written is read back");
+
+        let read = read_project_file(root, None);
+        let labels: Vec<&str> = read.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["Nightly", "App", "Attach"]);
+        assert_eq!(read[0].arguments["mainClass"], "shop.batch.Nightly");
+        assert_eq!(read[1].arguments["args"], serde_json::json!(["--slow"]));
+        assert!(read[1].build.is_some(), "the build step is kept");
+        assert_eq!(read[2].request, "attach");
+
+        // A generated one, copied to be changed.
+        let copy = own_of(&read[1], "App (Copy)".into());
+        assert_eq!(copy.label, "App (Copy)");
+        assert_eq!(copy.adapter, "codelldb");
+        assert_eq!(copy.args, "--slow");
+        assert!(copy.rest.contains_key("build"));
+        assert_eq!(
+            Path::new(&copy.cwd),
+            root,
+            "the copy starts in the same folder"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

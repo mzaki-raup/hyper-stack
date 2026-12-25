@@ -14,3 +14,4 @@ hs-core = { path = "../hs-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
+zip = { workspace = true }

@@ -407,12 +407,23 @@ an LSP client (`hs-lsp`, ADR-023) and the user installs the servers.
   An install with **no `.bat`** (the 1.9 tarball: `bin/jdtls` and
   `bin/jdtls.py`) is not started through its launcher, which wraps its
   paths in single quotes that `cmd` hands to Java as they are ("Unable
-  to access jarfile") and still exits 0. When `plugins/
+  to access jarfile") and still exits 0; an install **with** one
+  (`bin/jdtls.bat`, newer releases) is not either, because that
+  launcher starts on `JAVA_HOME`'s Java whatever the server needs
+  (BUG-0179). When `plugins/
   org.eclipse.equinox.launcher_*.jar` and `config_win` sit beside the
   launcher's folder, HyperStack starts Java on that jar with the
   launcher's own options (BUG-0176): Java is `JAVA_HOME`'s, else the one
-  on `PATH`; the install is read only (`osgi.sharedConfiguration.area`);
-  the server's configuration is `cache/lsp/jdtls/config` in the data
+  on `PATH` - unless the server needs a newer Java than that to start
+  (JDT LS 1.64 needs Java 25; what it needs is read from the manifests of
+  its `org.eclipse.jdt.core`, `org.eclipse.core.resources` and
+  `org.eclipse.jdt.ls.core` bundles). Then it is the first JDK that is
+  new enough among `JAVA_HOME`, the JDK of PATH's `java` and the JDKs in
+  the folders those two are in, oldest first, by each one's `release`
+  file (BUG-0179). Only the server runs on it: the project is still
+  read and built with `JAVA_HOME`'s JDK. The install is read only (`osgi.sharedConfiguration.area`);
+  the server's configuration is `cache/lsp/jdtls/config-<launcher
+  version>` (a folder a version of the server, BUG-0179) in the data
   folder and its workspace `cache/lsp/jdtls/<folder name>-<hash of the
   project's path>`. Python is not needed for it.
 - **Lifecycle**: one server process per server id and project root,

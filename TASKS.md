@@ -150,11 +150,30 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.24.4
-Features : FEAT-0194
-Bugs : BUG-0177
-Change Request : CR-0119
+Version : v0.24.5
+Features : FEAT-0196
+Bugs : BUG-0179
+Change Request : CR-0122
 ```
+
+---
+
+## v0.24.5 — In-Progress
+
+> The owner, 2026-12-25: "Install a newer JDT LS for JDK 21". The newest release, 1.64.0, needs Java 25 to run itself and `JAVA_HOME` here is 21; asked how to make it work, the owner chose "App picks a fitting JDK - I change HyperStack to run the server on a JDK it can start on, then swap it in".
+
+### BUG-0179 · Editor: a Java server that needs a newer Java than JAVA_HOME's never starts
+- **State:** In-Progress · **Spec:** docs/tools/editor.md §11
+- **Branch:** batch/v0.24.5
+- **Source:** the owner, 2026-12-25 (above); follows BUG-0178, whose remedy was a newer server
+- **Cause:** HyperStack starts the Java server on `JAVA_HOME`'s Java, else PATH's. JDT LS 1.64.0's bundles need JavaSE 25 (`org.eclipse.jdt.core`, `org.eclipse.core.resources`); on Java 21 the framework cannot resolve them and the server exits at start, so a machine that builds with JDK 21 cannot use the newest server though a JDK 25 is installed beside it
+- **Found in the app:** two more things kept the new server from starting. Newer releases ship `bin/jdtls.bat`, which the app ran as it was - and that launcher starts the script on `JAVA_HOME`'s Java; and the framework's cache in `cache/lsp/jdtls/config`, written by the server that was at the same path before, made the new one exit at start
+- **Scope:** Java is started on the server's jar for a `jdtls.bat` launcher as for `jdtls.py`, and the configuration folder is one a version of the server (`config-<launcher version>`). What the server needs is read from the manifests of its three core bundles. When `JAVA_HOME`'s (else PATH's) Java is older than that, the server runs on the first JDK that is new enough among `JAVA_HOME`, the JDK of PATH's `java`, and the JDKs in the folders those two are in, oldest first, by each one's `release` file. With none, it starts as before and the log says which Java is needed. Only the server's own Java changes: the project is read and built with `JAVA_HOME`'s JDK
+- **Assumed:** JDKs are looked for only beside the known two, not across the disk or the registry; no setting for the server's Java
+- [x] Test: `the_java_server_runs_on_a_jdk_it_can_start_on`, `a_jdtls_launcher_with_its_jar_is_started_with_java` (the `.bat` and the configuration folder)
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25, `JAVA_HOME` on JDK 21, JDT LS 1.64.0 at `C:\ls\java` with java-debug plugin 0.53.1 in its `bundles`. Before the two fixes above the server exited at start ("initialize failed: server exited"). After them, opening `shop`: the server's process was `C:\Java\jdk-25\bin\java.exe` and the log said "jdtls ready (JDT Language Server (Standard) 1.64.0-SNAPSHOT)"; it opened the project workspace the 1.9.0 server had made. Typing `args.` in `Nightly.java` listed 25 members. Run on Debug shop-batch paused on the breakpoint on line 5 and Continue ended the session. The log shows the editor pane held the UI thread 163 ms when the server was started. Not looked at: a machine with no JDK new enough (the log line), JDKs in other places than beside `JAVA_HOME`. Seen and not explained: one click on Continue was followed by two steps in the console, and the step out of `main` into `Thread.class` opened an empty Untitled tab ("Could not open %3Cjava.lang(Thread.class") - a frame with no source file; the second Continue worked. With plugin 0.35.0 the new server opens a session but the program never connects ("VM did not connect within given time"), outside the app
+- [x] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
 
 ---
 

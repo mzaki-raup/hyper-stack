@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Fixed
+
+- Editor: a Java language server that needs a newer Java than `JAVA_HOME`'s to start (JDT LS 1.64 needs 25) is run on a JDK installed beside it that is new enough; the project is still built with `JAVA_HOME`'s. Its `jdtls.bat` launcher is started the same way as `jdtls.py`, and the server's cached configuration is kept a folder a version, so a server unpacked over an older one starts (BUG-0179)
 
 ## 0.182.0 — 2026-12-25
 

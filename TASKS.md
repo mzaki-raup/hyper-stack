@@ -163,7 +163,7 @@ Change Request : CR-0117
 > The owner, 2026-12-24, after v0.179.0: "ctrl+click for open the implementation in a new tab. When user hover to that word, it will underline it to show that it can open the word target implementation in the new tab".
 
 ### CR-0117 · Editor: Ctrl+click as in IntelliJ, and the word under it is underlined
-- **State:** In-Progress · **Spec:** docs/tools/editor.md §11, §18.4
+- **State:** Completed · **Spec:** docs/tools/editor.md §11, §18.4
 - **Branch:** batch/v0.24.2
 - **Depends on:** FEAT-0185
 - **Source:** the owner first asked for the implementation on Ctrl+click, then the same evening sent IntelliJ's own rules instead: Ctrl+click on a name goes to its declaration; on the declaration itself it lists the usages; Ctrl+Alt+click and the implementation key find the implementations; Alt+F7 finds usages
@@ -171,7 +171,7 @@ Change Request : CR-0117
 - **Assumed:** the underline shows while Ctrl is held, as in IntelliJ, not on every hover
 - [x] Test: `ctrl_over_a_word_underlines_it` (hs-editor, `tests/view.rs`); `a_ctrl_click_on_the_declaration_itself_asks_for_its_usages`
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-25, Rust 1.101, 133 test binaries)
-- [ ] App: not looked at. 2026-12-25 the owner's own window was in front of the scratch app and no click was sent; to check: the underline with Ctrl held, Ctrl+click on a use (goes to the declaration) and on a declaration (lists the usages), in a Java and a Rust file
+- [x] App: 2026-12-25, scratch data folder, the `shop` (Java, jdtls) and `pricing` (Rust, rust-analyzer) samples. Java: Ctrl held over `Pricing` in `FlatPricing.java` underlined it; Ctrl+click opened `Pricing.java` at the interface; Ctrl+click on that declaration listed "References (1)", `FlatPricing.java:3:37`; on `priceOf`'s declaration, which nothing calls, the toast "No references found." (jdtls does not count the overriding method as a usage). Rust: Ctrl over `Tax` in `vat.rs` underlined it; Ctrl+click opened `main.rs` at `trait Tax`; Ctrl+click there listed "References (2)", `vat.rs:3:13` and `main.rs:3:7`. Not looked at: the hand pointer (a screenshot does not show the pointer)
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** not done: IntelliJ's gutter arrow beside a method that has implementations (it needs the implementations of every method in sight asked for ahead of a click), and the quick inline popup of Ctrl+Alt+F7; usages are listed in the panel at the foot of the pane
 

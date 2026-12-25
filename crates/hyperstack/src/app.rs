@@ -608,7 +608,7 @@ impl HyperStackApp {
             app.toasts.push(ToastLevel::Warning, e);
         }
         app.status = app.services.t("status-ready");
-        app.restore_layout();
+        app.restore_layout(true);
         app.vault_dialog = if app.services.secrets.exists() {
             VaultDialog::Unlock
         } else {
@@ -746,7 +746,8 @@ impl HyperStackApp {
         self.factories.iter().position(|f| f.descriptor().id == id)
     }
 
-    fn restore_layout(&mut self) {
+    /// `at_start`: the app is starting, not changing workspace.
+    fn restore_layout(&mut self, at_start: bool) {
         let mut layout = self.services.workspace.read().load_layout();
         // Home and Settings are pinned app surfaces, not workspace tabs.
         // Remove them and the legacy Welcome tab from saved layouts before
@@ -768,7 +769,7 @@ impl HyperStackApp {
             &self.services,
             restore_tabs,
         );
-        let restored_active = self.tabs.active;
+        let restored_active = landing_tab(self.tabs.active, at_start);
         self.sidebar_open = layout.sidebar_open || layout.tabs.is_empty();
         self.dock_open = layout.dock_open;
         self.ensure_mandatory_tabs(restored_active);
@@ -1078,7 +1079,7 @@ impl HyperStackApp {
                     }
                     None => {
                         self.tabs = TabSpace::new();
-                        self.restore_layout();
+                        self.restore_layout(false);
                     }
                 }
             }
@@ -6294,6 +6295,14 @@ fn rail_item(
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// The tab in front after a layout is restored: the one that was in
+/// front when it was saved - except at start, when the app opens on Home
+/// (`None`: Home is the landing tab) with every activity's tabs restored
+/// behind it (owner, 2026-12-25) (CR-0120).
+fn landing_tab(restored_active: Option<u64>, at_start: bool) -> Option<u64> {
+    restored_active.filter(|_| !at_start)
+}
+
 /// Put a saved layout's active environment and tabs back, in that order
 /// (BUG-0108): a restored tab's factory connects, and a profile with no
 /// environment of its own takes its guards and its `{{variables}}` from
@@ -6398,6 +6407,15 @@ mod tests {
         assert!(!shows_saved_item("api://c1", "api://c1/r7"));
     }
     use std::time::{Duration, Instant};
+
+    /// CR-0120: the app starts on Home whatever tab was in front when it
+    /// closed; a workspace opened later still shows its own tab.
+    #[test]
+    fn the_app_starts_on_home_and_a_workspace_on_its_own_tab() {
+        assert_eq!(super::landing_tab(Some(7), true), None);
+        assert_eq!(super::landing_tab(Some(7), false), Some(7));
+        assert_eq!(super::landing_tab(None, false), None);
+    }
 
     /// BUG-0108: a restored tab's factory connects, so the saved active
     /// environment is set before any factory runs.

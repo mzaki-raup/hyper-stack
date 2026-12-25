@@ -381,6 +381,12 @@ change alone cannot say it on an already-coloured glyph. A click opens the activ
 dashboard home tab — and Settings opens on the page it was last left on,
 General the first time.
 
+**At start the app opens on Home** (CR-0120, owner, 2026-12-25): the
+tabs of every activity are restored as they were (Settings → General →
+Restore Tabs From the Last Session), but the tab in front is Home, not
+the one that was in front when the app closed. Changing workspace
+shows that workspace's own tab in front, as before.
+
 The launcher content is also what an empty tab space shows:
 
 Shown by `+`, Ctrl+T, and when the last tab is closed.

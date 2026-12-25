@@ -768,7 +768,10 @@ impl HyperStackApp {
             &self.services,
             restore_tabs,
         );
-        let restored_active = self.tabs.active;
+        // Home is in front at start and after a change of workspace,
+        // whatever tab was in front when the layout was saved (CR-0120,
+        // CR-0121): the tabs are restored behind it.
+        let restored_active = None;
         self.sidebar_open = layout.sidebar_open || layout.tabs.is_empty();
         self.dock_open = layout.dock_open;
         self.ensure_mandatory_tabs(restored_active);
@@ -1075,6 +1078,13 @@ impl HyperStackApp {
                         self.sidebar_open = p.sidebar_open;
                         self.dock_open = p.dock_open;
                         self.tabs.dirty = true;
+                        // A workspace that was left this session comes
+                        // back on Home too, its tabs as they were.
+                        let tabs = self.tabs.tabs.iter();
+                        if let Some(home) = home_of(tabs.map(|t| (t.id, t.factory_id.as_str()))) {
+                            self.tabs.activate(home);
+                            self.group = Some(group_of("home").to_string());
+                        }
                     }
                     None => {
                         self.tabs = TabSpace::new();
@@ -6294,6 +6304,14 @@ fn rail_item(
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// The Home tab among `tabs` (id, factory): the tab in front at start
+/// and after every change of workspace, with every activity's tabs
+/// restored behind it (owner, 2026-12-25) (CR-0120, CR-0121).
+fn home_of<'a>(mut tabs: impl Iterator<Item = (u64, &'a str)>) -> Option<u64> {
+    tabs.find(|(_, factory)| *factory == "home")
+        .map(|(id, _)| id)
+}
+
 /// Put a saved layout's active environment and tabs back, in that order
 /// (BUG-0108): a restored tab's factory connects, and a profile with no
 /// environment of its own takes its guards and its `{{variables}}` from
@@ -6398,6 +6416,15 @@ mod tests {
         assert!(!shows_saved_item("api://c1", "api://c1/r7"));
     }
     use std::time::{Duration, Instant};
+
+    /// CR-0120, CR-0121: the app starts on Home, and a workspace comes
+    /// in front on Home, whatever tab was in front when it was left.
+    #[test]
+    fn home_is_the_tab_in_front_at_start_and_after_a_workspace_change() {
+        let tabs = [(4, "editor"), (1, "home"), (2, "settings"), (9, "db")];
+        assert_eq!(super::home_of(tabs.into_iter()), Some(1));
+        assert_eq!(super::home_of([(4, "editor")].into_iter()), None);
+    }
 
     /// BUG-0108: a restored tab's factory connects, so the saved active
     /// environment is set before any factory runs.

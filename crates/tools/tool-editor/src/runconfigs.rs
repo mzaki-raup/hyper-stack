@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use hs_core::projects::{ConfigKind, RunConfig, SavedConfig};
 use hs_core::settings::Editor as EditorSettings;
+use hs_dap::adapters::LaunchConfig;
 
 use crate::modules::{Build, Model, Module};
 use crate::project::{self, Kind, Project};
@@ -291,18 +292,18 @@ pub fn generated(
     let whole = |kind: ConfigKind, name: &str| Config {
         id: match kind {
             ConfigKind::Run => "gen:run:".into(),
-            ConfigKind::Build => "gen:build:".into(),
+            ConfigKind::Build | ConfigKind::Debug => "gen:build:".into(),
         },
         name: name.to_string(),
         kind,
         cwd: root.to_path_buf(),
         command: match kind {
             ConfigKind::Run => project::run_command_with(project, settings, run),
-            ConfigKind::Build => project::build_command(project, settings),
+            ConfigKind::Build | ConfigKind::Debug => project::build_command(project, settings),
         },
         env: match kind {
             ConfigKind::Run => run.environment(),
-            ConfigKind::Build => Vec::new(),
+            ConfigKind::Build | ConfigKind::Debug => Vec::new(),
         },
         web: kind == ConfigKind::Run && project.web,
         saved: false,
@@ -383,6 +384,126 @@ pub fn generated(
     runs
 }
 
+/// What a debug configuration does, in a line: its build step, its
+/// adapter and what it debugs. A generated Debug shows it where a Run
+/// shows its command.
+fn describe(launch: &LaunchConfig) -> String {
+    let what = ["program", "mainClass"]
+        .iter()
+        .find_map(|k| launch.arguments.get(*k).and_then(|v| v.as_str()))
+        .unwrap_or_default();
+    let build = launch
+        .build
+        .as_ref()
+        .map(|b| format!("{} {} && ", b.command, b.args.join(" ")))
+        .unwrap_or_default();
+    format!("{build}{} {what}", launch.adapter)
+        .trim_end()
+        .to_string()
+}
+
+fn debug_config(id: String, name: String, launch: LaunchConfig) -> (Config, LaunchConfig) {
+    (
+        Config {
+            id,
+            name,
+            kind: ConfigKind::Debug,
+            cwd: launch.cwd.clone(),
+            command: describe(&launch),
+            env: Vec::new(),
+            web: false,
+            saved: false,
+        },
+        launch,
+    )
+}
+
+/// The Debug configurations `project`'s files imply, each with what the
+/// debugger is started with (FEAT-0193). A Maven or Gradle build has one
+/// for every module that can run - or one for the project when it has
+/// no modules - debugged through the Java language server, which finds
+/// the main class when the files did not name one. Another project has
+/// the debugger's own generated ones: `root_launches`, read off the UI
+/// thread (a Cargo package, a Go module), and the file in front when it
+/// is one that is debugged as it is. Reads nothing from disk.
+pub fn generated_debug(
+    root: &Path,
+    project: Option<&Project>,
+    model: Option<&Model>,
+    facts: &[(PathBuf, Facts)],
+    root_launches: &[LaunchConfig],
+    file: Option<&Path>,
+) -> Vec<(Config, LaunchConfig)> {
+    let named = |l: &LaunchConfig| {
+        l.label
+            .strip_prefix("Debug ")
+            .unwrap_or(&l.label)
+            .to_string()
+    };
+    if !project.is_some_and(|p| matches!(p.kind, Kind::Maven | Kind::Gradle)) {
+        return root_launches
+            .iter()
+            .cloned()
+            .chain(file.and_then(|f| hs_dap::adapters::generated_for_file(root, f)))
+            .map(|l| debug_config(format!("gen:debug:{}", l.label), named(&l), l))
+            .collect();
+    }
+    let java = |name: &str, dir: &Path, main_class: Option<&String>| {
+        let mut arguments = serde_json::Map::new();
+        arguments.insert("request".into(), "launch".into());
+        if let Some(class) = main_class {
+            arguments.insert("mainClass".into(), class.as_str().into());
+        }
+        LaunchConfig {
+            label: format!("Debug {name}"),
+            adapter: "java-debug".into(),
+            request: "launch".into(),
+            arguments,
+            build: None,
+            cwd: dir.to_path_buf(),
+            origin: hs_dap::adapters::Origin::Generated,
+        }
+    };
+    let Some(model) = model.filter(|m| !m.root.children.is_empty()) else {
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let class = facts
+            .iter()
+            .find(|(d, _)| d == root)
+            .and_then(|(_, f)| f.main_class.as_ref());
+        let launch = java(&name, root, class);
+        return vec![debug_config("gen:debug:".into(), name, launch)];
+    };
+    model
+        .modules()
+        .into_iter()
+        .filter_map(|m| {
+            let f = facts.iter().find(|(d, _)| *d == m.dir).map(|(_, f)| f)?;
+            f.runs().then(|| {
+                debug_config(
+                    format!("gen:debug:{}", rel(model, m)),
+                    m.name.clone(),
+                    java(&m.name, &m.dir, f.main_class.as_ref()),
+                )
+            })
+        })
+        .collect()
+}
+
+/// Put the configurations made from the build files in the order the
+/// user dragged them into (FEAT-0196): the ones `order` names first, as
+/// it names them; the rest after, as the build has them.
+pub fn in_order(generated: &mut [Config], order: &[String]) {
+    generated.sort_by_key(|c| {
+        order
+            .iter()
+            .position(|id| *id == c.id)
+            .unwrap_or(usize::MAX)
+    });
+}
+
 /// A saved configuration as the toolbar runs it.
 pub fn from_saved(root: &Path, project: Option<&Project>, saved: &SavedConfig) -> Config {
     let folder = saved.folder.trim();
@@ -419,7 +540,8 @@ pub fn from_saved(root: &Path, project: Option<&Project>, saved: &SavedConfig) -
 /// A saved configuration that starts as a copy of `from`, for the user
 /// to change; `name` is what the list shows it as.
 pub fn copy_of(root: &Path, from: Option<&Config>, name: String) -> SavedConfig {
-    let Some(from) = from else {
+    // A Debug has no command of its own to copy.
+    let Some(from) = from.filter(|c| c.kind != ConfigKind::Debug) else {
         return SavedConfig {
             id: hs_core::new_id(),
             name,
@@ -549,6 +671,75 @@ mod tests {
         assert_eq!(ids[0], "gen:run:web");
         assert_eq!(ids[2], "gen:build:");
         assert_eq!(ids[3], "gen:build:api");
+    }
+
+    /// FEAT-0193: every module that can run has a Debug as well, which
+    /// the Java language server starts - with the main class when the
+    /// files named one; another project has the debugger's own.
+    #[test]
+    fn a_debug_is_made_for_what_a_run_is_made_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        shop(tmp.path());
+        let model = crate::modules::read(tmp.path()).unwrap();
+        let facts = facts(&model);
+        let got = generated_debug(tmp.path(), Some(&maven()), Some(&model), &facts, &[], None);
+        let ids: Vec<&str> = got.iter().map(|(c, _)| c.id.as_str()).collect();
+        assert_eq!(ids, ["gen:debug:web", "gen:debug:batch"]);
+        assert!(
+            got.iter()
+                .all(|(c, l)| c.kind == ConfigKind::Debug && l.adapter == "java-debug")
+        );
+        let (batch, launch) = &got[1];
+        assert_eq!(batch.name, "shop-batch");
+        assert_eq!(batch.command, "java-debug shop.batch.Nightly");
+        assert_eq!(launch.arguments["mainClass"], "shop.batch.Nightly");
+        assert_eq!(launch.cwd, tmp.path().join("batch"));
+        // A Debug has no command to copy into a saved configuration.
+        assert_eq!(copy_of(tmp.path(), Some(batch), "x".into()).command, "");
+
+        // A Cargo package: what the debugger generated for the folder.
+        let cargo = Project {
+            kind: Kind::Cargo,
+            ..maven()
+        };
+        let launch = LaunchConfig {
+            label: "Debug pricing (codelldb)".into(),
+            adapter: "codelldb".into(),
+            request: "launch".into(),
+            arguments: Default::default(),
+            build: None,
+            cwd: tmp.path().to_path_buf(),
+            origin: hs_dap::adapters::Origin::Generated,
+        };
+        let py = tmp.path().join("tool.py");
+        let got = generated_debug(tmp.path(), Some(&cargo), None, &[], &[launch], Some(&py));
+        let names: Vec<&str> = got.iter().map(|(c, _)| c.name.as_str()).collect();
+        assert_eq!(names, ["pricing (codelldb)", "tool.py (debugpy)"]);
+        assert_eq!(got[0].0.id, "gen:debug:Debug pricing (codelldb)");
+        // A folder that is no project still debugs the file in front.
+        let got = generated_debug(tmp.path(), None, None, &[], &[], Some(&py));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].1.adapter, "debugpy");
+    }
+
+    /// FEAT-0196: the order the user dragged the generated ones into is
+    /// kept; one the order does not name follows, in the build's order.
+    #[test]
+    fn generated_configurations_keep_the_users_order() {
+        let c = |id: &str| Config {
+            id: id.into(),
+            name: id.into(),
+            kind: ConfigKind::Run,
+            cwd: Default::default(),
+            command: String::new(),
+            env: Vec::new(),
+            web: false,
+            saved: false,
+        };
+        let mut list = vec![c("a"), c("b"), c("c"), c("d")];
+        in_order(&mut list, &["c".into(), "gone".into(), "a".into()]);
+        let ids: Vec<&str> = list.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["c", "a", "b", "d"]);
     }
 
     /// The project's run settings reach a module's Run as they reach the

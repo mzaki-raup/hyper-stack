@@ -535,6 +535,27 @@ fn jdtls_direct(
     Some((java, all))
 }
 
+/// Microsoft's Java debug plugin for the Java server whose launcher is
+/// `server` (`<install>/bin/jdtls`): the newest
+/// `com.microsoft.java.debug.plugin-*.jar` in `<install>/bundles`. The
+/// server loads it as a bundle and can then start debug sessions.
+pub fn java_debug_plugin(server: &Path) -> Option<PathBuf> {
+    let bundles = server.parent()?.parent()?.join("bundles");
+    let mut jars: Vec<PathBuf> = std::fs::read_dir(bundles)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name().is_some_and(|n| {
+                let n = n.to_string_lossy();
+                n.starts_with("com.microsoft.java.debug.plugin-") && n.ends_with(".jar")
+            })
+        })
+        .collect();
+    jars.sort();
+    jars.pop()
+}
+
 fn candidates(p: &Path) -> Vec<PathBuf> {
     // Windows resolves an extensionless command through PATHEXT, and a file
     // with no extension is not executable there: jdtls ships bin/jdtls (a
@@ -567,6 +588,32 @@ fn candidates(p: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FEAT-0193: the debug plugin is the newest jar in `bundles` beside
+    /// the server's `bin`; without the folder there is none.
+    #[test]
+    fn the_java_debug_plugin_is_found_beside_the_server() {
+        let tmp = std::env::temp_dir().join(format!("hs-jdt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let server = tmp.join("bin").join("jdtls");
+        assert_eq!(java_debug_plugin(&server), None);
+        std::fs::create_dir_all(tmp.join("bundles")).unwrap();
+        for name in [
+            "com.microsoft.java.debug.plugin-0.35.0.jar",
+            "com.microsoft.java.debug.plugin-0.53.1.jar",
+            "other.jar",
+        ] {
+            std::fs::write(tmp.join("bundles").join(name), b"").unwrap();
+        }
+        assert_eq!(
+            java_debug_plugin(&server),
+            Some(
+                tmp.join("bundles")
+                    .join("com.microsoft.java.debug.plugin-0.53.1.jar")
+            )
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn defaults_and_overrides_resolve() {

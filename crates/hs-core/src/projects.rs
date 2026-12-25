@@ -60,16 +60,24 @@ pub struct ProjectEntry {
     /// one's, or a generated one's (`gen:run:web`). Empty is the first.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub config: String,
+    /// The ids of the configurations made from the build files, in the
+    /// order the user dragged them into (FEAT-0196); one that is not
+    /// named here follows the ones that are, in the build's own order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub config_order: Vec<String>,
 }
 
-/// Whether a configuration runs the program or builds it; it decides the
-/// mark it wears and whether a web application's address is watched for.
+/// Whether a configuration runs the program, builds it or debugs it; it
+/// decides the mark it wears and whether a web application's address is
+/// watched for. A saved configuration is a Run or a Build; a Debug is
+/// made from the project's files (FEAT-0193).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ConfigKind {
     #[default]
     Run,
     Build,
+    Debug,
 }
 
 /// A run configuration the user saved: a command, where it runs and what
@@ -188,6 +196,7 @@ impl Default for ProjectEntry {
             environment: None,
             configs: Vec::new(),
             config: String::new(),
+            config_order: Vec::new(),
         }
     }
 }

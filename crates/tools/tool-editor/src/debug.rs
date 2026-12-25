@@ -33,7 +33,18 @@ pub enum DebugAction {
     /// Open a file for editing (`debug.json`).
     Open(PathBuf),
     Toast(ToastLevel, String),
+    /// A Java session waits for the language server: ask it for a debug
+    /// session of `main_class` (or of the first main class under `dir`)
+    /// and hand the answer to [`Debugger::java_session`] (FEAT-0193).
+    JavaSession {
+        main_class: Option<String>,
+        dir: PathBuf,
+    },
 }
+
+/// The adapter id of a Java session. There is no adapter process: the
+/// Java language server runs the debug server and names its port.
+pub const JAVA_ADAPTER: &str = "java-debug";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -313,7 +324,8 @@ impl Debugger {
             ));
             return;
         };
-        if resolved.path.is_none() {
+        let java = resolved.spec.id == JAVA_ADAPTER;
+        if resolved.path.is_none() && !java {
             self.actions.push(DebugAction::Toast(
                 ToastLevel::Warning,
                 s.i18n.t_args(
@@ -368,10 +380,52 @@ impl Debugger {
                 step.args.join(" ")
             )));
             session.build = Some(run_build(step, self.wake.clone()));
+        } else if java {
+            session.state = State::Starting;
+            self.actions.push(DebugAction::JavaSession {
+                main_class: session
+                    .config
+                    .arguments
+                    .get("mainClass")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                dir: session.config.cwd.clone(),
+            });
         } else {
             self.start_adapter(&mut session);
         }
         self.session = Some(session);
+    }
+
+    /// The Java language server's answer for the session that waits for
+    /// it: the port its debug server listens on and the launch arguments
+    /// only it knows (the class's project, the class path), or why not.
+    pub fn java_session(
+        &mut self,
+        s: &Services,
+        result: Result<(u16, serde_json::Map<String, Value>), String>,
+    ) {
+        let waiting = self.session.as_ref().is_some_and(|x| {
+            x.adapter_id == JAVA_ADAPTER && x.client.is_none() && x.pending_client.is_none()
+        });
+        if !waiting {
+            return;
+        }
+        match result {
+            Ok((port, arguments)) => {
+                let wake = self.wake.clone();
+                if let Some(session) = self.session.as_mut() {
+                    session.config.arguments.extend(arguments);
+                    session.pending_client = Some(Client::connect(
+                        &session.adapter_id,
+                        port,
+                        session.events_tx.clone(),
+                        wake,
+                    ));
+                }
+            }
+            Err(e) => self.fail(s, e),
+        }
     }
 
     fn start_adapter(&mut self, session: &mut Session) {

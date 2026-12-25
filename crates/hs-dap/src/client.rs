@@ -134,6 +134,43 @@ impl Client {
         rx
     }
 
+    /// Connect to an adapter that is already listening on a local port
+    /// and was started by something else (the Java language server
+    /// starts its own debug server), on a thread like [`Client::start`].
+    pub fn connect(
+        name: &str,
+        port: u16,
+        events: mpsc::Sender<Event>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> mpsc::Receiver<Result<Client, String>> {
+        let (tx, rx) = mpsc::channel();
+        let name = name.to_string();
+        std::thread::Builder::new()
+            .name(format!("dap-{name}-connect"))
+            .spawn(move || {
+                let addr = format!("127.0.0.1:{port}");
+                let result = TcpStream::connect(&addr)
+                    .and_then(|stream| {
+                        let _ = stream.set_nodelay(true);
+                        let reader = stream.try_clone()?;
+                        Ok(Self::from_streams(
+                            &name,
+                            reader,
+                            stream,
+                            None,
+                            Arc::new(Mutex::new(Vec::new())),
+                            events,
+                            wake.clone(),
+                        ))
+                    })
+                    .map_err(|e| format!("{name}: no connection on {addr}: {e}"));
+                let _ = tx.send(result);
+                wake();
+            })
+            .expect("spawn connect thread");
+        rx
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn start_blocking(
         name: &str,

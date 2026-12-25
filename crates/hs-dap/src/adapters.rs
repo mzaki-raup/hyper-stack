@@ -113,25 +113,21 @@ pub const ADAPTERS: &[AdapterSpec] = &[
         install_url: "https://github.com/microsoft/vscode-js-debug/releases",
     },
     AdapterSpec {
-        // Microsoft's Java debugger ships as a .vsix like CodeLLDB does,
-        // and its adapter is a plain jar: `java -jar` it and it speaks DAP
-        // on stdio. It attaches to a JVM started with `-agentlib:jdwp`,
-        // which is how a Java program is debugged whatever the editor.
-        // Owner's request, 2026-10-17.
+        // Microsoft's Java debugger is not a program of its own: it is a
+        // plugin (an OSGi bundle) the Java language server loads, and the
+        // server then runs the debug server and names its port. So this
+        // entry starts nothing; it gives Java its id, its `launch.json`
+        // type and its install line, and the editor connects to the port
+        // the language server answers with (FEAT-0193).
         id: "java-debug",
         vscode_types: &["java"],
         languages: &["Java"],
         command: "java",
-        // Like js-debug above, the path belongs to wherever the release
-        // was unpacked, so the argument is the one a user replaces in
-        // Settings -> Editor -> Debug Adapters. `{port}` is substituted;
-        // nothing substitutes a jar path, so this is a real default rather
-        // than a placeholder that would silently stay unresolved.
-        args: &["-jar", "com.microsoft.java.debug.plugin.jar"],
-        transport: Transport::Stdio,
-        install: "Download the vscode-java-debug .vsix, unzip it, and point java-debug.jar at server/com.microsoft.java.debug.plugin-*.jar",
+        args: &[],
+        transport: Transport::Tcp,
+        install: "Put com.microsoft.java.debug.plugin-<version>.jar (Maven Central) in a folder named bundles beside the Java language server's bin folder, then open the project again",
         install_command: "",
-        install_url: "https://github.com/microsoft/vscode-java-debug/releases",
+        install_url: "https://repo1.maven.org/maven2/com/microsoft/java/com.microsoft.java.debug.plugin/",
     },
     AdapterSpec {
         id: "netcoredbg",
@@ -450,30 +446,7 @@ pub fn generated(root: &Path, file: Option<&Path>) -> Vec<LaunchConfig> {
             origin: Origin::Generated,
         });
     }
-    if let Some(f) = file
-        && f.extension().is_some_and(|e| e == "py")
-    {
-        let mut arguments = Map::new();
-        arguments.insert("request".into(), json!("launch"));
-        arguments.insert("program".into(), json!(f.to_string_lossy()));
-        arguments.insert("cwd".into(), json!(root.to_string_lossy()));
-        arguments.insert("console".into(), json!("internalConsole"));
-        arguments.insert("justMyCode".into(), json!(true));
-        out.push(LaunchConfig {
-            label: format!(
-                "Debug {} (debugpy)",
-                f.file_name()
-                    .map(|n| n.to_string_lossy())
-                    .unwrap_or_default()
-            ),
-            adapter: "debugpy".into(),
-            request: "launch".into(),
-            arguments,
-            build: None,
-            cwd: root.to_path_buf(),
-            origin: Origin::Generated,
-        });
-    }
+    out.extend(file.and_then(|f| generated_for_file(root, f)));
     if root.join("go.mod").is_file() {
         let mut arguments = Map::new();
         arguments.insert("request".into(), json!("launch"));
@@ -493,6 +466,34 @@ pub fn generated(root: &Path, file: Option<&Path>) -> Vec<LaunchConfig> {
     out
 }
 
+/// The configuration made for the file in front alone: a Python file is
+/// debugged as it is. Reads nothing from disk.
+pub fn generated_for_file(root: &Path, file: &Path) -> Option<LaunchConfig> {
+    if file.extension().is_none_or(|e| e != "py") {
+        return None;
+    }
+    let mut arguments = Map::new();
+    arguments.insert("request".into(), json!("launch"));
+    arguments.insert("program".into(), json!(file.to_string_lossy()));
+    arguments.insert("cwd".into(), json!(root.to_string_lossy()));
+    arguments.insert("console".into(), json!("internalConsole"));
+    arguments.insert("justMyCode".into(), json!(true));
+    Some(LaunchConfig {
+        label: format!(
+            "Debug {} (debugpy)",
+            file.file_name()
+                .map(|n| n.to_string_lossy())
+                .unwrap_or_default()
+        ),
+        adapter: "debugpy".into(),
+        request: "launch".into(),
+        arguments,
+        build: None,
+        cwd: root.to_path_buf(),
+        origin: Origin::Generated,
+    })
+}
+
 /// The arguments the adapter gets, with the console kept inside the
 /// editor (no `runInTerminal`) unless the configuration says otherwise.
 pub fn launch_arguments(config: &LaunchConfig) -> Value {
@@ -505,7 +506,7 @@ pub fn launch_arguments(config: &LaunchConfig) -> Value {
         "codelldb" => {
             args.entry("terminal").or_insert_with(|| json!("console"));
         }
-        "delve" => {
+        "delve" | "java-debug" => {
             args.entry("console")
                 .or_insert_with(|| json!("internalConsole"));
         }

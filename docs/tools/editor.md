@@ -424,7 +424,17 @@ an LSP client (`hs-lsp`, ADR-023) and the user installs the servers.
   text 150 ms after the last keystroke, and always right before a request
   that depends on the text.
 - **Completion**: as you type an identifier or a server trigger character
-  (`.`, `::`), or on Ctrl+Space. The list opens at the caret: kind icon,
+  (`.`, `::`), or on Ctrl+Space. When the server answers a typed word
+  with nothing, or fails, and in a file whose language has no server,
+  the list holds **the file's own words** (FEAT-0195): every name of
+  three characters or more, once, the nearest the cursor first, at most
+  400, read within 200,000 characters each way. Not after a trigger
+  character - a word of the file is not a member. A Java server that is
+  older than the JDK it runs on knows none of the JDK's classes and
+  answers a dot with nothing; the first time it reports that ("The type
+  java.lang.Object cannot be resolved", "Unbound classpath container:
+  'JRE System Library'") the editor says so in a warning, once per
+  server (BUG-0178). The list opens at the caret: kind icon,
   label, detail; the selected item's documentation beside it. Up/Down,
   Page Up/Down move, Enter or Tab accept, Escape closes, typing filters
   (prefix, then substring, then subsequence; `sortText` orders). Accepting
@@ -474,12 +484,27 @@ language servers.
   dap --listen 127.0.0.1:{port}`) for Go; netcoredbg for C#; **js-debug**
   (VS Code's own JavaScript debugger, `node dapDebugServer.js {port}` over
   TCP) for JavaScript and TypeScript, which is also what a `launch.json`
-  `"type": "node"` or `"pwa-node"` maps to. Java is not here: its debugger
-  is a plugin loaded by jdtls rather than a standalone adapter, so it needs
-  the LSP and DAP clients to talk to each other, which they do not yet.
+  `"type": "node"` or `"pwa-node"` maps to. **Java** (`java-debug`,
+  FEAT-0193) is not a program of its own: Microsoft's debugger is a
+  plugin the Java language server loads, so the LSP and DAP clients work
+  together. The newest `com.microsoft.java.debug.plugin-*.jar` in a
+  folder named `bundles` beside the server's `bin` is handed to jdtls as
+  a bundle when it starts (`initializationOptions.bundles`); a Java
+  session then asks the running server, through `workspace/executeCommand`,
+  for the main class (`vscode.java.resolveMainClass`: the one the
+  configuration names, else the first under the module's folder), its
+  class path (`vscode.java.resolveClasspath`) and a debug session
+  (`vscode.java.startDebugSession`, which answers with a port), and the
+  DAP client connects to `127.0.0.1` on that port and launches with
+  `mainClass`, `projectName`, `classPaths`, `modulePaths` and the
+  module's folder. Without a running Java server (no Java file of the
+  project was opened yet), without the plugin, or with no main class,
+  the session ends with a sentence that says which. HyperStack does not
+  download the plugin.
   Settings →
   Editor → Debug Adapters shows each adapter's command, arguments and
-  whether it is on `PATH`, with the install line when it is not; the
+  whether it is on `PATH` (for Java: whether the plugin is found beside
+  the server), with the install line when it is not; the
   command can be replaced (a virtual environment's `python`, a CodeLLDB
   unpacked from the VS Code extension).
 - **Configurations** (the toolbar's **Debug** button, Ctrl+F5): the
@@ -972,8 +997,23 @@ has eleven of them, and they pushed the saved ones out of sight. The
 file in front and the saved configurations stay in the dropdown
 itself, above the sub menus, and Edit Configurations below them. A
 project of another kind has two entries and keeps them in the list
-(`runbar::menu_rows`, `form::mark_menu_button`). A **Debug** sub menu
-joins them with FEAT-0193.
+(`runbar::menu_rows`, `form::mark_menu_button`).
+
+**Debug** (FEAT-0193): everything that has a generated Run has a
+generated Debug too, with the bug mark - in a Maven or Gradle project
+a third sub menu, **Debug**, after Run and Build; in another project a
+row of the list. Choosing one and pressing Run starts a session of the
+debugger (§12), not a command in the terminal.
+
+| The folder is | Its Debug |
+|---|---|
+| a Maven or Gradle build | one for every module that can run (one for the project when it has no modules), through the Java language server (§12); the main class is the one the files named, else the server's first under the module |
+| a Cargo package, a Go module | the debugger's own generated configuration (§12): `cargo build`, then the binary with the first installed adapter; `dlv` |
+| any, with a Python file in front | that file with debugpy |
+
+They are made with the Run and Build entries (`runconfigs::generated_debug`);
+the Cargo and Go ones read the folder's files, so they are read with
+the modules, off the UI thread.
 
 - **A Maven module can run** when its packaging is not `pom` and its
   own `src/main/java` or `src/main/kotlin` has an entry point (the
@@ -1019,6 +1059,25 @@ kind, folder, command and environment in a table - because it follows
 the build files and Project Defaults; **Copy to Edit** saves a copy that
 can be changed. The dialog opens on the row the toolbar shows, and Save
 makes the row in front the toolbar's configuration, saved or generated.
+A generated **Debug** (§18.7) is listed too, its Command a line that
+says what it debugs (`java-debug shop.batch.Nightly`); Copy to Edit is
+drawn disabled for it - it is no command, and a debug configuration of
+one's own goes in `debug.json` (§12).
+
+The generated rows are in a group a kind - **Run**, **Build**,
+**Debug** - each under a rule, with a header that folds it (a caret and
+how many it holds); **Expand All** and **Collapse All** are above the
+groups. What is folded is kept while the dialog is open (FEAT-0196).
+
+Every row but Project Defaults has a grip. A generated row is dragged
+among the rows of its own kind; the user's own rows are dragged into
+any order, whatever their kinds. Save keeps both - the generated order
+as the ids in the project's `config_order`; a configuration it does not
+name (a module added since) follows the ones it names - and the
+toolbar's dropdown and its sub menus list them in that order.
+
+The rows of this list, of the dropdown and of its sub menus are
+`form::MENU_ROW_GAP` apart (CR-0122).
 
 **Project Defaults** (FEAT-0189) is the project's run settings of §14 -
 Build Profiles, Spring Profiles, Goal or Task, Extra Arguments, JVM

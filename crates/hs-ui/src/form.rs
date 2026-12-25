@@ -33,6 +33,10 @@ pub const PANE_MARGIN: f32 = 12.0;
 /// The vertical space between two form rows, the same as
 /// [`field_grid`]'s row spacing (CR-0061).
 pub const ROW_GAP: f32 = 10.0;
+/// Vertical gap between the rows of a dropdown, a sub menu or a pick
+/// list whose rows are things to choose between (run configurations):
+/// each reads as a row of its own (owner, 2026-12-25) (CR-0122).
+pub const MENU_ROW_GAP: f32 = 6.0;
 /// How far a sub-setting's label (one that only applies when its parent
 /// is on) sits in from its parent's label in a [`field_grid`] (CR-0080).
 pub const SUB_INDENT: f32 = 18.0;

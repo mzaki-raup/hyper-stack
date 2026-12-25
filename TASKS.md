@@ -158,20 +158,86 @@ Change Request : CR-0119
 
 ---
 
-## v0.24.4 — Planned
+## v0.24.4 — In-Progress
 
-> The owner, 2026-12-25, while v0.24.3 was being checked: "For java project and other, not only run and build, auto generate also for debug." Asked how a generated Debug should work for Java, the owner chose full in-app debugging.
+> The owner, 2026-12-25, while v0.24.3 was being checked: "For java project and other, not only run and build, auto generate also for debug." Asked how a generated Debug should work for Java, the owner chose full in-app debugging. While it was being built the owner added three more: the app opens on Home, nothing is suggested after a dot, and suggestions as one types.
 
 ### FEAT-0193 · Editor: generated Debug configurations, and Java debugging in the app
-- **State:** Pending · **Spec:** docs/tools/editor.md §12, §18.8
+- **State:** Completed · **Spec:** docs/tools/editor.md §12, §18.7, §18.8
+- **Branch:** batch/v0.24.4
 - **Depends on:** FEAT-0187, CR-0118
 - **Source:** the owner, 2026-12-25: "For java project and other, not only run and build, auto generate also for debug."; the owner's answer the same day: "Full in-app debugging"
 - **Scope:** the Configuration dropdown (as a third sub menu, Debug, beside CR-0119's Run and Build) and Edit Configurations' From the Build Files list gain a Debug for everything that has a generated Run: a Cargo package, the open Python file, a Go module (the debugger's own generated configurations, §12, shown where Run and Build are) and every Maven or Gradle module that can run. A Java Debug starts a session of the built-in debugger - breakpoints, stepping, variables - which it cannot do today: Microsoft's java-debug plugin is loaded into jdtls as a bundle, the language server is asked to start a debug session and answers with a port, and the DAP client connects to it (§12 says why Java is "not here"; this is that bridge). Settings → Editor shows whether the plugin jar is found, with the install line when it is not
-- **Assumed:** the plugin jar is installed by the user beside jdtls, like every language server and debug adapter; HyperStack does not download it
-- [ ] Test:
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App:
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST
+- **Assumed:** the plugin jar is installed by the user beside jdtls, like every language server and debug adapter; HyperStack does not download it. "Beside jdtls" is a folder named `bundles` next to the server's `bin`; the newest `com.microsoft.java.debug.plugin-*.jar` there is loaded. A generated Debug is read in Edit Configurations but not copied (Copy to Edit is drawn disabled): it is no command, and one's own goes in `debug.json`
+- **Notes:** the bridge was run outside the app against jdtls 1.9.0 with plugin 0.35.0 on JDK 17, sending the arguments the editor sends: `resolveMainClass` named `shop.batch.Nightly` in `shop-batch`, `resolveClasspath` its `target/classes`, `startDebugSession` a port; over that port a breakpoint on `Nightly.java:5` was verified and hit, the frame's variables came (`args`), Step Over stopped on line 6, the program's output arrived and the session ended. That is the protocol, not the app's screen
+- [x] Test: `the_main_class_to_debug_is_the_named_one_or_the_modules_first`; `a_debug_is_made_for_what_a_run_is_made_for`; `a_java_build_has_a_sub_menu_for_runs_and_one_for_builds` (extended with Debug); `a_server_gets_its_options_and_runs_a_command` (hs-lsp); `the_java_debug_plugin_is_found_beside_the_server` (hs-lsp)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25, the server on JDK 17 (`JAVA_HOME`). `shop`: the dropdown has a Debug sub menu with Debug shop-batch, shop-web and shop-cli; Edit Configurations lists the three under From the Build Files, a row shows Kind Debug and Command `java-debug shop.batch.Nightly` with Copy to Edit disabled. Run on Debug shop-batch: the console showed the program's output and its exit; with a breakpoint on `Nightly.java:5` it paused there, Variables showed `args`, Step Over stopped on line 6, Continue ended the session. `pricing` (Cargo): a Debug pricing row in the list. Settings → Editor → Debug Adapters: java-debug Found. Not looked at: a Gradle build, a Spring Boot module, a session with no server or no plugin (their sentences), starting the Cargo Debug (no adapter installed here), a narrow window. Once, the first Run opened Edit Configurations as well; it did not happen again and I did not find why. Found and fixed here: Run's tooltip called a Debug a terminal command, and a folder that is no project had no Debug for its Python file (seen missing; the fix is tested, not seen)
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
+
+### CR-0120 · Shell: the app opens on Home, with every activity's tabs restored
+- **State:** Completed · **Spec:** docs/04-ui-design.md §3
+- **Branch:** batch/v0.24.4
+- **Source:** the owner, 2026-12-25: "Can you make when apps started, it will go to home main, but still restore the tabs from other activities"
+- **Scope:** at start the tab in front is Home, whatever tab was in front when the app closed; the saved tabs of every activity are restored behind it as before (Settings → General → Restore Tabs From the Last Session). Changing workspace still shows that workspace's own tab in front
+- **Assumed:** only the start changes; the layout file still records the tab in front, which a workspace change uses
+- [x] Test: `home_is_the_tab_in_front_at_start_and_after_a_workspace_change` (renamed by CR-0121, which changed the workspace half)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25: the app closed with an Editor tab in front started on Home, and the Editor still had its four project tabs with their files. Not looked at: a workspace change
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
+
+### BUG-0178 · Editor: nothing is suggested after a dot in a Java file, and nothing says why
+- **State:** Completed · **Spec:** docs/tools/editor.md §11
+- **Branch:** batch/v0.24.4
+- **Source:** the owner, 2026-12-25: "when i type a class dot ...but it not show list of method that can be use."
+- **Cause:** not the editor's list. The Java language server on this machine is JDT LS 1.9.0 (2022) and is started on `JAVA_HOME`'s Java, 21: a server older than the JDK cannot read its classes ("The type java.lang.Object cannot be resolved", or on 25 "Unbound classpath container: 'JRE System Library'"), so it knows no member of any JDK type and answers a completion after a dot with nothing. Asked outside the app, the same server on JDK 17 answered `sku.` with String's fifty methods, on JDK 21 and 25 with none. The app showed an empty list and said nothing
+- **Scope:** the first time a Java server reports either of those two problems the editor says so in a warning toast, once per server, with what to do (a newer server, or `JAVA_HOME` on a JDK the server knows). The app cannot make an old server read a new JDK; the remedy on this machine is a newer JDT LS, which is the owner's to install
+- [x] Test: `a_java_server_that_cannot_read_the_jdk_is_recognised`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25. With the server's saved workspace still bound to JDK 21 the warning was raised (it is in the app's log; I did not see the toast on screen). On JDK 17 with a fresh workspace `args.` listed eleven members, `args.to` narrowed it to `toString()` first, and a click on a row inserted it; a class accepted from the list added its import
+- [x] Docs: spec · CHANGELOG · GOTCHAS
+
+### FEAT-0195 · Editor: the file's own words are suggested when the language server has nothing
+- **State:** Completed · **Spec:** docs/tools/editor.md §11
+- **Branch:** batch/v0.24.4
+- **Source:** the owner, 2026-12-25: "when user type something, please list suggestion based on the project and code language."
+- **Scope:** suggestions from the project and its language are the language server's (§11) and already open as one types (Settings → Editor → Show Completions While Typing). New: when the server answers a typed word with nothing, or fails, and in a file whose language has no server installed, the list holds the file's own words - every name of three characters or more, once, the nearest the cursor first, at most 400, read within 200,000 characters each way - filtered as the server's are, and Ctrl+Space opens it too. Not after a trigger character (a dot): a word of the file is not a member
+- **Assumed:** the words of the file in front, not of every file of the project - that is the language server's index; and no built-in keyword lists per language
+- [x] Test: `a_files_own_words_are_offered_nearest_first_and_once`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25: in `hello.py` (no Python server installed) typing `scr` listed `script` from the file and Enter inserted it; in a Java file typing `Str` listed the server's 34 classes and `Stri` narrowed them. Not looked at: the fallback when a running server answers a word with nothing, Ctrl+Space in a file without a server, a large file
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
+
+### CR-0121 · Shell: a workspace opens on Home, wherever it was switched from
+- **State:** Completed · **Spec:** docs/04-ui-design.md §3
+- **Branch:** batch/v0.24.4
+- **Source:** the owner, 2026-12-25: "Switch to another workspace also open home as default (from main windows toolbar dropdown, from Home Dashboard Workspace button, From Settings -> Workspace Switch button, etc)"
+- **Scope:** after a change of workspace the tab in front is Home, whatever tab was in front when that workspace was left or saved; its tabs are restored behind it. Every way of switching goes through `switch_to_workspace`, so the title bar's dropdown, Home's workspace cards, Settings → Workspace and the palette all do the same. Changes the last sentence of CR-0120
+- [x] Test: `home_is_the_tab_in_front_at_start_and_after_a_workspace_change`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25, two workspaces. Left `default` with an Editor tab in front: coming back to it landed on Home with its five tabs kept, from the title bar's dropdown, from Home's workspace card and from Settings → Workspace → Switch; the new workspace opened on Home too. Not looked at: the palette's command, and a workspace read from disk for the first time in a session with a saved tab in front (the start does the same read)
+- [x] Docs: spec · CHANGELOG · CHECKLIST
+
+### CR-0122 · Editor: a gap between the rows of the Configuration lists
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.7, §18.8 · .claude/rules/ui.md
+- **Branch:** batch/v0.24.4
+- **Source:** the owner, 2026-12-25: "make the list in dropdown run and build has a gap between row list also in dropdown submenu and Edit run configuration"
+- **Scope:** the rows of the Configuration dropdown, of its Run, Build and Debug sub menus and of Edit Configurations' list are `form::MENU_ROW_GAP` (6 px) apart; the rule is written in ui.md
+- [x] Test: none of its own - a spacing constant; looked at in the app
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25, `shop`: the dropdown's rows, the Build sub menu's six rows and the dialog's list each have the gap; every label whole
+- [x] Docs: spec · ui.md · CHANGELOG · CHECKLIST
+
+### FEAT-0196 · Editor: Edit Configurations groups the generated ones by kind, and every list is dragged into order
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.8
+- **Branch:** batch/v0.24.4
+- **Source:** the owner, 2026-12-25: "In Edit Run Configuration, please differentiate between kind of run with separator, if possible each kind have hierarchy style where user can expand, collapse, expand all, collapse all. Apply it to auto generate configuration only. And each list can be drag and drop within it kind to rearrange order in the dropdown submenu. For User custom create configuration, user also can drag and drop the list within user created list that not bounded to its kind."
+- **Scope:** under From the Build Files the list has a group a kind - Run, Build, Debug - each under a rule, with a header that folds it (a caret and the count) and Expand All / Collapse All above the groups. A generated row has a grip and is dragged among the rows of its own kind; the user's own rows have a grip too and are dragged into any order, whatever their kinds. Save keeps both orders (the generated one as ids in the project's `config_order`), and the dropdown and its sub menus list them in that order
+- **Assumed:** what is folded is kept while the dialog is open, not saved; a generated configuration the saved order does not name (a new module) follows the named ones; with no change of order nothing is written
+- [x] Test: `a_generated_row_moves_within_its_kind_only`, `generated_configurations_keep_the_users_order`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25, `shop`. The list shows Run (3), Build (6) and Debug (3) under rules; a click on Run's header folded it, Collapse All folded all three and Expand All opened them. Dragged Build shop-cli by its grip to the top of Build: it moved; dragged a Build row down into Debug: nothing moved. Dragged the saved New Configuration above the other two saved rows: it moved. After Save the dropdown listed the saved rows in the new order and the Build sub menu had Build shop-cli first. Not looked at: a restart (the order is the project's saved entry, as the saved configurations are), a Cargo project's flat list after a reorder, a narrow window. Project Defaults has no grip, so its mark sits left of the other rows'
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
 
 ---
 

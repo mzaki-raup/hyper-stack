@@ -223,6 +223,18 @@ look for it in `crates/hs-ui/src/` first.
   tallest item (the name button) *before* the row opens - a 16 px picture
   added first to a row that grows later is centred on the shorter height
   and sits high (owner, 2026-11-07: the Redis key tree).
+- **Rows to choose between have air:** the rows of a dropdown, a sub
+  menu or a pick list whose rows are things of one's own to choose
+  between (the Editor's run configurations, in the toolbar's dropdown,
+  its Run / Build / Debug sub menus and Edit Configurations' list) are
+  `form::MENU_ROW_GAP` (6 px) apart, so each reads as a row of its own
+  (owner, 2026-12-25) (CR-0122).
+- **A list of kinds folds by kind:** where a dialog lists generated
+  items of several kinds (run configurations made from the build
+  files), each kind is a group under a rule with a header that folds
+  it, Expand All and Collapse All above the groups; rows are dragged by
+  a grip (`hs_ui::reorder`) among their own kind, and the user's own
+  rows into any order (owner, 2026-12-25) (FEAT-0196).
 - **A status line is a row too:** a count, a "scanning …" or a result
   summary under a filter field, toolbar or table has `form::ROW_GAP` above
   it, in every pane, never flush against the field (owner, 2026-11-07).

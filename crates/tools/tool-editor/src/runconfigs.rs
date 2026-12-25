@@ -53,6 +53,10 @@ pub struct Facts {
     pub main_class: Option<String>,
     /// Gradle's `application` plugin.
     pub application: bool,
+    /// The entry point is a Kotlin file. It runs through the build
+    /// tool, but the Java language server does not compile Kotlin, so
+    /// it has no Debug (BUG-0181).
+    pub kotlin: bool,
 }
 
 impl Facts {
@@ -204,6 +208,7 @@ fn find_entry(dir: &Path, budget: &mut usize, out: &mut Facts) -> bool {
         }
         if boot || out.main_class.is_none() {
             out.main_class = class_name(&path, &text, kotlin && !boot);
+            out.kotlin = kotlin;
         }
         if boot {
             out.spring_boot = true;
@@ -249,6 +254,7 @@ fn gradle_facts(m: &Module) -> Facts {
                 || l.contains("plugin: 'application'")
                 || l.contains("plugin: \"application\"")
         }),
+        kotlin: false,
     }
 }
 
@@ -422,7 +428,8 @@ fn debug_config(id: String, name: String, launch: LaunchConfig) -> (Config, Laun
 /// debugger is started with (FEAT-0193). A Maven or Gradle build has one
 /// for every module that can run - or one for the project when it has
 /// no modules - debugged through the Java language server, which finds
-/// the main class when the files did not name one. Another project has
+/// the main class when the files did not name one; none for a module
+/// whose entry point is Kotlin, which that server cannot start. Another project has
 /// the debugger's own generated ones: `root_launches`, read off the UI
 /// thread (a Cargo package, a Go module), and the file in front when it
 /// is one that is debugged as it is. Reads nothing from disk.
@@ -469,10 +476,11 @@ pub fn generated_debug(
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        let class = facts
-            .iter()
-            .find(|(d, _)| d == root)
-            .and_then(|(_, f)| f.main_class.as_ref());
+        let own = facts.iter().find(|(d, _)| d == root).map(|(_, f)| f);
+        if own.is_some_and(|f| f.kotlin) {
+            return Vec::new();
+        }
+        let class = own.and_then(|f| f.main_class.as_ref());
         let launch = java(&name, root, class);
         return vec![debug_config("gen:debug:".into(), name, launch)];
     };
@@ -481,7 +489,7 @@ pub fn generated_debug(
         .into_iter()
         .filter_map(|m| {
             let f = facts.iter().find(|(d, _)| *d == m.dir).map(|(_, f)| f)?;
-            f.runs().then(|| {
+            (f.runs() && !f.kotlin).then(|| {
                 debug_config(
                     format!("gen:debug:{}", rel(model, m)),
                     m.name.clone(),
@@ -696,6 +704,51 @@ mod tests {
         assert_eq!(launch.cwd, tmp.path().join("batch"));
         // A Debug has no command to copy into a saved configuration.
         assert_eq!(copy_of(tmp.path(), Some(batch), "x".into()).command, "");
+
+        // BUG-0181: a module whose entry point is Kotlin runs, but the
+        // Java language server cannot debug it - it has no Debug.
+        write(
+            &tmp.path().join("pom.xml"),
+            &pom("shop-parent", "pom", &["web", "batch", "cli"]),
+        );
+        write(
+            &tmp.path().join("cli/pom.xml"),
+            &pom("shop-cli", "jar", &[]),
+        );
+        write(
+            &tmp.path().join("cli/src/main/kotlin/shop/cli/Main.kt"),
+            "package shop.cli\n\nfun main() {}\n",
+        );
+        let model = crate::modules::read(tmp.path()).unwrap();
+        let with_kotlin = super::facts(&model);
+        let cli = &with_kotlin
+            .iter()
+            .find(|(d, _)| d.ends_with("cli"))
+            .unwrap()
+            .1;
+        assert_eq!(cli.main_class.as_deref(), Some("shop.cli.MainKt"));
+        let got = generated_debug(
+            tmp.path(),
+            Some(&maven()),
+            Some(&model),
+            &with_kotlin,
+            &[],
+            None,
+        );
+        let ids: Vec<&str> = got.iter().map(|(c, _)| c.id.as_str()).collect();
+        assert_eq!(ids, ["gen:debug:web", "gen:debug:batch"]);
+        let runs = generated(
+            tmp.path(),
+            &maven(),
+            Some(&model),
+            &with_kotlin,
+            &Default::default(),
+            &Default::default(),
+        );
+        assert!(
+            runs.iter().any(|c| c.id == "gen:run:cli"),
+            "it still has a Run"
+        );
 
         // A Cargo package: what the debugger generated for the folder.
         let cargo = Project {

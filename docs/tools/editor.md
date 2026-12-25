@@ -576,6 +576,12 @@ language servers.
   children expand on click and are fetched then), **Call Stack** (frames;
   clicking one selects it and jumps to its line), **Breakpoints** (every
   breakpoint with a remove button).
+- **A frame without a file** (BUG-0180): a frame whose source is not a
+  file path - the Java debugger names a JDK class by a `jdt://` address -
+  is listed in Call Stack and its variables are read, but nothing is
+  opened and the editor stays where it was. Its row shows the class and
+  line (`java.lang.Thread:1510`), the whole address as its tooltip
+  (CR-0123).
 - **Out of scope for now**: conditional and logpoint breakpoints,
   attach pickers, hover evaluation, watch expressions, several sessions
   at once, and adapters that need a terminal.
@@ -1050,7 +1056,7 @@ debugger (§12).
 
 | The folder is | Its Debug |
 |---|---|
-| a Maven or Gradle build | one for every module that can run (one for the project when it has no modules), through the Java language server (§12); the main class is the one the files named, else the server's first under the module |
+| a Maven or Gradle build | one for every module that can run (one for the project when it has no modules), through the Java language server (§12); the main class is the one the files named, else the server's first under the module. A module whose entry point is a Kotlin file has a Run but no Debug: that server does not compile Kotlin (BUG-0181) |
 | a Cargo package, a Go module | the debugger's own generated configuration (§12): `cargo build`, then the binary with the first installed adapter; `dlv` |
 | any, with a Python file in front | that file with debugpy |
 

@@ -150,11 +150,51 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.24.5
+Version : v0.24.6
 Features : FEAT-0197
-Bugs : BUG-0179
-Change Request : CR-0122
+Bugs : BUG-0181
+Change Request : CR-0123
 ```
+
+---
+
+## v0.24.6 — In-Progress
+
+> The owner, 2026-12-25: "fix the two open debug issues" - the two seen in the app checks of v0.24.5 and left unfiled.
+
+### BUG-0180 · Editor: a debug frame with no source file opens an empty Untitled tab
+- **State:** Completed · **Spec:** docs/tools/editor.md §12
+- **Branch:** batch/v0.24.6
+- **Source:** seen in the app check of BUG-0179, 2026-12-25: stepping out of `main` into `Thread.class` opened an empty Untitled tab, with "Could not open %3Cjava.lang(Thread.class" in the log
+- **Cause:** a stopped frame's source path was opened whatever it was. The Java debugger names a class without a source file by an address (`jdt://contents/java.base/java.lang/Thread.class?…`), which is no file; opening it failed and left an empty tab, and the stopped-line arrow was set on a path nothing shows
+- **Scope:** a frame is shown in the editor only when its source is a file path (`debug::frame_file`): not an address with a scheme, not an empty path. Such a frame is still listed in Call Stack, and its variables are read; the editor stays where it was
+- **Assumed:** the class's decompiled text is not fetched from the server; no message is shown for it - the Call Stack names the frame
+- [x] Test: `a_frame_without_a_file_is_not_opened`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25, `shop`, JDK 21: Debug shop-batch paused on line 5 of `Nightly.java`; Step Out stopped in `Thread.exit()` and no tab opened - the three tabs stayed, `Nightly.java` in front, no arrow in its gutter; Call Stack listed `Thread.exit()` with its `jdt://` address; Continue ended the session. Not looked at: clicking that frame in Call Stack, another adapter. The address is shown whole in Call Stack, three lines long
+- [x] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0181 · Editor: a module whose entry point is Kotlin is offered a Java Debug that cannot start
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.7
+- **Branch:** batch/v0.24.6
+- **Source:** seen in the app check of FEAT-0197, 2026-12-25: Debug shop-cli started and ended with "The Java language server found no class with a main method for this configuration"
+- **Cause:** every module that has a generated Run got a generated Debug through the Java language server. A module whose `main` is a Kotlin file runs through Maven, but that server does not compile Kotlin and knows no `MainKt`, so its Debug could never start
+- **Scope:** what is read of a module now says when its entry point is a Kotlin file (`Facts::kotlin`), and such a module - or a project without modules - has a Run and a Build but no generated Debug
+- **Assumed:** a Gradle module is not read for its sources (as before), so a Kotlin Gradle application still gets a Debug; no Kotlin debug adapter is added
+- [x] Test: `a_debug_is_made_for_what_a_run_is_made_for` (the Kotlin module)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25, `shop`: the Debug button lists My Nightly, Debug shop-batch and Debug shop-web, no Debug shop-cli; the Run sub menu still has Run shop-cli. Not looked at: a project of one Kotlin module, a Gradle build
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### CR-0123 · Editor: Call Stack names a class without a file by its class, not its address
+- **State:** Completed · **Spec:** docs/tools/editor.md §12
+- **Branch:** batch/v0.24.6
+- **Source:** the owner, 2026-12-25: "shorten the jdt address in Call Stack to the class name"; seen in the app check of BUG-0180, where the row for `Thread.exit()` was three lines of `jdt://contents/…`
+- **Scope:** a frame whose source is an address shows `<class>:<line>` after its name - `java.lang.Thread:1510` for `jdt://contents/java.base/java.lang/Thread.class?…` (`debug::address_class`: what follows the module or jar, without the query and `.class`); the whole address is the row's tooltip. A frame in a file is shown as before
+- [x] Test: `an_address_is_shown_as_its_class`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25, `shop`, JDK 21: after Step Out of `main` the Call Stack row read `Thread.exit()    java.lang.Thread:1510` on one line, and hovering it showed the whole `jdt://` address as its tooltip; no tab opened. Not looked at: a class from a jar, a frame in a file beside it (unchanged code)
+- [x] Docs: spec · CHANGELOG · CHECKLIST
 
 ---
 

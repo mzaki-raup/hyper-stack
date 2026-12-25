@@ -37,6 +37,25 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-25: the gutter arrows, Show Usages, the generated rows, the sub menus and picked goals (batch v0.24.3)
+
+Taken from the debug build of `batch/v0.24.3` the same way (scratch
+`--data-dir`, 1736x900, `magick -colors 256 -depth 8`).
+
+- `editor-usages.png` - new: the `pricing` Rust sample's `main.rs` with
+  the implementations arrows beside both traits and their methods, and
+  Show Usages (Ctrl+Alt+F7) open on `Pricing` with four rows. It takes
+  the README cell `editor-file-structure.png` had; that file is kept.
+- `editor-run-configs.png` - retaken on the `shop` sample: the list's
+  From the Build Files part, with the generated Build shop-core in
+  front as a read-only table and Copy to Edit.
+- `editor-run-toolbar.png` - retaken: the Configuration dropdown with
+  the saved configurations, then the Run and Build sub menus (CR-0119),
+  Run open on its three modules.
+- `editor-maven.png` - retaken: the Maven window with clean and
+  validate picked and Run Selected's tooltip, `mvn clean validate`
+  (FEAT-0194).
+
 ## 2026-12-24: profiles and the expanded tree (FEAT-0189, FEAT-0190)
 
 Retaken from the debug build of `batch/v0.24.1` the same way, on the

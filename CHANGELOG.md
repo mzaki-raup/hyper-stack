@@ -11,7 +11,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Editor: an **arrow in the gutter** beside a class, interface, trait or
+  method that has implementations; a click goes to the implementation,
+  or lists several (FEAT-0191).
+- Editor: **Show Usages** (Ctrl+Alt+F7) lists the usages of the name at
+  the cursor beside it, each with its line of code (FEAT-0192).
+- Editor: **Edit Configurations** lists the Run and Build configurations
+  made from the build files too, to look at, choose or copy (CR-0118).
+- Editor: in a Maven or Gradle project the **Configuration** dropdown
+  groups the configurations made from the build files into a **Run**
+  and a **Build** sub menu; saved ones stay in the list (CR-0119).
+- Editor: the Maven and Gradle window **runs several goals as one
+  command**: click the names to pick them (clean and compile), then
+  Run Selected (FEAT-0194).
 
 ## 0.180.0 — 2026-12-25
 

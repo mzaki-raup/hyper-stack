@@ -922,10 +922,8 @@ impl Debugger {
         self.selected_frame = Some(index);
         self.scopes.clear();
         self.vars.clear();
-        if let Some(p) = frame.path()
-            && frame.line > 0
-        {
-            let path = crate::normalize_path(PathBuf::from(p));
+        if let Some(path) = frame_file(&frame) {
+            let path = crate::normalize_path(path);
             self.stopped_at = Some((path.clone(), frame.line));
             self.actions.push(DebugAction::GoTo {
                 path,
@@ -1709,6 +1707,17 @@ fn run_build(
     rx
 }
 
+/// The file a stack frame is in, when it is one that can be shown: a
+/// frame of a class without a source file here is named by an address
+/// (`jdt://contents/java.base/java.lang/Thread.class?…` from the Java
+/// debugger), and opening that made an empty tab (BUG-0180).
+fn frame_file(frame: &StackFrame) -> Option<PathBuf> {
+    let path = frame
+        .path()
+        .filter(|p| !p.is_empty() && !p.contains("://"))?;
+    (frame.line > 0).then(|| PathBuf::from(path))
+}
+
 #[cfg(test)]
 mod bug52_tests {
     use super::*;
@@ -1719,6 +1728,32 @@ mod bug52_tests {
             "source": { "path": "app.py" }
         }))
         .expect("a stack frame")
+    }
+
+    /// BUG-0180: a frame of a class that has no file here (the JDK's
+    /// `Thread.class`, which the Java debugger names by a `jdt://`
+    /// address) is not a file to open; a frame of a source file is.
+    #[test]
+    fn a_frame_without_a_file_is_not_opened() {
+        let named = |path: &str| -> StackFrame {
+            serde_json::from_value(serde_json::json!({
+                "id": 1, "name": "run", "line": 1575, "column": 1,
+                "source": { "path": path }
+            }))
+            .expect("a stack frame")
+        };
+        assert_eq!(frame_file(&frame(3)), Some(PathBuf::from("app.py")));
+        assert_eq!(
+            frame_file(&named(
+                "jdt://contents/java.base/java.lang/Thread.class?=shop-batch/%3Cjava.lang(Thread.class"
+            )),
+            None
+        );
+        assert_eq!(frame_file(&named("")), None);
+        assert_eq!(frame_file(&frame(0)), None, "a frame without a line");
+        let mut bare = frame(3);
+        bare.source = None;
+        assert_eq!(frame_file(&bare), None);
     }
 
     /// Once a session ends, nothing of its last pause is shown: the Call

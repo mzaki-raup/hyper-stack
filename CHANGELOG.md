@@ -11,7 +11,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+### Fixed
+
+- Editor: stepping into a class that has no source file here (the JDK's `Thread.class` in a Java session) no longer opens an empty Untitled tab; the frame is still listed in Call Stack (BUG-0180)
+- Editor: a Maven module whose entry point is a Kotlin file is no longer offered a generated Debug, which the Java language server could never start; its Run and Build stay (BUG-0181)
 
 ## 0.183.0 — 2026-12-25
 

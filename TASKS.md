@@ -158,7 +158,9 @@ Change Request : CR-0119
 
 ---
 
-## v0.24.4 — In-Progress
+## v0.24.4 — Done 2026-12-25
+
+> **Shipped in:** app v0.182.0, 2026-12-25 (CI run 921 on the branch, release run 922 on `main`)
 
 > The owner, 2026-12-25, while v0.24.3 was being checked: "For java project and other, not only run and build, auto generate also for debug." Asked how a generated Debug should work for Java, the owner chose full in-app debugging. While it was being built the owner added three more: the app opens on Home, nothing is suggested after a dot, and suggestions as one types.
 

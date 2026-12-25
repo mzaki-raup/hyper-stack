@@ -9865,11 +9865,23 @@ fn debug_adapter_table(
                         egui::RichText::new(s.t("settings-editor-lsp-off")).color(theme.text_muted),
                     );
                 } else {
-                    let found = DAP_ON_PATH.with(|c| {
-                        c.borrow_mut().found(&command, &s.runtime, |c| {
-                            hs_dap::adapters::on_path(c).is_some()
+                    // Java's debugger is a plugin beside the Java language
+                    // server, not a program on PATH (FEAT-0193).
+                    let found = if spec.id == "java-debug" {
+                        DAP_ON_PATH.with(|c| {
+                            c.borrow_mut().found("java-debug plugin", &s.runtime, |_| {
+                                hs_lsp::registry::on_path("jdtls")
+                                    .and_then(|exe| hs_lsp::registry::java_debug_plugin(&exe))
+                                    .is_some()
+                            })
                         })
-                    });
+                    } else {
+                        DAP_ON_PATH.with(|c| {
+                            c.borrow_mut().found(&command, &s.runtime, |c| {
+                                hs_dap::adapters::on_path(c).is_some()
+                            })
+                        })
+                    };
                     if found.is_none() {
                         looking_on_path(ui, theme, s);
                     } else if found == Some(true) {

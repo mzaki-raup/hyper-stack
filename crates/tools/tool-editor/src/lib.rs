@@ -3108,6 +3108,13 @@ impl EditorTool {
             cx.toast(ToastLevel::Info, cx.services.t("editor-run-none"));
             return;
         };
+        // A Debug starts a session of the debugger, not a command.
+        if c.kind == hs_core::projects::ConfigKind::Debug {
+            if let Some(launch) = self.debug_launch(&c.id) {
+                self.debug.start(cx.services, launch);
+            }
+            return;
+        }
         // In the editor's own terminal, not a tab of the Terminal
         // activity: running a project is editing work, and changing
         // activity to watch it is what interrupts it.
@@ -5485,6 +5492,9 @@ impl EditorTool {
                     }
                 }
                 lsp::LspAction::Toast(level, text) => cx.toast(level, text),
+                lsp::LspAction::JavaDebug(result) => self
+                    .debug
+                    .java_session(cx.services, result.map(|l| (l.port, l.arguments))),
             }
         }
     }
@@ -5532,6 +5542,20 @@ impl EditorTool {
                 }
                 debug::DebugAction::Open(path) => self.open_path(path, None, cx),
                 debug::DebugAction::Toast(level, text) => cx.toast(level, text),
+                debug::DebugAction::JavaSession { main_class, dir } => {
+                    let s = cx.services;
+                    let root = self.projects[self.active]
+                        .root
+                        .clone()
+                        .unwrap_or_else(|| dir.clone());
+                    if let Err(e) = self.lsp.start_java_debug(&root, main_class, dir) {
+                        let why = s.t(match e {
+                            lsp::JavaDebugError::NoServer => "debug-java-no-server",
+                            lsp::JavaDebugError::NoPlugin => "debug-java-no-plugin",
+                        });
+                        self.debug.java_session(s, Err(why));
+                    }
+                }
             }
         }
     }

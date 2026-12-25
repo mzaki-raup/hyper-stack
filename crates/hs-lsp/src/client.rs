@@ -178,11 +178,14 @@ pub struct Client {
 impl Client {
     /// Start `command args…` for the project at `root`. Events go to
     /// `events`; `wake` is called after each so the UI repaints.
+    /// `options` is the server's own `initializationOptions`, when it
+    /// takes any (the Java server's `bundles`).
     pub fn spawn(
         name: &str,
         command: &Path,
         args: &[String],
         root: &Path,
+        options: Option<Value>,
         events: mpsc::Sender<Event>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> std::io::Result<Self> {
@@ -202,7 +205,16 @@ impl Client {
         let stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take();
-        let client = Self::from_streams(name, stdout, stdin, Some(child), root, events, wake);
+        let client = Self::from_streams(
+            name,
+            stdout,
+            stdin,
+            Some(child),
+            root,
+            options,
+            events,
+            wake,
+        );
         if let Some(err) = stderr {
             let inner = client.inner.clone();
             std::thread::Builder::new()
@@ -224,12 +236,14 @@ impl Client {
 
     /// A client over any pair of streams (tests use an in-process pipe).
     /// `initialize` is sent at once.
+    #[allow(clippy::too_many_arguments)] // reason: a constructor over two streams and two sinks
     pub fn from_streams(
         name: &str,
         reader: impl Read + Send + 'static,
         writer: impl Write + Send + 'static,
         child: Option<Child>,
         root: &Path,
+        options: Option<Value>,
         events: mpsc::Sender<Event>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
@@ -254,7 +268,7 @@ impl Client {
                 .spawn(move || reader_loop(inner, reader))
                 .expect("spawn reader thread");
         }
-        client.initialize(root);
+        client.initialize(root, options);
         client
     }
 
@@ -274,13 +288,13 @@ impl Client {
         self.inner.caps.lock().unwrap().position_encoding
     }
 
-    fn initialize(&self, root: &Path) {
+    fn initialize(&self, root: &Path, options: Option<Value>) {
         let root_uri = crate::uri::from_path(root);
         let name = root
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        let params = json!({
+        let mut params = json!({
             "processId": std::process::id(),
             "clientInfo": {"name": "HyperStack", "version": env!("CARGO_PKG_VERSION")},
             "rootUri": root_uri,
@@ -320,6 +334,9 @@ impl Client {
             },
             "trace": "off"
         });
+        if let Some(options) = options {
+            params["initializationOptions"] = options;
+        }
         let inner = self.inner.clone();
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         self.inner.pending.lock().unwrap().insert(
@@ -521,6 +538,16 @@ impl Client {
 
     /// Ask the server to stop: `shutdown`, then `exit` once it answers;
     /// the process is killed if it is still there after a moment.
+    /// `workspace/executeCommand`: one of the commands the server (or a
+    /// plugin loaded into it) offers, with its arguments.
+    pub fn execute_command(&self, command: &str, arguments: Value, cb: Callback) {
+        self.request(
+            "workspace/executeCommand",
+            json!({"command": command, "arguments": arguments}),
+            cb,
+        );
+    }
+
     pub fn shutdown(&self) {
         if matches!(self.state(), State::Dead | State::Stopping) {
             return;
@@ -861,10 +888,14 @@ mod tests {
                 w.write_all(&body).unwrap();
                 w.flush().unwrap();
             };
+            let mut options = Value::Null;
             while let Some(body) = read_frame(&mut reader) {
                 let msg: Value = serde_json::from_slice(&body).unwrap();
                 let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
                 let id = msg.get("id").cloned();
+                if method == "initialize" {
+                    options = msg["params"]["initializationOptions"].clone();
+                }
                 match method {
                     "initialize" => send(
                         &mut to_client,
@@ -891,6 +922,15 @@ mod tests {
                         &mut to_client,
                         json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": "boom"}}),
                     ),
+                    // Answers with what it was asked and what it was
+                    // started with.
+                    "workspace/executeCommand" => {
+                        send(
+                            &mut to_client,
+                            json!({"jsonrpc": "2.0", "id": id, "result": {
+                                "asked": msg["params"], "options": options}}),
+                        );
+                    }
                     "shutdown" => {
                         send(
                             &mut to_client,
@@ -909,6 +949,41 @@ mod tests {
         });
     }
 
+    /// FEAT-0193: a server is started with its options (the Java
+    /// server's bundles) and runs a command of its own when asked.
+    #[test]
+    fn a_server_gets_its_options_and_runs_a_command() {
+        let (server_reads, client_writes) = std::io::pipe().unwrap();
+        let (client_reads, server_writes) = std::io::pipe().unwrap();
+        fake_server(server_reads, server_writes);
+        let (tx, _rx) = channel();
+        let client = Client::from_streams(
+            "fake",
+            client_reads,
+            client_writes,
+            None,
+            Path::new("."),
+            Some(json!({"bundles": ["debug.jar"]})),
+            tx,
+            Arc::new(|| {}),
+        );
+        let (ctx, crx) = channel();
+        client.execute_command(
+            "vscode.java.startDebugSession",
+            json!([]),
+            Box::new(move |r| {
+                let _ = ctx.send(r);
+            }),
+        );
+        let got = crx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(got["options"], json!({"bundles": ["debug.jar"]}));
+        assert_eq!(
+            got["asked"],
+            json!({"command": "vscode.java.startDebugSession", "arguments": []})
+        );
+        client.shutdown();
+    }
+
     #[test]
     fn client_initialises_syncs_and_answers_requests() {
         let (server_reads, client_writes) = std::io::pipe().unwrap();
@@ -921,6 +996,7 @@ mod tests {
             client_writes,
             None,
             Path::new("."),
+            None,
             tx,
             Arc::new(|| {}),
         );

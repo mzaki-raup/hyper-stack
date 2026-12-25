@@ -116,6 +116,8 @@ type ModelRead = (
     Vec<(PathBuf, Mark)>,
     Vec<(PathBuf, crate::runconfigs::Facts)>,
     crate::runconfigs::Found,
+    // The debug configurations the folder's own files imply.
+    Vec<hs_dap::adapters::LaunchConfig>,
 );
 
 /// The state of the tool windows of one editor tab.
@@ -679,13 +681,15 @@ impl EditorTool {
             self.tw.model_job = None;
             self.tw.model_dirty = root.is_some();
             self.rb.facts.clear();
+            self.rb.root_launches.clear();
             self.rb.found = Default::default();
             self.rb.model_gen += 1;
         }
-        if let Some((model, marks, facts, found)) =
+        if let Some((model, marks, facts, found, launches)) =
             self.tw.model_job.as_ref().and_then(Offload::take)
         {
             self.tw.model_job = None;
+            self.rb.root_launches = launches;
             self.rb.facts = facts;
             self.rb.found = found;
             self.rb.model_gen += 1;
@@ -720,7 +724,8 @@ impl EditorTool {
                     .as_ref()
                     .map(crate::runconfigs::found)
                     .unwrap_or_default();
-                (model, marks, facts, found)
+                let launches = hs_dap::adapters::generated(&root, None);
+                (model, marks, facts, found, launches)
             }));
         }
     }

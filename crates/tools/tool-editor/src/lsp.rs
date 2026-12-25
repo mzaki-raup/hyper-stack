@@ -76,6 +76,89 @@ pub enum LspAction {
         enc: Encoding,
     },
     Toast(ToastLevel, String),
+    /// The Java server answered a request for a debug session
+    /// (FEAT-0193): where its debug server listens and what to launch,
+    /// or why not, as a sentence for the user.
+    JavaDebug(Result<JavaLaunch, String>),
+}
+
+/// What a Java debug session is started with: the port the language
+/// server's debug plugin listens on, and the `launch` arguments it
+/// needs - the main class, its project and the class path, which only
+/// the language server knows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JavaLaunch {
+    pub port: u16,
+    pub arguments: serde_json::Map<String, Value>,
+}
+
+/// Why a Java debug session could not be asked for at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JavaDebugError {
+    /// No Java language server is running for the project yet.
+    NoServer,
+    /// The server runs without Microsoft's debug plugin.
+    NoPlugin,
+}
+
+/// Why the Java server could not give a debug session.
+#[derive(Debug)]
+enum JavaDebugFail {
+    NoMainClass,
+    Server(String),
+}
+
+/// The main class to debug, with its project, from the server's answer
+/// to `vscode.java.resolveMainClass`: the one named `want`, else the
+/// first whose file is under `dir` (a module's folder).
+fn pick_main_class(found: &Value, want: Option<&str>, dir: &Path) -> Option<(String, String)> {
+    let norm = |p: &str| p.replace('\\', "/").to_lowercase();
+    let dir = format!("{}/", norm(&dir.to_string_lossy()).trim_end_matches('/'));
+    let entries: Vec<(&str, &str, &str)> = found
+        .as_array()?
+        .iter()
+        .filter_map(|e| {
+            Some((
+                e.get("mainClass")?.as_str()?,
+                e.get("projectName").and_then(Value::as_str).unwrap_or(""),
+                e.get("filePath").and_then(Value::as_str).unwrap_or(""),
+            ))
+        })
+        .collect();
+    let hit = match want {
+        Some(w) => entries.iter().find(|(class, _, _)| *class == w),
+        None => entries
+            .iter()
+            .find(|(_, _, file)| norm(file).starts_with(&dir)),
+    }?;
+    Some((hit.0.to_string(), hit.1.to_string()))
+}
+
+/// The `launch` arguments of a Java debug session: `paths` is the
+/// server's answer to `vscode.java.resolveClasspath`, the module path
+/// and the class path.
+fn java_launch_arguments(
+    class: &str,
+    project: &str,
+    paths: &Value,
+    dir: &Path,
+) -> serde_json::Map<String, Value> {
+    let list = |i: usize| {
+        paths
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([]))
+    };
+    let mut a = serde_json::Map::new();
+    a.insert("type".into(), "java".into());
+    a.insert("request".into(), "launch".into());
+    a.insert("mainClass".into(), class.into());
+    a.insert("projectName".into(), project.into());
+    a.insert("modulePaths".into(), list(0));
+    a.insert("classPaths".into(), list(1));
+    a.insert("cwd".into(), dir.to_string_lossy().into());
+    a.insert("console".into(), "internalConsole".into());
+    a
 }
 
 /// What the status bar says about the active file's language server.
@@ -290,6 +373,10 @@ struct Server {
     error: Option<String>,
     /// Running `$/progress` tokens and their last message.
     progress: BTreeMap<String, String>,
+    /// The Java server was started with Microsoft's debug plugin.
+    debug_plugin: bool,
+    /// The user was told this server cannot read the JDK (BUG-0178).
+    jdk_warned: bool,
 }
 
 struct DocSync {
@@ -317,6 +404,9 @@ struct Completion {
     /// First visible row of the list.
     scroll: usize,
     enc: Encoding,
+    /// The file's own words, offered when the server has nothing
+    /// (FEAT-0195).
+    words: Vec<CompletionItem>,
 }
 
 struct HoverPopup {
@@ -336,6 +426,7 @@ struct HoverPending {
 }
 
 enum Reply {
+    JavaDebug(Result<JavaLaunch, JavaDebugFail>),
     Completion {
         seq: u64,
         result: Result<Value, RpcError>,
@@ -363,7 +454,10 @@ enum Reply {
         popup: Option<PathBuf>,
     },
     /// The usages popup's rows, read off the UI thread.
-    Usages { path: PathBuf, rows: Vec<UsageRow> },
+    Usages {
+        path: PathBuf,
+        rows: Vec<UsageRow>,
+    },
     /// Whether one gutter candidate has implementations.
     ImplMark {
         seq: u64,
@@ -604,8 +698,17 @@ impl Lsp {
         let key = format!("{}@{}", spec.id, root.display());
         if !self.servers.contains_key(&key) {
             let (tx, rx) = mpsc::channel();
+            // The Java server starts debug sessions once Microsoft's
+            // plugin is loaded into it as a bundle (FEAT-0193).
+            let plugin = (spec.id == "jdtls")
+                .then(|| hs_lsp::registry::java_debug_plugin(&exe))
+                .flatten();
+            let options = plugin
+                .as_ref()
+                .map(|jar| serde_json::json!({"bundles": [jar.to_string_lossy()]}));
+            let debug_plugin = plugin.is_some();
             let (exe, args) = hs_lsp::registry::launch(&exe, &spec.args, &root, &self.state);
-            match Client::spawn(&spec.id, &exe, &args, &root, tx, self.wake.clone()) {
+            match Client::spawn(&spec.id, &exe, &args, &root, options, tx, self.wake.clone()) {
                 Ok(client) => {
                     tracing::info!("started {} for {}", spec.id, root.display());
                     self.servers.insert(
@@ -617,6 +720,8 @@ impl Lsp {
                             ready: false,
                             error: None,
                             progress: BTreeMap::new(),
+                            debug_plugin,
+                            jdk_warned: false,
                         },
                     );
                 }
@@ -767,6 +872,16 @@ impl Lsp {
             Event::Diagnostics {
                 uri, diagnostics, ..
             } => {
+                // A Java server older than the JDK knows none of its
+                // classes: nothing completes after a dot and every type
+                // is an error. Say so once, with what to do (BUG-0178).
+                if !srv.jdk_warned && diagnostics.iter().any(|d| jdk_unreadable(&d.message)) {
+                    srv.jdk_warned = true;
+                    self.actions.push(LspAction::Toast(
+                        ToastLevel::Warning,
+                        s.t("editor-java-jdk-unreadable"),
+                    ));
+                }
                 if let Some(path) = hs_lsp::uri::to_path(&uri) {
                     let path = crate::normalize_path(path);
                     let enc = srv.client.encoding();
@@ -863,6 +978,9 @@ impl Lsp {
                         items.truncate(MAX_ITEMS * 4);
                         let c = self.completion.as_mut().expect("checked above");
                         c.loading = false;
+                        if items.is_empty() {
+                            items = std::mem::take(&mut c.words);
+                        }
                         c.items = items;
                         c.is_incomplete = incomplete;
                         c.selected = 0;
@@ -870,7 +988,9 @@ impl Lsp {
                     }
                     Err(e) => {
                         tracing::debug!("completion: {e}");
-                        self.completion = None;
+                        let c = self.completion.as_mut().expect("checked above");
+                        c.loading = false;
+                        c.items = std::mem::take(&mut c.words);
                     }
                 }
             }
@@ -932,6 +1052,13 @@ impl Lsp {
                     .actions
                     .push(LspAction::Toast(ToastLevel::Warning, e.message)),
             },
+            Reply::JavaDebug(result) => {
+                self.actions
+                    .push(LspAction::JavaDebug(result.map_err(|e| match e {
+                        JavaDebugFail::NoMainClass => s.t("debug-java-no-main"),
+                        JavaDebugFail::Server(text) => text,
+                    })));
+            }
             Reply::Usages { path, rows } => {
                 if rows.is_empty() {
                     self.actions.push(LspAction::Toast(
@@ -1137,6 +1264,76 @@ impl Lsp {
     }
 
     /// What the tool has to do (opened files, edits, toasts).
+    /// Ask the Java server of the project at `root` for a debug session
+    /// of `main_class`, or of the first main class under `dir` when none
+    /// is named. The answer comes as [`LspAction::JavaDebug`]: the server
+    /// names the class's project, resolves its class path and starts its
+    /// debug server on a port.
+    pub fn start_java_debug(
+        &mut self,
+        root: &Path,
+        main_class: Option<String>,
+        dir: PathBuf,
+    ) -> Result<(), JavaDebugError> {
+        let srv = self
+            .servers
+            .get(&format!("jdtls@{}", root.display()))
+            .ok_or(JavaDebugError::NoServer)?;
+        if !srv.debug_plugin {
+            return Err(JavaDebugError::NoPlugin);
+        }
+        let client = srv.client.clone();
+        let tx = self.reply_tx.clone();
+        let wake = self.wake.clone();
+        let done: Arc<dyn Fn(Result<JavaLaunch, JavaDebugFail>) + Send + Sync> =
+            Arc::new(move |r| {
+                let _ = tx.send(Reply::JavaDebug(r));
+                wake();
+            });
+        let server = |e: RpcError| JavaDebugFail::Server(e.to_string());
+        let c = client.clone();
+        client.execute_command(
+            "vscode.java.resolveMainClass",
+            serde_json::json!([]),
+            Box::new(move |r| {
+                let found = match r {
+                    Ok(v) => v,
+                    Err(e) => return done(Err(server(e))),
+                };
+                let Some((class, project)) = pick_main_class(&found, main_class.as_deref(), &dir)
+                else {
+                    return done(Err(JavaDebugFail::NoMainClass));
+                };
+                let c2 = c.clone();
+                c.execute_command(
+                    "vscode.java.resolveClasspath",
+                    serde_json::json!([class, project]),
+                    Box::new(move |r| {
+                        let paths = match r {
+                            Ok(v) => v,
+                            Err(e) => return done(Err(server(e))),
+                        };
+                        let arguments = java_launch_arguments(&class, &project, &paths, &dir);
+                        c2.execute_command(
+                            "vscode.java.startDebugSession",
+                            serde_json::json!([]),
+                            Box::new(move |r| {
+                                done(match r {
+                                    Ok(v) => match v.as_u64().and_then(|p| u16::try_from(p).ok()) {
+                                        Some(port) => Ok(JavaLaunch { port, arguments }),
+                                        None => Err(JavaDebugFail::Server(v.to_string())),
+                                    },
+                                    Err(e) => Err(server(e)),
+                                });
+                            }),
+                        );
+                    }),
+                );
+            }),
+        );
+        Ok(())
+    }
+
     pub fn take_actions(&mut self) -> Vec<LspAction> {
         std::mem::take(&mut self.actions)
     }
@@ -1225,20 +1422,40 @@ impl Lsp {
             return;
         }
         self.flush(path, buf);
-        let Some(client) = self.client_for(path) else {
-            return;
-        };
-        if !client.capabilities().completion {
-            return;
-        }
-        let enc = client.encoding();
         let head = cursors.primary().head;
         let anchor = match trigger {
             Some(_) => head,
             None => word_start(buf, head),
         };
+        // The file's own words: all there is without a server, and what
+        // is offered when the server answers with nothing. Not after a
+        // trigger character - a word of the file is not a member.
+        let words = match trigger {
+            Some(_) => Vec::new(),
+            None => word_items(buf, anchor, head),
+        };
         self.seq += 1;
         let seq = self.seq;
+        let Some(client) = self
+            .client_for(path)
+            .filter(|c| c.capabilities().completion)
+        else {
+            self.completion = (!words.is_empty()).then(|| Completion {
+                path: path.to_path_buf(),
+                anchor,
+                seq,
+                loading: false,
+                is_incomplete: false,
+                items: words,
+                filtered: Vec::new(),
+                selected: 0,
+                scroll: 0,
+                enc: Encoding::Utf16,
+                words: Vec::new(),
+            });
+            return;
+        };
+        let enc = client.encoding();
         let tx = self.reply_tx.clone();
         let wake = self.wake.clone();
         client.completion(
@@ -1267,6 +1484,7 @@ impl Lsp {
             selected: 0,
             scroll: 0,
             enc,
+            words,
         });
     }
 
@@ -1812,14 +2030,40 @@ impl Lsp {
         resp: &EditorResponse,
     ) {
         let Some(path) = path.filter(|p| self.has_server(p)) else {
-            view.popup_open = false;
-            self.completion = None;
             self.usages = None;
             self.hover = None;
             self.hover_pending = None;
-            if let Some(p) = path {
-                self.diagnostic_tooltip(ui, p, buf, resp);
+            let Some(p) = path else {
+                view.popup_open = false;
+                self.completion = None;
+                return;
+            };
+            // No language server: the list holds the file's own words.
+            if let Some(t) = &resp.typed {
+                if !t.chars().all(Buffer::is_word_char) {
+                    self.completion = None;
+                } else if self.completion.is_none() && self.complete_on_type {
+                    self.request_completion(p, buf, cursors, None);
+                }
+            } else if resp.changed
+                && self
+                    .completion
+                    .as_ref()
+                    .is_some_and(|c| cursors.primary().head < c.anchor)
+            {
+                self.completion = None;
             }
+            if resp.clicked {
+                self.completion = None;
+            }
+            self.completion_keys(p, buf, cursors, view, resp);
+            self.refilter(buf, cursors);
+            view.popup_open = self
+                .completion
+                .as_ref()
+                .is_some_and(|c| !c.filtered.is_empty());
+            self.completion_popup(ui, s, theme, view);
+            self.diagnostic_tooltip(ui, p, buf, resp);
             return;
         };
         // Typing: trigger or refine completion; any edit closes hover.
@@ -1931,6 +2175,35 @@ impl Lsp {
                 s.t("editor-navigate-unsupported"),
             ));
         }
+        self.completion_keys(path, buf, cursors, view, resp);
+        if self.hover.as_ref().is_some_and(|h| h.sticky)
+            && (resp.popup_keys.contains(&egui::Key::Escape)
+                || ui.input(|i| i.key_pressed(egui::Key::Escape)))
+        {
+            self.hover = None;
+        }
+        self.refilter(buf, cursors);
+        view.popup_open = self.usages.is_some()
+            || self
+                .completion
+                .as_ref()
+                .is_some_and(|c| !c.filtered.is_empty() || c.loading);
+        self.completion_popup(ui, s, theme, view);
+        self.hover_logic(ui, s, theme, path, buf, resp);
+        self.diagnostic_tooltip(ui, path, buf, resp);
+        self.rename_modal(ui, s, buf);
+    }
+
+    /// The completion list's own frame work: a cursor that left its line
+    /// closes it, then the keys the view handed over while it was open.
+    fn completion_keys(
+        &mut self,
+        path: &Path,
+        buf: &mut Buffer,
+        cursors: &mut Cursors,
+        view: &mut EditorView,
+        resp: &EditorResponse,
+    ) {
         // A cursor that left the completion's line closes it.
         if let Some(c) = &self.completion {
             let head = cursors.primary().head;
@@ -1974,22 +2247,6 @@ impl Lsp {
         if let Some(i) = accept {
             self.accept_completion(i, buf, cursors, view);
         }
-        if self.hover.as_ref().is_some_and(|h| h.sticky)
-            && (resp.popup_keys.contains(&egui::Key::Escape)
-                || ui.input(|i| i.key_pressed(egui::Key::Escape)))
-        {
-            self.hover = None;
-        }
-        self.refilter(buf, cursors);
-        view.popup_open = self.usages.is_some()
-            || self
-                .completion
-                .as_ref()
-                .is_some_and(|c| !c.filtered.is_empty() || c.loading);
-        self.completion_popup(ui, s, theme, view);
-        self.hover_logic(ui, s, theme, path, buf, resp);
-        self.diagnostic_tooltip(ui, path, buf, resp);
-        self.rename_modal(ui, s, buf);
     }
 
     /// The usages popup beside the cursor: a heading, then a row a usage -
@@ -2768,6 +3025,62 @@ fn word_start(buf: &Buffer, at: usize) -> usize {
     }
 }
 
+/// The most words of a file the completion list is given.
+const MAX_WORDS: usize = 400;
+/// How far from the cursor a file's words are read, each way.
+const WORD_REACH: usize = 200_000;
+
+/// The file's own words as completion items (FEAT-0195): every name of
+/// three characters or more that starts with a letter or `_`, once, the
+/// nearest the cursor first - except the word being typed, which lies
+/// between `anchor` and `head`.
+fn word_items(buf: &Buffer, anchor: usize, head: usize) -> Vec<CompletionItem> {
+    let from = anchor.saturating_sub(WORD_REACH);
+    let to = (head + WORD_REACH).min(buf.len_chars());
+    let text = buf.slice(from, to);
+    let mut found: Vec<(usize, &str)> = Vec::new();
+    let mut start: Option<(usize, usize)> = None; // (byte, char) of a word
+    for (at, (byte, c)) in (from..).zip(text.char_indices().chain([(text.len(), ' ')])) {
+        match (Buffer::is_word_char(c), start) {
+            (true, None) => start = Some((byte, at)),
+            (false, Some((b, ch))) => {
+                start = None;
+                let word = &text[b..byte];
+                if ch != anchor
+                    && at - ch >= 3
+                    && word.starts_with(|c: char| c.is_alphabetic() || c == '_')
+                {
+                    found.push((ch.abs_diff(head), word));
+                }
+            }
+            _ => {}
+        }
+    }
+    found.sort_by_key(|(far, _)| *far);
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|(_, word)| seen.insert(*word));
+    found.truncate(MAX_WORDS);
+    found
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, (_, word))| {
+            serde_json::from_value(serde_json::json!({
+                "label": word,
+                "kind": 1,
+                "sortText": format!("{i:04}"),
+            }))
+            .ok()
+        })
+        .collect()
+}
+
+/// A Java server's diagnostic that says it cannot read the JDK it was
+/// given: it is older than that JDK (BUG-0178).
+fn jdk_unreadable(message: &str) -> bool {
+    message.contains("java.lang.Object cannot be resolved")
+        || message.contains("Unbound classpath container: 'JRE System Library")
+}
+
 fn is_subsequence(needle: &str, hay: &str) -> bool {
     let mut it = hay.chars();
     needle.chars().all(|c| it.any(|h| h == c))
@@ -3047,6 +3360,72 @@ mod tests {
         assert_eq!(word_start(&buf, 4), 4, "at its start");
         assert_eq!(word_start(&buf, 12), 12, "after a space");
         assert_eq!(word_start(&buf, 0), 0);
+    }
+
+    /// FEAT-0195: a file without a language server, or a server with
+    /// nothing to say, still completes from the file's own words.
+    #[test]
+    fn a_files_own_words_are_offered_nearest_first_and_once() {
+        let buf = Buffer::from_text("let total = price_of(sku);\nlet tax = total * to\n");
+        let head = buf.len_chars() - 1;
+        let labels: Vec<String> = word_items(&buf, head - 2, head)
+            .into_iter()
+            .map(|i| i.label)
+            .collect();
+        assert_eq!(labels, ["total", "tax", "let", "sku", "price_of"]);
+        assert!(
+            !labels.contains(&"to".to_string()),
+            "not the word being typed"
+        );
+        assert!(word_items(&Buffer::from_text("a b 12 x9"), 0, 0).is_empty());
+    }
+
+    /// BUG-0178: the two things a Java server says when the JDK is newer
+    /// than it can read - and nothing else is taken for one.
+    #[test]
+    fn a_java_server_that_cannot_read_the_jdk_is_recognised() {
+        assert!(jdk_unreadable(
+            "The type java.lang.Object cannot be resolved. It is indirectly referenced from required .class files"
+        ));
+        assert!(jdk_unreadable(
+            "Unbound classpath container: 'JRE System Library [J2SE-1.5]' in project 'shop-core'"
+        ));
+        assert!(!jdk_unreadable("SpringApplication cannot be resolved"));
+    }
+
+    /// FEAT-0193: the class to debug is the one a configuration names,
+    /// else the first the server found under the module's folder.
+    #[test]
+    fn the_main_class_to_debug_is_the_named_one_or_the_modules_first() {
+        let found = serde_json::json!([
+            {"mainClass": "shop.batch.Nightly", "projectName": "shop-batch",
+             "filePath": "D:\\shop\\batch\\src\\main\\java\\shop\\batch\\Nightly.java"},
+            {"mainClass": "shop.web.WebApp", "projectName": "shop-web",
+             "filePath": "D:\\shop\\web\\src\\main\\java\\shop\\web\\WebApp.java"},
+        ]);
+        let pick = |want: Option<&str>, dir: &str| {
+            pick_main_class(&found, want, Path::new(dir)).map(|(c, p)| format!("{c} in {p}"))
+        };
+        assert_eq!(
+            pick(None, "D:/shop/web").as_deref(),
+            Some("shop.web.WebApp in shop-web")
+        );
+        assert_eq!(
+            pick(Some("shop.batch.Nightly"), "D:/shop/web").as_deref(),
+            Some("shop.batch.Nightly in shop-batch")
+        );
+        assert_eq!(pick(None, "D:/shop/core"), None);
+        assert_eq!(pick(Some("shop.Missing"), "D:/shop/web"), None);
+        let args = java_launch_arguments(
+            "shop.web.WebApp",
+            "shop-web",
+            &serde_json::json!([[], ["D:/shop/web/target/classes"]]),
+            Path::new("D:/shop/web"),
+        );
+        assert_eq!(args["mainClass"], "shop.web.WebApp");
+        assert_eq!(args["projectName"], "shop-web");
+        assert_eq!(args["classPaths"][0], "D:/shop/web/target/classes");
+        assert_eq!(args["modulePaths"], serde_json::json!([]));
     }
 
     #[test]

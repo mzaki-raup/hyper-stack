@@ -62,14 +62,17 @@ pub struct ProjectEntry {
     pub config: String,
 }
 
-/// Whether a configuration runs the program or builds it; it decides the
-/// mark it wears and whether a web application's address is watched for.
+/// Whether a configuration runs the program, builds it or debugs it; it
+/// decides the mark it wears and whether a web application's address is
+/// watched for. A saved configuration is a Run or a Build; a Debug is
+/// made from the project's files (FEAT-0193).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ConfigKind {
     #[default]
     Run,
     Build,
+    Debug,
 }
 
 /// A run configuration the user saved: a command, where it runs and what

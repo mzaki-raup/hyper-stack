@@ -36,6 +36,11 @@ pub(crate) struct RunBar {
     cache: Option<(u64, Arc<Vec<Config>>)>,
     /// What each module's files say about running it.
     pub facts: Vec<(PathBuf, Facts)>,
+    /// The debug configurations the folder's own files imply (a Cargo
+    /// package, a Go module), read with the modules off the UI thread.
+    pub root_launches: Vec<hs_dap::adapters::LaunchConfig>,
+    /// What the debugger starts for each Debug of the list, by its id.
+    launches: Vec<(String, hs_dap::adapters::LaunchConfig)>,
     /// The profiles the build's files name.
     pub found: Found,
     /// Bumped when the build's modules are read again.
@@ -116,6 +121,7 @@ fn mark(kind: ConfigKind, file: bool, theme: &Theme) -> Mark {
     match kind {
         ConfigKind::Run => Mark::glyph(ph::PLAY, Some(theme.success)),
         ConfigKind::Build => Mark::glyph(ph::HAMMER, Some(theme.warning)),
+        ConfigKind::Debug => Mark::glyph(ph::BUG, Some(theme.error)),
     }
 }
 
@@ -129,19 +135,20 @@ fn label(s: &Services, c: &Config) -> String {
         (CURRENT_FILE, _) => "editor-config-file",
         (_, ConfigKind::Run) => "editor-config-run",
         (_, ConfigKind::Build) => "editor-config-build",
+        (_, ConfigKind::Debug) => "editor-config-debug",
     };
     s.i18n.t_args(key, &[("name", &c.name)])
 }
 
 /// The dropdown's rows: the ones listed in it directly, then the sub
-/// menus, Run before Build. A Maven or Gradle build has a Run and a
-/// Build for every module, so what its build files imply goes into a
-/// sub menu a kind (CR-0119); the file in front and the saved ones stay
+/// menus, Run, Build, Debug. A Maven or Gradle build has a Run, a Build
+/// and a Debug for every module, so what its build files imply goes
+/// into a sub menu a kind (CR-0119, FEAT-0193); the file in front and the saved ones stay
 /// in the list itself, and so does everything of another project.
 fn menu_rows(list: &[Config], grouped: bool) -> (Vec<&Config>, Vec<(ConfigKind, Vec<&Config>)>) {
     let direct = |c: &&Config| !grouped || c.saved || c.id == CURRENT_FILE;
     let top = list.iter().filter(direct).collect();
-    let groups = [ConfigKind::Run, ConfigKind::Build]
+    let groups = [ConfigKind::Run, ConfigKind::Build, ConfigKind::Debug]
         .into_iter()
         .map(|k| {
             let rows: Vec<&Config> = list.iter().filter(|c| !direct(c) && c.kind == k).collect();
@@ -174,6 +181,7 @@ impl EditorTool {
             root.hash(&mut h);
             file.hash(&mut h);
             self.rb.model_gen.hash(&mut h);
+            self.rb.root_launches.len().hash(&mut h);
             entry.as_ref().map(|e| (&e.run, &e.configs)).hash(&mut h);
             project
                 .as_ref()
@@ -191,6 +199,7 @@ impl EditorTool {
         }
         let st = s.settings.read();
         let mut out = Vec::new();
+        let mut launches = Vec::new();
         if let Some(path) = &file
             && let Some((cwd, command)) =
                 crate::run_plan_with(path, root.as_deref(), project.as_ref(), &st.editor)
@@ -235,7 +244,25 @@ impl EditorTool {
                     &run,
                 ));
             }
+            // A folder that is no project still debugs the file in front.
+            let model = self
+                .tw
+                .model()
+                .filter(|m| m.root.dir == *r)
+                .map(|m| m.as_ref());
+            for (config, launch) in runconfigs::generated_debug(
+                r,
+                project.as_ref(),
+                model,
+                &self.rb.facts,
+                &self.rb.root_launches,
+                file.as_deref(),
+            ) {
+                launches.push((config.id.clone(), launch));
+                out.push(config);
+            }
         }
+        self.rb.launches = launches;
         let list = Arc::new(out);
         self.rb.cache = Some((key, list.clone()));
         list
@@ -328,6 +355,7 @@ impl EditorTool {
                         let name = s.t(match kind {
                             ConfigKind::Run => "editor-config-group-run",
                             ConfigKind::Build => "editor-config-group-build",
+                            ConfigKind::Debug => "editor-config-group-debug",
                         });
                         hs_ui::form::mark_menu_button(ui, mark(kind, false, &theme), name, |ui| {
                             for c in rows {
@@ -354,6 +382,9 @@ impl EditorTool {
             .tip(sel.command.clone());
         }
         let run_tip = match &selected {
+            Some(c) if c.kind == ConfigKind::Debug => s
+                .i18n
+                .t_args("editor-run-debug-tip", &[("what", &c.command)]),
             Some(c) => s.i18n.t_args("editor-run-tip", &[("command", &c.command)]),
             None => s.t("editor-run-none"),
         };
@@ -410,6 +441,16 @@ impl EditorTool {
         if edit {
             self.edit_configs(cx);
         }
+    }
+
+    /// What the debugger is started with for the Debug configuration
+    /// `id` of the list.
+    pub(crate) fn debug_launch(&self, id: &str) -> Option<hs_dap::adapters::LaunchConfig> {
+        self.rb
+            .launches
+            .iter()
+            .find(|(i, _)| i == id)
+            .map(|(_, l)| l.clone())
     }
 
     /// Stop what Run started: the debug session when there is one, else
@@ -610,6 +651,7 @@ impl EditorTool {
                                 let kind = match c.kind {
                                     ConfigKind::Run => s.t("editor-run"),
                                     ConfigKind::Build => s.t("editor-build"),
+                                    ConfigKind::Debug => s.t("debug-button"),
                                 };
                                 let folder = c.cwd.to_string_lossy();
                                 let env = c
@@ -637,14 +679,24 @@ impl EditorTool {
                                 }
                                 hs_ui::form::detail_table(ui, &theme, "run-config-generated", rows);
                                 ui.add_space(hs_ui::form::ROW_GAP);
-                                copy = hs_ui::form::button(
-                                    ui,
-                                    &theme,
-                                    ph::COPY,
-                                    &s.t("editor-configs-copy-edit"),
-                                )
-                                .tip(s.t("editor-configs-copy-edit-tip"))
-                                .clicked();
+                                // A Debug is not a command to change: it
+                                // is changed in debug.json.
+                                let debug = c.kind == ConfigKind::Debug;
+                                copy = ui
+                                    .add_enabled(!debug, |ui: &mut egui::Ui| {
+                                        hs_ui::form::button(
+                                            ui,
+                                            &theme,
+                                            ph::COPY,
+                                            &s.t("editor-configs-copy-edit"),
+                                        )
+                                    })
+                                    .tip(s.t(if debug {
+                                        "editor-configs-copy-debug-tip"
+                                    } else {
+                                        "editor-configs-copy-edit-tip"
+                                    }))
+                                    .clicked();
                             });
                             if copy {
                                 let c = &d.generated[i];
@@ -734,6 +786,7 @@ impl EditorTool {
                                 let kind_name = |k: ConfigKind| match k {
                                     ConfigKind::Run => s.t("editor-run"),
                                     ConfigKind::Build => s.t("editor-build"),
+                                    ConfigKind::Debug => s.t("debug-button"),
                                 };
                                 hs_ui::form::mark_combo(
                                     ui,
@@ -923,18 +976,21 @@ mod tests {
             c("gen:run:web", ConfigKind::Run, false),
             c("gen:build:", ConfigKind::Build, false),
             c("gen:build:web", ConfigKind::Build, false),
+            c("gen:debug:web", ConfigKind::Debug, false),
         ];
         let ids = |rows: &[&Config]| rows.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
         let (top, groups) = menu_rows(&list, true);
         assert_eq!(ids(&top), [CURRENT_FILE, "mine"]);
-        assert_eq!(groups.len(), 2);
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[2].0, ConfigKind::Debug);
+        assert_eq!(ids(&groups[2].1), ["gen:debug:web"]);
         assert_eq!(groups[0].0, ConfigKind::Run);
         assert_eq!(ids(&groups[0].1), ["gen:run:web"]);
         assert_eq!(groups[1].0, ConfigKind::Build);
         assert_eq!(ids(&groups[1].1), ["gen:build:", "gen:build:web"]);
         // Another project's list is as it was: every row in the list.
         let (top, groups) = menu_rows(&list, false);
-        assert_eq!(top.len(), 5);
+        assert_eq!(top.len(), 6);
         assert!(groups.is_empty());
     }
 

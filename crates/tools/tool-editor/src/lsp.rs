@@ -34,6 +34,12 @@ const HOVER_DWELL: Duration = Duration::from_millis(550);
 /// Rows shown in the completion list at once.
 const COMPLETION_ROWS: usize = 10;
 const MAX_ITEMS: usize = 300;
+/// The most declarations of one file asked for their implementations.
+const IMPL_MARKS_MAX: usize = 64;
+/// The usages popup: rows in sight, rows at most, and a row's code text.
+const USAGES_ROWS: usize = 10;
+const USAGES_MAX: usize = 200;
+const USAGE_TEXT_MAX: usize = 160;
 
 /// A buffer as the protocol conversions see it.
 pub struct BufLines<'a>(pub &'a Buffer);
@@ -157,6 +163,116 @@ fn outline_rows(symbols: &[hs_lsp::types::Symbol], depth: usize, out: &mut Vec<O
     }
 }
 
+/// A declaration the gutter may mark with an implementations arrow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ImplCandidate {
+    name: String,
+    line: u32,
+    col: u32,
+}
+
+/// The declarations of an outline that can have implementations elsewhere:
+/// a class or an interface (a Rust trait is one), and a method declared
+/// directly in one. The first [`IMPL_MARKS_MAX`] of them, so a huge file
+/// asks its server a bounded number of questions.
+fn impl_candidates(rows: &[OutlineRow]) -> Vec<ImplCandidate> {
+    let is_type = |kind: &str| matches!(kind, "class" | "interface");
+    // The kind of the row each depth is inside of.
+    let mut parents: Vec<&str> = Vec::new();
+    let mut out = Vec::new();
+    for row in rows {
+        parents.truncate(row.depth);
+        let in_type = parents.last().is_some_and(|k| is_type(k));
+        if is_type(row.kind) || (in_type && matches!(row.kind, "method" | "function")) {
+            out.push(ImplCandidate {
+                name: row.name.clone(),
+                line: row.line,
+                col: row.col,
+            });
+        }
+        parents.push(row.kind);
+        if out.len() == IMPL_MARKS_MAX {
+            break;
+        }
+    }
+    out
+}
+
+/// Whether an answer to "the implementations of the declaration on `line`
+/// of `path`" names any place but that declaration (a server may give a
+/// method that nothing overrides back as its own implementation).
+fn implemented_elsewhere(answer: &[hs_lsp::types::Location], path: &Path, line: u32) -> bool {
+    let own = crate::normalize_path(path.to_path_buf());
+    answer.iter().any(|l| {
+        l.range.start.line != line
+            || hs_lsp::uri::to_path(&l.uri).is_none_or(|p| crate::normalize_path(p) != own)
+    })
+}
+
+/// Which declarations of the file in front have implementations, for the
+/// gutter's arrows (FEAT-0191).
+struct ImplMarks {
+    path: PathBuf,
+    /// The outline the candidates were read from.
+    rows: Arc<Vec<OutlineRow>>,
+    candidates: Vec<ImplCandidate>,
+    /// The server's answer for each candidate; false until it arrives.
+    has: Vec<bool>,
+    /// The round of questions `has` is being filled by.
+    seq: u64,
+    /// Ask again at the next chance (a file was saved), keeping the
+    /// answers there are until the new ones arrive.
+    stale: bool,
+}
+
+/// One row of the usages popup: a place and the line of code there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UsageRow {
+    loc: Loc,
+    text: String,
+}
+
+/// The usages of a name, listed beside the cursor (FEAT-0192).
+struct UsagesPopup {
+    /// The file it was asked from: it closes when another is in front.
+    path: PathBuf,
+    rows: Vec<UsageRow>,
+    selected: usize,
+    /// First visible row.
+    scroll: usize,
+}
+
+/// The usages a server listed, each with its line of code. Reads the
+/// files, so it runs off the UI thread. At most [`USAGES_MAX`] rows.
+fn usage_rows(locations: &[hs_lsp::types::Location], enc: Encoding) -> Vec<UsageRow> {
+    let mut files: HashMap<PathBuf, Vec<String>> = HashMap::new();
+    let mut rows = Vec::with_capacity(locations.len().min(USAGES_MAX));
+    for l in locations.iter().take(USAGES_MAX) {
+        let Some(path) = hs_lsp::uri::to_path(&l.uri).map(crate::normalize_path) else {
+            continue;
+        };
+        let lines = files.entry(path.clone()).or_insert_with(|| {
+            std::fs::read_to_string(&path)
+                .map(|t| t.lines().map(str::to_string).collect())
+                .unwrap_or_default()
+        });
+        let text: String = lines
+            .get(l.range.start.line as usize)
+            .map(|t| t.trim().chars().take(USAGE_TEXT_MAX).collect())
+            .unwrap_or_default();
+        rows.push(UsageRow {
+            loc: Loc {
+                path,
+                line: l.range.start.line,
+                col: l.range.start.character,
+                enc,
+            },
+            text,
+        });
+    }
+    rows
+}
+
 /// A location for the References list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Loc {
@@ -242,6 +358,18 @@ enum Reply {
     References {
         enc: Encoding,
         result: Result<Value, RpcError>,
+        /// Set when the usages go to the popup beside the cursor rather
+        /// than the panel: the file they were asked from.
+        popup: Option<PathBuf>,
+    },
+    /// The usages popup's rows, read off the UI thread.
+    Usages { path: PathBuf, rows: Vec<UsageRow> },
+    /// Whether one gutter candidate has implementations.
+    ImplMark {
+        seq: u64,
+        index: usize,
+        line: u32,
+        result: Result<Value, RpcError>,
     },
     Targets {
         what: Target,
@@ -304,6 +432,8 @@ pub struct Lsp {
     hover_pending: Option<HoverPending>,
     rename: Option<RenamePrompt>,
     outline: Option<Outline>,
+    impl_marks: Option<ImplMarks>,
+    usages: Option<UsagesPopup>,
     pub panel_open: bool,
     panel: PanelMode,
     actions: Vec<LspAction>,
@@ -376,6 +506,8 @@ impl Lsp {
             hover_pending: None,
             rename: None,
             outline: None,
+            impl_marks: None,
+            usages: None,
             panel_open: false,
             panel: PanelMode::Problems,
             actions: Vec::new(),
@@ -578,6 +710,10 @@ impl Lsp {
         {
             srv.client
                 .did_save(&hs_lsp::uri::from_path(path), Some(&buf.text()));
+        }
+        // A saved file may have gained or lost an implementation.
+        if let Some(m) = self.impl_marks.as_mut() {
+            m.stale = true;
         }
     }
 
@@ -796,7 +932,54 @@ impl Lsp {
                     .actions
                     .push(LspAction::Toast(ToastLevel::Warning, e.message)),
             },
-            Reply::References { enc, result } => match result {
+            Reply::Usages { path, rows } => {
+                if rows.is_empty() {
+                    self.actions.push(LspAction::Toast(
+                        ToastLevel::Info,
+                        s.t("editor-references-none"),
+                    ));
+                } else {
+                    self.completion = None;
+                    self.hover = None;
+                    self.usages = Some(UsagesPopup {
+                        path,
+                        rows,
+                        selected: 0,
+                        scroll: 0,
+                    });
+                }
+            }
+            Reply::ImplMark {
+                seq,
+                index,
+                line,
+                result,
+            } => {
+                if let Some(m) = self.impl_marks.as_mut()
+                    && m.seq == seq
+                    && let Some(has) = m.has.get_mut(index)
+                {
+                    *has = result.is_ok_and(|v| {
+                        implemented_elsewhere(&hs_lsp::types::locations(&v), &m.path, line)
+                    });
+                }
+            }
+            Reply::References {
+                enc,
+                result: Ok(v),
+                popup: Some(path),
+            } => {
+                // The lines of code are read from the files: off this thread.
+                let locations = hs_lsp::types::locations(&v);
+                let tx = self.reply_tx.clone();
+                let wake = self.wake.clone();
+                s.runtime.spawn_blocking(move || {
+                    let rows = usage_rows(&locations, enc);
+                    let _ = tx.send(Reply::Usages { path, rows });
+                    wake();
+                });
+            }
+            Reply::References { enc, result, .. } => match result {
                 Ok(v) => {
                     let items: Vec<Loc> = hs_lsp::types::locations(&v)
                         .into_iter()
@@ -1177,7 +1360,11 @@ impl Lsp {
             &hs_lsp::uri::from_path(path),
             *pos,
             Box::new(move |result| {
-                let _ = tx.send(Reply::References { enc, result });
+                let _ = tx.send(Reply::References {
+                    enc,
+                    result,
+                    popup: None,
+                });
                 wake();
             }),
         );
@@ -1208,24 +1395,36 @@ impl Lsp {
     }
 
     pub fn request_references(&mut self, path: &Path, buf: &Buffer, at: usize) {
+        self.ask_references(path, buf, at, false);
+    }
+
+    /// The usages of the symbol at `at`, listed in a popup beside the
+    /// cursor (FEAT-0192). False when the file's server cannot list them.
+    pub fn request_usages_popup(&mut self, path: &Path, buf: &Buffer, at: usize) -> bool {
+        self.ask_references(path, buf, at, true)
+    }
+
+    fn ask_references(&mut self, path: &Path, buf: &Buffer, at: usize, popup: bool) -> bool {
         self.flush(path, buf);
         let Some(client) = self.client_for(path) else {
-            return;
+            return false;
         };
         if !client.capabilities().references {
-            return;
+            return false;
         }
         let enc = client.encoding();
         let tx = self.reply_tx.clone();
         let wake = self.wake.clone();
+        let popup = popup.then(|| path.to_path_buf());
         client.references(
             &hs_lsp::uri::from_path(path),
             Self::position(buf, at, enc),
             Box::new(move |result| {
-                let _ = tx.send(Reply::References { enc, result });
+                let _ = tx.send(Reply::References { enc, result, popup });
                 wake();
             }),
         );
+        true
     }
 
     /// Go to the implementations, or to the declaration of the type, of
@@ -1244,10 +1443,15 @@ impl Lsp {
             return false;
         }
         let enc = client.encoding();
+        self.ask_target(&client, what, path, Self::position(buf, at, enc));
+        true
+    }
+
+    fn ask_target(&self, client: &Client, what: Target, path: &Path, pos: Position) {
+        let enc = client.encoding();
         let tx = self.reply_tx.clone();
         let wake = self.wake.clone();
         let uri = hs_lsp::uri::from_path(path);
-        let pos = Self::position(buf, at, enc);
         let cb: hs_lsp::client::Callback = Box::new(move |result| {
             let _ = tx.send(Reply::Targets { what, enc, result });
             wake();
@@ -1256,7 +1460,123 @@ impl Lsp {
             Target::Implementation => client.implementation(&uri, pos, cb),
             Target::TypeDefinition => client.type_definition(&uri, pos, cb),
         }
-        true
+    }
+
+    /// Whether the gutter of `path` keeps a slot for implementations
+    /// arrows: its server can list a file's symbols and their
+    /// implementations.
+    pub fn can_mark_implementations(&self, path: &Path) -> bool {
+        self.client_for(path).is_some_and(|c| {
+            let caps = c.capabilities();
+            caps.implementation && caps.document_symbol
+        })
+    }
+
+    /// The 0-based lines of `path` whose declaration has implementations
+    /// elsewhere (FEAT-0191). The server is asked once per set of
+    /// declarations - not per edit - and again after a save; lines follow
+    /// the outline as the text moves.
+    pub fn impl_marks(&mut self, path: &Path, buf: &Buffer) -> Vec<usize> {
+        if !self.can_mark_implementations(path) {
+            return Vec::new();
+        }
+        let Some((rows, _, true)) = self.outline(path, buf) else {
+            return Vec::new();
+        };
+        let known = self.impl_marks.as_ref().filter(|m| m.path == path);
+        if known.is_none_or(|m| !Arc::ptr_eq(&m.rows, &rows)) {
+            let candidates = impl_candidates(&rows);
+            let same_names = known.is_some_and(|m| {
+                m.candidates.len() == candidates.len()
+                    && m.candidates
+                        .iter()
+                        .zip(&candidates)
+                        .all(|(a, b)| a.name == b.name)
+            });
+            let before = self.impl_marks.take().filter(|_| same_names);
+            self.impl_marks = Some(ImplMarks {
+                path: path.to_path_buf(),
+                rows,
+                has: before
+                    .as_ref()
+                    .map(|m| m.has.clone())
+                    .unwrap_or_else(|| vec![false; candidates.len()]),
+                seq: before.as_ref().map_or(0, |m| m.seq),
+                // New declarations are new questions.
+                stale: before.as_ref().is_none_or(|m| m.stale),
+                candidates,
+            });
+        }
+        // Ask once the server has nothing in progress: an index still
+        // being built answers "none".
+        let idle = self
+            .docs
+            .get(path)
+            .and_then(|d| self.servers.get(&d.server))
+            .is_some_and(|srv| srv.progress.is_empty());
+        if !idle && let Some(m) = self.impl_marks.as_mut() {
+            // What it answered before or while it worked may be "none"
+            // for want of an index: ask again when the work is done.
+            m.stale = true;
+        }
+        if idle
+            && self.impl_marks.as_ref().is_some_and(|m| m.stale)
+            && let Some(client) = self.client_for(path)
+        {
+            self.seq += 1;
+            let seq = self.seq;
+            let uri = hs_lsp::uri::from_path(path);
+            if let Some(m) = self.impl_marks.as_mut() {
+                m.stale = false;
+                m.seq = seq;
+                for (index, c) in m.candidates.iter().enumerate() {
+                    let tx = self.reply_tx.clone();
+                    let wake = self.wake.clone();
+                    let line = c.line;
+                    client.implementation(
+                        &uri,
+                        Position::new(c.line, c.col),
+                        Box::new(move |result| {
+                            let _ = tx.send(Reply::ImplMark {
+                                seq,
+                                index,
+                                line,
+                                result,
+                            });
+                            wake();
+                        }),
+                    );
+                }
+            }
+        }
+        self.impl_marks
+            .as_ref()
+            .map(|m| {
+                m.candidates
+                    .iter()
+                    .zip(&m.has)
+                    .filter(|(_, has)| **has)
+                    .map(|(c, _)| c.line as usize)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// A click on the implementations arrow of `line`: go to the
+    /// implementation, or list them when there are several.
+    pub fn implementations_of_line(&mut self, path: &Path, line: usize) {
+        let Some(client) = self.client_for(path) else {
+            return;
+        };
+        let at = self
+            .impl_marks
+            .as_ref()
+            .filter(|m| m.path == path)
+            .and_then(|m| m.candidates.iter().find(|c| c.line as usize == line))
+            .map(|c| Position::new(c.line, c.col));
+        if let Some(pos) = at {
+            self.ask_target(&client, Target::Implementation, path, pos);
+        }
     }
 
     /// Whether the file's server can list its symbols.
@@ -1494,6 +1814,7 @@ impl Lsp {
         let Some(path) = path.filter(|p| self.has_server(p)) else {
             view.popup_open = false;
             self.completion = None;
+            self.usages = None;
             self.hover = None;
             self.hover_pending = None;
             if let Some(p) = path {
@@ -1536,6 +1857,68 @@ impl Lsp {
         if resp.clicked {
             self.completion = None;
             self.hover = None;
+        }
+        // The usages popup: its keys, and what closes it.
+        if resp.clicked
+            || resp.changed
+            || resp.typed.is_some()
+            || self.usages.as_ref().is_some_and(|u| u.path != path)
+        {
+            self.usages = None;
+        }
+        let mut go_usage: Option<usize> = None;
+        // The view hands the list's keys over while it has the keyboard;
+        // when something else has it (the popup was asked for from the
+        // palette), they are read where they arrive.
+        let usage_keys: Vec<egui::Key> = if self.usages.is_none() {
+            Vec::new()
+        } else if resp.focused {
+            resp.popup_keys.clone()
+        } else {
+            use egui::Key as K;
+            ui.input(|i| {
+                [
+                    K::ArrowDown,
+                    K::ArrowUp,
+                    K::PageDown,
+                    K::PageUp,
+                    K::Enter,
+                    K::Escape,
+                ]
+                .into_iter()
+                .filter(|k| i.key_pressed(*k))
+                .collect()
+            })
+        };
+        if let Some(u) = self.usages.as_mut() {
+            let n = u.rows.len();
+            for k in &usage_keys {
+                match k {
+                    egui::Key::ArrowDown => u.selected = (u.selected + 1) % n,
+                    egui::Key::ArrowUp => u.selected = (u.selected + n - 1) % n,
+                    egui::Key::PageDown => u.selected = (u.selected + USAGES_ROWS).min(n - 1),
+                    egui::Key::PageUp => u.selected = u.selected.saturating_sub(USAGES_ROWS),
+                    egui::Key::Enter => go_usage = Some(u.selected),
+                    _ => {}
+                }
+            }
+            u.scroll = u
+                .scroll
+                .clamp((u.selected + 1).saturating_sub(USAGES_ROWS), u.selected);
+        }
+        if let Some(i) = self.usages_popup(ui, s, theme, view).or(go_usage) {
+            if let Some(row) = self.usages.as_ref().and_then(|u| u.rows.get(i)) {
+                self.actions.push(LspAction::GoTo {
+                    path: row.loc.path.clone(),
+                    line: row.loc.line,
+                    col: row.loc.col,
+                    enc: row.loc.enc,
+                });
+            }
+            self.usages = None;
+        }
+        if self.usages.is_some() && usage_keys.contains(&egui::Key::Escape) {
+            self.usages = None;
         }
         if resp.ctrl_clicked {
             self.request_click(path, buf, cursors.primary().head);
@@ -1598,14 +1981,122 @@ impl Lsp {
             self.hover = None;
         }
         self.refilter(buf, cursors);
-        view.popup_open = self
-            .completion
-            .as_ref()
-            .is_some_and(|c| !c.filtered.is_empty() || c.loading);
+        view.popup_open = self.usages.is_some()
+            || self
+                .completion
+                .as_ref()
+                .is_some_and(|c| !c.filtered.is_empty() || c.loading);
         self.completion_popup(ui, s, theme, view);
         self.hover_logic(ui, s, theme, path, buf, resp);
         self.diagnostic_tooltip(ui, path, buf, resp);
         self.rename_modal(ui, s, buf);
+    }
+
+    /// The usages popup beside the cursor: a heading, then a row a usage -
+    /// its line of code, and the file and line at the right. The row that
+    /// was clicked.
+    fn usages_popup(
+        &self,
+        ui: &mut egui::Ui,
+        s: &Services,
+        theme: &Theme,
+        view: &EditorView,
+    ) -> Option<usize> {
+        let u = self.usages.as_ref()?;
+        let rect = view.cursor_rect?;
+        let font = egui::FontId::new(view.font_size, hs_ui::fonts::editor_family());
+        let small = egui::FontId::proportional((view.font_size - 1.0).max(9.0));
+        let row_h = ui.fonts_mut(|fonts| fonts.row_height(&font)) + 6.0;
+        let screen = ui.ctx().content_rect();
+        let width = 640.0_f32.min(screen.width() - 16.0);
+        let rows = u.rows.len().min(USAGES_ROWS);
+        let height = (rows + 1) as f32 * row_h + 12.0;
+        let below = rect.bottom() + height + 4.0 <= screen.bottom();
+        let x =
+            (rect.left() - 8.0).clamp(screen.left(), (screen.right() - width).max(screen.left()));
+        let y = if below {
+            rect.bottom() + 2.0
+        } else {
+            (rect.top() - height - 2.0).max(screen.top())
+        };
+        let mut clicked = None;
+        egui::Area::new(self.id.with("usages"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(x, y))
+            .constrain(true)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style())
+                    .fill(theme.surface)
+                    .stroke(egui::Stroke::new(1.0, theme.border))
+                    .inner_margin(4.0)
+                    .show(ui, |ui| {
+                        ui.set_width(width);
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let (head, _) =
+                            ui.allocate_exact_size(egui::vec2(width, row_h), egui::Sense::hover());
+                        ui.painter().text(
+                            egui::pos2(head.left() + 6.0, head.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            s.i18n
+                                .t_args("editor-usages-title", &[("n", &u.rows.len().to_string())]),
+                            egui::FontId::proportional(view.font_size),
+                            theme.text,
+                        );
+                        ui.separator();
+                        let end = (u.scroll + USAGES_ROWS).min(u.rows.len());
+                        for i in u.scroll..end {
+                            let row = &u.rows[i];
+                            let (r, resp) = ui.allocate_exact_size(
+                                egui::vec2(width, row_h),
+                                egui::Sense::click(),
+                            );
+                            let selected = i == u.selected;
+                            if selected || resp.hovered() {
+                                ui.painter().rect_filled(
+                                    r,
+                                    egui::CornerRadius::same(3),
+                                    if selected {
+                                        theme.accent.linear_multiply(0.35)
+                                    } else {
+                                        theme.surface_hover
+                                    },
+                                );
+                            }
+                            let place = format!(
+                                "{}:{}",
+                                row.loc
+                                    .path
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy())
+                                    .unwrap_or_default(),
+                                row.loc.line + 1
+                            );
+                            let place_w = (width - 12.0) * 0.38;
+                            let place = truncate_to(&place, &small, place_w, ui);
+                            let code =
+                                truncate_to(&row.text, &font, width - 12.0 - place_w - 12.0, ui);
+                            let painter = ui.painter();
+                            painter.text(
+                                egui::pos2(r.left() + 6.0, r.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                code,
+                                font.clone(),
+                                theme.text,
+                            );
+                            painter.text(
+                                egui::pos2(r.right() - 6.0, r.center().y),
+                                egui::Align2::RIGHT_CENTER,
+                                place,
+                                small.clone(),
+                                theme.text_muted,
+                            );
+                            if resp.clicked() {
+                                clicked = Some(i);
+                            }
+                        }
+                    });
+            });
+        clicked
     }
 
     fn refilter(&mut self, buf: &Buffer, cursors: &Cursors) {
@@ -2431,6 +2922,122 @@ mod tests {
             &here,
             Position::new(3, 12)
         ));
+    }
+
+    fn row(depth: usize, kind: &'static str, name: &str, line: u32) -> OutlineRow {
+        OutlineRow {
+            depth,
+            name: name.into(),
+            detail: String::new(),
+            kind,
+            line,
+            col: 4,
+        }
+    }
+
+    /// FEAT-0191: the gutter asks about types and the methods declared
+    /// directly in them - not fields, not a method's own locals, not a
+    /// Rust `impl` block's methods (an "object" in the outline).
+    #[test]
+    fn the_gutter_asks_about_types_and_their_methods_only() {
+        let rows = [
+            row(0, "interface", "Pricing", 2),
+            row(1, "method", "priceOf", 3),
+            row(1, "constant", "RATE", 4),
+            row(0, "class", "Flat", 7),
+            row(1, "field", "flat", 8),
+            row(1, "constructor", "Flat", 9),
+            row(1, "method", "priceOf", 12),
+            row(2, "variable", "x", 13),
+            row(2, "class", "Local", 14),
+            row(0, "object", "impl Pricing for Flat", 20),
+            row(1, "method", "price_of", 21),
+            row(0, "function", "main", 30),
+            row(0, "struct", "Vat", 40),
+        ];
+        let got: Vec<(String, u32)> = impl_candidates(&rows)
+            .into_iter()
+            .map(|c| (c.name, c.line))
+            .collect();
+        let want = [
+            ("Pricing", 2),
+            ("priceOf", 3),
+            ("Flat", 7),
+            ("priceOf", 12),
+            ("Local", 14),
+        ];
+        assert_eq!(
+            got,
+            want.map(|(n, l)| (n.to_string(), l)),
+            "types and the methods directly in them"
+        );
+        // A huge file asks a bounded number of questions.
+        let many: Vec<OutlineRow> = (0..500).map(|i| row(0, "class", "C", i)).collect();
+        assert_eq!(impl_candidates(&many).len(), IMPL_MARKS_MAX);
+    }
+
+    /// FEAT-0191: a declaration wears the arrow when its implementations
+    /// are anywhere but on its own line; a server that gives a method
+    /// nothing overrides back as its own implementation earns it none.
+    #[test]
+    fn a_declaration_is_not_its_own_implementation() {
+        use hs_lsp::types::{Location, Position, Range};
+        let here = std::env::temp_dir().join("Pricing.java");
+        let other = std::env::temp_dir().join("FlatPricing.java");
+        let at = |path: &Path, line: u32| Location {
+            uri: hs_lsp::uri::from_path(path),
+            range: Range {
+                start: Position::new(line, 4),
+                end: Position::new(line, 9),
+            },
+        };
+        assert!(!implemented_elsewhere(&[], &here, 3));
+        assert!(!implemented_elsewhere(&[at(&here, 3)], &here, 3));
+        assert!(implemented_elsewhere(&[at(&other, 3)], &here, 3));
+        assert!(implemented_elsewhere(&[at(&here, 11)], &here, 3));
+        assert!(implemented_elsewhere(
+            &[at(&here, 3), at(&other, 10)],
+            &here,
+            3
+        ));
+    }
+
+    /// FEAT-0192: each usage is listed with its line of code, read from
+    /// the file, trimmed; a file that cannot be read still has its row.
+    #[test]
+    fn a_usage_is_listed_with_its_line_of_code() {
+        use hs_lsp::types::{Location, Position, Range};
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let file = tmp.path().join("Flat.java");
+        std::fs::write(
+            &file,
+            "class Flat {\n    long price = pricing.priceOf(sku);\n}\n",
+        )
+        .expect("write");
+        let gone = tmp.path().join("Gone.java");
+        let at = |path: &Path, line: u32| Location {
+            uri: hs_lsp::uri::from_path(path),
+            range: Range {
+                start: Position::new(line, 17),
+                end: Position::new(line, 24),
+            },
+        };
+        let rows = usage_rows(&[at(&file, 1), at(&gone, 5), at(&file, 0)], Encoding::Utf16);
+        let got: Vec<(u32, u32, &str)> = rows
+            .iter()
+            .map(|r| (r.loc.line, r.loc.col, r.text.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (1, 17, "long price = pricing.priceOf(sku);"),
+                (5, 17, ""),
+                (0, 17, "class Flat {"),
+            ]
+        );
+        assert_eq!(rows[0].loc.path, crate::normalize_path(file.clone()));
+        let many: Vec<Location> = (0..USAGES_MAX as u32 + 50).map(|_| at(&file, 1)).collect();
+        assert_eq!(usage_rows(&many, Encoding::Utf16).len(), USAGES_MAX);
     }
 
     #[test]

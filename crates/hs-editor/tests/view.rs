@@ -19,6 +19,10 @@ struct State {
     /// Every frame's `link_word`: the modifiers of a hover are held for
     /// its own frame only.
     links: Vec<Option<(usize, usize)>>,
+    /// Gutter clicks, kept until read: on an implementations arrow, and
+    /// anywhere else in the gutter.
+    mark_clicked: Option<usize>,
+    gutter_clicked: Option<usize>,
     /// The harness runs a frame while it is built, before fonts can be installed.
     fonts_ready: bool,
 }
@@ -39,6 +43,8 @@ fn harness<'a>() -> Harness<'a, State> {
         ctrl_clicked: false,
         ctrl_alt_clicked: false,
         links: Vec::new(),
+        mark_clicked: None,
+        gutter_clicked: None,
         fonts_ready: false,
     };
     Harness::new_ui_state(
@@ -61,6 +67,12 @@ fn harness<'a>() -> Harness<'a, State> {
             state.ctrl_clicked |= state.last.ctrl_clicked;
             state.ctrl_alt_clicked |= state.last.ctrl_alt_clicked;
             state.links.push(state.last.link_word);
+            if state.last.impl_mark_clicked.is_some() {
+                state.mark_clicked = state.last.impl_mark_clicked;
+            }
+            if state.last.gutter_clicked.is_some() {
+                state.gutter_clicked = state.last.gutter_clicked;
+            }
         },
         state,
     )
@@ -401,4 +413,57 @@ fn ctrl_over_a_word_underlines_it() {
     assert_eq!(over(&mut harness, beta, egui::Modifiers::NONE), None);
     harness.state_mut().view.link_hover = false;
     assert_eq!(over(&mut harness, beta, egui::Modifiers::COMMAND), None);
+}
+
+/// FEAT-0191: a line whose declaration has implementations wears an arrow
+/// right of its number. A click on the arrow is its own answer and sets no
+/// breakpoint; the same place on a line without one is still the gutter.
+#[test]
+fn a_click_on_an_implementations_arrow_is_not_a_breakpoint_click() {
+    let mut harness = harness();
+    harness.run();
+    harness.state_mut().buf = Buffer::from_text("one\ntwo\nthree\nfour\nfive\n");
+    harness.state_mut().view.impl_slot = true;
+    harness.state_mut().view.impl_marks = vec![0];
+    harness.run();
+    let rect = harness.get_by_label("editor").rect();
+    let click = |harness: &mut Harness<'_, State>, x: f32, dy: f32| {
+        harness.state_mut().mark_clicked = None;
+        harness.state_mut().gutter_clicked = None;
+        click_with(
+            harness,
+            egui::pos2(x, rect.top() + 8.0 + dy),
+            egui::Modifiers::NONE,
+        );
+        (harness.state().mark_clicked, harness.state().gutter_clicked)
+    };
+    // Walk the first line from the left edge: breakpoint clicks, then the
+    // arrow, then the text.
+    let mut on_arrow = Vec::new();
+    let mut x = rect.left() + 1.0;
+    while x < rect.left() + 120.0 {
+        match click(&mut harness, x, 0.0) {
+            (Some(0), None) => on_arrow.push(x),
+            (None, _) => {}
+            other => panic!("a click answered twice or for another line: {other:?}"),
+        }
+        x += 2.0;
+    }
+    assert!(!on_arrow.is_empty(), "the arrow can be clicked");
+    assert_eq!(
+        click(&mut harness, rect.left() + 3.0, 0.0),
+        (None, Some(0)),
+        "left of the number is still the breakpoint's place"
+    );
+    // The same places on a line without an arrow belong to the gutter.
+    for &x in &on_arrow {
+        let (mark, gutter) = click(&mut harness, x, 40.0);
+        assert_eq!(mark, None);
+        assert!(gutter.is_some_and(|l| l > 0), "{gutter:?}");
+    }
+    // Without the slot there is no arrow to click.
+    harness.state_mut().view.impl_slot = false;
+    for &x in &on_arrow {
+        assert_eq!(click(&mut harness, x, 0.0).0, None);
+    }
 }

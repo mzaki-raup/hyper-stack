@@ -128,6 +128,9 @@ pub struct EditorResponse {
     /// A click in the gutter (left of the line numbers): the 0-based line
     /// (toggles a breakpoint).
     pub gutter_clicked: Option<usize>,
+    /// A click on a line's implementations arrow
+    /// ([`EditorView::impl_marks`]): the 0-based line.
+    pub impl_mark_clicked: Option<usize>,
 }
 
 /// A diagnostic underline: a char range and how serious it is.
@@ -269,6 +272,16 @@ pub struct EditorView {
     /// pointing hand: the owner follows a Ctrl+click on it. Off by
     /// default; on where something answers the click (CR-0117).
     pub link_hover: bool,
+    /// Keep a slot right of the line numbers for the implementations
+    /// arrows. On for a whole file, whether a line has one yet or not, so
+    /// the text does not move when the server's answers arrive.
+    pub impl_slot: bool,
+    /// 0-based lines whose declaration has implementations elsewhere: each
+    /// wears an arrow in that slot, and a click on it is
+    /// [`EditorResponse::impl_mark_clicked`].
+    pub impl_marks: Vec<usize>,
+    /// The arrow's tooltip.
+    pub impl_mark_tip: String,
     highlighter: LineHighlighter,
     scroll_to_cursor: bool,
     last_version: u64,
@@ -277,6 +290,8 @@ pub struct EditorView {
 }
 
 const GUTTER_PAD: f32 = 12.0;
+/// The width of the implementations arrows' slot, in character cells.
+const IMPL_SLOT_CELLS: f32 = 2.0;
 
 impl EditorView {
     pub fn new(id: egui::Id, language: Language, dark: bool, font_size: f32) -> Self {
@@ -302,6 +317,9 @@ impl EditorView {
             cursor_rect: None,
             var_tips: false,
             link_hover: false,
+            impl_slot: false,
+            impl_marks: Vec::new(),
+            impl_mark_tip: String::new(),
             highlighter,
             scroll_to_cursor: false,
             last_version: u64::MAX,
@@ -366,8 +384,16 @@ impl EditorView {
         self.goto_bar(ui, buf, cursors, theme);
 
         let (font, cell) = self.cell(ui);
+        // The implementations arrows' slot, between the number and the text.
+        let impl_slot = if self.show_gutter && self.impl_slot {
+            IMPL_SLOT_CELLS * cell.x
+        } else {
+            0.0
+        };
         let gutter_w = if self.show_gutter {
-            (buf.len_lines().max(1).to_string().len() as f32 + 2.5) * cell.x + GUTTER_PAD
+            (buf.len_lines().max(1).to_string().len() as f32 + 2.5) * cell.x
+                + GUTTER_PAD
+                + impl_slot
         } else {
             4.0
         };
@@ -447,10 +473,33 @@ impl EditorView {
                 && response
                     .interact_pointer_pos()
                     .is_some_and(|p| p.x < text_x - GUTTER_PAD / 2.0);
+            // The centre of the implementations arrows' slot, and the
+            // marked line a point is on the arrow of.
+            let mark_cx = text_x - GUTTER_PAD / 2.0 - impl_slot / 2.0;
+            let mark_at = |p: Pos2| -> Option<usize> {
+                let line = ((p.y - origin.y) / cell.y).floor().max(0.0) as usize;
+                (impl_slot > 0.0
+                    && (p.x - mark_cx).abs() <= impl_slot / 2.0
+                    && self.impl_marks.contains(&line))
+                .then_some(line)
+            };
             if gutter_click && let Some(p) = response.interact_pointer_pos() {
                 let line = ((p.y - origin.y) / cell.y).floor().max(0.0) as usize;
-                if line < total_lines {
+                if let Some(marked) = mark_at(p) {
+                    resp.impl_mark_clicked = Some(marked);
+                } else if line < total_lines {
                     resp.gutter_clicked = Some(line);
+                }
+            }
+            if response.hovered()
+                && let Some(p) = ui.input(|i| i.pointer.hover_pos())
+                && mark_at(p).is_some()
+            {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                if !self.impl_mark_tip.is_empty() {
+                    response
+                        .clone()
+                        .on_hover_text_at_pointer(self.impl_mark_tip.as_str());
                 }
             }
             if response.clicked()
@@ -809,6 +858,30 @@ impl EditorView {
                         ));
                     }
                 }
+                // The implementations arrow, right of the number: a disc
+                // with a down arrow cut into it.
+                if impl_slot > 0.0 && self.impl_marks.contains(&line) {
+                    let c = Pos2::new(mark_cx, y + cell.y / 2.0);
+                    let r = (cell.y * 0.36).clamp(4.0, 8.0);
+                    painter.circle_filled(c, r, theme.info);
+                    let a = r * 0.55;
+                    let ink = egui::Stroke::new(1.5, theme.gutter_bg);
+                    painter.line_segment([Pos2::new(c.x, c.y - a), Pos2::new(c.x, c.y + a)], ink);
+                    painter.line_segment(
+                        [
+                            Pos2::new(c.x - a * 0.8, c.y + a * 0.2),
+                            Pos2::new(c.x, c.y + a),
+                        ],
+                        ink,
+                    );
+                    painter.line_segment(
+                        [
+                            Pos2::new(c.x + a * 0.8, c.y + a * 0.2),
+                            Pos2::new(c.x, c.y + a),
+                        ],
+                        ink,
+                    );
+                }
                 // Gutter number.
                 if self.show_gutter {
                     let n = (line + 1).to_string();
@@ -819,7 +892,7 @@ impl EditorView {
                     };
                     painter.text(
                         Pos2::new(
-                            origin.x + gutter_w - GUTTER_PAD,
+                            origin.x + gutter_w - GUTTER_PAD - impl_slot,
                             y + (cell.y - self.font_size) / 2.0 - 1.0,
                         ),
                         egui::Align2::RIGHT_TOP,

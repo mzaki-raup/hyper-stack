@@ -287,6 +287,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // a combo cannot say.
     ("palette.everywhere", "Ctrl+Alt+A"),
     ("editor.implementation", "Ctrl+Alt+F12"),
+    ("editor.usages_popup", "Ctrl+Alt+F7"),
     ("editor.type_definition", "Ctrl+Shift+F12"),
     // IntelliJ's keys, while an Editor tab is in front (FEAT-0181). A
     // `scope/action` row wins over a global one with the same keys there

@@ -158,7 +158,9 @@ Change Request : CR-0122
 
 ---
 
-## v0.24.5 — In-Progress
+## v0.24.5 — Done 2026-12-25
+
+> **Shipped in:** app v0.183.0, 2026-12-25 (CI run 925 on the branch, release run 926 on `main`)
 
 > The owner, 2026-12-25: "Install a newer JDT LS for JDK 21". The newest release, 1.64.0, needs Java 25 to run itself and `JAVA_HOME` here is 21; asked how to make it work, the owner chose "App picks a fitting JDK - I change HyperStack to run the server on a JDK it can start on, then swap it in".
 

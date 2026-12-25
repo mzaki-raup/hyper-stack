@@ -30,6 +30,7 @@ use hs_ui::tree::{TreeNode, TreeState};
 
 mod ai_panel;
 mod debug;
+mod debugconfigs;
 mod git_ops;
 mod git_view;
 mod langver;
@@ -3077,7 +3078,10 @@ impl EditorTool {
             _ => {
                 let root = self.projects[self.active].root.clone();
                 let file = self.doc().path.clone();
-                self.debug.refresh_configs(root.as_deref(), file.as_deref());
+                // The ones made from the build files, in the user's order.
+                self.configs(cx.services);
+                self.debug
+                    .refresh_configs(root.as_deref(), file.as_deref(), &self.rb.launches);
                 if !self.debug.start_last(cx.services) {
                     self.debug.picker_open = true;
                 }
@@ -3108,13 +3112,6 @@ impl EditorTool {
             cx.toast(ToastLevel::Info, cx.services.t("editor-run-none"));
             return;
         };
-        // A Debug starts a session of the debugger, not a command.
-        if c.kind == hs_core::projects::ConfigKind::Debug {
-            if let Some(launch) = self.debug_launch(&c.id) {
-                self.debug.start(cx.services, launch);
-            }
-            return;
-        }
         // In the editor's own terminal, not a tab of the Terminal
         // activity: running a project is editing work, and changing
         // activity to watch it is what interrupts it.
@@ -4208,6 +4205,7 @@ impl Tool for EditorTool {
         self.close_dialog(ui, s);
         self.unsaved_before_running(ui, cx);
         self.configs_dialog(ui, cx);
+        self.debug_configs_dialog(ui, cx);
         {
             let (theme, _) = Self::theme(s);
             self.git.run_queued(ui, s, &theme);
@@ -4675,6 +4673,11 @@ impl Tool for EditorTool {
                 "Editor: Edit Run Configurations",
                 Some("editor.configs"),
             ),
+            c(
+                "editor.debug_configs",
+                "Editor: Edit Debug Configurations",
+                Some("editor.debug_configs"),
+            ),
             c("editor.ai", "AI: Toggle Assistant", Some("editor.ai")),
             c(
                 "git.source_control",
@@ -4852,6 +4855,7 @@ impl Tool for EditorTool {
             "editor.build" => self.build_now(cx),
             "editor.stop" => self.stop_run(),
             "editor.configs" => self.edit_configs(cx),
+            "editor.debug_configs" => self.edit_debug_configs(cx),
             "git.source_control" => self.toggle_side(toolwindows::Side::Commit),
             "git.history" => {
                 let path = self
@@ -5542,6 +5546,7 @@ impl EditorTool {
                 }
                 debug::DebugAction::Open(path) => self.open_path(path, None, cx),
                 debug::DebugAction::Toast(level, text) => cx.toast(level, text),
+                debug::DebugAction::EditConfigs => self.edit_debug_configs(cx),
                 debug::DebugAction::JavaSession { main_class, dir } => {
                     let s = cx.services;
                     let root = self.projects[self.active]

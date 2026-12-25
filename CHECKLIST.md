@@ -791,5 +791,6 @@ and ADR-025.
 | Shell: a workspace opens on Home (CR-0121) | Completed | Test and gate run 2026-12-25; seen in the app |
 | Editor: a gap between the Configuration rows (CR-0122) | Completed | Gate run 2026-12-25; seen in the app |
 | Editor: generated configurations grouped by kind, lists dragged into order (FEAT-0196) | Completed | Tests and gate run 2026-12-25; seen in the app |
-| Editor: the Java server runs on a JDK it can start on (BUG-0179) | In-Progress | Test run 2026-12-25; not yet seen in the app |
+| Editor: the Java server runs on a JDK it can start on (BUG-0179) | Completed | Tests and gate run 2026-12-25; seen in the app on JDK 21 with JDT LS 1.64.0 |
+| Editor: the Debug button lists the generated Debug configurations and edits its own (FEAT-0197) | Completed | Tests and gate run 2026-12-25; seen in the app |
 | Build: Clippy 1.101 and a test module that is not last (BUG-0177) | Completed | Fixed and gate run under Rust 1.101, 2026-12-25 |

@@ -33,6 +33,8 @@ pub enum DebugAction {
     /// Open a file for editing (`debug.json`).
     Open(PathBuf),
     Toast(ToastLevel, String),
+    /// Open Edit Debug Configurations (FEAT-0197).
+    EditConfigs,
     /// A Java session waits for the language server: ask it for a debug
     /// session of `main_class` (or of the first main class under `dir`)
     /// and hand the answer to [`Debugger::java_session`] (FEAT-0193).
@@ -296,14 +298,27 @@ impl Debugger {
     }
 
     /// Reload the picker's configurations for a project root and file.
-    pub fn refresh_configs(&mut self, root: Option<&Path>, file: Option<&Path>) {
+    /// The picker's list: the user's own (`debug.json`, then
+    /// `launch.json`), then `generated` - the ones made from the build
+    /// files, in the user's order (FEAT-0197).
+    pub fn refresh_configs(
+        &mut self,
+        root: Option<&Path>,
+        file: Option<&Path>,
+        generated: &[LaunchConfig],
+    ) {
         let root = root
             .map(Path::to_path_buf)
             .or_else(|| file.and_then(|f| f.parent().map(Path::to_path_buf)));
         self.configs = match root {
-            Some(r) => adapters::configs(&r, file),
+            Some(r) => {
+                let mut all = adapters::read_project_file(&r, file);
+                all.extend(adapters::read_vscode_file(&r, file));
+                all
+            }
             None => Vec::new(),
         };
+        self.configs.extend(generated.iter().cloned());
     }
 
     /// Start a session for a configuration (after a build step when it
@@ -968,6 +983,7 @@ impl Debugger {
         theme: &Theme,
         root: Option<&Path>,
         file: Option<&Path>,
+        generated: &[LaunchConfig],
     ) {
         let state = self.state().filter(|st| *st != State::Ended);
         match state {
@@ -976,7 +992,7 @@ impl Debugger {
                     .button(format!("{} {}", ph::BUG, s.t("debug-button")))
                     .tip(s.t("debug-button-tip"));
                 if r.clicked() {
-                    self.refresh_configs(root, file);
+                    self.refresh_configs(root, file, generated);
                     self.picker_open = !self.picker_open;
                 }
                 if self.picker_open {
@@ -1116,6 +1132,7 @@ impl Debugger {
         let mut start: Option<LaunchConfig> = None;
         let mut close = false;
         let mut edit = false;
+        let mut configure = false;
         let area = egui::Area::new(id)
             .order(egui::Order::Foreground)
             .fixed_pos(egui::pos2(anchor.left(), anchor.bottom() + 4.0))
@@ -1127,6 +1144,7 @@ impl Debugger {
                     .show(ui, |ui| {
                         ui.set_min_width(360.0);
                         ui.set_max_width(520.0);
+                        ui.spacing_mut().item_spacing.y = hs_ui::form::MENU_ROW_GAP;
                         ui.label(
                             egui::RichText::new(s.t("debug-picker-title"))
                                 .strong()
@@ -1135,7 +1153,20 @@ impl Debugger {
                         if self.configs.is_empty() {
                             ui.label(s.t("debug-picker-none"));
                         }
+                        let mut generated_rule = false;
                         for cfg in &self.configs {
+                            // A rule between the user's own and the ones
+                            // made from the build files.
+                            if cfg.origin == Origin::Generated && !generated_rule {
+                                generated_rule = true;
+                                if self
+                                    .configs
+                                    .first()
+                                    .is_some_and(|c| c.origin != Origin::Generated)
+                                {
+                                    ui.separator();
+                                }
+                            }
                             let origin = match cfg.origin {
                                 Origin::Project => "debug.json",
                                 Origin::VsCode => "launch.json",
@@ -1157,22 +1188,37 @@ impl Debugger {
                                 ))
                                 .color(theme.text_muted)
                             };
-                            if ui.add(egui::Button::new(rich).frame(false)).clicked() {
+                            if hs_ui::form::mark_selectable(
+                                ui,
+                                false,
+                                hs_ui::form::Mark::glyph(ph::BUG, Some(theme.error)),
+                                rich,
+                            )
+                            .clicked()
+                            {
                                 start = Some(cfg.clone());
                             }
                         }
                         ui.separator();
-                        if ui
-                            .add(
-                                egui::Button::new(format!(
-                                    "{} {}",
-                                    ph::PENCIL_SIMPLE,
-                                    s.t("debug-edit-config")
-                                ))
-                                .frame(false),
-                            )
-                            .tip(s.t("debug-edit-config-tip"))
-                            .clicked()
+                        if hs_ui::form::mark_selectable(
+                            ui,
+                            false,
+                            hs_ui::form::Mark::glyph(ph::SLIDERS, Some(theme.secondary)),
+                            s.t("debug-configs-edit"),
+                        )
+                        .tip(s.t("debug-configs-edit-tip"))
+                        .clicked()
+                        {
+                            configure = true;
+                        }
+                        if hs_ui::form::mark_selectable(
+                            ui,
+                            false,
+                            hs_ui::form::Mark::glyph(ph::PENCIL_SIMPLE, Some(theme.text_muted)),
+                            s.t("debug-edit-config"),
+                        )
+                        .tip(s.t("debug-edit-config-tip"))
+                        .clicked()
                         {
                             edit = true;
                         }
@@ -1188,6 +1234,9 @@ impl Debugger {
         if let Some(cfg) = start {
             self.picker_open = false;
             self.start(s, cfg);
+        } else if configure {
+            self.picker_open = false;
+            self.actions.push(DebugAction::EditConfigs);
         } else if edit {
             self.picker_open = false;
             if let Some(r) = root

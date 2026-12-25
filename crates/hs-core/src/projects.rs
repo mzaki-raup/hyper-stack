@@ -65,6 +65,10 @@ pub struct ProjectEntry {
     /// named here follows the ones that are, in the build's own order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub config_order: Vec<String>,
+    /// The names of the debug configurations made from the build files,
+    /// in the order the user dragged them into (FEAT-0197).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub debug_order: Vec<String>,
 }
 
 /// Whether a configuration runs the program, builds it or debugs it; it
@@ -197,6 +201,7 @@ impl Default for ProjectEntry {
             configs: Vec::new(),
             config: String::new(),
             config_order: Vec::new(),
+            debug_order: Vec::new(),
         }
     }
 }

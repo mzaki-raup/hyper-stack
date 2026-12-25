@@ -11,6 +11,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+### Added
+
+- Editor: the toolbar's **Debug** button has its own **Edit Configurations…** (Alt+Shift+F9 in Editor tabs, Ctrl+Alt+Shift+F9 elsewhere; a palette command): add debug configurations of your own through a form (name, adapter, launch or attach, program or main class, arguments, folder), delete them, and drag them into order; they are saved as the project's `.hyperstack/debug.json`, keeping what the form does not show (FEAT-0197)
+
+### Changed
+
+- Editor: the Debug configurations made from the build files are listed by the **Debug** button, after your own, instead of in the Configuration dropdown's Debug sub menu and the run configurations' dialog; they are dragged into order in the Debug button's Edit Configurations and copied there to be changed. Run no longer starts a debug session (FEAT-0197)
+
 ### Fixed
 
 - Editor: a Java language server that needs a newer Java than `JAVA_HOME`'s to start (JDT LS 1.64 needs 25) is run on a JDK installed beside it that is new enough; the project is still built with `JAVA_HOME`'s. Its `jdtls.bat` launcher is started the same way as `jdtls.py`, and the server's cached configuration is kept a folder a version, so a server unpacked over an older one starts (BUG-0179)

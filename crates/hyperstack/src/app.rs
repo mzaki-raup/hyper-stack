@@ -608,7 +608,7 @@ impl HyperStackApp {
             app.toasts.push(ToastLevel::Warning, e);
         }
         app.status = app.services.t("status-ready");
-        app.restore_layout(true);
+        app.restore_layout();
         app.vault_dialog = if app.services.secrets.exists() {
             VaultDialog::Unlock
         } else {
@@ -746,8 +746,7 @@ impl HyperStackApp {
         self.factories.iter().position(|f| f.descriptor().id == id)
     }
 
-    /// `at_start`: the app is starting, not changing workspace.
-    fn restore_layout(&mut self, at_start: bool) {
+    fn restore_layout(&mut self) {
         let mut layout = self.services.workspace.read().load_layout();
         // Home and Settings are pinned app surfaces, not workspace tabs.
         // Remove them and the legacy Welcome tab from saved layouts before
@@ -769,7 +768,10 @@ impl HyperStackApp {
             &self.services,
             restore_tabs,
         );
-        let restored_active = landing_tab(self.tabs.active, at_start);
+        // Home is in front at start and after a change of workspace,
+        // whatever tab was in front when the layout was saved (CR-0120,
+        // CR-0121): the tabs are restored behind it.
+        let restored_active = None;
         self.sidebar_open = layout.sidebar_open || layout.tabs.is_empty();
         self.dock_open = layout.dock_open;
         self.ensure_mandatory_tabs(restored_active);
@@ -1076,10 +1078,17 @@ impl HyperStackApp {
                         self.sidebar_open = p.sidebar_open;
                         self.dock_open = p.dock_open;
                         self.tabs.dirty = true;
+                        // A workspace that was left this session comes
+                        // back on Home too, its tabs as they were.
+                        let tabs = self.tabs.tabs.iter();
+                        if let Some(home) = home_of(tabs.map(|t| (t.id, t.factory_id.as_str()))) {
+                            self.tabs.activate(home);
+                            self.group = Some(group_of("home").to_string());
+                        }
                     }
                     None => {
                         self.tabs = TabSpace::new();
-                        self.restore_layout(false);
+                        self.restore_layout();
                     }
                 }
             }
@@ -6295,12 +6304,12 @@ fn rail_item(
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// The tab in front after a layout is restored: the one that was in
-/// front when it was saved - except at start, when the app opens on Home
-/// (`None`: Home is the landing tab) with every activity's tabs restored
-/// behind it (owner, 2026-12-25) (CR-0120).
-fn landing_tab(restored_active: Option<u64>, at_start: bool) -> Option<u64> {
-    restored_active.filter(|_| !at_start)
+/// The Home tab among `tabs` (id, factory): the tab in front at start
+/// and after every change of workspace, with every activity's tabs
+/// restored behind it (owner, 2026-12-25) (CR-0120, CR-0121).
+fn home_of<'a>(mut tabs: impl Iterator<Item = (u64, &'a str)>) -> Option<u64> {
+    tabs.find(|(_, factory)| *factory == "home")
+        .map(|(id, _)| id)
 }
 
 /// Put a saved layout's active environment and tabs back, in that order
@@ -6408,13 +6417,13 @@ mod tests {
     }
     use std::time::{Duration, Instant};
 
-    /// CR-0120: the app starts on Home whatever tab was in front when it
-    /// closed; a workspace opened later still shows its own tab.
+    /// CR-0120, CR-0121: the app starts on Home, and a workspace comes
+    /// in front on Home, whatever tab was in front when it was left.
     #[test]
-    fn the_app_starts_on_home_and_a_workspace_on_its_own_tab() {
-        assert_eq!(super::landing_tab(Some(7), true), None);
-        assert_eq!(super::landing_tab(Some(7), false), Some(7));
-        assert_eq!(super::landing_tab(None, false), None);
+    fn home_is_the_tab_in_front_at_start_and_after_a_workspace_change() {
+        let tabs = [(4, "editor"), (1, "home"), (2, "settings"), (9, "db")];
+        assert_eq!(super::home_of(tabs.into_iter()), Some(1));
+        assert_eq!(super::home_of([(4, "editor")].into_iter()), None);
     }
 
     /// BUG-0108: a restored tab's factory connects, so the saved active

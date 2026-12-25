@@ -158,7 +158,9 @@ Change Request : CR-0123
 
 ---
 
-## v0.24.6 — In-Progress
+## v0.24.6 — Done 2026-12-25
+
+> **Shipped in:** app v0.184.0, 2026-12-25 (CI run 929 on the branch, release run 930 on `main`)
 
 > The owner, 2026-12-25: "fix the two open debug issues" - the two seen in the app checks of v0.24.5 and left unfiled.
 

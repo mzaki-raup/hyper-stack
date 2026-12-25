@@ -1715,6 +1715,19 @@ pub fn mark_selectable_value<V: PartialEq>(
     r
 }
 
+/// A row of a dropdown or menu that opens a sub menu, with its kind's
+/// [`Mark`] before the name like the rows beside it (CR-0119). For a
+/// glyph or a picture; a lettered tile has no sub menus.
+pub fn mark_menu_button<R>(
+    ui: &mut egui::Ui,
+    mark: Mark,
+    text: impl Into<egui::WidgetText>,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
+    let text: egui::WidgetText = text.into();
+    ui.menu_button((mark.atom(), text), add_contents)
+}
+
 /// A dropdown whose closed box shows the selected value with its kind's
 /// [`Mark`] before the name (CR-0081), the same mark its rows wear.
 /// `combo` carries the id and width; its selected text is `text`.

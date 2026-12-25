@@ -150,11 +150,91 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.24.2
-Features : FEAT-0190
+Version : v0.24.4
+Features : FEAT-0194
 Bugs : BUG-0177
-Change Request : CR-0117
+Change Request : CR-0119
 ```
+
+---
+
+## v0.24.4 — Planned
+
+> The owner, 2026-12-25, while v0.24.3 was being checked: "For java project and other, not only run and build, auto generate also for debug." Asked how a generated Debug should work for Java, the owner chose full in-app debugging.
+
+### FEAT-0193 · Editor: generated Debug configurations, and Java debugging in the app
+- **State:** Pending · **Spec:** docs/tools/editor.md §12, §18.8
+- **Depends on:** FEAT-0187, CR-0118
+- **Source:** the owner, 2026-12-25: "For java project and other, not only run and build, auto generate also for debug."; the owner's answer the same day: "Full in-app debugging"
+- **Scope:** the Configuration dropdown (as a third sub menu, Debug, beside CR-0119's Run and Build) and Edit Configurations' From the Build Files list gain a Debug for everything that has a generated Run: a Cargo package, the open Python file, a Go module (the debugger's own generated configurations, §12, shown where Run and Build are) and every Maven or Gradle module that can run. A Java Debug starts a session of the built-in debugger - breakpoints, stepping, variables - which it cannot do today: Microsoft's java-debug plugin is loaded into jdtls as a bundle, the language server is asked to start a debug session and answers with a port, and the DAP client connects to it (§12 says why Java is "not here"; this is that bridge). Settings → Editor shows whether the plugin jar is found, with the install line when it is not
+- **Assumed:** the plugin jar is installed by the user beside jdtls, like every language server and debug adapter; HyperStack does not download it
+- [ ] Test:
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App:
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST
+
+---
+
+## v0.24.3 — In-Progress
+
+> The owner, 2026-12-25, after v0.180.0: "add the gutter arrow and the Ctrl+Alt+F7 popup" - the two things of IntelliJ's list (CR-0117's Notes) that v0.24.2 left out.
+
+### FEAT-0191 · Editor: an arrow in the gutter beside a declaration that has implementations
+- **State:** Completed · **Spec:** docs/tools/editor.md §11, §18.4
+- **Branch:** batch/v0.24.3
+- **Depends on:** FEAT-0185
+- **Source:** the owner's IntelliJ rules, 2026-12-24: "the small green/blue arrow icon in the left gutter beside the method signature"
+- **Scope:** a class, an interface (a Rust trait) and a method declared directly in one wear an arrow right of their line number when the language server lists an implementation anywhere but on that line; a click goes to it, or lists several in the panel (the same answer Ctrl+Alt+I gives). The gutter keeps the arrow's slot for every file whose server can answer, so the text does not move when the answers arrive. The server is asked once per set of declarations (the file's outline), not per edit, again after a save, and only once it has no work in progress; at most 64 declarations a file
+- **Assumed:** the arrow is on the declaration that is implemented (IntelliJ's "implemented in"); the opposite arrow, on an implementing method up to what it overrides, is not part of this
+- [x] Test: `a_click_on_an_implementations_arrow_is_not_a_breakpoint_click` (hs-editor, `tests/view.rs`); `the_gutter_asks_about_types_and_their_methods_only`; `a_declaration_is_not_its_own_implementation`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25. Java (`shop`): arrows beside `interface Pricing` and `priceOf` in `Pricing.java`; a click on `priceOf`'s went to `FlatPricing.java:11`; `FlatPricing.java` has none. Rust (`pricing`): arrows on both traits and both trait methods once rust-analyzer had finished; a click on `Pricing`'s listed Implementations (2); the tooltip shows. Not looked at: a narrow window, a file of more than 64 declarations
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
+
+### FEAT-0192 · Editor: Show Usages, a list beside the cursor (Ctrl+Alt+F7)
+- **State:** Completed · **Spec:** docs/tools/editor.md §11, §18.4
+- **Branch:** batch/v0.24.3
+- **Source:** the owner's IntelliJ rules, 2026-12-24: "Ctrl + Alt + F7 (for a quick inline popup)"
+- **Scope:** `editor.usages_popup`, Ctrl+Alt+F7 and in the palette: the usages of the name at the cursor in a list beside it - each row the line of code and, at the right, the file and line - with Up, Down, Page Up, Page Down, Enter and Escape, and a click. Enter or a click goes there; typing, a click in the text or another file in front closes it. The lines of code are read from the files off the UI thread; at most 200 rows. Find Usages (Alt+F7, Shift+F12) still fills the panel at the foot
+- [x] Test: `a_usage_is_listed_with_its_line_of_code`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25. Ctrl+Alt+F7 on `Pricing` (Java): Usages (1) with the line of code and `FlatPricing.java:3`. Rust: Usages (2) on `Tax`, Down moved the selection, Enter opened `vat.rs:3`, Escape closed it; from the palette (Editor: Show Usages) Usages (4) on `Pricing`, Down and Escape worked. Not looked at: a click on a row, Page Up / Page Down, a list longer than ten rows
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
+
+### CR-0118 · Editor: Edit Configurations lists the configurations made from the build files
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.8
+- **Branch:** batch/v0.24.3
+- **Depends on:** FEAT-0187, FEAT-0188
+- **Source:** the owner, 2026-12-25: "in java multi module project, why when edit configuration. in run configuration didn't list all the auto generate run and build from the drop down menu?" - the dialog listed Project Defaults and the saved configurations only
+- **Scope:** the dialog's list has a third part, From the Build Files, with every Run and Build the toolbar's dropdown generates (the file in front is not one). A generated row shows its name, kind, folder, command and environment to read, not to edit - it follows the build files and Project Defaults - with Copy to Edit, which saves a copy that can be changed. The dialog opens on the row the toolbar shows, generated or saved, and Save makes the row in front the toolbar's configuration, as it did for a saved one
+- [x] Test: `the_dialog_lists_defaults_then_saved_then_generated`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25, on `shop`: From the Build Files lists Run shop-batch/web/cli and Build shop-parent/core/batch/web/tools/cli; a generated row shows Name, Kind, Folder and Command to read, with Copy to Edit; Save with Build shop-core in front made it the toolbar's configuration; Copy to Edit added Build shop-core (Copy) to the saved ones with its command in the form (cancelled, not saved). Not looked at: a Gradle build, a narrow window
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
+
+### CR-0119 · Editor: the Configuration dropdown groups a Java build's generated entries into sub menus
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.7
+- **Branch:** batch/v0.24.3
+- **Depends on:** FEAT-0187
+- **Source:** the owner, 2026-12-25: "for java project, make a drop down sub menu to differentiate run, build and debug."
+- **Scope:** in a Maven or Gradle project the entries made from the build files leave the dropdown's own list for two sub menus, Run and Build, each with its kind's mark; the file in front and the saved configurations stay in the list, Edit Configurations stays last. Another kind of project keeps its two entries in the list. `form::mark_menu_button` is the shared row that opens a sub menu
+- **Assumed:** "java project" is a Maven or Gradle one, with or without modules. The Debug sub menu comes with the Debug entries themselves, FEAT-0193
+- [x] Test: `a_java_build_has_a_sub_menu_for_runs_and_one_for_builds`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25, on `shop`: the dropdown lists the three saved configurations, then Run and Build as sub menus with their marks, then Edit Configurations; Run opened Run shop-batch/web/cli and a click on Run shop-web chose it and closed the dropdown. Not looked at: the Build sub menu's rows, a Gradle build, a Cargo project's list (unchanged by the test)
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
+
+### FEAT-0194 · Editor: the Maven and Gradle window runs several goals as one command
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.5
+- **Branch:** batch/v0.24.3
+- **Depends on:** FEAT-0184
+- **Source:** the owner, 2026-12-25: "for java maven pane, allow user to multi select maven job such as clean+compile etc"
+- **Scope:** a click on a goal's name picks or unpicks it (the row keeps the selection fill); the picked goals are of one module and run, with Run Selected above the tree, as one command in the build's own order - `mvn -f web/pom.xml clean compile`, Gradle `gradle :web:clean :web:build` - with Skip Tests and Offline; Clear unpicks them. The arrow and the double-click run one goal alone, as before
+- **Assumed:** picks are not kept across restarts, and a goal of another module starts a new set rather than a second command
+- [x] Test: `picked_goals_are_of_one_module_and_in_lifecycle_order`; `a_goal_runs_through_the_modules_own_pom` and the Gradle test, extended with two goals
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25, on `shop`: a click on validate, then on clean, filled both rows; Run Selected's tooltip was `mvn clean validate` (clean first though clicked second); it opened the terminal with a tab named mvn - the pane was too short to see Maven's output; Clear unpicked both and disabled the two buttons. Not looked at: a module other than the root, Gradle, Skip Tests and Offline with picks
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
 
 ---
 

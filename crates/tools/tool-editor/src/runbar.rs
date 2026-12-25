@@ -50,8 +50,12 @@ struct Dialog {
     /// made from the build files run with.
     run: RunConfig,
     configs: Vec<SavedConfig>,
+    /// The configurations the build files imply, as they were when the
+    /// dialog opened: listed to be looked at, copied and chosen, not
+    /// changed (CR-0118).
+    generated: Vec<Config>,
     /// The row in front: 0 is the project's defaults, then the saved
-    /// configurations in order.
+    /// configurations in order, then the generated ones ([`row_at`]).
     at: usize,
     /// The profiles the profile fields offer.
     found: Found,
@@ -59,6 +63,26 @@ struct Dialog {
     folders: Vec<String>,
     /// The row Delete was clicked on, until it is confirmed.
     deleting: Option<usize>,
+}
+
+/// What a row of the dialog's list is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Row {
+    Defaults,
+    /// A saved configuration, by its place among them.
+    Saved(usize),
+    /// One the build files imply, by its place among those.
+    Generated(usize),
+}
+
+/// The row `at` is, with `saved` saved configurations before the
+/// generated ones.
+fn row_at(at: usize, saved: usize) -> Row {
+    match at {
+        0 => Row::Defaults,
+        n if n <= saved => Row::Saved(n - 1),
+        n => Row::Generated(n - saved - 1),
+    }
 }
 
 /// The height of the dialog's list and form; a longer form scrolls.
@@ -107,6 +131,25 @@ fn label(s: &Services, c: &Config) -> String {
         (_, ConfigKind::Build) => "editor-config-build",
     };
     s.i18n.t_args(key, &[("name", &c.name)])
+}
+
+/// The dropdown's rows: the ones listed in it directly, then the sub
+/// menus, Run before Build. A Maven or Gradle build has a Run and a
+/// Build for every module, so what its build files imply goes into a
+/// sub menu a kind (CR-0119); the file in front and the saved ones stay
+/// in the list itself, and so does everything of another project.
+fn menu_rows(list: &[Config], grouped: bool) -> (Vec<&Config>, Vec<(ConfigKind, Vec<&Config>)>) {
+    let direct = |c: &&Config| !grouped || c.saved || c.id == CURRENT_FILE;
+    let top = list.iter().filter(direct).collect();
+    let groups = [ConfigKind::Run, ConfigKind::Build]
+        .into_iter()
+        .map(|k| {
+            let rows: Vec<&Config> = list.iter().filter(|c| !direct(c) && c.kind == k).collect();
+            (k, rows)
+        })
+        .filter(|(_, rows)| !rows.is_empty())
+        .collect();
+    (top, groups)
 }
 
 impl EditorTool {
@@ -245,6 +288,12 @@ impl EditorTool {
         let selected = self.selected_config(s);
         let mut pick: Option<String> = None;
         let mut edit = false;
+        let grouped = self.project().is_some_and(|p| {
+            matches!(
+                p.kind,
+                crate::project::Kind::Maven | crate::project::Kind::Gradle
+            )
+        });
         if let Some(sel) = &selected {
             // A dropdown never moves to the next row of a wrapping
             // toolbar on its own; its caption does, and takes it along.
@@ -258,7 +307,8 @@ impl EditorTool {
                 mark(sel.kind, sel.id == CURRENT_FILE, &theme),
                 label(s, sel),
                 |ui| {
-                    for c in list.iter() {
+                    let (top, groups) = menu_rows(&list, grouped);
+                    let mut row = |ui: &mut egui::Ui, c: &Config| {
                         let r = hs_ui::form::mark_selectable(
                             ui,
                             c.id == sel.id,
@@ -269,6 +319,23 @@ impl EditorTool {
                         if r.clicked() {
                             pick = Some(c.id.clone());
                         }
+                        r.clicked()
+                    };
+                    for c in top {
+                        row(ui, c);
+                    }
+                    for (kind, rows) in groups {
+                        let name = s.t(match kind {
+                            ConfigKind::Run => "editor-config-group-run",
+                            ConfigKind::Build => "editor-config-group-build",
+                        });
+                        hs_ui::form::mark_menu_button(ui, mark(kind, false, &theme), name, |ui| {
+                            for c in rows {
+                                if row(ui, c) {
+                                    ui.close();
+                                }
+                            }
+                        });
                     }
                     ui.separator();
                     if hs_ui::form::mark_selectable(
@@ -380,15 +447,30 @@ impl EditorTool {
                     .collect()
             })
             .unwrap_or_default();
+        let generated: Vec<Config> = self
+            .configs(s)
+            .iter()
+            .filter(|c| !c.saved && c.id != CURRENT_FILE)
+            .cloned()
+            .collect();
+        // The row in front is the configuration the toolbar shows.
         let at = entry
             .configs
             .iter()
             .position(|c| c.id == self.rb.config)
-            .map_or(0, |i| i + 1);
+            .map(|i| i + 1)
+            .or_else(|| {
+                generated
+                    .iter()
+                    .position(|c| c.id == self.rb.config)
+                    .map(|i| entry.configs.len() + 1 + i)
+            })
+            .unwrap_or(0);
         self.rb.dialog = Some(Dialog {
             root,
             run: entry.run,
             configs: entry.configs,
+            generated,
             at,
             found: self.rb.found.clone(),
             folders,
@@ -442,7 +524,7 @@ impl EditorTool {
             ui.separator();
             ui.add_space(hs_ui::form::PANE_GAP);
             {
-                d.at = d.at.min(d.configs.len());
+                d.at = d.at.min(d.configs.len() + d.generated.len());
                 // A set height: a modal has no height of its own to give,
                 // and the rule between the columns would take all of it.
                 let size = egui::vec2(ui.available_width(), FORM_HEIGHT);
@@ -482,6 +564,27 @@ impl EditorTool {
                                         d.at = i + 1;
                                     }
                                 }
+                                if !d.generated.is_empty() {
+                                    hs_ui::form::subsection(
+                                        ui,
+                                        &theme,
+                                        &s.t("editor-configs-generated"),
+                                    );
+                                }
+                                for (i, c) in d.generated.iter().enumerate() {
+                                    let at = d.configs.len() + 1 + i;
+                                    if hs_ui::form::mark_selectable(
+                                        ui,
+                                        at == d.at,
+                                        mark(c.kind, false, &theme),
+                                        label(s, c),
+                                    )
+                                    .tip(c.command.clone())
+                                    .clicked()
+                                    {
+                                        d.at = at;
+                                    }
+                                }
                             });
                     });
                     ui.separator();
@@ -492,6 +595,67 @@ impl EditorTool {
                             .id_salt(("run-config-form", d.at == 0))
                             .max_height(FORM_HEIGHT)
                             .auto_shrink([false, true]);
+                        if let Row::Generated(i) = row_at(d.at, d.configs.len()) {
+                            // Read, not edited: it follows the build files.
+                            let mut copy = false;
+                            form.show(ui, |ui| {
+                                ui.set_width(ui.available_width() - SCROLL_ROOM);
+                                let c = &d.generated[i];
+                                hs_ui::form::hint(
+                                    ui,
+                                    &theme,
+                                    &s.t("editor-configs-generated-about"),
+                                );
+                                ui.add_space(hs_ui::form::ROW_GAP);
+                                let kind = match c.kind {
+                                    ConfigKind::Run => s.t("editor-run"),
+                                    ConfigKind::Build => s.t("editor-build"),
+                                };
+                                let folder = c.cwd.to_string_lossy();
+                                let env = c
+                                    .env
+                                    .iter()
+                                    .map(|(k, v)| format!("{k}={v}"))
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                let (name_l, kind_l, folder_l, command_l, env_l) = (
+                                    s.t("editor-configs-name"),
+                                    s.t("editor-configs-kind"),
+                                    s.t("editor-configs-folder"),
+                                    s.t("editor-configs-command"),
+                                    s.t("editor-configs-env"),
+                                );
+                                let name = label(s, c);
+                                let mut rows = vec![
+                                    (name_l.as_str(), name.as_str()),
+                                    (kind_l.as_str(), kind.as_str()),
+                                    (folder_l.as_str(), folder.as_ref()),
+                                    (command_l.as_str(), c.command.as_str()),
+                                ];
+                                if !env.is_empty() {
+                                    rows.push((env_l.as_str(), env.as_str()));
+                                }
+                                hs_ui::form::detail_table(ui, &theme, "run-config-generated", rows);
+                                ui.add_space(hs_ui::form::ROW_GAP);
+                                copy = hs_ui::form::button(
+                                    ui,
+                                    &theme,
+                                    ph::COPY,
+                                    &s.t("editor-configs-copy-edit"),
+                                )
+                                .tip(s.t("editor-configs-copy-edit-tip"))
+                                .clicked();
+                            });
+                            if copy {
+                                let c = &d.generated[i];
+                                let name = s
+                                    .i18n
+                                    .t_args("editor-configs-copy-name", &[("name", &label(s, c))]);
+                                d.configs.push(runconfigs::copy_of(&d.root, Some(c), name));
+                                d.at = d.configs.len();
+                            }
+                            return;
+                        }
                         if d.at == 0 {
                             form.show(ui, |ui| {
                                 ui.set_width(ui.available_width() - SCROLL_ROOM);
@@ -711,9 +875,14 @@ impl EditorTool {
             let entry = s.projects.read().by_root(&d.root).cloned();
             if let Some(mut e) = entry {
                 // The row in front is the one the toolbar runs next.
-                if let Some(c) = d.at.checked_sub(1).and_then(|i| d.configs.get(i)) {
-                    e.config = c.id.clone();
-                    self.rb.config = c.id.clone();
+                let front = match row_at(d.at, d.configs.len()) {
+                    Row::Defaults => None,
+                    Row::Saved(i) => d.configs.get(i).map(|c| c.id.clone()),
+                    Row::Generated(i) => d.generated.get(i).map(|c| c.id.clone()),
+                };
+                if let Some(id) = front {
+                    e.config = id.clone();
+                    self.rb.config = id;
                 }
                 e.run = d.run;
                 e.configs = d.configs;
@@ -727,5 +896,57 @@ impl EditorTool {
         if !cancel {
             self.rb.dialog = Some(d);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CR-0118: the dialog lists the project's defaults, then the saved
+    /// configurations, then the ones the build files imply.
+    #[test]
+    fn a_java_build_has_a_sub_menu_for_runs_and_one_for_builds() {
+        let c = |id: &str, kind, saved| Config {
+            id: id.into(),
+            name: id.into(),
+            kind,
+            cwd: Default::default(),
+            command: String::new(),
+            env: Vec::new(),
+            web: false,
+            saved,
+        };
+        let list = [
+            c(CURRENT_FILE, ConfigKind::Run, false),
+            c("mine", ConfigKind::Build, true),
+            c("gen:run:web", ConfigKind::Run, false),
+            c("gen:build:", ConfigKind::Build, false),
+            c("gen:build:web", ConfigKind::Build, false),
+        ];
+        let ids = |rows: &[&Config]| rows.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+        let (top, groups) = menu_rows(&list, true);
+        assert_eq!(ids(&top), [CURRENT_FILE, "mine"]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].0, ConfigKind::Run);
+        assert_eq!(ids(&groups[0].1), ["gen:run:web"]);
+        assert_eq!(groups[1].0, ConfigKind::Build);
+        assert_eq!(ids(&groups[1].1), ["gen:build:", "gen:build:web"]);
+        // Another project's list is as it was: every row in the list.
+        let (top, groups) = menu_rows(&list, false);
+        assert_eq!(top.len(), 5);
+        assert!(groups.is_empty());
+    }
+
+    #[test]
+    fn the_dialog_lists_defaults_then_saved_then_generated() {
+        assert_eq!(row_at(0, 0), Row::Defaults);
+        assert_eq!(row_at(0, 2), Row::Defaults);
+        assert_eq!(row_at(1, 2), Row::Saved(0));
+        assert_eq!(row_at(2, 2), Row::Saved(1));
+        assert_eq!(row_at(3, 2), Row::Generated(0));
+        assert_eq!(row_at(5, 2), Row::Generated(2));
+        // With nothing saved the generated ones follow the defaults.
+        assert_eq!(row_at(1, 0), Row::Generated(0));
     }
 }

@@ -779,4 +779,9 @@ and ADR-025.
 | Editor: profiles and run options in Edit Configurations (FEAT-0189) | Completed | Tests, gate run and seen in the app 2026-12-24; what was not looked at is in the item's Notes |
 | Editor: Expand All and Collapse All in the Project pane (FEAT-0190) | Completed | Tests, gate run and seen in the app 2026-12-24; what was not looked at is in the item's Notes |
 | Editor: Ctrl+click as in IntelliJ, the word underlined (CR-0117) | Completed | Tests and gate run 2026-12-25; seen in the app in a Java and a Rust project |
+| Editor: an implementations arrow in the gutter (FEAT-0191) | Completed | Tests and gate run 2026-12-25; seen in the app, what was not looked at is in the item's App box |
+| Editor: Show Usages beside the cursor, Ctrl+Alt+F7 (FEAT-0192) | Completed | Tests and gate run 2026-12-25; seen in the app, what was not looked at is in the item's App box |
+| Editor: Edit Configurations lists the generated configurations (CR-0118) | Completed | Tests and gate run 2026-12-25; seen in the app, what was not looked at is in the item's App box |
+| Editor: Run and Build sub menus in the Configuration dropdown (CR-0119) | Completed | Tests and gate run 2026-12-25; seen in the app, what was not looked at is in the item's App box |
+| Editor: several Maven or Gradle goals as one command (FEAT-0194) | Completed | Tests and gate run 2026-12-25; seen in the app, what was not looked at is in the item's App box |
 | Build: Clippy 1.101 and a test module that is not last (BUG-0177) | Completed | Fixed and gate run under Rust 1.101, 2026-12-25 |

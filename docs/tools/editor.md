@@ -759,6 +759,7 @@ also reaches the text.
 | Ctrl+Alt+I | go to implementation (CR-0116; Ctrl+Alt+click too, §18.4) | Ctrl+Alt+F12 |
 | Ctrl+Shift+B | go to type declaration | Ctrl+Shift+F12 |
 | Alt+F7 | find usages (references) | Shift+F12 |
+| Ctrl+Alt+F7 | show usages in a list beside the cursor (FEAT-0192, §18.4) | Ctrl+Alt+F7 |
 | Ctrl+E | recent files | — |
 | Ctrl+F12 | file structure | — |
 | Ctrl+Alt+Left / Right | navigate back / forward | — |
@@ -820,6 +821,35 @@ actions the editor does not have yet (hierarchies, intentions).
   (`EditorView::link_hover`, `EditorResponse::link_word`). It is on only
   where the file's language server can answer a declaration request;
   in a file with no server nothing is underlined.
+  **An arrow in the gutter** (FEAT-0191) marks a declaration that is
+  implemented somewhere else: a class, an interface (a Rust trait) or a
+  method declared directly in one, when the server's answer to
+  `textDocument/implementation` names any place but the declaration's
+  own line. It sits right of the line number, in a slot the gutter keeps
+  for every file whose server can list symbols and implementations
+  (`EditorView::impl_slot`), so the text does not move when the answers
+  arrive. A click on it (`EditorResponse::impl_mark_clicked`) is Go to
+  Implementation for that declaration - one answer jumps, several are
+  listed - and sets no breakpoint; the rest of the gutter still does.
+  The declarations come from the file's outline (`impl_candidates`, at
+  most 64 a file). The server is asked once per set of declarations, not
+  per edit - the arrows follow the outline's lines as the text moves -
+  again after any file is saved, and only while it reports no work in
+  progress, because an index still being built answers "none"; what it
+  answered before or while it worked is asked again once the work is
+  done.
+  **Show Usages** (Ctrl+Alt+F7, `editor.usages_popup`, FEAT-0192) asks
+  for the references of the name at the cursor and lists them beside
+  the cursor rather than in the panel: a heading *Usages (n)*, then a
+  row a usage - its line of code, trimmed, and the file name and line
+  at the right - ten in sight, 200 at most. Up, Down, Page Up, Page
+  Down move, Enter or a click goes there, Escape closes; so does
+  typing, a click in the text or another file coming to the front. The
+  keys work whether or not the text holds the keyboard (the list can be
+  asked for from the palette). The
+  lines of code are read from the files on the blocking pool
+  (`usage_rows`), never on the UI thread. None is the toast "No
+  references found."
 - **Back / Forward**: every jump (declaration, implementation, a
   location row, a symbol, a recent file) remembers where it left from -
   the file and the cursor - up to 50 places per tab. Back returns there,
@@ -864,6 +894,16 @@ actions the editor does not have yet (hierarchies, intentions).
   `-DskipTests` / `-o` (Gradle: `-x test` / `--offline`). The arrow runs a
   goal on one click, the row on a double-click, because `deploy` is not
   something to start by brushing past it.
+  **Several goals as one command** (FEAT-0194): a click on a goal's name
+  picks it, another unpicks it, and a picked row keeps the selection
+  fill. The picked goals are of one module - a goal of another module
+  starts a new set - and **Run Selected**, above the tree, runs them as
+  one command in the build's own order whatever order they were clicked
+  in (`mvn -f web/pom.xml clean compile`; Gradle
+  `gradle :web:clean :web:build`), with Skip Tests and Offline as for
+  one goal; its tooltip is the command. **Clear** unpicks them. The
+  arrow and the double-click still run that one goal alone
+  (`modules::toggle_goal`, `modules::goal_command`).
 - The model is read when the tab gets its folder, again when a build
   file (`pom.xml`, `settings.gradle*`, `build.gradle*`) changes on disk,
   and on the window's Reload or the tree's Refresh.
@@ -925,6 +965,16 @@ to make them.
 | a Maven build with modules | a **Run** for every module that can run, then a **Build** for the whole build and for every module |
 | a Gradle build with included projects | the same |
 
+In a Maven or Gradle project the entries made from the build files are
+not rows of the dropdown itself but of two sub menus, **Run** and
+**Build**, each with its kind's mark (CR-0119): a build of five modules
+has eleven of them, and they pushed the saved ones out of sight. The
+file in front and the saved configurations stay in the dropdown
+itself, above the sub menus, and Edit Configurations below them. A
+project of another kind has two entries and keeps them in the list
+(`runbar::menu_rows`, `form::mark_menu_button`). A **Debug** sub menu
+joins them with FEAT-0193.
+
 - **A Maven module can run** when its packaging is not `pom` and its
   own `src/main/java` or `src/main/kotlin` has an entry point (the
   first 4,000 source files are read, names in order): a class
@@ -961,6 +1011,14 @@ to make them.
 opens a dialog, 960 px wide, with **Project Defaults** and the
 project's saved configurations in a list beside the form of the row
 that is selected. The form scrolls inside a fixed height.
+
+Under the saved ones the list has **From the Build Files** (CR-0118):
+every Run and Build of §18.7, as the toolbar's dropdown lists them (the
+file in front is not one). Such a row is read, not edited - its name,
+kind, folder, command and environment in a table - because it follows
+the build files and Project Defaults; **Copy to Edit** saves a copy that
+can be changed. The dialog opens on the row the toolbar shows, and Save
+makes the row in front the toolbar's configuration, saved or generated.
 
 **Project Defaults** (FEAT-0189) is the project's run settings of §14 -
 Build Profiles, Spring Profiles, Goal or Task, Extra Arguments, JVM

@@ -140,6 +140,8 @@ pub(crate) struct ToolWindows {
     /// The modules whose goals are showing in the build window.
     build_open: HashSet<PathBuf>,
     goal_options: GoalOptions,
+    /// The goals picked to run as one command, and their module.
+    goal_picks: Option<(PathBuf, Vec<&'static str>)>,
 }
 
 impl ToolWindows {
@@ -237,6 +239,8 @@ fn column_title(
 struct BuildClick {
     toggle: Option<PathBuf>,
     run: Option<(PathBuf, &'static str)>,
+    /// A goal's row was clicked: it joins or leaves the picked ones.
+    pick: Option<(PathBuf, &'static str)>,
 }
 
 const TREE_ROW: f32 = 26.0;
@@ -247,6 +251,8 @@ struct BuildLook<'a> {
     open: &'a HashSet<PathBuf>,
     goals: &'static [&'static str],
     goal_tip: &'a str,
+    /// The goals picked to run together, and the module they are of.
+    picked: Option<&'a (PathBuf, Vec<&'static str>)>,
 }
 
 /// One module of the build window, its goals when it is open, then its
@@ -263,7 +269,12 @@ fn module_rows(
         open,
         goals,
         goal_tip,
+        picked,
     } = *look;
+    let picked = picked
+        .filter(|(dir, _)| *dir == module.dir)
+        .map(|(_, goals)| goals.as_slice())
+        .unwrap_or_default();
     let is_open = open.contains(&module.dir);
     let font = egui::FontId::proportional(14.0);
     let indent = 6.0 + depth as f32 * 14.0;
@@ -328,7 +339,10 @@ fn module_rows(
             egui::vec2(ui.available_width(), TREE_ROW),
             egui::Sense::click(),
         );
-        if resp.hovered() {
+        if picked.contains(goal) {
+            ui.painter()
+                .rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
+        } else if resp.hovered() {
             ui.painter().rect_filled(rect, 4.0, theme.surface_hover);
         }
         let mid = rect.center().y;
@@ -357,6 +371,8 @@ fn module_rows(
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, *goal));
         if resp.double_clicked() || (resp.clicked() && on_play) {
             click.run = Some((module.dir.clone(), goal));
+        } else if resp.clicked() {
+            click.pick = Some((module.dir.clone(), goal));
         }
         resp.tip(goal_tip);
     }
@@ -562,6 +578,43 @@ impl EditorTool {
                 s.t("editor-build-offline"),
             );
         });
+        // The picked goals as one command, for their module.
+        let picks = self.tw.goal_picks.clone();
+        let picked_run = picks.as_ref().and_then(|(dir, goals)| {
+            let project = self.project()?;
+            let module = model.modules().into_iter().find(|m| m.dir == *dir)?;
+            let tool = project::tool(&project, &s.settings.read().editor);
+            Some(modules::goal_command(
+                &model,
+                module,
+                goals,
+                &tool,
+                self.tw.goal_options,
+            ))
+        });
+        ui.add_space(hs_ui::form::ROW_GAP);
+        let mut run_picked = false;
+        let mut clear_picked = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(6.0);
+            let on = picked_run.is_some();
+            let tip = picked_run
+                .clone()
+                .unwrap_or_else(|| s.t("editor-build-run-selected-none"));
+            run_picked = ui
+                .add_enabled(on, |ui: &mut egui::Ui| {
+                    hs_ui::form::button(ui, &theme, ph::PLAY, &s.t("editor-build-run-selected"))
+                })
+                .tip(tip)
+                .clicked();
+            ui.add_space(hs_ui::form::BUTTON_GAP);
+            clear_picked = ui
+                .add_enabled(on, |ui: &mut egui::Ui| {
+                    hs_ui::form::button(ui, &theme, ph::BROOM, &s.t("editor-build-clear-selected"))
+                })
+                .tip(s.t("editor-build-clear-selected-tip"))
+                .clicked();
+        });
         ui.add_space(hs_ui::form::PANE_GAP);
         ui.separator();
         ui.add_space(hs_ui::form::PANE_GAP);
@@ -576,6 +629,7 @@ impl EditorTool {
                     open: &self.tw.build_open,
                     goals: modules::goals(model.build),
                     goal_tip: &goal_tip,
+                    picked: self.tw.goal_picks.as_ref(),
                 };
                 module_rows(ui, &look, &model.root, 0, &mut click);
             });
@@ -587,12 +641,27 @@ impl EditorTool {
         {
             self.tw.build_open.insert(dir);
         }
+        if let Some((dir, goal)) = click.pick {
+            modules::toggle_goal(
+                &mut self.tw.goal_picks,
+                &dir,
+                goal,
+                modules::goals(model.build),
+            );
+        }
+        if clear_picked {
+            self.tw.goal_picks = None;
+        }
+        if run_picked && let Some(command) = picked_run {
+            self.terminal.run(s, Some(&model.root.dir), &command, false);
+        }
         if let Some((dir, goal)) = click.run
             && let Some(project) = self.project()
             && let Some(module) = model.modules().into_iter().find(|m| m.dir == dir)
         {
             let tool = project::tool(&project, &s.settings.read().editor);
-            let command = modules::goal_command(&model, module, goal, &tool, self.tw.goal_options);
+            let command =
+                modules::goal_command(&model, module, &[goal], &tool, self.tw.goal_options);
             self.terminal.run(s, Some(&model.root.dir), &command, false);
         }
     }
@@ -606,6 +675,7 @@ impl EditorTool {
             self.tw.model = None;
             self.tw.marks.clear();
             self.tw.build_open.clear();
+            self.tw.goal_picks = None;
             self.tw.model_job = None;
             self.tw.model_dirty = root.is_some();
             self.rb.facts.clear();

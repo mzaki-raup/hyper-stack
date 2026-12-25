@@ -348,6 +348,33 @@ pub fn goals(build: Build) -> &'static [&'static str] {
     }
 }
 
+/// A click on a goal's row: `goal` joins `picked` (the goals picked for
+/// the module `dir`) or leaves it. Picks are of one module at a time -
+/// a goal of another module starts a new set - and are kept in the
+/// order of `all`, the build's own, so `clean` runs before `compile`
+/// whichever was clicked first.
+pub fn toggle_goal(
+    picked: &mut Option<(PathBuf, Vec<&'static str>)>,
+    dir: &Path,
+    goal: &'static str,
+    all: &[&'static str],
+) {
+    let (at, goals) = picked.get_or_insert_with(|| (dir.to_path_buf(), Vec::new()));
+    if at != dir {
+        *at = dir.to_path_buf();
+        goals.clear();
+    }
+    if goals.contains(&goal) {
+        goals.retain(|g| *g != goal);
+    } else {
+        goals.push(goal);
+        goals.sort_by_key(|g| all.iter().position(|a| a == g));
+    }
+    if goals.is_empty() {
+        *picked = None;
+    }
+}
+
 /// What the build window may add to every goal.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GoalOptions {
@@ -355,14 +382,14 @@ pub struct GoalOptions {
     pub offline: bool,
 }
 
-/// The command that runs `goal` for `module`, started in the build's
-/// root folder with `tool` (the wrapper, the configured command or the
-/// bare name). A Maven module runs through its own POM, a Gradle project
-/// through its path.
+/// The command that runs `goals` for `module`, one after another in the
+/// order given, started in the build's root folder with `tool` (the
+/// wrapper, the configured command or the bare name). A Maven module
+/// runs through its own POM, a Gradle project through its path.
 pub fn goal_command(
     model: &Model,
     module: &Module,
-    goal: &str,
+    goals: &[&str],
     tool: &str,
     options: GoalOptions,
 ) -> String {
@@ -384,7 +411,7 @@ pub fn goal_command(
                     format!("-f {pom}")
                 });
             }
-            parts.push(goal.to_string());
+            parts.extend(goals.iter().map(|g| g.to_string()));
             if options.skip_tests {
                 parts.push("-DskipTests".into());
             }
@@ -393,11 +420,13 @@ pub fn goal_command(
             }
         }
         Build::Gradle => {
-            parts.push(if is_root {
-                goal.to_string()
-            } else {
-                format!("{}:{goal}", module.name)
-            });
+            parts.extend(goals.iter().map(|goal| {
+                if is_root {
+                    goal.to_string()
+                } else {
+                    format!("{}:{goal}", module.name)
+                }
+            }));
             if options.skip_tests {
                 parts.push("-x test".into());
             }
@@ -525,18 +554,37 @@ mod tests {
     }
 
     #[test]
+    fn picked_goals_are_of_one_module_and_in_lifecycle_order() {
+        let (a, b) = (Path::new("a"), Path::new("b"));
+        let mut picked = None;
+        toggle_goal(&mut picked, a, "compile", &MAVEN_PHASES);
+        toggle_goal(&mut picked, a, "clean", &MAVEN_PHASES);
+        assert_eq!(
+            picked,
+            Some((a.to_path_buf(), vec!["clean", "compile"])),
+            "clean was clicked second and still runs first"
+        );
+        toggle_goal(&mut picked, a, "compile", &MAVEN_PHASES);
+        assert_eq!(picked, Some((a.to_path_buf(), vec!["clean"])));
+        toggle_goal(&mut picked, b, "install", &MAVEN_PHASES);
+        assert_eq!(picked, Some((b.to_path_buf(), vec!["install"])));
+        toggle_goal(&mut picked, b, "install", &MAVEN_PHASES);
+        assert_eq!(picked, None);
+    }
+
+    #[test]
     fn a_goal_runs_through_the_modules_own_pom() {
         let tmp = tempfile::tempdir().unwrap();
         shop(tmp.path());
         let model = read(tmp.path()).unwrap();
         let none = GoalOptions::default();
         assert_eq!(
-            goal_command(&model, &model.root, "package", "mvn", none),
+            goal_command(&model, &model.root, &["package"], "mvn", none),
             "mvn package"
         );
         let admin = model.modules()[3];
         assert_eq!(
-            goal_command(&model, admin, "test", "mvnw.cmd", none),
+            goal_command(&model, admin, &["test"], "mvnw.cmd", none),
             "mvnw.cmd -f web/admin/pom.xml test"
         );
         let both = GoalOptions {
@@ -544,8 +592,13 @@ mod tests {
             offline: true,
         };
         assert_eq!(
-            goal_command(&model, &model.root, "install", "mvn", both),
+            goal_command(&model, &model.root, &["install"], "mvn", both),
             "mvn install -DskipTests -o"
+        );
+        // Several goals are one command, in the order they were given.
+        assert_eq!(
+            goal_command(&model, admin, &["clean", "compile"], "mvn", both),
+            "mvn -f web/admin/pom.xml clean compile -DskipTests -o"
         );
     }
 
@@ -586,7 +639,7 @@ mod tests {
             goal_command(
                 &model,
                 &model.root.children[1],
-                "build",
+                &["build"],
                 "gradlew.bat",
                 options
             ),
@@ -595,8 +648,18 @@ mod tests {
         assert_eq!(
             goal_command(
                 &model,
+                &model.root.children[1],
+                &["clean", "build"],
+                "gradlew.bat",
+                options
+            ),
+            "gradlew.bat :web:admin:clean :web:admin:build -x test"
+        );
+        assert_eq!(
+            goal_command(
+                &model,
                 &model.root,
-                "clean",
+                &["clean"],
                 "gradle",
                 GoalOptions::default()
             ),

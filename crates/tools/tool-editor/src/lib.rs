@@ -4401,11 +4401,18 @@ impl Tool for EditorTool {
                 let (bps, exec) = self.debug.marks(&path);
                 d.view.breakpoints = bps;
                 d.view.exec_line = exec;
+                d.view.impl_slot = self.lsp.can_mark_implementations(&path);
+                d.view.impl_marks = self.lsp.impl_marks(&path, &d.buf);
+                if d.view.impl_mark_tip.is_empty() {
+                    d.view.impl_mark_tip = s.t("editor-implementations-arrow-tip");
+                }
             }
             None => {
                 d.view.squiggles.clear();
                 d.view.breakpoints.clear();
                 d.view.exec_line = None;
+                d.view.impl_slot = false;
+                d.view.impl_marks.clear();
             }
         }
         d.view.link_hover = d.path.as_deref().is_some_and(|p| self.lsp.can_follow(p));
@@ -4415,6 +4422,11 @@ impl Tool for EditorTool {
             && let Some(p) = &path
         {
             self.debug.toggle_breakpoint(p, line as u32 + 1);
+        }
+        if let Some(line) = r.impl_mark_clicked
+            && let Some(p) = &path
+        {
+            self.lsp.implementations_of_line(p, line);
         }
         self.lsp.after_show(
             ui,
@@ -4527,6 +4539,11 @@ impl Tool for EditorTool {
                 "editor.references",
                 "Editor: Find References",
                 Some("editor.references"),
+            ),
+            c(
+                "editor.usages_popup",
+                "Editor: Show Usages",
+                Some("editor.usages_popup"),
             ),
             c(
                 "editor.implementation",
@@ -4721,6 +4738,18 @@ impl Tool for EditorTool {
                 if let Some((path, d)) = Self::lsp_target(&self.projects, self.active) {
                     self.lsp
                         .request_references(&path, &d.buf, d.cursors.primary().head);
+                }
+            }
+            "editor.usages_popup" => {
+                let ok = match Self::lsp_target(&self.projects, self.active) {
+                    Some((path, d)) => {
+                        self.lsp
+                            .request_usages_popup(&path, &d.buf, d.cursors.primary().head)
+                    }
+                    None => false,
+                };
+                if !ok {
+                    cx.toast(ToastLevel::Info, s.t("editor-navigate-unsupported"));
                 }
             }
             "editor.implementation" | "editor.type_definition" => {

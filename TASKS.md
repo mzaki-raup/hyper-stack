@@ -158,7 +158,9 @@ Change Request : CR-0117
 
 ---
 
-## v0.24.2 — In-Progress
+## v0.24.2 — Done 2026-12-25
+
+> **Shipped in:** app v0.180.0, 2026-12-25 (CI runs 914 and 915 on the branch, release run 916 on `main`)
 
 > The owner, 2026-12-24, after v0.179.0: "ctrl+click for open the implementation in a new tab. When user hover to that word, it will underline it to show that it can open the word target implementation in the new tab".
 

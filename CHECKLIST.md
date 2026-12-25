@@ -788,4 +788,7 @@ and ADR-025.
 | Shell: the app opens on Home with the tabs restored (CR-0120) | Completed | Test and gate run 2026-12-25; seen in the app |
 | Editor: a Java server that cannot read the JDK says so (BUG-0178) | Completed | Test and gate run 2026-12-25; the warning seen in the log, not on screen |
 | Editor: the file's own words when the server has nothing (FEAT-0195) | Completed | Test and gate run 2026-12-25; seen in the app, what was not looked at is in the item's App box |
+| Shell: a workspace opens on Home (CR-0121) | Completed | Test and gate run 2026-12-25; seen in the app |
+| Editor: a gap between the Configuration rows (CR-0122) | Completed | Gate run 2026-12-25; seen in the app |
+| Editor: generated configurations grouped by kind, lists dragged into order (FEAT-0196) | Completed | Tests and gate run 2026-12-25; seen in the app |
 | Build: Clippy 1.101 and a test module that is not last (BUG-0177) | Completed | Fixed and gate run under Rust 1.101, 2026-12-25 |

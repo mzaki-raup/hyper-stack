@@ -1064,6 +1064,21 @@ says what it debugs (`java-debug shop.batch.Nightly`); Copy to Edit is
 drawn disabled for it - it is no command, and a debug configuration of
 one's own goes in `debug.json` (§12).
 
+The generated rows are in a group a kind - **Run**, **Build**,
+**Debug** - each under a rule, with a header that folds it (a caret and
+how many it holds); **Expand All** and **Collapse All** are above the
+groups. What is folded is kept while the dialog is open (FEAT-0196).
+
+Every row but Project Defaults has a grip. A generated row is dragged
+among the rows of its own kind; the user's own rows are dragged into
+any order, whatever their kinds. Save keeps both - the generated order
+as the ids in the project's `config_order`; a configuration it does not
+name (a module added since) follows the ones it names - and the
+toolbar's dropdown and its sub menus list them in that order.
+
+The rows of this list, of the dropdown and of its sub menus are
+`form::MENU_ROW_GAP` apart (CR-0122).
+
 **Project Defaults** (FEAT-0189) is the project's run settings of §14 -
 Build Profiles, Spring Profiles, Goal or Task, Extra Arguments, JVM
 Arguments, Skip Tests, Environment Variables - which Run and every

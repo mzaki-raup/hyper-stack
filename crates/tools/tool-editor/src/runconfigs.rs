@@ -492,6 +492,18 @@ pub fn generated_debug(
         .collect()
 }
 
+/// Put the configurations made from the build files in the order the
+/// user dragged them into (FEAT-0196): the ones `order` names first, as
+/// it names them; the rest after, as the build has them.
+pub fn in_order(generated: &mut [Config], order: &[String]) {
+    generated.sort_by_key(|c| {
+        order
+            .iter()
+            .position(|id| *id == c.id)
+            .unwrap_or(usize::MAX)
+    });
+}
+
 /// A saved configuration as the toolbar runs it.
 pub fn from_saved(root: &Path, project: Option<&Project>, saved: &SavedConfig) -> Config {
     let folder = saved.folder.trim();
@@ -708,6 +720,26 @@ mod tests {
         let got = generated_debug(tmp.path(), None, None, &[], &[], Some(&py));
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].1.adapter, "debugpy");
+    }
+
+    /// FEAT-0196: the order the user dragged the generated ones into is
+    /// kept; one the order does not name follows, in the build's order.
+    #[test]
+    fn generated_configurations_keep_the_users_order() {
+        let c = |id: &str| Config {
+            id: id.into(),
+            name: id.into(),
+            kind: ConfigKind::Run,
+            cwd: Default::default(),
+            command: String::new(),
+            env: Vec::new(),
+            web: false,
+            saved: false,
+        };
+        let mut list = vec![c("a"), c("b"), c("c"), c("d")];
+        in_order(&mut list, &["c".into(), "gone".into(), "a".into()]);
+        let ids: Vec<&str> = list.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["c", "a", "b", "d"]);
     }
 
     /// The project's run settings reach a module's Run as they reach the

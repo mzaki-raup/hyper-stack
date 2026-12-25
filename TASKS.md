@@ -181,7 +181,7 @@ Change Request : CR-0119
 - **Source:** the owner, 2026-12-25: "Can you make when apps started, it will go to home main, but still restore the tabs from other activities"
 - **Scope:** at start the tab in front is Home, whatever tab was in front when the app closed; the saved tabs of every activity are restored behind it as before (Settings → General → Restore Tabs From the Last Session). Changing workspace still shows that workspace's own tab in front
 - **Assumed:** only the start changes; the layout file still records the tab in front, which a workspace change uses
-- [x] Test: `the_app_starts_on_home_and_a_workspace_on_its_own_tab`
+- [x] Test: `home_is_the_tab_in_front_at_start_and_after_a_workspace_change` (renamed by CR-0121, which changed the workspace half)
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [x] App: scratch `--data-dir`, 2026-12-25: the app closed with an Editor tab in front started on Home, and the Editor still had its four project tabs with their files. Not looked at: a workspace change
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST
@@ -206,6 +206,37 @@ Change Request : CR-0119
 - [x] Test: `a_files_own_words_are_offered_nearest_first_and_once`
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [x] App: scratch `--data-dir`, 2026-12-25: in `hello.py` (no Python server installed) typing `scr` listed `script` from the file and Enter inserted it; in a Java file typing `Str` listed the server's 34 classes and `Stri` narrowed them. Not looked at: the fallback when a running server answers a word with nothing, Ctrl+Space in a file without a server, a large file
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
+
+### CR-0121 · Shell: a workspace opens on Home, wherever it was switched from
+- **State:** Completed · **Spec:** docs/04-ui-design.md §3
+- **Branch:** batch/v0.24.4
+- **Source:** the owner, 2026-12-25: "Switch to another workspace also open home as default (from main windows toolbar dropdown, from Home Dashboard Workspace button, From Settings -> Workspace Switch button, etc)"
+- **Scope:** after a change of workspace the tab in front is Home, whatever tab was in front when that workspace was left or saved; its tabs are restored behind it. Every way of switching goes through `switch_to_workspace`, so the title bar's dropdown, Home's workspace cards, Settings → Workspace and the palette all do the same. Changes the last sentence of CR-0120
+- [x] Test: `home_is_the_tab_in_front_at_start_and_after_a_workspace_change`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25, two workspaces. Left `default` with an Editor tab in front: coming back to it landed on Home with its five tabs kept, from the title bar's dropdown, from Home's workspace card and from Settings → Workspace → Switch; the new workspace opened on Home too. Not looked at: the palette's command, and a workspace read from disk for the first time in a session with a saved tab in front (the start does the same read)
+- [x] Docs: spec · CHANGELOG · CHECKLIST
+
+### CR-0122 · Editor: a gap between the rows of the Configuration lists
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.7, §18.8 · .claude/rules/ui.md
+- **Branch:** batch/v0.24.4
+- **Source:** the owner, 2026-12-25: "make the list in dropdown run and build has a gap between row list also in dropdown submenu and Edit run configuration"
+- **Scope:** the rows of the Configuration dropdown, of its Run, Build and Debug sub menus and of Edit Configurations' list are `form::MENU_ROW_GAP` (6 px) apart; the rule is written in ui.md
+- [x] Test: none of its own - a spacing constant; looked at in the app
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25, `shop`: the dropdown's rows, the Build sub menu's six rows and the dialog's list each have the gap; every label whole
+- [x] Docs: spec · ui.md · CHANGELOG · CHECKLIST
+
+### FEAT-0196 · Editor: Edit Configurations groups the generated ones by kind, and every list is dragged into order
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.8
+- **Branch:** batch/v0.24.4
+- **Source:** the owner, 2026-12-25: "In Edit Run Configuration, please differentiate between kind of run with separator, if possible each kind have hierarchy style where user can expand, collapse, expand all, collapse all. Apply it to auto generate configuration only. And each list can be drag and drop within it kind to rearrange order in the dropdown submenu. For User custom create configuration, user also can drag and drop the list within user created list that not bounded to its kind."
+- **Scope:** under From the Build Files the list has a group a kind - Run, Build, Debug - each under a rule, with a header that folds it (a caret and the count) and Expand All / Collapse All above the groups. A generated row has a grip and is dragged among the rows of its own kind; the user's own rows have a grip too and are dragged into any order, whatever their kinds. Save keeps both orders (the generated one as ids in the project's `config_order`), and the dropdown and its sub menus list them in that order
+- **Assumed:** what is folded is kept while the dialog is open, not saved; a generated configuration the saved order does not name (a new module) follows the named ones; with no change of order nothing is written
+- [x] Test: `a_generated_row_moves_within_its_kind_only`, `generated_configurations_keep_the_users_order`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir`, 2026-12-25, `shop`. The list shows Run (3), Build (6) and Debug (3) under rules; a click on Run's header folded it, Collapse All folded all three and Expand All opened them. Dragged Build shop-cli by its grip to the top of Build: it moved; dragged a Build row down into Debug: nothing moved. Dragged the saved New Configuration above the other two saved rows: it moved. After Save the dropdown listed the saved rows in the new order and the Build sub menu had Build shop-cli first. Not looked at: a restart (the order is the project's saved entry, as the saved configurations are), a Cargo project's flat list after a reorder, a narrow window. Project Defaults has no grip, so its mark sits left of the other rows'
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST
 
 ---

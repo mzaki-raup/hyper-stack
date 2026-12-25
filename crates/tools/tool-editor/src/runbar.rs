@@ -68,6 +68,30 @@ struct Dialog {
     folders: Vec<String>,
     /// The row Delete was clicked on, until it is confirmed.
     deleting: Option<usize>,
+    /// The kinds of generated configuration whose rows are folded away,
+    /// by [`kind_index`]; for as long as the dialog is open.
+    collapsed: [bool; 3],
+    /// A generated row was dragged: Save keeps the new order.
+    reordered: bool,
+}
+
+/// The kinds in the order every list has them: Run, Build, Debug.
+const KINDS: [ConfigKind; 3] = [ConfigKind::Run, ConfigKind::Build, ConfigKind::Debug];
+
+fn kind_index(kind: ConfigKind) -> usize {
+    KINDS.iter().position(|k| *k == kind).unwrap_or(0)
+}
+
+/// Move a row of one kind's group, which starts at `base` of the list
+/// and is `len` long, from `from` to the boundary `to` of the group
+/// (FEAT-0196): a generated configuration moves among its own kind only.
+fn move_in_group<T>(list: &mut Vec<T>, base: usize, len: usize, from: usize, to: usize) {
+    if base + len > list.len() {
+        return;
+    }
+    let mut group: Vec<T> = list.drain(base..base + len).collect();
+    hs_ui::reorder::move_item(&mut group, from, to);
+    list.splice(base..base, group);
 }
 
 /// What a row of the dialog's list is.
@@ -96,6 +120,8 @@ const FORM_HEIGHT: f32 = 490.0;
 /// Wide enough for a profile field to show its hint whole (owner,
 /// 2026-12-24).
 const DIALOG_WIDTH: f32 = 960.0;
+/// The dialog's list: a grip, a mark and "Build shop-parent" whole.
+const LIST_WIDTH: f32 = 250.0;
 
 /// Kept clear at the form's right for its scroll bar.
 const SCROLL_ROOM: f32 = 14.0;
@@ -182,7 +208,10 @@ impl EditorTool {
             file.hash(&mut h);
             self.rb.model_gen.hash(&mut h);
             self.rb.root_launches.len().hash(&mut h);
-            entry.as_ref().map(|e| (&e.run, &e.configs)).hash(&mut h);
+            entry
+                .as_ref()
+                .map(|e| (&e.run, &e.configs, &e.config_order))
+                .hash(&mut h);
             project
                 .as_ref()
                 .map(|p| (p.kind as u8, p.spring_boot, p.web, &p.wrapper))
@@ -228,6 +257,11 @@ impl EditorTool {
                         .map(|c| runconfigs::from_saved(r, project.as_ref(), c)),
                 );
             }
+            let order = entry
+                .as_ref()
+                .map(|e| e.config_order.clone())
+                .unwrap_or_default();
+            let first_generated = out.len();
             if let Some(p) = &project {
                 let model = self
                     .tw
@@ -261,6 +295,8 @@ impl EditorTool {
                 launches.push((config.id.clone(), launch));
                 out.push(config);
             }
+            // The order the user dragged them into (FEAT-0196).
+            runconfigs::in_order(&mut out[first_generated..], &order);
         }
         self.rb.launches = launches;
         let list = Arc::new(out);
@@ -334,6 +370,7 @@ impl EditorTool {
                 mark(sel.kind, sel.id == CURRENT_FILE, &theme),
                 label(s, sel),
                 |ui| {
+                    ui.spacing_mut().item_spacing.y = hs_ui::form::MENU_ROW_GAP;
                     let (top, groups) = menu_rows(&list, grouped);
                     let mut row = |ui: &mut egui::Ui, c: &Config| {
                         let r = hs_ui::form::mark_selectable(
@@ -358,6 +395,7 @@ impl EditorTool {
                             ConfigKind::Debug => "editor-config-group-debug",
                         });
                         hs_ui::form::mark_menu_button(ui, mark(kind, false, &theme), name, |ui| {
+                            ui.spacing_mut().item_spacing.y = hs_ui::form::MENU_ROW_GAP;
                             for c in rows {
                                 if row(ui, c) {
                                     ui.close();
@@ -488,12 +526,14 @@ impl EditorTool {
                     .collect()
             })
             .unwrap_or_default();
-        let generated: Vec<Config> = self
+        let mut generated: Vec<Config> = self
             .configs(s)
             .iter()
             .filter(|c| !c.saved && c.id != CURRENT_FILE)
             .cloned()
             .collect();
+        // A kind's rows together, each kind in its own order.
+        generated.sort_by_key(|c| kind_index(c.kind));
         // The row in front is the configuration the toolbar shows.
         let at = entry
             .configs
@@ -516,6 +556,8 @@ impl EditorTool {
             found: self.rb.found.clone(),
             folders,
             deleting: None,
+            collapsed: [false; 3],
+            reordered: false,
         });
     }
 
@@ -572,12 +614,13 @@ impl EditorTool {
                 let across = egui::Layout::left_to_right(egui::Align::Min);
                 ui.allocate_ui_with_layout(size, across, |ui| {
                     ui.vertical(|ui| {
-                        ui.set_width(210.0);
+                        ui.set_width(LIST_WIDTH);
                         egui::ScrollArea::vertical()
                             .id_salt("run-configs-list")
                             .max_height(FORM_HEIGHT)
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = hs_ui::form::MENU_ROW_GAP;
                                 if hs_ui::form::mark_selectable(
                                     ui,
                                     d.at == 0,
@@ -588,43 +631,152 @@ impl EditorTool {
                                 {
                                     d.at = 0;
                                 }
+                                // The row in front, by its id: a row
+                                // that is dragged stays the one in front.
+                                let front = match row_at(d.at, d.configs.len()) {
+                                    Row::Defaults => None,
+                                    Row::Saved(i) => d.configs.get(i).map(|c| c.id.clone()),
+                                    Row::Generated(i) => d.generated.get(i).map(|c| c.id.clone()),
+                                };
+                                let mut moved = false;
+                                let mut pick = None;
+                                // The user's own: dragged into any order,
+                                // whatever their kinds.
+                                let mut own = hs_ui::reorder::Reorder::new("run-configs-saved");
                                 for (i, c) in d.configs.iter().enumerate() {
                                     let name = if c.name.trim().is_empty() {
                                         s.t("editor-configs-unnamed")
                                     } else {
                                         c.name.clone()
                                     };
-                                    if hs_ui::form::mark_selectable(
-                                        ui,
-                                        i + 1 == d.at,
-                                        mark(c.kind, false, &theme),
-                                        name,
-                                    )
-                                    .clicked()
-                                    {
-                                        d.at = i + 1;
+                                    let clicked = own.row(ui, i, |ui| {
+                                        hs_ui::form::mark_selectable(
+                                            ui,
+                                            i + 1 == d.at,
+                                            mark(c.kind, false, &theme),
+                                            name,
+                                        )
+                                        .clicked()
+                                    });
+                                    if clicked {
+                                        pick = Some(i + 1);
                                     }
                                 }
+                                if let Some((from, to)) = own.finish(ui, theme.accent) {
+                                    hs_ui::reorder::move_item(&mut d.configs, from, to);
+                                    moved = true;
+                                }
                                 if !d.generated.is_empty() {
+                                    ui.add_space(hs_ui::form::ROW_GAP);
                                     hs_ui::form::subsection(
                                         ui,
                                         &theme,
                                         &s.t("editor-configs-generated"),
                                     );
+                                    hs_ui::form::centred_row(ui, |ui| {
+                                        for (icon, key, fold) in [
+                                            (
+                                                ph::ARROWS_OUT_LINE_VERTICAL,
+                                                "editor-expand-all",
+                                                false,
+                                            ),
+                                            (
+                                                ph::ARROWS_IN_LINE_VERTICAL,
+                                                "editor-collapse-all",
+                                                true,
+                                            ),
+                                        ] {
+                                            if hs_ui::form::icon_button(
+                                                ui, &theme, icon, 16.0, false,
+                                            )
+                                            .tip(s.t(key))
+                                            .clicked()
+                                            {
+                                                d.collapsed = [fold; 3];
+                                            }
+                                        }
+                                    });
                                 }
-                                for (i, c) in d.generated.iter().enumerate() {
-                                    let at = d.configs.len() + 1 + i;
+                                // The ones made from the build files: a
+                                // group a kind that folds, and a row is
+                                // dragged among its own kind.
+                                let mut regroup = None;
+                                for kind in KINDS {
+                                    let rows: Vec<usize> = (0..d.generated.len())
+                                        .filter(|i| d.generated[*i].kind == kind)
+                                        .collect();
+                                    let Some(base) = rows.first().copied() else {
+                                        continue;
+                                    };
+                                    ui.separator();
+                                    let k = kind_index(kind);
+                                    let caret = if d.collapsed[k] {
+                                        ph::CARET_RIGHT
+                                    } else {
+                                        ph::CARET_DOWN
+                                    };
+                                    let name = s.t(match kind {
+                                        ConfigKind::Run => "editor-config-group-run",
+                                        ConfigKind::Build => "editor-config-group-build",
+                                        ConfigKind::Debug => "editor-config-group-debug",
+                                    });
                                     if hs_ui::form::mark_selectable(
                                         ui,
-                                        at == d.at,
-                                        mark(c.kind, false, &theme),
-                                        label(s, c),
+                                        false,
+                                        Mark::glyph(caret, Some(theme.text_muted)),
+                                        egui::RichText::new(format!("{name} ({})", rows.len()))
+                                            .strong(),
                                     )
-                                    .tip(c.command.clone())
                                     .clicked()
                                     {
-                                        d.at = at;
+                                        d.collapsed[k] = !d.collapsed[k];
                                     }
+                                    if d.collapsed[k] {
+                                        continue;
+                                    }
+                                    let mut group =
+                                        hs_ui::reorder::Reorder::new(("run-configs-generated", k));
+                                    for (n, gi) in rows.iter().enumerate() {
+                                        let c = &d.generated[*gi];
+                                        let at = d.configs.len() + 1 + gi;
+                                        let clicked = group.row(ui, n, |ui| {
+                                            hs_ui::form::mark_selectable(
+                                                ui,
+                                                at == d.at,
+                                                mark(c.kind, false, &theme),
+                                                label(s, c),
+                                            )
+                                            .tip(c.command.clone())
+                                            .clicked()
+                                        });
+                                        if clicked {
+                                            pick = Some(at);
+                                        }
+                                    }
+                                    if let Some((from, to)) = group.finish(ui, theme.accent) {
+                                        regroup = Some((base, rows.len(), from, to));
+                                    }
+                                }
+                                if let Some((base, len, from, to)) = regroup {
+                                    move_in_group(&mut d.generated, base, len, from, to);
+                                    d.reordered = true;
+                                    moved = true;
+                                }
+                                if let Some(at) = pick {
+                                    d.at = at;
+                                } else if moved && let Some(id) = front {
+                                    d.at = d
+                                        .configs
+                                        .iter()
+                                        .position(|c| c.id == id)
+                                        .map(|i| i + 1)
+                                        .or_else(|| {
+                                            d.generated
+                                                .iter()
+                                                .position(|c| c.id == id)
+                                                .map(|i| d.configs.len() + 1 + i)
+                                        })
+                                        .unwrap_or(0);
                                 }
                             });
                     });
@@ -939,6 +1091,9 @@ impl EditorTool {
                 }
                 e.run = d.run;
                 e.configs = d.configs;
+                if d.reordered {
+                    e.config_order = d.generated.iter().map(|c| c.id.clone()).collect();
+                }
                 match s.projects.write().upsert(e) {
                     Ok(()) => cx.toast(ToastLevel::Success, s.t("editor-configs-saved")),
                     Err(err) => cx.toast(ToastLevel::Error, err.to_string()),
@@ -992,6 +1147,20 @@ mod tests {
         let (top, groups) = menu_rows(&list, false);
         assert_eq!(top.len(), 6);
         assert!(groups.is_empty());
+    }
+
+    /// FEAT-0196: a generated row is dragged among the rows of its own
+    /// kind; the other kinds' rows stay where they are.
+    #[test]
+    fn a_generated_row_moves_within_its_kind_only() {
+        let mut list = vec!["r1", "r2", "b1", "b2", "b3", "d1"];
+        // The Build group starts at 2 and is 3 long: its last row first.
+        move_in_group(&mut list, 2, 3, 2, 0);
+        assert_eq!(list, ["r1", "r2", "b3", "b1", "b2", "d1"]);
+        // A group that is not there changes nothing.
+        move_in_group(&mut list, 5, 3, 0, 1);
+        assert_eq!(list, ["r1", "r2", "b3", "b1", "b2", "d1"]);
+        assert_eq!(kind_index(ConfigKind::Debug), 2);
     }
 
     #[test]

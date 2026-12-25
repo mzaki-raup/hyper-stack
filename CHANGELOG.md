@@ -16,10 +16,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Editor: a **Debug** for everything that has a generated Run - a Cargo package, a Python file, a Go module, every Maven or Gradle module that can run - in the Configuration dropdown (a Debug sub menu in a Java build) and in Edit Configurations' From the Build Files (FEAT-0193)
 - Editor: **Java debugging**: with Microsoft's java-debug plugin in a `bundles` folder beside the Java language server, a Java Debug starts a session of the built-in debugger - the server names the main class's project and class path and the port its debug server listens on. Settings → Editor → Debug Adapters says whether the plugin is found (FEAT-0193)
 - Editor: the file's own words are suggested when the language server has nothing for a typed word, and in a file whose language has no server (FEAT-0195)
+- Editor: Edit Configurations groups the configurations made from the build files by kind (Run, Build, Debug) under headers that fold, with Expand All and Collapse All; a generated row is dragged among its own kind and a saved one into any order, and the dropdown follows (FEAT-0196)
 
 ### Changed
 
 - The app opens on Home; the tabs of every activity are restored behind it as before (CR-0120)
+- A workspace opens on Home too, whichever way it was switched to (CR-0121)
+- Editor: the rows of the Configuration dropdown, its sub menus and Edit Configurations' list have a gap between them (CR-0122)
 - Debug Adapters: `java-debug` no longer names a `java -jar` command that never worked on its own; it is the plugin the Java language server loads (FEAT-0193)
 
 ### Fixed

@@ -60,6 +60,11 @@ pub struct ProjectEntry {
     /// one's, or a generated one's (`gen:run:web`). Empty is the first.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub config: String,
+    /// The ids of the configurations made from the build files, in the
+    /// order the user dragged them into (FEAT-0196); one that is not
+    /// named here follows the ones that are, in the build's own order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub config_order: Vec<String>,
 }
 
 /// Whether a configuration runs the program, builds it or debugs it; it
@@ -191,6 +196,7 @@ impl Default for ProjectEntry {
             environment: None,
             configs: Vec::new(),
             config: String::new(),
+            config_order: Vec::new(),
         }
     }
 }

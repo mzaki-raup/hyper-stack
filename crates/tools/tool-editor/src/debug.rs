@@ -1539,9 +1539,15 @@ impl Debugger {
                     ui.label(egui::RichText::new(&t.name).small().color(theme.text_muted));
                 }
                 for (i, f) in self.frames.iter().enumerate() {
+                    // A class without a file is named by its address:
+                    // shown as the class, the address in the tooltip.
+                    let address = f.path().filter(|p| p.contains("://"));
                     let loc = f
                         .path()
                         .map(|p| {
+                            if address.is_some() {
+                                return format!("{}:{}", address_class(p), f.line);
+                            }
                             let p = Path::new(p);
                             let shown = root
                                 .and_then(|r| p.strip_prefix(r).ok())
@@ -1558,12 +1564,14 @@ impl Debugger {
                     } else {
                         egui::RichText::new(text)
                     };
-                    if hs_ui::form::add_selectable(
+                    let mut row = hs_ui::form::add_selectable(
                         ui,
                         egui::Button::selectable(self.selected_frame == Some(i), rich),
-                    )
-                    .clicked()
-                    {
+                    );
+                    if let Some(a) = address {
+                        row = row.tip(a.to_string());
+                    }
+                    if row.clicked() {
                         pick = Some(i);
                     }
                 }
@@ -1718,6 +1726,23 @@ fn frame_file(frame: &StackFrame) -> Option<PathBuf> {
     (frame.line > 0).then(|| PathBuf::from(path))
 }
 
+/// The class an address names, for Call Stack: the Java debugger's
+/// `jdt://contents/java.base/java.lang/Thread.class?=…` is
+/// `java.lang.Thread` - what follows the module or jar, without the
+/// query. Another address is its last part.
+fn address_class(address: &str) -> String {
+    let path = address.split(['?', '#']).next().unwrap_or(address);
+    let path = path.split_once("://").map_or(path, |(_, rest)| rest);
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    // The host (`contents`), the module or jar, then the package and class.
+    let name = match parts.as_slice() {
+        [_, _, class @ ..] if !class.is_empty() => class.join("."),
+        [.., last] => (*last).to_string(),
+        [] => return address.to_string(),
+    };
+    name.strip_suffix(".class").unwrap_or(&name).to_string()
+}
+
 #[cfg(test)]
 mod bug52_tests {
     use super::*;
@@ -1754,6 +1779,24 @@ mod bug52_tests {
         let mut bare = frame(3);
         bare.source = None;
         assert_eq!(frame_file(&bare), None);
+    }
+
+    /// CR-0123: Call Stack names a class without a file by the class,
+    /// not by the whole address the debugger gave.
+    #[test]
+    fn an_address_is_shown_as_its_class() {
+        assert_eq!(
+            address_class(
+                "jdt://contents/java.base/java.lang/Thread.class?=jdt.ls-java-project/C:%5C/Java%5C/jdk-17.0.16%5C/lib%5C/jrt-fs.jar%60java.base=/javadoc_location=/https:%5C/%5C/docs.oracle.com%5C/en%5C/java%5C/javase%5C/17%5C/docs%5C/api%5C/=/%3Cjava.lang(Thread.class"
+            ),
+            "java.lang.Thread"
+        );
+        assert_eq!(
+            address_class("jdt://contents/guava-33.jar/com.google.common.collect/Lists.class?=x"),
+            "com.google.common.collect.Lists"
+        );
+        assert_eq!(address_class("jdt://contents/Thread.class"), "Thread");
+        assert_eq!(address_class("memory://"), "memory://");
     }
 
     /// Once a session ends, nothing of its last pause is shown: the Call

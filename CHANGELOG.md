@@ -11,6 +11,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+### Changed
+
+- Editor: Call Stack names a frame of a class that has no source file here by its class and line (`java.lang.Thread:1510`) instead of the debugger's whole `jdt://` address, which is now the row's tooltip (CR-0123)
+
 ### Fixed
 
 - Editor: stepping into a class that has no source file here (the JDK's `Thread.class` in a Java session) no longer opens an empty Untitled tab; the frame is still listed in Call Stack (BUG-0180)

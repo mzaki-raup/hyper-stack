@@ -579,7 +579,9 @@ language servers.
 - **A frame without a file** (BUG-0180): a frame whose source is not a
   file path - the Java debugger names a JDK class by a `jdt://` address -
   is listed in Call Stack and its variables are read, but nothing is
-  opened and the editor stays where it was.
+  opened and the editor stays where it was. Its row shows the class and
+  line (`java.lang.Thread:1510`), the whole address as its tooltip
+  (CR-0123).
 - **Out of scope for now**: conditional and logpoint breakpoints,
   attach pickers, hover evaluation, watch expressions, several sessions
   at once, and adapters that need a terminal.

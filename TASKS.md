@@ -175,7 +175,9 @@ Change Request : CR-0119
 
 ---
 
-## v0.24.3 — In-Progress
+## v0.24.3 — Done 2026-12-25
+
+> **Shipped in:** app v0.181.0, 2026-12-25 (CI run 918 on the branch, release run 919 on `main`)
 
 > The owner, 2026-12-25, after v0.180.0: "add the gutter arrow and the Ctrl+Alt+F7 popup" - the two things of IntelliJ's list (CR-0117's Notes) that v0.24.2 left out.
 

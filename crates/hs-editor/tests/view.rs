@@ -16,6 +16,9 @@ struct State {
     /// The modified clicks are set on the click frame only too.
     ctrl_clicked: bool,
     ctrl_alt_clicked: bool,
+    /// Every frame's `link_word`: the modifiers of a hover are held for
+    /// its own frame only.
+    links: Vec<Option<(usize, usize)>>,
     /// The harness runs a frame while it is built, before fonts can be installed.
     fonts_ready: bool,
 }
@@ -35,6 +38,7 @@ fn harness<'a>() -> Harness<'a, State> {
         copied: None,
         ctrl_clicked: false,
         ctrl_alt_clicked: false,
+        links: Vec::new(),
         fonts_ready: false,
     };
     Harness::new_ui_state(
@@ -56,6 +60,7 @@ fn harness<'a>() -> Harness<'a, State> {
             }
             state.ctrl_clicked |= state.last.ctrl_clicked;
             state.ctrl_alt_clicked |= state.last.ctrl_alt_clicked;
+            state.links.push(state.last.link_word);
         },
         state,
     )
@@ -342,4 +347,58 @@ fn a_very_long_line_is_drawn_by_its_visible_columns() {
         slice.left,
         slice.clip_left
     );
+}
+
+/// CR-0117: with Ctrl held, the word under the mouse is a link - the
+/// response names it and the view underlines it. Not without Ctrl, not
+/// over a gap, and not where nothing follows the click.
+#[test]
+fn ctrl_over_a_word_underlines_it() {
+    let mut harness = harness();
+    harness.run();
+    harness.state_mut().buf = Buffer::from_text("alpha beta gamma\n");
+    harness.state_mut().view.link_hover = true;
+    harness.run();
+    let rect = harness.get_by_label("editor").rect();
+    // "alpha" starts where a plain click at the far left puts the cursor.
+    click_with(
+        &mut harness,
+        egui::pos2(rect.left() + 1.0, rect.top() + 8.0),
+        egui::Modifiers::NONE,
+    );
+    let left = rect.left() + 1.0;
+    let over = |harness: &mut Harness<'_, State>, x: f32, modifiers| {
+        let at = egui::pos2(x, rect.top() + 8.0);
+        // The pointer arrives first; the frame after knows what it is over.
+        harness.event(egui::Event::PointerMoved(at));
+        harness.run();
+        harness.state_mut().links.clear();
+        harness.event_modifiers(egui::Event::PointerMoved(at), modifiers);
+        harness.run();
+        harness.state().links.iter().flatten().next().copied()
+    };
+    // Find the text's left edge and a cell's width from the words found.
+    let mut found = Vec::new();
+    let mut x = left;
+    while x < rect.left() + 400.0 {
+        let w = over(&mut harness, x, egui::Modifiers::COMMAND);
+        if found.last() != Some(&w) {
+            found.push(w);
+        }
+        x += 2.0;
+    }
+    let words: Vec<(usize, usize)> = found.iter().flatten().copied().collect();
+    assert_eq!(words, [(0, 5), (6, 10), (11, 16)], "{found:?}");
+    assert!(
+        found.windows(2).any(|w| w[0].is_some() && w[1].is_none()),
+        "a gap between two words is no link: {found:?}"
+    );
+    // Where "beta" was found, Ctrl decides.
+    let mut beta = left;
+    while over(&mut harness, beta, egui::Modifiers::COMMAND) != Some((6, 10)) {
+        beta += 2.0;
+    }
+    assert_eq!(over(&mut harness, beta, egui::Modifiers::NONE), None);
+    harness.state_mut().view.link_hover = false;
+    assert_eq!(over(&mut harness, beta, egui::Modifiers::COMMAND), None);
 }

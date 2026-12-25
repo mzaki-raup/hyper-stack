@@ -249,7 +249,7 @@ Makefile, Diff, Log/logfmt, CSV (coloured columns).
 | Ctrl+Alt+PgDn / Ctrl+Alt+PgUp | next / previous file tab |
 | Ctrl+Shift+G / Ctrl+Shift+H | Source Control in the sidebar / repository history (docs/tools/git.md §3a) |
 | Ctrl+Space · Ctrl+Shift+Space | completions · hover for the symbol at the cursor (§11) |
-| F12 · Shift+F12 · Ctrl+click | go to definition · references · go to definition |
+| F12 · Shift+F12 · Ctrl+click | go to definition · references · go to definition, or on the definition itself its references (§18.4) |
 | Ctrl+Alt+click | go to implementation (§18.4) |
 | F2 · Shift+Alt+F · Ctrl+Shift+J | rename symbol · format document · Problems panel |
 | Ctrl+F5 · F9 · Ctrl+Shift+D | start or continue debugging · toggle breakpoint · debug panel (§12) |
@@ -808,8 +808,18 @@ actions the editor does not have yet (hierarchies, intentions).
   **Ctrl+Alt+click** on a name asks for its implementations too
   (FEAT-0185): the click puts the one cursor there, and an
   implementation in a file that is not open opens it in a tab of its
-  own. Alt+click alone still adds a cursor, Ctrl+click alone still goes
-  to the declaration, and Shift+click still extends the selection.
+  own. Alt+click alone still adds a cursor and Shift+click still extends
+  the selection.
+  **Ctrl+click** is IntelliJ's (CR-0117): on a use of a name it goes to
+  the declaration; on the declaration itself - the server answers with
+  the place the click is already on - it lists the usages in the
+  References panel, as Alt+F7 and Shift+F12 do. A server that cannot
+  list references leaves the cursor on the declaration.
+  **While Ctrl is held, the word under the mouse is underlined** and the
+  pointer is a hand, to show that a click follows it
+  (`EditorView::link_hover`, `EditorResponse::link_word`). It is on only
+  where the file's language server can answer a declaration request;
+  in a file with no server nothing is underlined.
 - **Back / Forward**: every jump (declaration, implementation, a
   location row, a symbol, a recent file) remembers where it left from -
   the file and the cursor - up to 50 places per tab. Back returns there,

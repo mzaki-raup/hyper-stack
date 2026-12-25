@@ -778,3 +778,5 @@ and ADR-025.
 | Language servers: the Java server is started on its jar (BUG-0176) | Completed | Test first, fixed, gate run; the server seen ready in the app 2026-12-24, the click in a Java file not pressed (the item's Notes) |
 | Editor: profiles and run options in Edit Configurations (FEAT-0189) | Completed | Tests, gate run and seen in the app 2026-12-24; what was not looked at is in the item's Notes |
 | Editor: Expand All and Collapse All in the Project pane (FEAT-0190) | Completed | Tests, gate run and seen in the app 2026-12-24; what was not looked at is in the item's Notes |
+| Editor: Ctrl+click as in IntelliJ, the word underlined (CR-0117) | Completed | Tests and gate run 2026-12-25; seen in the app in a Java and a Rust project |
+| Build: Clippy 1.101 and a test module that is not last (BUG-0177) | Completed | Fixed and gate run under Rust 1.101, 2026-12-25 |

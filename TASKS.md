@@ -150,11 +150,41 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.24.1
+Version : v0.24.2
 Features : FEAT-0190
-Bugs : BUG-0176
-Change Request : CR-0116
+Bugs : BUG-0177
+Change Request : CR-0117
 ```
+
+---
+
+## v0.24.2 — In-Progress
+
+> The owner, 2026-12-24, after v0.179.0: "ctrl+click for open the implementation in a new tab. When user hover to that word, it will underline it to show that it can open the word target implementation in the new tab".
+
+### CR-0117 · Editor: Ctrl+click as in IntelliJ, and the word under it is underlined
+- **State:** Completed · **Spec:** docs/tools/editor.md §11, §18.4
+- **Branch:** batch/v0.24.2
+- **Depends on:** FEAT-0185
+- **Source:** the owner first asked for the implementation on Ctrl+click, then the same evening sent IntelliJ's own rules instead: Ctrl+click on a name goes to its declaration; on the declaration itself it lists the usages; Ctrl+Alt+click and the implementation key find the implementations; Alt+F7 finds usages
+- **Scope:** Ctrl+click on a use still goes to the declaration. On the declaration itself - the server answers with the place the click is already on - it now lists the usages in the panel References uses, instead of doing nothing. While Ctrl is held, the word under the mouse is underlined and the pointer is a hand (`EditorView::link_hover`, on where the file's language server can answer). Ctrl+Alt+click and Ctrl+Alt+I (implementations, FEAT-0185, CR-0116) and Alt+F7 (usages, FEAT-0181's keymap) were there already and are unchanged
+- **Assumed:** the underline shows while Ctrl is held, as in IntelliJ, not on every hover
+- [x] Test: `ctrl_over_a_word_underlines_it` (hs-editor, `tests/view.rs`); `a_ctrl_click_on_the_declaration_itself_asks_for_its_usages`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-25, Rust 1.101, 133 test binaries)
+- [x] App: 2026-12-25, scratch data folder, the `shop` (Java, jdtls) and `pricing` (Rust, rust-analyzer) samples. Java: Ctrl held over `Pricing` in `FlatPricing.java` underlined it; Ctrl+click opened `Pricing.java` at the interface; Ctrl+click on that declaration listed "References (1)", `FlatPricing.java:3:37`; on `priceOf`'s declaration, which nothing calls, the toast "No references found." (jdtls does not count the overriding method as a usage). Rust: Ctrl over `Tax` in `vat.rs` underlined it; Ctrl+click opened `main.rs` at `trait Tax`; Ctrl+click there listed "References (2)", `vat.rs:3:13` and `main.rs:3:7`. Not looked at: the hand pointer (a screenshot does not show the pointer)
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** not done: IntelliJ's gutter arrow beside a method that has implementations (it needs the implementations of every method in sight asked for ahead of a click), and the quick inline popup of Ctrl+Alt+F7; usages are listed in the panel at the foot of the pane
+
+### BUG-0177 · Build: Clippy 1.101 rejects a test module that is not last in its file
+- **State:** Completed · **Spec:** .claude/rules/rust.md
+- **Branch:** batch/v0.24.2
+- **Source:** CR-0117's gate, 2026-12-24: the machine's stable toolchain moved to Rust 1.101 at 22:22 that evening (it is the CI runner's too), and `clippy -D warnings` failed on `crates/hs-ui/src/icons.rs`, untouched since 2026-12-15 and green two hours earlier: "items after a test module"
+- **Scope:** `hs-ui::icons`: the workspace-logo functions written after `mod tests` move before it. No behaviour changes
+- [x] Test: the gate's own `clippy --workspace --all-targets -- -D warnings`, which failed
+- [x] Fix: `mod tests` is last in `icons.rs`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-25, Rust 1.101, 133 test binaries)
+- [x] App: nothing to see; no behaviour changes
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
 
 ---
 

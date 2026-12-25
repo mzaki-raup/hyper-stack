@@ -11,14 +11,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-### Changed
+- (nothing yet)
 
-- Editor: Call Stack names a frame of a class that has no source file here by its class and line (`java.lang.Thread:1510`) instead of the debugger's whole `jdt://` address, which is now the row's tooltip (CR-0123)
+## 0.184.0 — 2026-12-25
+
+### Added
+
+- Call Stack names a class without a file by its class (579dd170)
 
 ### Fixed
 
-- Editor: stepping into a class that has no source file here (the JDK's `Thread.class` in a Java session) no longer opens an empty Untitled tab; the frame is still listed in Call Stack (BUG-0180)
-- Editor: a Maven module whose entry point is a Kotlin file is no longer offered a generated Debug, which the Java language server could never start; its Run and Build stay (BUG-0181)
+- A frame with no source file opens no tab; no Java Debug for a Kotlin main (c6c90b82)
 
 ## 0.183.0 — 2026-12-25
 

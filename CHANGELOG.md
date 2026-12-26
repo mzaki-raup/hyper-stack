@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Added: API Client - an Assertions tab beside Scripts: a table of checks on the response (status, a header, a JSON path, the body, the response time, the size; equals, contains, matches a regex, less or greater than, exists, type, length) run with no script written, their results ahead of the scripts' in the Tests tab; `{{variables}}` resolve in them, and a collection exported to Postman carries them as `pm.test` calls (FEAT-0199)
 
 ## 0.186.1 — 2026-12-26
 

@@ -627,7 +627,11 @@ fn request_json(r: &Request) -> Value {
         req["description"] = Value::String(r.docs.clone());
     }
     let mut item = json!({ "name": r.name, "request": req, "response": [] });
-    let ev = events_json(&r.pre_script, &r.post_script);
+    // Postman has no assertions table: its rows go out as tests, ahead of
+    // the request's own.
+    let mut tests = crate::assertions::to_script(&r.assertions);
+    tests.push_str(&r.post_script);
+    let ev = events_json(&r.pre_script, &tests);
     if !ev.as_array().is_some_and(|a| a.is_empty()) {
         item["event"] = ev;
     }

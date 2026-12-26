@@ -9762,6 +9762,7 @@ dependencies = [
  "hs-ui",
  "parking_lot",
  "rand 0.9.5",
+ "regex",
  "reqwest",
  "secrecy",
  "serde",

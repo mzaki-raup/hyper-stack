@@ -154,7 +154,7 @@ suggestion.
 | History, duplicate, "copy as curl", import from curl | P0 | S |
 | Import Postman v2.1, Insomnia, Bruno, OpenAPI 3; export OpenAPI/Postman | P0 | M | Postman v2.1 collections and environments import, Postman export: done 2026-10-15 |
 | JavaScript pre-request and test scripts with the `pm` API, collection libraries, snippets | P1 | L | Done 2026-10-15 (ADR-020) |
-| Tests/assertions per request (status, JSON path, header, time) and pre-request scripts in an embedded scripting language (Rhai) | P1 | L |
+| Tests/assertions per request (status, JSON path, header, time) without a script; the scripts themselves are the JavaScript row above (ADR-020 replaced Rhai) | P1 | L | The Assertions table: FEAT-0199, built 2026-12-26 |
 | Collection runner with data files and a report | P1 | M |
 | WebSocket and Server-Sent Events client | P1 | M |
 | GraphQL with schema introspection and query completion | P1 | M |

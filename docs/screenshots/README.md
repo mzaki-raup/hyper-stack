@@ -37,6 +37,17 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-26: the API Client's Assertions tab (FEAT-0199, batch v0.25.0)
+
+Taken from the debug build of `batch/v0.25.0` the same way (scratch
+`--data-dir`, 1736x900, `magick -colors 256 -depth 8`), on a collection
+with one request against a JSON file served on the loopback address.
+
+- `api-assertions.png` - new: the Assertions tab with six rows (one
+  switched off), and under it the response's Tests tab after Send: four
+  checks passed and "JSON Path $.items has length 3" failed with "got
+  length 2".
+
 ## 2026-12-25: the Debug button's list and its Edit Configurations (batch v0.24.5)
 
 Taken from the debug build of `batch/v0.24.5` the same way (scratch

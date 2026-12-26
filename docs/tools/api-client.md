@@ -203,21 +203,57 @@ variables block Send with an inline fix.
 - Import: Postman v2.1 (collections + environments + globals), Insomnia v4,
   Bruno folders, OpenAPI 3.x / Swagger 2 (operations → requests with example
   bodies from schemas, servers → `api` connections, security schemes → auth),
-  HAR (P1), curl (single). Postman JavaScript tests/pre-request scripts are
-  translated to Rhai for the common `pm.test`, `pm.expect`, `pm.environment.set`
-  patterns; untranslatable parts are kept as commented text.
+  HAR (P1), curl (single). Postman JavaScript tests and pre-request scripts
+  are kept as they are and run on the `pm` shim (ADR-020); nothing is
+  translated.
 - Export: Postman v2.1, OpenAPI 3 (P2), curl per request, Markdown docs.
 
 ## 8. Tests and scripts (P1)
 
-- **Assertions** without code: status is / in range, header equals/contains,
-  body contains, JSONPath equals / exists / type / length / matches regex,
-  response time below, schema validation against a JSON Schema (from OpenAPI
-  components when imported).
-- **Scripts** in Rhai with a `req`, `res`, `env`, `vars`, `console`, `crypto`
-  (hash, HMAC, base64, JWT decode) API; pre-request can mutate the request;
-  post-response can set variables and add assertions. Sandbox: no I/O, step
-  and memory limits, 5 s timeout.
+- **Assertions** without code (FEAT-0199): the request editor's Assertions
+  tab, beside Scripts, is a table of rows saved with the request. A row is
+  a switch, what to check, a header's name or a path where the check needs
+  one, a comparison, and the expected value:
+
+  | Check | Looks at | Comparisons |
+  |---|---|---|
+  | Status | the status code | equals, does not equal, is less than, is greater than |
+  | Header | one response header, its name in any case | equals, does not equal, contains, does not contain, matches regex, exists, does not exist |
+  | JSON Path | a value in the JSON body | all of the above, is of type, has length |
+  | Body | the body's text | equals, does not equal, contains, does not contain, matches regex |
+  | Response Time | milliseconds | is less than, is greater than |
+  | Size | the body's bytes | equals, is less than, is greater than |
+
+  - **Status in a range:** an expected value of `2xx` (any digit, then
+    `xx`) is any status of that hundred; a wider range is two rows.
+  - **Paths** are a subset of JSONPath: `$.a.b`, `$.items[0]`,
+    `$.items[-1]` (from the end), `$['a key']`, with the leading `$.`
+    optional. Wildcards, slices and filters are a script's work.
+  - **Comparing:** a number in the body equals an expected value that
+    reads as the same number (`1` and `1.0`); anything else is compared as
+    text, a string as itself and other values as their JSON. Contains on
+    an array asks whether one of its items equals the value. Is of type
+    takes `string`, `number`, `boolean`, `object`, `array` or `null`. Has
+    length counts a string's characters, an array's items or an object's
+    keys.
+  - **Variables:** `{{name}}` in a header name, a path or an expected
+    value is resolved as it is in the request, from the scopes as they
+    stand after the pre-request scripts.
+  - **Results** join the scripts' in the response's Tests tab, the
+    table's rows first, each named by its row ("Status equals 200"). A
+    row that fails says what it got; a path that is not there, a body
+    that is not JSON, or an expected value that is not a number where one
+    is needed, fails with a sentence. A row switched off is not run.
+    Assertions run when the request was answered, whatever the status.
+  - **Postman** has no such table: an exported collection carries the
+    rows as generated `pm.test` calls ahead of the request's own test
+    script. They are not turned back into rows on import.
+  - **Not built:** validation against a JSON Schema, which needs a
+    validator the app does not carry.
+- **Scripts** are JavaScript on the Boa engine with Postman's `pm` object
+  (ADR-020, which replaced the Rhai plan of ADR-010): pre-request can
+  change the request; post-response can set variables and add tests.
+  §0 lists what of `pm` is there.
 - Results in the response "Tests" tab and the Problems dock.
 
 ## 9. Collection runner (P1)
@@ -278,7 +314,7 @@ environment's default `api` connection applies.
 ## 16. Tests
 
 Importer fixtures for each format; URL/param/variable resolution tests;
-auth signers (SigV4 known-answer tests, digest RFC vectors); Rhai sandbox
+auth signers (SigV4 known-answer tests, digest RFC vectors); script sandbox
 limits; integration against a local `httpbin`-style test server; snapshot
 tests of the response viewer.
 

@@ -157,6 +157,8 @@ pub struct Request {
     pub auth: Auth,
     pub pre_script: String,
     pub post_script: String,
+    /// The Assertions table: checks run on the response without a script.
+    pub assertions: Vec<crate::assertions::Assertion>,
     pub docs: String,
 }
 
@@ -173,6 +175,7 @@ impl Default for Request {
             auth: Auth::default(),
             pre_script: String::new(),
             post_script: String::new(),
+            assertions: Vec::new(),
             docs: String::new(),
         }
     }

@@ -815,7 +815,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| API: an assertions table per request (FEAT-0199) | Pending | |
+| API: an assertions table per request (FEAT-0199) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
 | API: the collection runner with its report (FEAT-0200) | Pending | |
 | API: a proxy, for the app and per request (FEAT-0201) | Pending | |
 | API: the cookie jar (FEAT-0202) | Pending | |

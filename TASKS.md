@@ -485,21 +485,21 @@ Change Request : CR-0125
 
 ---
 
-## v0.25.0 — Planned
+## v0.25.0 — In-Progress
 
 > The owner, 2026-12-26: "can you continue on these from the checklist … API: Rhai scripts, runner, WebSocket/SSE, GraphQL, cookies/proxy/certs", then "Take it as closed by ADR-020 (Boa), so A1 is assertions only." First of six batches filed that day (v0.25.0 to v0.30.0), one branch each.
 
 ### FEAT-0199 · API: an assertions table per request
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §8 (and §7's stale "translated to Rhai")
+- **State:** Completed · **Spec:** docs/tools/api-client.md §8 (and §7's stale "translated to Rhai")
 - **Branch:** batch/v0.25.0
 - **Scope:** scripts are JavaScript on Boa (ADR-020) and stay. Beside them, a request has an Assertions table - what to check (status, a header, a JSON path, the body's text, the response time, the size), a comparison, and the expected value - run after the response with no script written. Results join `pm.test`'s in the Tests tab. The spec's Rhai wording is replaced by what ADR-020 decided.
-- [ ] Spec first: the sources, the comparisons, the JSON path subset, how a result reads, the saved shape; the Rhai lines corrected
-- [ ] The model (saved with the request, exported to and from Postman as a generated test script where it can be), the evaluator as a pure function, the table (`table::edit_table`), results in the Tests tab
-- [ ] Test: each source with each comparison; a JSON path into arrays and nested objects; a path that is not there fails with a sentence; variables in the expected value; a request without assertions is unchanged
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a request with five assertions, one failing; the table and the Tests tab through *Checking a screen*
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the sources, the comparisons, the JSON path subset, how a result reads, the saved shape; the Rhai lines corrected — 2026-12-26: §8 rewritten (the table of checks, `2xx`, the path subset, comparing, variables, results, Postman), §7 and §16 no longer say Rhai; validation against a JSON Schema is written down as not built (it needs a validator crate the app does not carry)
+- [x] The model (saved with the request, exported to and from Postman as a generated test script where it can be), the evaluator as a pure function, the table (`table::edit_table`), results in the Tests tab — `assertions.rs`; a Postman export writes the rows as `pm.test` lines ahead of the request's own test script. An import keeps a Postman test script as a script: turning scripts back into rows is not built
+- [x] Test: each source with each comparison; a JSON path into arrays and nested objects; a path that is not there fails with a sentence; variables in the expected value; a request without assertions is unchanged — 15 tests in `assertions::tests` (the exported lines are run through the script engine too); `cargo test -p tool-api` 63 passed. Variables in the expected value were checked in the app (`{{customer}}`), not by a unit test: resolving is the tool's `resolve`, which has its own
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, all exit 0. The workspace clippy, tests and deny ran before the app check's one fix (`source_changed`); after it fmt, `cargo clippy -p tool-api --all-targets`, `cargo test -p tool-api` and `--self-test` on the rebuilt exe ran again, exit 0. The whole gate runs once more before the batch is pushed
+- [x] App: `--data-dir` on a scratch folder — a request with five assertions, one failing; the table and the Tests tab through *Checking a screen* — 2026-12-26, debug build, a JSON file served on the loopback address: the tab reads Assertions (5), Send gives 4/5, the Tests tab lists four passed and "JSON Path $.items has length 3 · got length 2"; `{{customer}}` compared as its value; the row switched off did not run; Remove, Add Assertion and Save wrote the rows to the collection file. Found and fixed there: a row changed from Header to Response Time kept its header name, greyed out where it could not be removed. Every input a field's height on one middle line, the header band, the marks in the Check dropdown, the remove buttons in one column. Not checked: a narrow window - the window's minimum is 1720 wide and the table's floors add up to 780
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS — spec §7, §8; README (text and `api-assertions.png`); CHANGELOG; CHECKLIST; docs/02; docs/07; no GOTCHAS entry (nothing new to warn of)
 
 ### FEAT-0200 · API: the collection runner with its report
 

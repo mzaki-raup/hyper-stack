@@ -151,7 +151,7 @@ requests, issues and CI status) and M (ELK) are pending.
 
 
 - [x] Containers: Docker/Podman (local, TCP, over SSH), Kubernetes and Windows containers, compose; logs feed `tool-logs`, exec feeds `hs-term` — the Container activity, 2026-10-24 (ADR-026)
-- [ ] API: Rhai pre/post scripts and assertions, collection runner with report, WebSocket + SSE, GraphQL introspection, cookie jar, client certs, proxy
+- [ ] API: assertions without a script (scripts are JavaScript on Boa, ADR-020, not Rhai), collection runner with report, WebSocket + SSE, GraphQL introspection, cookie jar, client certs, proxy
 - [x] SQL: SQL Server, inline editing with preview, explain plan tree, CSV import, Excel export — depth phases B (2026-10-30) and C (FEAT-0068, 2026-11-01); a table designer followed (FEAT-0103, app v0.127.0, 2026-11-06)
 - [ ] NoSQL: Elasticsearch/OpenSearch and DynamoDB drivers, index management, explain, schema inference, import/export, copy collection across environments, CouchDB views and replication
 - [ ] Redis: server info dashboard, slowlog, client list, pub/sub tab, streams with consumer groups, big-key finder, bulk delete with dry run, export/import — all but export/import done in depth phase A (2026-10-30)

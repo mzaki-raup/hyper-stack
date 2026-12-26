@@ -6,6 +6,7 @@
 //! resolve through collection variables, the active HyperStack
 //! environment (secrets from the vault at send time) and globals.
 
+pub mod assertions;
 pub mod assist;
 pub mod env_export;
 pub mod importers;
@@ -882,6 +883,32 @@ impl ApiTool {
         resolve_secrets(s, &out)
     }
 
+    /// The enabled rows of the Assertions table, each with the name its
+    /// result is shown under and its variables resolved. A variable that
+    /// is not set stays as written, and the row fails saying what it got.
+    fn named_assertions(
+        &self,
+        s: &Services,
+        scopes: &Scopes,
+    ) -> Vec<(String, assertions::Assertion)> {
+        self.request
+            .assertions
+            .iter()
+            .filter(|a| a.enabled)
+            .map(|a| {
+                let mut a = a.clone();
+                let mut missing = Vec::new();
+                a.target = self.resolve(s, scopes, &a.target, &mut missing);
+                a.expected = self.resolve(s, scopes, &a.expected, &mut missing);
+                let name = a.name(
+                    &s.t(a.source.label_key()),
+                    &s.t(a.op.label_key()).to_lowercase(),
+                );
+                (name, a)
+            })
+            .collect()
+    }
+
     /// Everything resolved and ready to send, after the pre-request scripts.
     fn prepare(
         &self,
@@ -1143,6 +1170,7 @@ impl ApiTool {
             .filter(|c| !c.trim().is_empty())
             .collect::<Vec<_>>()
             .join("\n;\n");
+        let asserts = self.named_assertions(s, &scopes);
         let req_name = self.request.name.clone();
         let pending: Pending = Arc::new(Mutex::new(None));
         let out = pending.clone();
@@ -1162,6 +1190,26 @@ impl ApiTool {
                 scopes: scopes.clone(),
                 shown: None,
             };
+            // The table's checks first, then the scripts' tests.
+            if let Ok(ex) = &outcome.exchange
+                && !asserts.is_empty()
+            {
+                let (status, millis) = (ex.status, ex.millis);
+                let (headers, body) = (ex.headers.clone(), ex.body.clone());
+                outcome.tests = tokio::task::spawn_blocking(move || {
+                    let text = String::from_utf8_lossy(&body);
+                    let reply = assertions::Reply {
+                        status,
+                        headers: &headers,
+                        body: &text,
+                        millis,
+                        size: body.len(),
+                    };
+                    assertions::evaluate(&asserts, &reply)
+                })
+                .await
+                .unwrap_or_default();
+            }
             if let Ok(ex) = &outcome.exchange
                 && !post_code.trim().is_empty()
             {
@@ -1192,7 +1240,7 @@ impl ApiTool {
                     .await
                     .unwrap_or_default();
                 outcome.logs.extend(r.logs);
-                outcome.tests = r.tests;
+                outcome.tests.extend(r.tests);
                 outcome.changes = r.changes;
                 outcome.scopes = r.scopes;
                 if r.error.is_some() {

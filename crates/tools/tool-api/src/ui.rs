@@ -1736,6 +1736,139 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
     }
 }
 
+/// The Assertions tab's number among the request editor's tabs.
+const ASSERTIONS_TAB: usize = 6;
+
+/// The request's Assertions table (§8): what to check, how, and against
+/// what, run on the response with no script written.
+fn assertions_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+    use crate::assertions::{Assertion, Source};
+    use hs_ui::table::{EditColumn, edit_table};
+
+    form::hint(ui, theme, &s.t("api-assert-hint"));
+    ui.add_space(form::ROW_GAP);
+    let (h_on, h_source, h_target, h_op, h_expected) = (
+        s.t("api-assert-col-on"),
+        s.t("api-assert-col-source"),
+        s.t("api-assert-col-target"),
+        s.t("api-assert-col-op"),
+        s.t("api-assert-col-expected"),
+    );
+    let columns = [
+        EditColumn::new(&h_on, 60.0),
+        EditColumn::new(&h_source, 170.0),
+        EditColumn::new(&h_target, 200.0),
+        EditColumn::new(&h_op, 170.0),
+        EditColumn::new(&h_expected, 180.0),
+        EditColumn::new("", 0.0),
+    ];
+    let empty = s.t("api-assert-empty");
+    let remove_tip = s.t("api-assert-remove");
+    let (header_hint, path_hint) = (s.t("api-assert-header-hint"), s.t("api-assert-path-hint"));
+    let rows = &mut t.request.assertions;
+    let n = rows.len();
+    let mut remove = None;
+    edit_table(
+        ui,
+        theme,
+        "api-assertions",
+        &columns,
+        n,
+        Some(&empty),
+        |ui, i, col| {
+            let w = ui.available_width() - 6.0;
+            let a = &mut rows[i];
+            match col {
+                0 => {
+                    ui.checkbox(&mut a.enabled, "");
+                }
+                1 => {
+                    let was = a.source;
+                    form::mark_combo(
+                        ui,
+                        egui::ComboBox::from_id_salt(("api-assert-source", i)).width(w),
+                        source_mark(a.source),
+                        s.t(a.source.label_key()),
+                        |ui| {
+                            for source in Source::ALL {
+                                form::mark_selectable_value(
+                                    ui,
+                                    &mut a.source,
+                                    source,
+                                    source_mark(source),
+                                    s.t(source.label_key()),
+                                );
+                            }
+                        },
+                    );
+                    if a.source != was {
+                        a.source_changed();
+                    }
+                }
+                2 => {
+                    let hint = match a.source {
+                        Source::Header => header_hint.as_str(),
+                        Source::JsonPath => path_hint.as_str(),
+                        _ => "",
+                    };
+                    ui.add_enabled(
+                        a.source.takes_target(),
+                        form::line_edit(&mut a.target)
+                            .hint_text(hint)
+                            .desired_width(w),
+                    );
+                }
+                3 => {
+                    egui::ComboBox::from_id_salt(("api-assert-op", i))
+                        .width(w)
+                        .selected_text(s.t(a.op.label_key()))
+                        .show_ui(ui, |ui| {
+                            for op in a.source.ops() {
+                                form::selectable_value(ui, &mut a.op, *op, s.t(op.label_key()));
+                            }
+                        });
+                }
+                4 => {
+                    ui.add_enabled(
+                        a.op.takes_expected(),
+                        form::line_edit(&mut a.expected).desired_width(w),
+                    );
+                }
+                _ => {
+                    if form::icon_button(ui, theme, ph::TRASH, 14.0, false)
+                        .tip(&remove_tip)
+                        .clicked()
+                    {
+                        remove = Some(i);
+                    }
+                }
+            }
+        },
+    );
+    if let Some(i) = remove {
+        rows.remove(i);
+    }
+    ui.add_space(form::ROW_GAP);
+    if form::button(ui, theme, ph::PLUS, &s.t("api-assert-add")).clicked() {
+        rows.push(Assertion::new());
+    }
+}
+
+/// Each kind of thing an assertion looks at, in its own colour of the
+/// shared palette, the same in the closed dropdown and its rows.
+fn source_mark(source: crate::assertions::Source) -> form::Mark {
+    use crate::assertions::Source;
+    let (glyph, place) = match source {
+        Source::Status => (ph::HASH, 0),
+        Source::Header => (ph::LIST_BULLETS, 1),
+        Source::JsonPath => (ph::BRACKETS_CURLY, 2),
+        Source::Body => (ph::TEXT_ALIGN_LEFT, 3),
+        Source::Time => (ph::TIMER, 4),
+        Source::Size => (ph::RULER, 5),
+    };
+    form::Mark::glyph(glyph, Some(hs_ui::palette8::by_index(place)))
+}
+
 fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {
     let s = cx.services;
     let counts = [
@@ -1755,6 +1888,7 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
             !t.request.pre_script.trim().is_empty() || !t.request.post_script.trim().is_empty(),
         ),
         usize::from(!t.request.docs.trim().is_empty()),
+        t.request.assertions.iter().filter(|a| a.enabled).count(),
     ];
     let labels = [
         (ph::SLIDERS_HORIZONTAL, "api-tab-params"),
@@ -1763,10 +1897,14 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
         (ph::LOCK_KEY, "api-tab-auth"),
         (ph::CODE, "api-tab-scripts"),
         (ph::BOOK_OPEN, "api-tab-docs"),
+        (ph::LIST_CHECKS, "api-tab-assertions"),
     ];
     hs_ui::toolbar::sub_strip(ui, |ui| {
-        for (i, (icon, key)) in labels.iter().enumerate() {
-            let text = if counts[i] > 0 && i < 2 {
+        // Assertions sits beside Scripts; it is last in the lists because
+        // the open tab is saved by its number, and Docs keeps its own.
+        for i in [0, 1, 2, 3, 4, ASSERTIONS_TAB, 5] {
+            let (icon, key) = &labels[i];
+            let text = if counts[i] > 0 && matches!(i, 0 | 1 | ASSERTIONS_TAB) {
                 format!("{} ({})", s.t(key), counts[i])
             } else if counts[i] > 0 {
                 format!("{} •", s.t(key))
@@ -1788,6 +1926,7 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
             2 => body_tab(t, ui, s, theme),
             3 => auth_tab(t, ui, s, theme),
             4 => scripts_tab(t, ui, s, theme),
+            ASSERTIONS_TAB => assertions_tab(t, ui, s, theme),
             _ => {
                 ui.add(
                     egui::TextEdit::multiline(&mut t.request.docs)

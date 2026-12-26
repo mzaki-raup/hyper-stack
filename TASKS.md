@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.30.0
 Features : FEAT-0229
-Bugs : BUG-0184
+Bugs : BUG-0185
 Change Request : CR-0125
 ```
 
@@ -606,6 +606,18 @@ Change Request : CR-0125
 - [x] App: `--data-dir` on a scratch folder — a request with a secret in its URL sent, then History's row and the file read — 2026-12-26, debug build, a scratch vault: a Postman environment with a secret variable imported (the value went to the vault), a request with API Key auth added to the query from that variable, sent to a script server on the loopback address, 200. History's row reads `…/order?key=***`, the file's `url` the same, and no file of the data folder holds the key, as it is or escaped (it has `/ + =`). The entry opened as a draft with `{{api_key}}` in its Auth tab; the draft was not sent again
 - [x] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS — spec §0's History line; CHANGELOG (Security); CHECKLIST; GOTCHAS → Security and Vault
 - **Notes:** entries written before the fix are not rewritten; Clear History removes them (said in CHANGELOG). Seen and left as it is: Print of a request shows the URL as it was sent, the secret included - what the user asked to print, and not a file the app keeps; the owner may want it masked too.
+
+### BUG-0185 · API: a send that fails shows an error icon and no reason
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md §5
+- **Branch:** batch/v0.25.0
+- **Scope:** found while checking FEAT-0203 in the app, and older than this batch (37b665f1, BUG-0128, 2026-12-11). The send task took the exchange out with `if let Ok(ex) = mem::replace(&mut outcome.exchange, Err(String::new()))`: for a failed send the pattern did not match and the empty text stayed in place of the reason. A refused connection, an unknown host, a timeout and a TLS failure all showed the icon alone. The collection runner takes another path and always had its text.
+- [x] Reproduce: a test that sends to a port nothing listens on and reads what the pane paints — 2026-12-26: `api_tests::a_send_that_fails_says_why`, failing with the icon alone
+- [x] Fix: the failed exchange is put back as it was
+- [x] Test: the reproducing test passes
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, 102 test binaries, 2,673 tests, the doc tests; the self-test on the app that build made, run once for this and FEAT-0203 together
+- [x] App: `--data-dir` on a scratch folder — a send that fails, read on screen — 2026-12-26, debug build: a server that refused the handshake; the icon alone before the fix, the whole sentence after it
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
 
 ## v0.24.9 — Done 2026-12-26
 

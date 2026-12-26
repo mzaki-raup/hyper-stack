@@ -421,6 +421,53 @@ fn send_and_wait(h: &mut egui_kittest::Harness<'_, ApiTab<'_>>) {
     }
 }
 
+/// BUG-0185: a send that fails says why. The text was dropped on its way
+/// to the pane, which then drew the error icon with nothing beside it.
+#[test]
+fn a_send_that_fails_says_why() {
+    use hs_core::tool::Tool;
+    use std::time::{Duration, Instant};
+
+    let tmp = std::env::temp_dir().join(format!("hs-api-failed-{}", hs_core::new_id()));
+    let paths = DataDir::resolve(Some(&tmp)).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    // A port nothing listens on: bound for a moment, then given back.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut h = open_tab(&boot.services, &format!("http://127.0.0.1:{port}/"));
+    {
+        let st = h.state_mut();
+        let mut cx = ToolContext {
+            services: st.services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut st.actions,
+            is_home: false,
+        };
+        assert!(st.tool.run_command("api.send", &mut cx));
+    }
+    let error = |h: &egui_kittest::Harness<'_, ApiTab<'_>>| {
+        painted_texts(h)
+            .into_iter()
+            .find(|t| t.starts_with(hs_ui::icons::ERROR))
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while error(&h).is_none() && Instant::now() < deadline {
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let shown = error(&h).expect("the failed send never came on screen");
+    assert!(
+        shown.contains("error sending request"),
+        "the pane says why the send failed, not only that it did: {shown:?}"
+    );
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// BUG-0128: a response of 16 MB is taken in without holding the window.
 /// Its bytes were copied, turned into text, laid out as JSON and made
 /// into the viewer's buffer on the frame it arrived - 225 ms for 12 MB in

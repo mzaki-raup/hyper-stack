@@ -895,19 +895,23 @@ impl ApiTool {
             outcome.log_levels = log_levels(&outcome.logs);
             // Read the body for the viewer here, on the blocking pool: it
             // is work in proportion to the body (BUG-0128).
-            if let Ok(ex) = std::mem::replace(&mut outcome.exchange, Err(String::new())) {
-                let read = tokio::task::spawn_blocking(move || {
-                    let shown = ui::BodyShown::of(&ex);
-                    (ex, shown)
-                })
-                .await;
-                match read {
-                    Ok((ex, shown)) => {
-                        outcome.exchange = Ok(ex);
-                        outcome.shown = Some(shown);
+            match std::mem::replace(&mut outcome.exchange, Err(String::new())) {
+                Ok(ex) => {
+                    let read = tokio::task::spawn_blocking(move || {
+                        let shown = ui::BodyShown::of(&ex);
+                        (ex, shown)
+                    })
+                    .await;
+                    match read {
+                        Ok((ex, shown)) => {
+                            outcome.exchange = Ok(ex);
+                            outcome.shown = Some(shown);
+                        }
+                        Err(e) => outcome.exchange = Err(e.to_string()),
                     }
-                    Err(e) => outcome.exchange = Err(e.to_string()),
                 }
+                // Why the send failed goes back as it was (BUG-0185).
+                Err(e) => outcome.exchange = Err(e),
             }
             *out.lock() = Some(outcome);
             waker.request_repaint();

@@ -420,8 +420,75 @@ fn multipart(parts: &[(String, Option<String>, String, Vec<u8>)]) -> (String, Ve
 
 /// [`send`] through the app's client for the request's settings.
 pub async fn send_prepared(p: &Prepared, i18n: &hs_core::i18n::I18n) -> Result<Exchange, String> {
+    match open(p, i18n).await? {
+        Answer::Whole(ex) => Ok(ex),
+        Answer::Events { .. } => Err(i18n.t("api-sse-not-here")),
+    }
+}
+
+/// What a send was answered with.
+pub(crate) enum Answer {
+    Whole(Exchange),
+    /// An event stream: the answer so far, with no body, and what goes on
+    /// reading it.
+    Events {
+        head: Exchange,
+        client: reqwest::Client,
+        resp: reqwest::Response,
+    },
+}
+
+/// Send `p`. The request's time limit runs to the headers and to the end
+/// of an ordinary body; an event stream has none.
+pub(crate) async fn open(p: &Prepared, i18n: &hs_core::i18n::I18n) -> Result<Answer, String> {
     let client = client_for(p, i18n)?;
-    send(&client, p, i18n).await
+    let start = Instant::now();
+    let resp = ask(&client, p, i18n).await?;
+    let mut head = Exchange {
+        status: resp.status().as_u16(),
+        status_text: resp.status().canonical_reason().unwrap_or("").to_string(),
+        version: format!("{:?}", resp.version()),
+        headers: resp
+            .headers()
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("<binary>").to_string()))
+            .collect(),
+        body: Vec::new(),
+        millis: start.elapsed().as_millis() as u64,
+        remote: resp
+            .remote_addr()
+            .map(|a| a.to_string())
+            .unwrap_or_default(),
+    };
+    if resp.status().is_success() && crate::sse::is_stream(content_type(&resp)) {
+        return Ok(Answer::Events { head, client, resp });
+    }
+    let left = limit(p).saturating_sub(start.elapsed());
+    head.body = tokio::time::timeout(left, resp.bytes())
+        .await
+        .map_err(|_| too_late(p, i18n))?
+        .map_err(|e| e.to_string())?
+        .to_vec();
+    head.millis = start.elapsed().as_millis() as u64;
+    Ok(Answer::Whole(head))
+}
+
+fn limit(p: &Prepared) -> Duration {
+    Duration::from_secs(p.timeout_secs.max(1))
+}
+
+fn too_late(p: &Prepared, i18n: &hs_core::i18n::I18n) -> String {
+    i18n.t_args(
+        "api-send-timeout",
+        &[("seconds", &limit(p).as_secs().to_string())],
+    )
+}
+
+pub(crate) fn content_type(resp: &reqwest::Response) -> &str {
+    resp.headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
 }
 
 /// The app's client for the request's settings, its cookies read.
@@ -460,15 +527,14 @@ pub(crate) fn send_error(e: &reqwest::Error, i18n: &hs_core::i18n::I18n) -> Stri
     }
 }
 
-async fn send(
+/// Send `p` and wait, within its time limit, for the answer's headers.
+pub(crate) async fn ask(
     client: &reqwest::Client,
     p: &Prepared,
     i18n: &hs_core::i18n::I18n,
-) -> Result<Exchange, String> {
+) -> Result<reqwest::Response, String> {
     let method = reqwest::Method::from_bytes(p.method.as_bytes()).map_err(|e| e.to_string())?;
-    let mut req = client
-        .request(method, &p.url)
-        .timeout(Duration::from_secs(p.timeout_secs.max(1)));
+    let mut req = client.request(method, &p.url);
     for (k, v) in &p.headers {
         req = req.header(k.as_str(), v.as_str());
     }
@@ -512,29 +578,10 @@ async fn send(
             req.body(bytes.clone())
         }
     };
-    let start = Instant::now();
-    let resp = req.send().await.map_err(|e| send_error(&e, i18n))?;
-    let status = resp.status();
-    let version = format!("{:?}", resp.version());
-    let remote = resp
-        .remote_addr()
-        .map(|a| a.to_string())
-        .unwrap_or_default();
-    let headers: Vec<(String, String)> = resp
-        .headers()
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("<binary>").to_string()))
-        .collect();
-    let body = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
-    Ok(Exchange {
-        status: status.as_u16(),
-        status_text: status.canonical_reason().unwrap_or("").to_string(),
-        version,
-        headers,
-        body,
-        millis: start.elapsed().as_millis() as u64,
-        remote,
-    })
+    tokio::time::timeout(limit(p), req.send())
+        .await
+        .map_err(|_| too_late(p, i18n))?
+        .map_err(|e| send_error(&e, i18n))
 }
 
 fn sh_quote(s: &str) -> String {

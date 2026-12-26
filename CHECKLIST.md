@@ -821,7 +821,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | API: the cookie jar (FEAT-0202) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; cookies with an expiry are stored, in the vault only; the batch is not merged yet |
 | API: client certificates per host (FEAT-0203) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
 | API: WebSocket requests (FEAT-0204) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
-| API: Server-Sent Events requests (FEAT-0205) | Pending | |
+| API: Server-Sent Events requests (FEAT-0205) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
 | API: GraphQL body, introspection and schema explorer (FEAT-0206) | Pending | |
 | API: History keeps a sent URL with its vault secrets in the clear (BUG-0184) | Completed | 2026-12-26 on `batch/v0.25.0`: reproduced, fixed (the escaped form too), gate and app check done; the batch is not merged yet |
 | API: a send that fails shows an error icon and no reason (BUG-0185) | Completed | 2026-12-26 on `batch/v0.25.0`: reproduced, fixed, gate and app check done; the batch is not merged yet |

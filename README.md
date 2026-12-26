@@ -796,6 +796,8 @@ collection keeps its own filter, and a read in flight can be cancelled
 | **Proxy** - Settings → API Client chooses the proxy every request goes through: the system's, none, or one of your own with a user, a password kept in the vault and a list of hosts that are reached directly. A request's Settings tab can choose another proxy, or none, for itself | **Cookie jar** - a cookie a response sets (a redirect's too) is kept for the active environment and sent with the requests it matches; cookies with an expiry outlive a restart, stored in the vault and in no file. The sidebar's **Cookies** opens the jar: Domain, Name, Value (covered until Show Values), Path, Expires and Flags, with Remove and Clear Cookies. Settings → API Client turns cookies off for every request, a request's Settings tab for itself |
 | ![Client certificates](docs/screenshots/api-certificates.png) | ![WebSocket](docs/screenshots/api-websocket.png) |
 | **Client certificates** - Settings → API Client names, per host, the certificate a server that asks for one (mutual TLS) is shown: a PEM certificate and key or a PKCS#12 file, the passphrase in the vault, and a CA file to trust for that host | **WebSocket** - choose WS and Connect: send text, JSON or binary, keep messages with the request, and read the conversation as a table with the picked message beside it |
+| ![Server-Sent Events](docs/screenshots/api-events.png) | |
+| **Server-Sent Events** - send a request that is answered with an event stream and its events are listed as they arrive; a dropped stream is asked for again from the last event, until Stop | |
 
 Collections are JSON files in the workspace; variables resolve through the
 collection, the active environment (vault secrets only when sending) and

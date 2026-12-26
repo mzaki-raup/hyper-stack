@@ -21,6 +21,7 @@ mod runner_tab;
 pub mod script;
 pub mod searcher;
 pub mod send;
+mod sse;
 pub mod tls;
 mod ui;
 pub mod ws;
@@ -851,7 +852,7 @@ impl ApiTool {
     /// Send the open request (after the protected-environment check).
     pub(crate) fn send(&mut self, cx: &mut ToolContext) {
         let s = cx.services;
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.ws.is_following() {
             return;
         }
         let mut scopes = self.scopes(s);
@@ -900,8 +901,14 @@ impl ApiTool {
         let waker = s.runtime.waker();
         let p2 = prepared.clone();
         let i18n = s.i18n.clone();
+        let talk = Arc::new(Mutex::new(ws::Talk::default()));
+        let tell = ws::Tell::new(s, talk.clone());
         let task = s.runtime.spawn(async move {
-            let exchange = send::send_prepared(&p2, &i18n).await;
+            let (exchange, stream) = match send::open(&p2, &i18n).await {
+                Ok(send::Answer::Whole(ex)) => (Ok(ex), None),
+                Ok(send::Answer::Events { head, client, resp }) => (Ok(head), Some((client, resp))),
+                Err(e) => (Err(e), None),
+            };
             // What the response set, kept for the next start.
             if let Some(jar) = &p2.client.cookies
                 && let Err(e) = jar.0.flush()
@@ -919,6 +926,15 @@ impl ApiTool {
                 scopes: scopes.clone(),
                 shown: None,
             };
+            // An event stream has no finished answer to test: its head
+            // goes to History, and its events to the conversation.
+            if let Some((client, resp)) = stream {
+                outcome.log_levels = log_levels(&outcome.logs);
+                tell.events();
+                *out.lock() = Some(outcome);
+                sse::follow(resp, &client, &p2, &i18n, &tell).await;
+                return;
+            }
             if let Ok(ex) = &outcome.exchange {
                 let after =
                     plan::after_response(ex, &p2, &req_name, asserts, post_code, libs, scopes)
@@ -955,6 +971,7 @@ impl ApiTool {
             *out.lock() = Some(outcome);
             waker.request_repaint();
         });
+        self.ws.expect(talk, task.abort_handle());
         self.pending = Some((pending, task.abort_handle()));
         self.last = None;
     }
@@ -1523,6 +1540,7 @@ impl Tool for ApiTool {
             c("api.new", "API: New Request", None),
             c("api.new_ws", "API: New WebSocket Request", None),
             c("api.ws_disconnect", "API: Disconnect WebSocket", None),
+            c("api.sse_stop", "API: Stop Event Stream", None),
             c(
                 "api.import",
                 "API: Import Postman Collection or Environment…",
@@ -1561,7 +1579,15 @@ impl Tool for ApiTool {
                 true
             }
             "api.ws_disconnect" => {
-                self.ws.disconnect();
+                if self.ws.is_live() {
+                    self.ws.disconnect();
+                }
+                true
+            }
+            "api.sse_stop" => {
+                if self.ws.is_following() {
+                    self.ws.disconnect();
+                }
                 true
             }
             "api.import" => {

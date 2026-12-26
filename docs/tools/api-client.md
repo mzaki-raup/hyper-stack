@@ -540,6 +540,32 @@ one Settings names for its host.
   socket at once.
 - **Not yet:** automatic reconnection, `permessage-deflate`.
 
+## Addendum (2026-12-26): Server-Sent Events (FEAT-0205)
+
+- **When.** An answer to Send whose status is a success and whose type is
+  `text/event-stream` is read as events as they arrive; nothing marks the
+  request beforehand. The response pane then shows the conversation view
+  of the WebSocket addendum with the columns time, event, ID, bytes and
+  data, the same cap, filter, Clear and message pane. Cancel is **Stop**.
+- **The parser** follows the HTML standard: CR, LF and CRLF line ends,
+  data on several lines, comments, `id`, `retry`, a byte order mark; an
+  event with no data is not shown, nor one cut off by the end. An event
+  over 16 MB is left out.
+- **Reconnection.** When the stream ends or drops it is asked for again
+  after the server's `retry` (three seconds without one, five minutes at
+  most), with the `Last-Event-ID` last seen, for as long as it takes; the
+  state says so. A 204 ends it, and so does an answer that is neither a
+  stream nor a 5xx, with its status in the sentence.
+- **Time limits.** The 60 seconds of a request run to the headers and,
+  for an ordinary answer, to the end of its body; a stream has no limit.
+- **Scripts.** The pre-request script runs once; Tests scripts and
+  Assertions do not run: there is no finished answer. History keeps the
+  request with the answer's status; no event reaches it or the disk.
+- **Closing.** Stop, a new Send and closing the tab end the connection; a
+  tab in the background goes on reading.
+- **The runner** does not follow a stream: the request fails with a
+  sentence.
+
 ## Addendum (2026-10-17): drag to reorder, at every level
 
 The sidebar is a tree, so reordering happens **within a level**: a request

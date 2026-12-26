@@ -17,12 +17,14 @@ use crate::ApiTool;
 use crate::model::{MessageKind, SavedMessage};
 use crate::send::{Exchange, Prepared};
 use crate::ui::{BodyShown, ResponseView};
-use crate::ws::{self, Log, Session, State, Talk, Way, What};
+use crate::ws::{self, Session, State, Talk, Way, What};
 
 /// What a WebSocket request's tab keeps between frames.
 #[derive(Default)]
 pub(crate) struct WsView {
     session: Option<Session>,
+    /// The send whose answer may be, or is, an event stream.
+    stream: Option<Stream>,
     /// The last connection's conversation, which outlives it.
     talk: Arc<Mutex<Talk>>,
     table: TableState,
@@ -42,7 +44,42 @@ pub(crate) struct WsView {
     confirm_delete: Option<usize>,
 }
 
+/// A send that has become an event stream ends with its tab; one that
+/// has not is left to finish.
+struct Stream {
+    talk: Arc<Mutex<Talk>>,
+    task: tokio::task::AbortHandle,
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        if self.talk.lock().events {
+            self.task.abort();
+        }
+    }
+}
+
 impl WsView {
+    /// A send went out: `talk` is where its events go if it is answered
+    /// with an event stream.
+    pub fn expect(&mut self, talk: Arc<Mutex<Talk>>, task: tokio::task::AbortHandle) {
+        self.session = None;
+        self.start(talk.clone());
+        self.stream = Some(Stream { talk, task });
+    }
+
+    /// The conversation on show is an event stream's.
+    pub fn has_events(&self) -> bool {
+        self.talk.lock().events
+    }
+
+    /// An event stream is being read, or asked for again.
+    pub fn is_following(&self) -> bool {
+        self.stream.is_some()
+            && self.has_events()
+            && matches!(self.state(), State::Open(_) | State::Waiting(_))
+    }
+
     /// Where the connection stands, for this frame.
     fn state(&self) -> State {
         self.talk.lock().state.clone()
@@ -67,12 +104,13 @@ impl WsView {
         self.session = None;
         self.start(Arc::new(Mutex::new(Talk {
             state: State::Failed(why),
-            log: Log::default(),
+            ..Talk::default()
         })));
     }
 
     /// Show `talk` in place of the one before.
     fn start(&mut self, talk: Arc<Mutex<Talk>>) {
+        self.stream = None;
         self.talk = talk;
         self.shown = None;
         self.shown_dropped = 0;
@@ -83,11 +121,16 @@ impl WsView {
         let said = self.is_open() && self.session.as_ref().is_some_and(Session::close);
         if !said {
             self.session = None;
+            self.stream = None;
             // Its task may have been writing: what it writes from here on
             // is in a conversation nobody shows.
-            let log = std::mem::take(&mut self.talk.lock().log);
+            let (events, log) = {
+                let mut talk = self.talk.lock();
+                (talk.events, std::mem::take(&mut talk.log))
+            };
             self.talk = Arc::new(Mutex::new(Talk {
                 state: State::Closed,
+                events,
                 log,
             }));
         }
@@ -135,6 +178,7 @@ fn what_key(what: What) -> &'static str {
         What::Ping => "api-ws-ping",
         What::Pong => "api-ws-pong",
         What::Close => "api-ws-close",
+        What::Event => "api-sse-col-event",
     }
 }
 
@@ -294,9 +338,9 @@ fn saved(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme
 pub(crate) fn conversation(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
     let v = &mut t.ws;
     let state = v.state();
-    let (kept, dropped) = {
+    let (events, kept, dropped) = {
         let talk = v.talk.lock();
-        (talk.log.entries().len(), talk.log.dropped())
+        (talk.events, talk.log.entries().len(), talk.log.dropped())
     };
     // The panel keeps its height rather than shrink to a few rows.
     ui.set_min_height(ui.available_height());
@@ -304,6 +348,25 @@ pub(crate) fn conversation(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, the
     form::centred_row_wrapped(ui, |ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         let (icon, colour, text) = match &state {
+            State::Closed if events => (ph::PLUGS, theme.text_muted, s.t("api-sse-state-stopped")),
+            State::Open(_) if events => (
+                ph::PLUGS_CONNECTED,
+                theme.success,
+                s.t("api-sse-state-open"),
+            ),
+            State::Failed(_) if events => (
+                hs_ui::icons::ERROR,
+                theme.error,
+                s.t("api-sse-state-failed"),
+            ),
+            State::Waiting(wait) => (
+                ph::PLUGS,
+                theme.warning,
+                s.i18n.t_args(
+                    "api-sse-state-waiting",
+                    &[("seconds", &wait.as_secs_f32().to_string())],
+                ),
+            ),
             State::Closed => (ph::PLUGS, theme.text_muted, s.t("api-ws-state-closed")),
             State::Connecting => (ph::PLUGS, theme.warning, s.t("api-ws-state-connecting")),
             State::Open(p) if p.is_empty() => {
@@ -356,7 +419,7 @@ pub(crate) fn conversation(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, the
         );
     }
     ui.add_space(form::PANE_GAP);
-    rows(v, s);
+    rows(v, s, events);
     // Beside the table once a message is picked.
     if v.picked.is_some() {
         let wide = ui.available_width();
@@ -366,6 +429,13 @@ pub(crate) fn conversation(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, the
             .size_range(260.0..=(wide - 360.0).max(260.0))
             .show(ui, |ui| message(v, ui, s, theme));
     }
+    let event_columns = [
+        ColumnSpec::new(s.t("api-ws-col-time"), 120.0),
+        ColumnSpec::new(s.t("api-sse-col-event"), 140.0),
+        ColumnSpec::new(s.t("api-sse-col-id"), 110.0),
+        ColumnSpec::new(s.t("api-ws-col-size"), 80.0),
+        ColumnSpec::new(s.t("api-sse-col-data"), 300.0),
+    ];
     let columns = [
         ColumnSpec::new(s.t("api-ws-col-way"), 110.0),
         ColumnSpec::new(s.t("api-ws-col-time"), 120.0),
@@ -373,10 +443,14 @@ pub(crate) fn conversation(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, the
         ColumnSpec::new(s.t("api-ws-col-size"), 80.0),
         ColumnSpec::new(s.t("api-ws-col-message"), 300.0),
     ];
-    let empty = s.t("api-ws-empty");
+    let empty = s.t(if events {
+        "api-sse-empty"
+    } else {
+        "api-ws-empty"
+    });
     let resp = DataTable {
         theme,
-        columns: &columns,
+        columns: if events { &event_columns } else { &columns },
         rows: &v.cells,
         row_height: hs_ui::table::ROW_HEIGHT,
         show_filter: false,
@@ -392,7 +466,7 @@ pub(crate) fn conversation(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, the
 }
 
 /// The cells of the log, made when it changed.
-fn rows(v: &mut WsView, s: &Services) {
+fn rows(v: &mut WsView, s: &Services, events: bool) {
     let talk = v.talk.lock();
     let log = &talk.log;
     if v.shown == Some(log.version()) {
@@ -402,6 +476,15 @@ fn rows(v: &mut WsView, s: &Services) {
         .entries()
         .iter()
         .map(|e| {
+            if events {
+                return vec![
+                    e.at.clone(),
+                    ws::preview(&e.name, 60),
+                    ws::preview(&e.id, 60),
+                    e.size.to_string(),
+                    ws::preview(&e.text, 200),
+                ];
+            }
             vec![
                 match e.way {
                     Way::Sent => format!("{} {}", ph::ARROW_UP, s.t("api-ws-sent")),

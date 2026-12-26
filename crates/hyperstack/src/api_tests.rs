@@ -558,6 +558,89 @@ fn a_websocket_request_asks_connects_and_keeps_its_talk_off_the_disk() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// FEAT-0205: an answer that is an event stream is shown as its events
+/// come, Stop hangs up, and nothing of them reaches the disk.
+#[test]
+fn an_event_stream_is_shown_as_it_comes_and_stop_hangs_up() {
+    use hs_core::tool::Tool;
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    let tmp = std::env::temp_dir().join(format!("hs-api-sse-{}", hs_core::new_id()));
+    let paths = DataDir::resolve(Some(&tmp)).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/events", listener.local_addr().unwrap());
+    let gone = Arc::new(AtomicBool::new(false));
+    let hung_up = gone.clone();
+    std::thread::spawn(move || {
+        let (mut tcp, _) = listener.accept().unwrap();
+        let mut head = [0u8; 4096];
+        let _ = tcp.read(&mut head).unwrap();
+        tcp.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n\
+              event: price\ndata: an event nobody saved\n\n",
+        )
+        .unwrap();
+        // Until the client goes away.
+        while tcp.read(&mut head).is_ok_and(|n| n > 0) {}
+        hung_up.store(true, Ordering::SeqCst);
+    });
+
+    let mut h = open_tab(s, &url);
+    let run = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>, id: &str| {
+        let st = h.state_mut();
+        let mut cx = ToolContext {
+            services: st.services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut st.actions,
+            is_home: false,
+        };
+        assert!(st.tool.run_command(id, &mut cx));
+    };
+    let until = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>,
+                 done: &dyn Fn(&[String]) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            h.step();
+            let texts = painted_texts(h);
+            if done(&texts) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "never came: {texts:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let shows = |texts: &[String], wanted: &str| texts.iter().any(|t| t.contains(wanted));
+
+    run(&mut h, "api.send");
+    until(&mut h, &|t| {
+        shows(t, "an event nobody saved") && shows(t, "price")
+    });
+    run(&mut h, "api.sse_stop");
+    until(&mut h, &|t| {
+        gone.load(Ordering::SeqCst) && shows(t, &s.t("api-sse-state-stopped"))
+    });
+    assert!(
+        shows(&painted_texts(&h), "an event nobody saved"),
+        "Stop keeps what came"
+    );
+    run(&mut h, "file.save");
+    for file in crate::settings_tests::files_under(&tmp) {
+        let text = std::fs::read(&file).unwrap_or_default();
+        assert!(
+            !String::from_utf8_lossy(&text).contains("an event nobody saved"),
+            "{}",
+            file.display()
+        );
+    }
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// BUG-0128: a response of 16 MB is taken in without holding the window.
 /// Its bytes were copied, turned into text, laid out as JSON and made
 /// into the viewer's buffer on the frame it arrived - 225 ms for 12 MB in

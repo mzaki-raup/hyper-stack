@@ -1726,6 +1726,13 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
             {
                 send = true;
             }
+        } else if t.ws.is_following() {
+            if ui
+                .button(format!("{} {}", ph::STOP, s.t("api-sse-stop")))
+                .clicked()
+            {
+                t.ws.disconnect();
+            }
         } else if t.pending.is_some() {
             ui.spinner();
             if ui
@@ -1802,7 +1809,7 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
         .default_size(resp_h)
         .size_range(80.0..=(total - 120.0).max(80.0))
         .show(ui, |ui| {
-            if t.request.method == WS {
+            if t.request.method == WS || t.ws.has_events() {
                 crate::ws_tab::conversation(t, ui, s, theme);
             } else {
                 response_panel(t, ui, s, theme);

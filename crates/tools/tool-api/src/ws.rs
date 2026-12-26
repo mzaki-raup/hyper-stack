@@ -67,6 +67,8 @@ pub enum What {
     Ping,
     Pong,
     Close,
+    /// Of an event stream.
+    Event,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +79,9 @@ pub struct Entry {
     pub at: String,
     /// On the wire, before Base64.
     pub size: usize,
+    /// An event's type and id; empty for a socket's messages.
+    pub name: String,
+    pub id: String,
     /// The text; Base64 for binary, a ping and a pong; `code reason` for a
     /// close.
     pub text: String,
@@ -103,10 +108,23 @@ fn entry(way: Way, m: &Message) -> Option<Entry> {
     Some(Entry {
         way,
         what,
-        at: chrono::Local::now().format("%H:%M:%S%.3f").to_string(),
+        at: now(),
         size: m.len(),
+        name: String::new(),
+        id: String::new(),
         text,
     })
+}
+
+/// The time of an entry.
+pub(crate) fn now() -> String {
+    chrono::Local::now().format("%H:%M:%S%.3f").to_string()
+}
+
+impl Entry {
+    fn bytes(&self) -> usize {
+        self.name.len() + self.id.len() + self.text.len()
+    }
 }
 
 /// The conversation, capped.
@@ -120,12 +138,12 @@ pub struct Log {
 
 impl Log {
     pub fn push(&mut self, e: Entry) {
-        self.bytes += e.text.len();
+        self.bytes += e.bytes();
         self.entries.push_back(e);
         while self.entries.len() > MAX_ENTRIES || (self.bytes > MAX_BYTES && self.entries.len() > 1)
         {
             if let Some(old) = self.entries.pop_front() {
-                self.bytes -= old.text.len();
+                self.bytes -= old.bytes();
                 self.dropped += 1;
             }
         }
@@ -203,6 +221,8 @@ pub enum State {
     Connecting,
     /// The subprotocol the server chose, or empty.
     Open(String),
+    /// An event stream that ended, asked for again after this long.
+    Waiting(Duration),
     /// Ended by an error.
     Failed(String),
 }
@@ -215,6 +235,8 @@ pub enum State {
 #[derive(Debug, Default)]
 pub struct Talk {
     pub state: State,
+    /// An event stream's, not a socket's.
+    pub events: bool,
     pub log: Log,
 }
 
@@ -242,13 +264,9 @@ impl Session {
         let (orders, inbox) = mpsc::channel(64);
         let talk = Arc::new(Mutex::new(Talk {
             state: State::Connecting,
-            log: Log::default(),
+            ..Talk::default()
         }));
-        let waker = s.runtime.waker();
-        let tell = Tell {
-            talk: talk.clone(),
-            wake: Box::new(move || waker.request_repaint()),
-        };
+        let tell = Tell::new(s, talk.clone());
         let i18n = s.i18n.clone();
         let task = s.runtime.spawn(async move {
             let ended = match connect(&p, &i18n).await {
@@ -288,21 +306,49 @@ impl Session {
     }
 }
 
-struct Tell {
+/// Writes a conversation and wakes the window.
+pub(crate) struct Tell {
     talk: Arc<Mutex<Talk>>,
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
 impl Tell {
-    fn state(&self, state: State) {
+    pub fn new(s: &hs_core::Services, talk: Arc<Mutex<Talk>>) -> Self {
+        let waker = s.runtime.waker();
+        Self {
+            talk,
+            wake: Box::new(move || waker.request_repaint()),
+        }
+    }
+
+    /// One that wakes no window.
+    #[cfg(test)]
+    pub fn silent(talk: Arc<Mutex<Talk>>) -> Self {
+        Self {
+            talk,
+            wake: Box::new(|| {}),
+        }
+    }
+
+    /// The conversation is an event stream's from here on.
+    pub fn events(&self) {
+        self.talk.lock().events = true;
+        self.state(State::Open(String::new()));
+    }
+
+    pub fn push(&self, e: Entry) {
+        self.talk.lock().log.push(e);
+        (self.wake)();
+    }
+
+    pub fn state(&self, state: State) {
         self.talk.lock().state = state;
         (self.wake)();
     }
 
     fn entry(&self, way: Way, m: &Message) {
         if let Some(e) = entry(way, m) {
-            self.talk.lock().log.push(e);
-            (self.wake)();
+            self.push(e);
         }
     }
 }
@@ -445,6 +491,8 @@ mod tests {
 
     fn row(text: &str) -> Entry {
         Entry {
+            name: String::new(),
+            id: String::new(),
             way: Way::Received,
             what: What::Text,
             at: String::new(),

@@ -571,16 +571,16 @@ Change Request : CR-0125
 
 ### FEAT-0205 · API: Server-Sent Events requests
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §10
+- **State:** Completed · **Spec:** docs/tools/api-client.md §10
 - **Branch:** batch/v0.25.0
 - **Depends on:** FEAT-0204
 - **Scope:** a response with `text/event-stream` (or a request marked as a stream) is read as events as they arrive: a table of event, id, time and data, the picked event whole beside it, the same view and cap as the WebSocket log; reconnect with `Last-Event-ID` and the server's `retry`; Stop ends it.
-- [ ] Spec first: when a response is a stream, the parser's rules, reconnection, the cap
-- [ ] The parser as a pure function over chunks, the stream on the runtime, the view shared with FEAT-0204
-- [ ] Test: the parser on events split across chunks, multi-line data, comments, `retry`; against a local server - events arrive in order, a dropped connection reconnects with the last id, Stop ends the request
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a local event stream: events arriving, the server restarted, Stop
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: when a response is a stream, the parser's rules, reconnection, the cap — 2026-12-26: the addendum in docs/tools/api-client.md; the answer's type decides, nothing marks the request beforehand
+- [x] The parser as a pure function over chunks, the stream on the runtime, the view shared with FEAT-0204 — `tool_api::sse`; the view, log and cap are the WebSocket's (`ws_tab`). The 60 seconds of a request are kept by the app now, not by reqwest, whose limit would have cut a stream off
+- [x] Test: the parser on events split across chunks, multi-line data, comments, `retry`; against a local server - events arrive in order, a dropped connection reconnects with the last id, Stop ends the request — 4 in `sse::tests` (one stream cut at every byte; the limit, the reconnection and the 204 against a local server) and `an_event_stream_is_shown_as_it_comes_and_stop_hangs_up`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, with `--locked`: fmt, clippy, deny, the self-test, 2,684 tests in 133 result sets, all passed (run once for this and BUG-0186 together)
+- [x] App: `--data-dir` on a scratch folder — a local event stream: events arriving, the server restarted, Stop — 2026-12-26, debug build, a local server that sends four events and hangs up: events listed as they came, the state changing to "asking for it again in 2 s" and back, the server's log showing the last ID each time; an event picked and shown whole; Stop, after which the server saw the client go; no event text in any file of the data folder. 1736x900, the window's least size. The server itself was not restarted: each hang-up was the dropped connection
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS — spec, README (text and `api-events.png`), CHANGELOG, CHECKLIST, GOTCHAS
 
 ### FEAT-0206 · API: GraphQL body, introspection and schema explorer
 

@@ -66,6 +66,8 @@ with one request against a JSON file served on the loopback address.
   shown as stored in the vault, and a CA file. Host and paths are made up.
 - `api-websocket.png` - new (FEAT-0204): a WebSocket request connected to
   a local echo server, with saved messages and a picked message.
+- `api-events.png` - new (FEAT-0205): an event stream from a local server,
+  with a picked event.
 
 ## 2026-12-25: the Debug button's list and its Edit Configurations (batch v0.24.5)
 

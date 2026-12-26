@@ -160,6 +160,8 @@ Change Request : CR-0124
 
 ## v0.24.8 — Done 2026-12-26
 
+> **Shipped in:** app v0.186.0, 2026-12-26 (CI run 935 on the branch, release run 936 on `main`)
+
 > The owner, 2026-12-26: "Why is in editor, ctrl+click does nothing in earlier open the apps, but its working after a few minutes?", then "Add the message".
 
 ### BUG-0182 · Editor: Ctrl+click does nothing, and says nothing, while the language server is still starting
@@ -188,6 +190,8 @@ Change Request : CR-0124
 ---
 
 ## v0.24.7 — Done 2026-12-26
+
+> **Shipped in:** app v0.185.0, 2026-12-26 (CI run 933 on the branch, release run 934 on `main`)
 
 > The owner, 2026-12-26: "Log debugger traffic - add a debug-level log line per request and event, so a recurrence can be read", after two "Stopped: step" lines once followed one Continue and could not be made to happen again.
 

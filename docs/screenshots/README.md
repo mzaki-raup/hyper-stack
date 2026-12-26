@@ -64,6 +64,8 @@ with one request against a JSON file served on the loopback address.
 - `api-certificates.png` - new (FEAT-0203): Settings → API Client scrolled
   to Client Certificates with one entry - a PKCS#12 file, its passphrase
   shown as stored in the vault, and a CA file. Host and paths are made up.
+- `api-websocket.png` - new (FEAT-0204): a WebSocket request connected to
+  a local echo server, with saved messages and a picked message.
 
 ## 2026-12-25: the Debug button's list and its Edit Configurations (batch v0.24.5)
 

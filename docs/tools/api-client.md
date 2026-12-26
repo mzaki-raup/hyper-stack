@@ -105,7 +105,7 @@ and body, and an OAuth 2.0 token fetch against a mock endpoint that
 checks the grant, the Basic client credentials and the cache.
 
 Not yet: the OAuth 2 authorization-code flow and digest auth, `api`
-connections (§14), WebSocket/SSE/GraphQL/gRPC, response diff,
+connections (§14), SSE/GraphQL/gRPC, response diff,
 `pm.sendRequest`.
 
 ## 1. Purpose
@@ -502,6 +502,43 @@ one Settings names for its host.
   checked, against the system's authorities and the entry's CA file.
   There is no switch to turn verification off (the Verify TLS setting of
   §4 is not built).
+
+## Addendum (2026-12-26): WebSocket requests (FEAT-0204)
+
+- **What makes one.** Its method is **WS**, chosen in the method
+  dropdown, which turns `https://` into `wss://` and back; typing a
+  `ws://` or `wss://` URL chooses it too, and a URL whose variable holds
+  one becomes one at Connect. There is no second kind of file: the URL,
+  Params, Headers, Auth, Docs and Settings are the request's own, and it
+  is saved, moved, duplicated and searched like any other. New WebSocket
+  Request (command palette) starts one with `wss://`. Scripts and
+  Assertions are not shown for it.
+- **Not run elsewhere.** The collection runner and Copy as cURL say that
+  a WebSocket request is opened and connected, not sent.
+- **Saved with it:** `messages`, a list of `{name, kind, text}`, left out
+  of the file while empty. `kind` is `text`, `json` or `binary`; binary
+  is written as Base64. The composer's unsent text is not saved.
+- **Connecting.** Connect resolves the request as Send does, scripts
+  excepted: Pre-request and Tests scripts and Assertions are for an
+  answer, and do not run. The handshake is a GET upgraded by the same
+  cached client, so the proxy, client certificate, CA, cookies and
+  authentication of the request apply. A `Sec-WebSocket-Protocol` header
+  names subprotocols. A refused handshake shows its status and the start
+  of its body as a sentence.
+- **Protected environments.** Connect asks first there, since anything
+  may be sent once the socket is open.
+- **The conversation** is a table - direction, time, size, a one-line
+  preview - with the picked message whole beside it, JSON laid out. Ping,
+  pong and close are rows; a close shows its code and reason. A filter
+  narrows it.
+- **The cap.** The newest 1,000 messages and at most 16 MB are kept, the
+  oldest dropped first with a line saying how many. A message over 16 MB
+  closes the socket. The conversation lives in the tab only: nothing of
+  it is written to disk or to History.
+- **Ending.** Disconnect sends a close and waits two seconds for the
+  answer; closing the tab, or opening another request in it, ends the
+  socket at once.
+- **Not yet:** automatic reconnection, `permessage-deflate`.
 
 ## Addendum (2026-10-17): drag to reorder, at every level
 

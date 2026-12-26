@@ -23,6 +23,8 @@ pub mod searcher;
 pub mod send;
 pub mod tls;
 mod ui;
+pub mod ws;
+mod ws_tab;
 
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -206,6 +208,8 @@ pub struct ApiTool {
     pub(crate) filter: String,
     pub(crate) pending: Option<(Pending, tokio::task::AbortHandle)>,
     pub(crate) last: Option<Outcome>,
+    /// The socket of a WebSocket request, its conversation and composer.
+    pub(crate) ws: ws_tab::WsView,
     pub(crate) body_view: ui::BodyEditor,
     pub(crate) resp_view: ui::ResponseView,
     pub(crate) rename: Option<(String, String)>,
@@ -324,6 +328,7 @@ impl ApiTool {
             filter: String::new(),
             pending: None,
             last: None,
+            ws: Default::default(),
             body_view: ui::BodyEditor::new(s),
             resp_view: ui::ResponseView::new(s),
             rename: None,
@@ -429,6 +434,7 @@ impl ApiTool {
             self.body_view.set_text_pretty(&r.body.text, r.body.kind);
             self.request = r;
             self.last = None;
+            self.ws = Default::default();
         }
     }
 
@@ -493,6 +499,33 @@ impl ApiTool {
         self.request = Request::default();
         self.body_view.set_text("", BodyKind::None);
         self.last = None;
+        self.ws = Default::default();
+    }
+
+    /// Open the request's WebSocket.
+    fn ws_connect(&mut self, s: &Services, scopes: &Scopes) {
+        if self.ws.is_live() {
+            return;
+        }
+        // A URL a variable gave its ws:// shows as one from here on.
+        self.request.method = model::WS.into();
+        let request = self.plan_request();
+        match self.plan(&request).prepare_ws(s, scopes) {
+            Ok(p) => self.ws.connect(s, p),
+            Err(e) => self.ws.fail(e),
+        }
+    }
+
+    /// Whether Send opens a WebSocket: the request says so, or its URL
+    /// does once its variables are in.
+    fn is_ws(&self, s: &Services, scopes: &Scopes) -> bool {
+        self.request.method == model::WS
+            || ws::is_ws(&plan::resolve(
+                s,
+                scopes,
+                &self.request.url,
+                &mut Vec::new(),
+            ))
     }
 
     /// Write every collection's place back, after a drag has moved one.
@@ -822,6 +855,10 @@ impl ApiTool {
             return;
         }
         let mut scopes = self.scopes(s);
+        if self.is_ws(s, &scopes) {
+            self.ws_connect(s, &scopes);
+            return;
+        }
         let mut logs = Vec::new();
         let mut script_error = None;
         let prepared = match self.prepare(s, &mut scopes, &mut logs, &mut script_error) {
@@ -1484,6 +1521,8 @@ impl Tool for ApiTool {
             c("api.send", "API: Send Request", Some("run.alt")),
             c("file.save", "API: Save Request", Some("file.save")),
             c("api.new", "API: New Request", None),
+            c("api.new_ws", "API: New WebSocket Request", None),
+            c("api.ws_disconnect", "API: Disconnect WebSocket", None),
             c(
                 "api.import",
                 "API: Import Postman Collection or Environment…",
@@ -1513,6 +1552,16 @@ impl Tool for ApiTool {
             }
             "api.new" => {
                 self.new_request();
+                true
+            }
+            "api.new_ws" => {
+                self.new_request();
+                self.request.method = model::WS.into();
+                self.request.url = "wss://".into();
+                true
+            }
+            "api.ws_disconnect" => {
+                self.ws.disconnect();
                 true
             }
             "api.import" => {
@@ -1858,8 +1907,10 @@ impl ApiTool {
             .active_env()
             .filter(|e| e.protected)
             .map(|e| e.name.clone());
+        // Anything can be sent over an open WebSocket, so opening one asks.
         if let Some(env) = protected
-            && !matches!(self.request.method.as_str(), "GET" | "HEAD" | "OPTIONS")
+            && (!matches!(self.request.method.as_str(), "GET" | "HEAD" | "OPTIONS")
+                || self.is_ws(cx.services, &self.scopes(cx.services)))
         {
             self.confirm_send = Some(env);
             return;

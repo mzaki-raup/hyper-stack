@@ -15,7 +15,7 @@ use hs_ui::kv_editor::{KvEditor, KvRow};
 use hs_ui::theme::Theme;
 
 use crate::ApiTool;
-use crate::model::{Auth, AuthKind, BodyKind, Collection, Folder, Item, Kv, METHODS, Request};
+use crate::model::{Auth, AuthKind, BodyKind, Collection, Folder, Item, Kv, METHODS, Request, WS};
 use crate::send::Exchange;
 use hs_ui::tip::TipExt;
 
@@ -266,7 +266,7 @@ impl ResponseView {
         self.sniffed = Some(sniffed);
     }
 
-    fn show(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
         for uri in self.stale.drain(..) {
             ui.ctx().forget_image(&uri);
         }
@@ -414,6 +414,7 @@ pub fn method_rgb(method: &str) -> Option<egui::Color32> {
         "PUT" => egui::Color32::from_rgb(0xF5, 0x9E, 0x0B),
         "PATCH" => egui::Color32::from_rgb(0xA8, 0x55, 0xF7),
         "DELETE" => egui::Color32::from_rgb(0xEF, 0x44, 0x44),
+        crate::model::WS => egui::Color32::from_rgb(0x14, 0xB8, 0xA6),
         // HEAD, OPTIONS and TRACE have no colour of their own: they are
         // rare enough that one would be noise.
         _ => return None,
@@ -1661,8 +1662,14 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
                         .color(method_colour(theme, &t.request.method)),
                 )
                 .show_ui(ui, |ui| {
-                    for m in METHODS {
-                        if hs_ui::form::selectable_label(ui, t.request.method == m, m).clicked() {
+                    for m in METHODS.into_iter().chain([WS]) {
+                        if hs_ui::form::selectable_label(ui, t.request.method == m, m).clicked()
+                            && t.request.method != m
+                        {
+                            if t.request.method == WS || m == WS {
+                                t.request.url = crate::ws::with_scheme(&t.request.url, m == WS);
+                                t.ws = Default::default();
+                            }
                             t.request.method = m.into();
                         }
                     }
@@ -1679,6 +1686,18 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
             w,
         );
         hs_ui::varpeek::var_peek(ui, theme, s, "api-url-peek", &t.request.url);
+        // A typed scheme says which of the two the request is.
+        if out.response.changed() {
+            let url = t.request.url.trim_start();
+            if crate::ws::is_ws(url) {
+                t.request.method = WS.into();
+            } else if t.request.method == WS
+                && (url.starts_with("http://") || url.starts_with("https://"))
+            {
+                t.request.method = "GET".into();
+                t.ws = Default::default();
+            }
+        }
         if let Some((k, v)) = out.add_var
             && let Err(e) = s.environments.write().set_var(None, &k, &v)
         {
@@ -1687,7 +1706,27 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
         if out.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             send = true;
         }
-        if t.pending.is_some() {
+        if t.ws.is_live() {
+            if !t.ws.is_open() {
+                ui.spinner();
+            }
+            if ui
+                .button(format!("{} {}", ph::PLUGS, s.t("api-ws-disconnect")))
+                .clicked()
+            {
+                t.ws.disconnect();
+            }
+        } else if t.request.method == WS {
+            if form::primary_button(
+                ui,
+                theme,
+                &format!("{} {}", ph::PLUGS_CONNECTED, s.t("api-ws-connect")),
+            )
+            .clicked()
+            {
+                send = true;
+            }
+        } else if t.pending.is_some() {
             ui.spinner();
             if ui
                 .button(format!("{} {}", ph::X, s.t("api-cancel")))
@@ -1763,7 +1802,11 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
         .default_size(resp_h)
         .size_range(80.0..=(total - 120.0).max(80.0))
         .show(ui, |ui| {
-            response_panel(t, ui, s, theme);
+            if t.request.method == WS {
+                crate::ws_tab::conversation(t, ui, s, theme);
+            } else {
+                response_panel(t, ui, s, theme);
+            }
         });
     request_editor(t, ui, cx, theme);
     if send {
@@ -1774,6 +1817,10 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
     }
 }
 
+/// The Body tab's number, which a WebSocket request's Message tab takes.
+const MESSAGE_TAB: usize = 2;
+/// The Scripts tab's.
+const SCRIPTS_TAB: usize = 4;
 /// The Assertions tab's number among the request editor's tabs.
 const ASSERTIONS_TAB: usize = 6;
 /// The Settings tab's.
@@ -1911,6 +1958,7 @@ fn source_mark(source: crate::assertions::Source) -> form::Mark {
 
 fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {
     let s = cx.services;
+    let ws = t.request.method == WS;
     let counts = [
         t.request
             .params
@@ -1922,7 +1970,11 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
             .iter()
             .filter(|p| p.enabled && !p.key.is_empty())
             .count(),
-        usize::from(t.request.body.kind != BodyKind::None),
+        if ws {
+            t.request.messages.len()
+        } else {
+            usize::from(t.request.body.kind != BodyKind::None)
+        },
         usize::from(t.request.auth.kind != AuthKind::Inherit),
         usize::from(
             !t.request.pre_script.trim().is_empty() || !t.request.post_script.trim().is_empty(),
@@ -1934,26 +1986,39 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
     let labels = [
         (ph::SLIDERS_HORIZONTAL, "api-tab-params"),
         (ph::LIST_BULLETS, "api-tab-headers"),
-        (ph::BRACKETS_CURLY, "api-tab-body"),
+        if ws {
+            (ph::CHAT_TEXT, "api-tab-message")
+        } else {
+            (ph::BRACKETS_CURLY, "api-tab-body")
+        },
         (ph::LOCK_KEY, "api-tab-auth"),
         (ph::CODE, "api-tab-scripts"),
         (ph::BOOK_OPEN, "api-tab-docs"),
         (ph::LIST_CHECKS, "api-tab-assertions"),
         (ph::GEAR, "api-tab-settings"),
     ];
+    // Scripts and assertions read an answer; a WebSocket has none.
+    let open = match t.req_tab() {
+        SCRIPTS_TAB | ASSERTIONS_TAB if ws => MESSAGE_TAB,
+        i => i,
+    };
     hs_ui::toolbar::sub_strip(ui, |ui| {
         // Assertions sits beside Scripts; it is last in the lists because
         // the open tab is saved by its number, and Docs keeps its own.
         for i in [0, 1, 2, 3, 4, ASSERTIONS_TAB, 5, SETTINGS_TAB] {
+            if ws && matches!(i, SCRIPTS_TAB | ASSERTIONS_TAB) {
+                continue;
+            }
             let (icon, key) = &labels[i];
-            let text = if counts[i] > 0 && matches!(i, 0 | 1 | ASSERTIONS_TAB) {
+            let counted = matches!(i, 0 | 1 | ASSERTIONS_TAB) || (ws && i == MESSAGE_TAB);
+            let text = if counts[i] > 0 && counted {
                 format!("{} ({})", s.t(key), counts[i])
             } else if counts[i] > 0 {
                 format!("{} •", s.t(key))
             } else {
                 s.t(key)
             };
-            if hs_ui::toolbar::tab(ui, theme, t.req_tab() == i, icon, &text).clicked() {
+            if hs_ui::toolbar::tab(ui, theme, open == i, icon, &text).clicked() {
                 t.set_req_tab(i);
             }
         }
@@ -1962,7 +2027,8 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
     egui::ScrollArea::vertical()
         .id_salt("api-request-body")
         .auto_shrink([false, false])
-        .show(ui, |ui| match t.req_tab() {
+        .show(ui, |ui| match open {
+            MESSAGE_TAB if ws => crate::ws_tab::composer(t, ui, cx, theme),
             0 => kv_table(ui, theme, s, &mut t.request.params, "params"),
             1 => kv_table(ui, theme, s, &mut t.request.headers, "headers"),
             2 => body_tab(t, ui, s, theme),

@@ -558,16 +558,16 @@ Change Request : CR-0125
 
 ### FEAT-0204 · API: WebSocket requests
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §10 · ADR-010
+- **State:** Completed · **Spec:** docs/tools/api-client.md §10 · ADR-010
 - **Branch:** batch/v0.25.0
 - **Depends on:** FEAT-0201
 - **Scope:** a WebSocket request kind, saved in a collection like any request: URL, headers, auth and variables; Connect and Disconnect; a message composer (text, JSON, binary as Base64) with saved messages; the conversation as a table (direction, time, size, a preview) with the picked message whole beside it; ping and close shown; a cap on what is kept. Cancel closes the socket.
-- [ ] Spec first: the saved shape, the log's cap, binary, what a close shows, the proxy and certificate settings applying
-- [ ] `tokio-tungstenite` as a direct dependency (it is in the lock file already) and `cargo deny check`; the session on the runtime with a bounded channel to the UI; the tab
-- [ ] Test: against a local echo server over a real socket - connect with a header, send and receive text and binary, a server close with its code, a refused handshake as a sentence, the cap dropping the oldest
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a local echo server: connect, send, a burst of messages, disconnect, saved and reopened; the tab through *Checking a screen*
-- [ ] Docs: spec · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the saved shape, the log's cap, binary, what a close shows, the proxy and certificate settings applying — 2026-12-26: the addendum in docs/tools/api-client.md; WS stands where the method does
+- [x] `tokio-tungstenite` as a direct dependency (it is in the lock file already) and `cargo deny check`; the session on the runtime with a bounded channel to the UI; the tab — `tool_api::ws`, `ws_tab`; the handshake is reqwest's, so its proxy, certificate and cookies apply. **The task writes a capped shared log instead of a bounded channel**: a tab in the background drains nothing (GOTCHAS)
+- [x] Test: against a local echo server over a real socket - connect with a header, send and receive text and binary, a server close with its code, a refused handshake as a sentence, the cap dropping the oldest — 4 in `ws::tests` (one over a real socket) and `a_websocket_request_asks_connects_and_keeps_its_talk_off_the_disk`; `wss://` has no test of its own and was tried in the app
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, with `--locked`: fmt, clippy, deny, the self-test, 2,679 tests in 133 result sets, all passed. After it one line changed (the panel's height): clippy again over the workspace and the 254 tests of hyperstack and tool-api
+- [x] App: `--data-dir` on a scratch folder — a local echo server: connect, send, a burst of messages, disconnect, saved and reopened; the tab through *Checking a screen* — 2026-12-26, debug build, two local echo servers, plain and TLS: connected over `ws://` and over `wss://` (a CA file set for the host; HTTP/1.1 chosen though the server offered h2 first); a saved message sent and its echo read; a burst of 1,200 kept the newest 1,000 and said 203 were dropped; a picked message whole beside the table; Disconnect; the server's own close (4001) with its reason; a refused token, "403 Forbidden. It said: token not valid."; no text of the talk in any file of the data folder. The panel opened at three rows and was made to keep its height, then looked at again. 1736x900, which is the window's least size. Not looked at: tooltips, the binary kind, Save Message and Remove Message by hand
+- [x] Docs: spec · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS — spec, README (text and `api-websocket.png`), CHANGELOG, CHECKLIST, GOTCHAS
 
 ### FEAT-0205 · API: Server-Sent Events requests
 

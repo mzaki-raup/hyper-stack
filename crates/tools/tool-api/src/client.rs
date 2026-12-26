@@ -53,6 +53,9 @@ pub struct ClientSpec {
     /// The client certificate of the request's host; `None` for a host
     /// Settings names none for.
     pub tls: Option<crate::tls::TlsSpec>,
+    /// HTTP/1.1 only, for a WebSocket: its upgrade is not in HTTP/2, which
+    /// a TLS server would otherwise be asked for.
+    pub http1: bool,
 }
 
 /// Why a client could not be made. [`ClientError::key`] and
@@ -204,6 +207,9 @@ pub fn check(spec: &ClientSpec) -> Result<(), ClientError> {
 
 fn build(spec: &ClientSpec) -> Result<reqwest::Client, ClientError> {
     let mut builder = hs_core::ai::http_client_builder();
+    if spec.http1 {
+        builder = builder.http1_only();
+    }
     match proxy_of(&spec.proxy)? {
         Some(proxy) => builder = builder.proxy(proxy),
         None if spec.proxy == ProxySpec::None => builder = builder.no_proxy(),
@@ -254,6 +260,7 @@ mod tests {
             },
             cookies: None,
             tls: None,
+            http1: false,
         }
     }
 

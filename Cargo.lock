@@ -4330,6 +4330,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "toml 0.8.23",
  "tool-analytics",
  "tool-api",
@@ -9870,6 +9871,7 @@ dependencies = [
  "cookie_store",
  "csv",
  "egui",
+ "futures-util",
  "hs-core",
  "hs-editor",
  "hs-ui",
@@ -9884,6 +9886,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "tokio-util",
  "tracing",
 ]

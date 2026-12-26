@@ -23,11 +23,13 @@ chrono = { workspace = true }
 csv = { workspace = true }
 rand = { workspace = true }
 regex = { workspace = true }
+futures-util = { workspace = true, features = ["sink"] }
 reqwest = { workspace = true, features = ["cookies"] }
 cookie_store = { workspace = true }
 p12-keystore = { workspace = true }
 pkcs8 = { workspace = true }
 tokio = { workspace = true }
+tokio-tungstenite = { workspace = true }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 boa_engine = { version = "0.22", default-features = false }

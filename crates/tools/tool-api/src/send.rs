@@ -420,6 +420,15 @@ fn multipart(parts: &[(String, Option<String>, String, Vec<u8>)]) -> (String, Ve
 
 /// [`send`] through the app's client for the request's settings.
 pub async fn send_prepared(p: &Prepared, i18n: &hs_core::i18n::I18n) -> Result<Exchange, String> {
+    let client = client_for(p, i18n)?;
+    send(&client, p, i18n).await
+}
+
+/// The app's client for the request's settings, its cookies read.
+pub(crate) fn client_for(
+    p: &Prepared,
+    i18n: &hs_core::i18n::I18n,
+) -> Result<reqwest::Client, String> {
     let client = crate::client::shared()
         .get(&p.client)
         .map_err(|e| e.localized(i18n))?;
@@ -430,13 +439,13 @@ pub async fn send_prepared(p: &Prepared, i18n: &hs_core::i18n::I18n) -> Result<E
     {
         tracing::warn!("the stored cookie jar could not be read: {e}");
     }
-    send(&client, p, i18n).await
+    Ok(client)
 }
 
 /// Why a request was not answered. A server that wanted a client
 /// certificate and got none refuses the handshake with an alert that
 /// says only that; this adds where one is set.
-fn send_error(e: &reqwest::Error, i18n: &hs_core::i18n::I18n) -> String {
+pub(crate) fn send_error(e: &reqwest::Error, i18n: &hs_core::i18n::I18n) -> String {
     let mut chain = String::new();
     let mut source = std::error::Error::source(e);
     while let Some(cause) = source {

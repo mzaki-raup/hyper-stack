@@ -468,6 +468,96 @@ fn a_send_that_fails_says_why() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// FEAT-0204: Send on a URL whose variable holds `ws://` opens a
+/// WebSocket. In a protected environment it asks first; once connected
+/// what the server says is on screen, and none of it reaches the disk.
+#[test]
+fn a_websocket_request_asks_connects_and_keeps_its_talk_off_the_disk() {
+    use hs_core::tool::Tool;
+    use std::time::{Duration, Instant};
+
+    let tmp = std::env::temp_dir().join(format!("hs-api-ws-{}", hs_core::new_id()));
+    let paths = DataDir::resolve(Some(&tmp)).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("ws://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        use tokio_tungstenite::tungstenite::{Message, accept};
+        let (tcp, _) = listener.accept().unwrap();
+        let mut ws = accept(tcp).unwrap();
+        ws.send(Message::text("a greeting nobody saved")).unwrap();
+        while ws.read().is_ok() {}
+    });
+    let mut env = hs_core::environments::Environment {
+        name: "Production".into(),
+        protected: true,
+        ..Default::default()
+    };
+    {
+        let mut envs = s.environments.write();
+        envs.upsert(env.clone()).unwrap();
+        envs.active = Some(env.id.clone());
+        envs.set_var(None, "feed", &base).unwrap();
+        env = envs.by_id(&env.id).cloned().unwrap();
+    }
+
+    let mut h = open_tab(s, "{{feed}}/live");
+    let run = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>, id: &str| {
+        let st = h.state_mut();
+        let mut cx = ToolContext {
+            services: st.services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut st.actions,
+            is_home: false,
+        };
+        assert!(st.tool.run_command(id, &mut cx));
+    };
+    let on_screen = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>, wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            h.step();
+            if painted_texts(h).iter().any(|t| t.contains(wanted)) {
+                return true;
+            }
+            if Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    run(&mut h, "api.send");
+    assert!(
+        on_screen(&mut h, &s.t("api-protected-title")),
+        "a protected environment is asked about before a socket opens"
+    );
+    assert_eq!(h.state().tool.request().method, "GET", "nothing opened yet");
+    env.protected = false;
+    s.environments.write().upsert(env).unwrap();
+    run(&mut h, "api.send");
+    assert!(
+        on_screen(&mut h, "a greeting nobody saved"),
+        "the server's message never came on screen: {:?}",
+        painted_texts(&h)
+    );
+    assert_eq!(h.state().tool.request().method, tool_api::model::WS);
+
+    run(&mut h, "file.save");
+    let kept: String = crate::settings_tests::files_under(&tmp)
+        .iter()
+        .filter_map(|p| std::fs::read(p).ok())
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .collect();
+    assert!(kept.contains(r#""method": "WS""#), "saved as a WebSocket");
+    assert!(!kept.contains("a greeting nobody saved"));
+    run(&mut h, "api.ws_disconnect");
+    assert!(on_screen(&mut h, &s.t("api-ws-state-closed")));
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// BUG-0128: a response of 16 MB is taken in without holding the window.
 /// Its bytes were copied, turned into text, laid out as JSON and made
 /// into the viewer's buffer on the frame it arrived - 225 ms for 12 MB in

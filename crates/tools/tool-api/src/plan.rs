@@ -224,6 +224,31 @@ impl Plan<'_> {
                 apply_script_request(&mut req, &v);
             }
         }
+        let prepared = self.resolved(s, &req, &auth, scopes)?;
+        // The runner, Copy as cURL and a script that changed the URL:
+        // none of them speaks WebSocket.
+        if prepared.client.http1 {
+            return Err(s.t("api-ws-not-here"));
+        }
+        Ok((prepared, changes))
+    }
+
+    /// A WebSocket's handshake, ready to send. No script runs: they are
+    /// for an answer, and there is none.
+    pub(crate) fn prepare_ws(&self, s: &Services, scopes: &Scopes) -> Result<Prepared, String> {
+        let mut req = self.request.clone();
+        req.body = Default::default();
+        self.resolved(s, &req, &self.effective_auth(), scopes)
+    }
+
+    /// `req` with its variables, authentication and client in place.
+    fn resolved(
+        &self,
+        s: &Services,
+        req: &Request,
+        auth: &Auth,
+        scopes: &Scopes,
+    ) -> Result<Prepared, String> {
         let mut missing = Vec::new();
         let mut url = resolve(s, scopes, req.url.trim(), &mut missing);
         let query: Vec<String> = req
@@ -242,8 +267,9 @@ impl Plan<'_> {
             url.push(if url.contains('?') { '&' } else { '?' });
             url.push_str(&query.join("&"));
         }
-        if !url.starts_with("http://") && !url.starts_with("https://") {
-            url = format!("http://{url}");
+        let ws = req.method == crate::model::WS || crate::ws::is_ws(&url);
+        if !url.starts_with("http://") && !url.starts_with("https://") && !crate::ws::is_ws(&url) {
+            url = format!("{}://{url}", if ws { "ws" } else { "http" });
         }
         let mut headers: Vec<(String, String)> = req
             .headers
@@ -360,7 +386,8 @@ impl Plan<'_> {
                 }
             }
         };
-        let client = client_spec(s, &req, &url, scopes, &mut missing)?;
+        let mut client = client_spec(s, req, &url, scopes, &mut missing)?;
+        client.http1 = ws;
         if !missing.is_empty() {
             missing.sort();
             missing.dedup();
@@ -372,18 +399,15 @@ impl Plan<'_> {
         // reason. The client itself is built at the send, on the runtime:
         // one with a certificate reads its files.
         client::check(&client).map_err(|e| e.localized(&s.i18n))?;
-        Ok((
-            Prepared {
-                method: req.method.clone(),
-                url,
-                headers,
-                body,
-                timeout_secs: 60,
-                auth: dynamic,
-                client,
-            },
-            changes,
-        ))
+        Ok(Prepared {
+            method: req.method.clone(),
+            url,
+            headers,
+            body,
+            timeout_secs: 60,
+            auth: dynamic,
+            client,
+        })
     }
 }
 
@@ -450,6 +474,7 @@ pub(crate) fn client_spec(
         proxy,
         cookies,
         tls,
+        http1: false,
     })
 }
 

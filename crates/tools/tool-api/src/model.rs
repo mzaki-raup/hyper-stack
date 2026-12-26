@@ -163,6 +163,39 @@ pub struct Request {
     /// The Settings tab; left out of the file while nothing is set.
     #[serde(skip_serializing_if = "RequestSettings::is_default")]
     pub settings: RequestSettings,
+    /// The messages kept with a WebSocket request (FEAT-0204); left out
+    /// of the file while there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<SavedMessage>,
+}
+
+/// What stands for a method in a WebSocket request, whose handshake is
+/// always a GET: the list, the tab and the search show it as one.
+pub const WS: &str = "WS";
+
+/// A message saved with a WebSocket request; takes `{{variables}}`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SavedMessage {
+    pub name: String,
+    pub kind: MessageKind,
+    pub text: String,
+}
+
+/// How a message's text goes on the wire.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageKind {
+    #[default]
+    Text,
+    /// A text message; the composer says it is JSON.
+    Json,
+    /// Written as Base64.
+    Binary,
+}
+
+impl MessageKind {
+    pub const ALL: [MessageKind; 3] = [MessageKind::Text, MessageKind::Json, MessageKind::Binary];
 }
 
 /// What a request sets for itself, over Settings → API Client.
@@ -226,6 +259,7 @@ impl Default for Request {
             assertions: Vec::new(),
             docs: String::new(),
             settings: RequestSettings::default(),
+            messages: Vec::new(),
         }
     }
 }

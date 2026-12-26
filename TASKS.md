@@ -158,32 +158,32 @@ Change Request : CR-0125
 
 ---
 
-## v0.24.9 — In-Progress
+## v0.24.9 — Done 2026-12-26
 
 > The owner, 2026-12-26, of two limits reported after v0.186.0: "fix these".
 
 ### BUG-0183 · Browser: Maximize Tab's key does nothing while a page has the keyboard
 
-- **State:** In-Progress · **Spec:** docs/tools/browser.md (While a page has the keyboard)
+- **State:** Completed · **Spec:** docs/tools/browser.md (While a page has the keyboard)
 - **Branch:** batch/v0.24.9
 - **Source:** the owner, 2026-12-26: "Ctrl+Alt+F11 does not reach the app while the keyboard is inside a Browser page" - fix it
 - **Cause:** a web view with the keyboard swallows every key; the page hands back only the keys of `PAGE_ACTIONS`, and `view.maximize_tab` (FEAT-0198) was not among them.
 - **Scope:** `view.maximize_tab` joins `PAGE_ACTIONS`; it changes what the window shows and nothing else, so the list's promise holds. The snip and print keys are not added.
 - [x] Test: `a_page_hands_back_only_the_tab_and_activity_keys` (asserts Ctrl+Alt+F11)
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App:
-- [ ] Docs: spec · CHANGELOG · CHECKLIST
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: 2026-12-26, scratch data: with the keyboard in the DuckDuckGo page (clicked in the page), Ctrl+Alt+F11 pressed as a hand does maximized the page tab, and a second press restored the window
+- [x] Docs: spec · CHANGELOG · CHECKLIST
 
 ### CR-0125 · Shell: Snip Work Pane leaves the pane's own columns out
 
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md §2.6
+- **State:** Completed · **Spec:** docs/04-ui-design.md §2.6
 - **Branch:** batch/v0.24.9
 - **Source:** the owner, 2026-12-26: "Snip Work Pane in the normal window still includes the pane's own columns, such as the Editor's project column" - fix it
 - **Scope:** while Snip Work Pane takes the picture, the four tools with inner tabs lay their pane out as when maximized (`hs_ui::tabs::alone` = maximized or being snipped): no stripe, project or schema column, path row, foot panels, address bar or repository column. The picture is the pane's size; the shell's own panels were never in it.
 - [x] Test: `a_tool_draws_the_tab_alone_when_maximized_or_snipped`
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App:
-- [ ] Docs: spec · ui.md · README · CHANGELOG · CHECKLIST · screenshots
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: 2026-12-26, scratch data, 1736x900, Editor in the normal window: Ctrl+Alt+Shift+S gave a picture of Nightly.java alone in its row with its code, the pane's size (1370x513), without the stripe, project column, path row or status row; the window was laid out as before afterwards. Database and Git host not seen (the scratch data has neither); the README picture is retaken
+- [x] Docs: spec · ui.md · README · CHANGELOG · CHECKLIST · screenshots
 
 ---
 

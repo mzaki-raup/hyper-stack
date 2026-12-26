@@ -258,6 +258,11 @@ pub struct SettingsState {
     /// Settings → API Client: the proxy password as it is typed, until
     /// Store moves it to the vault. Never written to the settings.
     pub api_proxy_password: String,
+    /// The same for each client certificate's passphrase, by its place
+    /// in the list.
+    pub api_cert_passphrases: Vec<String>,
+    /// The client certificate whose Remove is waiting to be confirmed.
+    pub api_cert_confirm_remove: Option<usize>,
     pub etl_confirm_remove: Option<String>,
     /// Settings -> Git -> Repositories: the entry open for editing and
     /// the copy being edited (docs/tools/git-activity.md §3).
@@ -6294,6 +6299,7 @@ fn credential_type(s: &Services, r: &crate::credentials::Row) -> String {
         "registry" => s.t("settings-cred-type-registry"),
         "ai" => s.t("settings-cred-type-ai"),
         "api-proxy" => s.t("settings-cred-type-api-proxy"),
+        "api-cert" => s.t("settings-cred-type-api-cert"),
         kind => return hs_core::connections::kind_label(kind).to_string(),
     };
     if r.detail.is_empty() {
@@ -7004,13 +7010,28 @@ fn apply_other_secret_edit(
     key_editable: bool,
     effects: &mut Vec<SettingsEffect>,
 ) -> Option<bool> {
-    use crate::credentials::{AI, API_PROXY, GIT, REGISTRY};
+    use crate::credentials::{AI, API_CERT, API_PROXY, GIT, REGISTRY};
     if id == API_PROXY {
         let mut value = std::mem::take(password);
         if !store_typed_secrets(s, "API Client proxy", [("password", &mut value)], effects) {
             return Some(false);
         }
         s.settings.write().api.proxy.password = value;
+        effects.push(SettingsEffect::SettingsChanged);
+        return Some(true);
+    }
+    if let Some(i) = id.strip_prefix(API_CERT) {
+        let i: usize = i.parse().ok()?;
+        let mut value = std::mem::take(password);
+        if !store_typed_secrets(
+            s,
+            "API Client certificate",
+            [("passphrase", &mut value)],
+            effects,
+        ) {
+            return Some(false);
+        }
+        s.settings.write().api.certificates.get_mut(i)?.passphrase = value;
         effects.push(SettingsEffect::SettingsChanged);
         return Some(true);
     }
@@ -10344,12 +10365,274 @@ fn api(
             form::row_hint(ui, theme, &s.t("settings-api-cookies-hint"));
         });
     });
-    if proxy != before || cookies != was_on {
+    let certs_before = s.settings.read().api.certificates.clone();
+    let mut certs = certs_before.clone();
+    api_certificates(ui, theme, s, state, &mut certs, effects);
+    if proxy != before || cookies != was_on || certs != certs_before {
         let mut settings = s.settings.write();
         settings.api.proxy = proxy;
         settings.api.cookies = cookies;
+        settings.api.certificates = certs;
         drop(settings);
         effects.push(SettingsEffect::SettingsChanged);
+    }
+}
+
+/// A path field with its Browse button, which leaves the button room.
+fn api_cert_path(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    key: (&str, usize),
+    path: &mut String,
+    hint: &str,
+    filter: (&'static str, &'static [&'static str]),
+) {
+    form::centred_row_wrapped(ui, |ui| {
+        let browse = s.t("conn-ssh-browse");
+        let room = ui.available_width()
+            - form::button_width(ui, hs_ui::icons::ph::FOLDER_OPEN, &browse)
+            - form::BUTTON_GAP;
+        form::text_field_width(
+            ui,
+            path,
+            hint,
+            room.clamp(form::FIELD_MIN_WIDTH, form::FIELD_MAX_WIDTH),
+        );
+        if let Some(p) = hs_core::file_dialog::one(
+            key,
+            form::button(ui, theme, hs_ui::icons::ph::FOLDER_OPEN, &browse).clicked(),
+            || {
+                hs_core::file_dialog::Dialog::new()
+                    .add_filter(filter.0, filter.1)
+                    .pick_file()
+            },
+        ) {
+            *path = p.to_string_lossy().to_string();
+        }
+    });
+}
+
+/// Settings → API Client → Client Certificates
+/// (docs/tools/api-client.md, the certificates addendum).
+fn api_certificates(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    state: &mut SettingsState,
+    certs: &mut Vec<hs_core::settings::ApiCertificate>,
+    effects: &mut Vec<SettingsEffect>,
+) {
+    use hs_core::secrets::SecretRef;
+    state
+        .api_cert_passphrases
+        .resize(certs.len(), String::new());
+    form::section(ui, theme, &s.t("settings-api-certs"), |ui| {
+        form::hint(ui, theme, &s.t("settings-api-certs-hint"));
+        if certs.is_empty() {
+            ui.add_space(form::ROW_GAP);
+            form::hint(ui, theme, &s.t("settings-api-certs-empty"));
+        }
+        let mut remove = None;
+        for (i, cert) in certs.iter_mut().enumerate() {
+            let n = (i + 1).to_string();
+            form::subsection(
+                ui,
+                theme,
+                &s.i18n
+                    .t_args("settings-api-cert-title", &[("n", n.as_str())]),
+            );
+            form::field_grid(ui, ("settings-api-cert", i), |ui| {
+                form::label(ui, &s.t("settings-api-cert-host"));
+                form::text_field(ui, &mut cert.host, "api.example.com");
+                ui.end_row();
+                form::row_hint(ui, theme, &s.t("settings-api-cert-host-hint"));
+                form::label(ui, &s.t("settings-api-cert-file"));
+                api_cert_path(
+                    ui,
+                    theme,
+                    s,
+                    ("settings-api-cert-file", i),
+                    &mut cert.cert,
+                    "client.pem",
+                    ("Certificate", &["pem", "crt", "cer", "pfx", "p12"]),
+                );
+                ui.end_row();
+                form::row_hint(ui, theme, &s.t("settings-api-cert-file-hint"));
+                form::label(ui, &s.t("settings-api-cert-key"));
+                api_cert_path(
+                    ui,
+                    theme,
+                    s,
+                    ("settings-api-cert-key", i),
+                    &mut cert.key,
+                    "client.key",
+                    ("PEM", &["key", "pem"]),
+                );
+                ui.end_row();
+                form::row_hint(ui, theme, &s.t("settings-api-cert-key-hint"));
+                form::label(ui, &s.t("settings-api-cert-passphrase"));
+                form::centred_row(ui, |ui| {
+                    if let Some(stored) = SecretRef::parse(&cert.passphrase) {
+                        ui.colored_label(
+                            theme.success,
+                            format!("{} {}", hs_ui::icons::LOCK, s.t("conn-ssh-secret-stored")),
+                        );
+                        ui.add_space(form::BUTTON_GAP);
+                        if form::button(
+                            ui,
+                            theme,
+                            hs_ui::icons::ph::TRASH,
+                            &s.t("settings-api-proxy-password-remove"),
+                        )
+                        .clicked()
+                            && api_cert_forget(s, &stored, effects)
+                        {
+                            cert.passphrase.clear();
+                        }
+                    } else {
+                        let typed = &mut state.api_cert_passphrases[i];
+                        let field = form::secret_field(
+                            ui,
+                            typed,
+                            &s.t("settings-api-cert-passphrase-hint"),
+                            form::FIELD_MIN_WIDTH,
+                        );
+                        ui.add_space(form::BUTTON_GAP);
+                        let enter =
+                            field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let store = ui
+                            .add_enabled(!typed.is_empty(), |ui: &mut egui::Ui| {
+                                form::button(
+                                    ui,
+                                    theme,
+                                    hs_ui::icons::ph::LOCK_KEY,
+                                    &s.t("settings-api-proxy-password-store"),
+                                )
+                            })
+                            .clicked();
+                        if (store || enter) && !typed.is_empty() {
+                            let mut value = typed.clone();
+                            if store_typed_secrets(
+                                s,
+                                "API Client certificate",
+                                [("passphrase", &mut value)],
+                                effects,
+                            ) && SecretRef::parse(&value).is_some()
+                            {
+                                cert.passphrase = value;
+                                typed.clear();
+                            }
+                        }
+                    }
+                });
+                ui.end_row();
+                form::label(ui, &s.t("settings-api-cert-ca"));
+                api_cert_path(
+                    ui,
+                    theme,
+                    s,
+                    ("settings-api-cert-ca", i),
+                    &mut cert.ca,
+                    "company-ca.pem",
+                    ("PEM", &["pem", "crt", "cer"]),
+                );
+                ui.end_row();
+                form::row_hint(ui, theme, &s.t("settings-api-cert-ca-hint"));
+            });
+            ui.add_space(form::ROW_GAP);
+            if form::button(
+                ui,
+                theme,
+                hs_ui::icons::ph::TRASH,
+                &s.t("settings-api-cert-remove"),
+            )
+            .clicked()
+            {
+                remove = Some(i);
+            }
+        }
+        // An entry with nothing in it goes at once; any other is asked
+        // about first.
+        if let Some(i) = remove
+            && certs[i] != hs_core::settings::ApiCertificate::default()
+        {
+            state.api_cert_confirm_remove = remove.take();
+        }
+        if let Some(i) = state.api_cert_confirm_remove {
+            let host = certs.get(i).map(|c| c.host.trim().to_string());
+            let n = (i + 1).to_string();
+            match hs_ui::dialog::confirm(
+                ui.ctx(),
+                theme,
+                "api-cert-remove",
+                &s.i18n
+                    .t_args("settings-api-cert-remove-title", &[("n", n.as_str())]),
+                &s.i18n.t_args(
+                    "settings-api-cert-remove-body",
+                    &[(
+                        "host",
+                        host.as_deref().filter(|h| !h.is_empty()).unwrap_or("-"),
+                    )],
+                ),
+                &s.t("settings-api-proxy-password-remove"),
+                &s.t("cancel"),
+                true,
+            ) {
+                hs_ui::dialog::DialogResult::Ok => {
+                    state.api_cert_confirm_remove = None;
+                    remove = host.is_some().then_some(i);
+                }
+                hs_ui::dialog::DialogResult::Cancel => state.api_cert_confirm_remove = None,
+                hs_ui::dialog::DialogResult::Open => {}
+            }
+        }
+        // The passphrase goes with its entry, so the vault keeps nothing
+        // that no setting points at.
+        if let Some(i) = remove {
+            let stored = SecretRef::parse(&certs[i].passphrase);
+            if stored.is_none_or(|r| api_cert_forget(s, &r, effects)) {
+                certs.remove(i);
+                state.api_cert_passphrases.remove(i);
+            }
+        }
+        ui.add_space(form::ROW_GAP);
+        if form::button(
+            ui,
+            theme,
+            hs_ui::icons::ph::PLUS,
+            &s.t("settings-api-cert-add"),
+        )
+        .clicked()
+        {
+            certs.push(hs_core::settings::ApiCertificate::default());
+        }
+    });
+}
+
+/// Delete a stored passphrase from the vault; false, with a toast, when
+/// it could not be.
+fn api_cert_forget(
+    s: &Services,
+    stored: &hs_core::secrets::SecretRef,
+    effects: &mut Vec<SettingsEffect>,
+) -> bool {
+    if s.secrets.is_locked() {
+        effects.push(SettingsEffect::Toast(
+            hs_core::tool::ToastLevel::Warning,
+            s.t("settings-api-cert-unlock"),
+        ));
+        return false;
+    }
+    match s.secrets.delete(stored) {
+        Ok(()) => true,
+        Err(e) => {
+            effects.push(SettingsEffect::Toast(
+                hs_core::tool::ToastLevel::Error,
+                e.to_string(),
+            ));
+            false
+        }
     }
 }
 

@@ -545,16 +545,16 @@ Change Request : CR-0125
 
 ### FEAT-0203 · API: client certificates per host
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §4, §14 · docs/06-security.md
+- **State:** Completed · **Spec:** docs/tools/api-client.md §4, §14 · docs/06-security.md
 - **Branch:** batch/v0.25.0
 - **Depends on:** FEAT-0201
 - **Scope:** Settings → API Client → Certificates: per host (and port), a client certificate and key (PEM files, or one PFX) with the passphrase in the vault, and an optional CA file; a request to that host presents it. Verify TLS stays the per-request switch it is.
-- [ ] Spec first: the list, the file kinds, where a passphrase is kept, what an unreadable file says
-- [ ] The identity on the cached client (keyed by host), the Settings list (`table::edit_table`, Browse buttons with their room), the errors as sentences
-- [ ] Test: against a local TLS server that requires a client certificate - with it the request succeeds, without it the failure is a sentence; a wrong passphrase; the passphrase is not in the data folder (grep)
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a local mTLS server; the Settings card through *Checking a screen*
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the list, the file kinds, where a passphrase is kept, what an unreadable file says — 2026-12-26: the addendum in docs/tools/api-client.md, before the code; ADR-042 for the two crates
+- [x] The identity on the cached client (keyed by host), the Settings list (`table::edit_table`, Browse buttons with their room), the errors as sentences — `tool_api::tls`, `ClientSpec::tls`; **the list is a form per entry, not an `edit_table`**: five fields, three of them paths with a Browse button, do not fit one row
+- [x] Test: against a local TLS server that requires a client certificate - with it the request succeeds, without it the failure is a sentence; a wrong passphrase; the passphrase is not in the data folder (grep) — `a_host_is_shown_its_client_certificate_and_refuses_a_request_without_one` (a rustls server; PEM, encrypted key, both PKCS#12 kinds, wrong and missing passphrase, a missing file, a locked vault), 5 in `tls::tests`, 2 in hs-core's settings
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, 102 test binaries, 2,673 tests, the doc tests; the self-test on the app that build made
+- [x] App: `--data-dir` on a scratch folder — a local mTLS server; the Settings card through *Checking a screen* — 2026-12-26, debug build, against a local server that requires a certificate: the empty list; a CA alone, refused with the sentence that names this page; `client.pfx` with its passphrase stored, answered `200 OK` with the client's name, and the passphrase in no file of the data folder; the entry under Security → Credentials; Remove Certificate asking first, then the entry and its vault entry gone. Not looked at on screen: Browse, a wrong passphrase, a locked vault and a narrow window (the wrong passphrase and the locked vault are in the socket test)
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS — spec, ADR-042, docs/05, docs/06, README (text and `api-certificates.png`), CHANGELOG, CHECKLIST; the GOTCHAS entry of this work is BUG-0185's
 
 ### FEAT-0204 · API: WebSocket requests
 

@@ -61,6 +61,9 @@ with one request against a JSON file served on the loopback address.
   Scratch environment, one with an expiry and HttpOnly, one for the
   session, Show Values ticked and the first row picked. The values are
   the script's own.
+- `api-certificates.png` - new (FEAT-0203): Settings → API Client scrolled
+  to Client Certificates with one entry - a PKCS#12 file, its passphrase
+  shown as stored in the vault, and a CA file. Host and paths are made up.
 
 ## 2026-12-25: the Debug button's list and its Edit Configurations (batch v0.24.5)
 

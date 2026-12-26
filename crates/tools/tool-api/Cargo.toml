@@ -25,6 +25,8 @@ rand = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true, features = ["cookies"] }
 cookie_store = { workspace = true }
+p12-keystore = { workspace = true }
+pkcs8 = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 tracing = { workspace = true }

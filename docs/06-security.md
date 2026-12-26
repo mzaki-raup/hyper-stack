@@ -401,3 +401,13 @@ Show Values is ticked, and its rows have no Copy Row. A collection run's
 saved report and History keep no response header, so no `Set-Cookie`
 reaches them. Tests set a cookie over a real socket and search every
 file of the data folder for its value.
+
+## Addendum (2026-12-26): client certificate passphrases (FEAT-0203)
+
+The passphrase of a client certificate's key is stored in the vault and
+settings hold its reference. With the vault locked, a request to that
+host is not sent. The opened key lives in memory, in the HTTP client
+built with it, for as long as the client is kept (sixteen at most,
+until the app closes). `TlsSpec`'s `Debug` leaves the passphrase out. A
+test sends through a server that demands a certificate and then searches
+every file of the data folder for the passphrase.

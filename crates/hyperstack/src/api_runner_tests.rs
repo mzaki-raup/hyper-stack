@@ -989,3 +989,213 @@ fn a_request_or_the_settings_can_leave_the_cookie_jar_out() {
     assert_eq!(sent, [format!("sid={SID}")]);
     let _ = std::fs::remove_dir_all(&b.tmp);
 }
+
+// ---- Client certificates (FEAT-0203) ---------------------------------
+
+/// A file of tool-api's mutual TLS fixtures (their README says how they
+/// were made).
+fn mtls_fixture(name: &str) -> String {
+    format!(
+        "{}/../tools/tool-api/tests/fixtures/mtls/{name}",
+        env!("CARGO_MANIFEST_DIR").replace('\\', "/")
+    )
+}
+
+/// The passphrase of the encrypted fixtures.
+const MTLS_PASSPHRASE: &str = "fixture-passphrase";
+
+/// A TLS server on the loopback address that refuses a client without a
+/// certificate of the fixtures' authority. It answers `{}` and keeps the
+/// path of each request it was let read.
+fn mtls_server() -> (u16, Arc<Mutex<Vec<String>>>) {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    use std::io::{BufRead, BufReader, Write};
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut roots = rustls::RootCertStore::empty();
+    for ca in CertificateDer::pem_file_iter(mtls_fixture("ca.pem")).unwrap() {
+        roots.add(ca.unwrap()).unwrap();
+    }
+    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(roots),
+        provider.clone(),
+    )
+    .build()
+    .unwrap();
+    let certs: Vec<_> = CertificateDer::pem_file_iter(mtls_fixture("server.pem"))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let key = PrivateKeyDer::from_pem_file(mtls_fixture("server.key")).unwrap();
+    let config = Arc::new(
+        rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(certs, key)
+            .unwrap(),
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { break };
+            let (config, log) = (config.clone(), log.clone());
+            std::thread::spawn(move || {
+                let Ok(conn) = rustls::ServerConnection::new(config) else {
+                    return;
+                };
+                let mut tls = rustls::StreamOwned::new(conn, stream);
+                let mut first = String::new();
+                {
+                    // A client that showed no certificate fails here.
+                    let mut reader = BufReader::new(&mut tls);
+                    if reader.read_line(&mut first).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                            break;
+                        }
+                    }
+                }
+                log.lock()
+                    .unwrap()
+                    .push(first.split_whitespace().nth(1).unwrap_or("").to_string());
+                let _ = tls.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                );
+                tls.conn.send_close_notify();
+                let _ = tls.flush();
+            });
+        }
+    });
+    (port, seen)
+}
+
+#[test]
+fn a_host_is_shown_its_client_certificate_and_refuses_a_request_without_one() {
+    use hs_core::settings::ApiCertificate;
+    use secrecy::SecretString;
+    let (port, seen) = mtls_server();
+    let base = format!("https://127.0.0.1:{port}");
+    let b = bench("mtls");
+    let s = &b.boot.services;
+    s.secrets
+        .initialize(&SecretString::from("master-for-a-test".to_string()))
+        .unwrap();
+    let store = |value: &str| {
+        s.secrets
+            .create(
+                "API Client certificate: passphrase",
+                &SecretString::from(value.to_string()),
+            )
+            .unwrap()
+            .to_string_ref()
+    };
+    let passphrase = store(MTLS_PASSPHRASE);
+    let wrong = store("not-the-passphrase");
+    let entry = |host: String, cert: &str, key: &str, passphrase: &str| ApiCertificate {
+        host,
+        cert: if cert.is_empty() {
+            String::new()
+        } else {
+            mtls_fixture(cert)
+        },
+        key: if key.is_empty() {
+            String::new()
+        } else {
+            mtls_fixture(key)
+        },
+        passphrase: passphrase.to_string(),
+        ca: mtls_fixture("ca.pem"),
+    };
+    let here = format!("127.0.0.1:{port}");
+    let run = |certificates: Vec<ApiCertificate>| {
+        s.settings.write().api.certificates = certificates;
+        s.save_settings().unwrap();
+        seen.lock().unwrap().clear();
+        let c = collection(
+            &base,
+            vec![Item::Request(request("Me", "GET", "{{base}}/me"))],
+        );
+        let report = b.run(&b.input(c, Options::default()));
+        (report.rows[0].error.clone(), report.rows[0].status)
+    };
+
+    // The authority alone: the server is trusted, and it refuses a client
+    // that shows no certificate. The message says where one is set.
+    let (error, _) = run(vec![entry(here.clone(), "", "", "")]);
+    assert!(
+        error.contains("asks for a client certificate"),
+        "the refusal is explained: {error}"
+    );
+    assert!(seen.lock().unwrap().is_empty());
+
+    // An entry for another port of the host is not this server's.
+    let (error, _) = run(vec![entry(
+        "127.0.0.1:1".into(),
+        "client.pem",
+        "client.key",
+        "",
+    )]);
+    assert_ne!(error, "", "no entry, so not even the authority is trusted");
+
+    // A PEM pair; an encrypted key with its passphrase from the vault; a
+    // PKCS#12 file, new and old. The host matches with and without port.
+    for (host, cert, key, pass) in [
+        (here.clone(), "client.pem", "client.key", ""),
+        (
+            "127.0.0.1".to_string(),
+            "client.pem",
+            "client-enc.key",
+            passphrase.as_str(),
+        ),
+        (here.clone(), "client.pfx", "", passphrase.as_str()),
+        (here.clone(), "client-legacy.pfx", "", passphrase.as_str()),
+    ] {
+        let (error, status) = run(vec![entry(host, cert, key, pass)]);
+        assert_eq!((error.as_str(), status), ("", 200), "{cert} {key}");
+        assert_eq!(*seen.lock().unwrap(), ["/me"], "{cert} {key}");
+    }
+
+    // What cannot be opened stops the send with a sentence naming the file.
+    let (error, _) = run(vec![entry(
+        here.clone(),
+        "client.pem",
+        "client-enc.key",
+        &wrong,
+    )]);
+    assert!(
+        error.contains("passphrase does not open") && error.contains("client-enc.key"),
+        "{error}"
+    );
+    let (error, _) = run(vec![entry(here.clone(), "client.pfx", "", "")]);
+    assert!(error.contains("no passphrase is stored"), "{error}");
+    let (error, _) = run(vec![entry(here.clone(), "gone.pem", "", "")]);
+    assert!(
+        error.contains("gone.pem") && error.contains("could not be read"),
+        "{error}"
+    );
+    assert!(seen.lock().unwrap().is_empty());
+
+    // The passphrase is in the vault only: the settings hold its
+    // reference, and no file of the data folder holds the passphrase.
+    let (error, _) = run(vec![entry(here.clone(), "client.pfx", "", &passphrase)]);
+    assert_eq!(error, "");
+    let settings = std::fs::read_to_string(b.tmp.join("settings.toml")).unwrap();
+    assert!(settings.contains(&passphrase), "{settings}");
+    assert_eq!(
+        files_holding(&b.tmp, MTLS_PASSPHRASE.as_bytes()),
+        Vec::<std::path::PathBuf>::new()
+    );
+
+    // A locked vault: the request is not sent without the passphrase.
+    s.secrets.lock();
+    let (error, _) = run(vec![entry(here, "client.pfx", "", &passphrase)]);
+    assert!(error.contains("vault is locked"), "{error}");
+    let _ = std::fs::remove_dir_all(&b.tmp);
+}

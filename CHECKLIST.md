@@ -819,7 +819,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | API: the collection runner with its report (FEAT-0200) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; Ctrl+F6, since the spec's Ctrl+Shift+R was taken; the batch is not merged yet |
 | API: a proxy, for the app and per request (FEAT-0201) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; http and https proxies, SOCKS not built; the batch is not merged yet |
 | API: the cookie jar (FEAT-0202) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; cookies with an expiry are stored, in the vault only; the batch is not merged yet |
-| API: client certificates per host (FEAT-0203) | Pending | |
+| API: client certificates per host (FEAT-0203) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
 | API: WebSocket requests (FEAT-0204) | Pending | |
 | API: Server-Sent Events requests (FEAT-0205) | Pending | |
 | API: GraphQL body, introspection and schema explorer (FEAT-0206) | Pending | |

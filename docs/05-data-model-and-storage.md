@@ -472,3 +472,11 @@ line of the index. `settings.toml` gains `[api] cookies` (default
 when set. An environment that is deleted leaves its jar's entry in the
 vault; nothing reads it again. The rules are in
 `docs/tools/api-client.md` (the addendum of the same date).
+
+## Addendum (2026-12-26): the API Client's client certificates (FEAT-0203)
+
+`settings.toml` gains a list, `[[api.certificates]]`, written only when
+it has an entry: `host` (with `:port` for that port only), `cert`, `key`,
+`ca` (paths, as typed) and `passphrase`, a `secret:<ulid>`. The files
+are read where they are and never copied into the data folder. Removing
+an entry deletes its vault entry.

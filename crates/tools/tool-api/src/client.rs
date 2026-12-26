@@ -7,6 +7,8 @@ use std::sync::OnceLock;
 
 use parking_lot::Mutex;
 
+use crate::tls::Stamp;
+
 /// The proxy a client is built with, resolved: a password here is the
 /// password, not its `secret:` reference.
 #[derive(Clone, PartialEq, Eq, Hash, Default)]
@@ -48,6 +50,9 @@ pub struct ClientSpec {
     /// The jar the client sends cookies from and keeps them in; `None`
     /// for a client that does neither.
     pub cookies: Option<crate::cookies::JarHandle>,
+    /// The client certificate of the request's host; `None` for a host
+    /// Settings names none for.
+    pub tls: Option<crate::tls::TlsSpec>,
 }
 
 /// Why a client could not be made. [`ClientError::key`] and
@@ -60,6 +65,8 @@ pub enum ClientError {
     ProxyScheme(String),
     /// The proxy's address did not parse.
     ProxyAddress(String),
+    /// The host's client certificate could not be used.
+    Certificate(crate::tls::TlsError),
     Build(String),
 }
 
@@ -69,6 +76,7 @@ impl ClientError {
         match self {
             ClientError::ProxyScheme(_) => "api-proxy-bad-scheme",
             ClientError::ProxyAddress(_) => "api-proxy-bad-address",
+            ClientError::Certificate(e) => e.key(),
             ClientError::Build(_) => "api-client-failed",
         }
     }
@@ -76,7 +84,24 @@ impl ClientError {
     pub fn detail(&self) -> &str {
         match self {
             ClientError::ProxyScheme(d) | ClientError::ProxyAddress(d) | ClientError::Build(d) => d,
+            ClientError::Certificate(e) => e.detail(),
         }
+    }
+
+    /// The file a certificate's message names; empty for the others.
+    pub fn path(&self) -> &str {
+        match self {
+            ClientError::Certificate(e) => e.path(),
+            _ => "",
+        }
+    }
+
+    /// The message in the app's language.
+    pub fn localized(&self, i18n: &hs_core::i18n::I18n) -> String {
+        i18n.t_args(
+            self.key(),
+            &[("detail", self.detail()), ("path", self.path())],
+        )
     }
 }
 
@@ -88,6 +113,7 @@ impl std::fmt::Display for ClientError {
                 "The proxy has to be an http:// or https:// address, and this is not one: {d}"
             ),
             ClientError::ProxyAddress(d) => write!(f, "The proxy's address cannot be used: {d}"),
+            ClientError::Certificate(e) => e.fmt(f),
             ClientError::Build(d) => write!(f, "The HTTP client could not be made: {d}"),
         }
     }
@@ -97,26 +123,32 @@ impl std::fmt::Display for ClientError {
 const KEPT: usize = 16;
 
 /// Clients by the spec they were built with, most recently used last.
+/// Beside each, its certificate files as they were when it was built.
 #[derive(Default)]
 pub struct Clients {
-    kept: Mutex<Vec<(ClientSpec, reqwest::Client)>>,
+    kept: Mutex<Vec<(ClientSpec, Stamp, reqwest::Client)>>,
 }
 
 impl Clients {
-    /// The client for `spec`, built now when none is kept.
+    /// The client for `spec`, built now when none is kept or when a
+    /// certificate file has changed since. A spec with a certificate
+    /// reads files: call this on the runtime, not while drawing.
     pub fn get(&self, spec: &ClientSpec) -> Result<reqwest::Client, ClientError> {
+        let stamp = spec.tls.as_ref().map(|t| t.stamp()).unwrap_or_default();
         let mut kept = self.kept.lock();
-        if let Some(i) = kept.iter().position(|(s, _)| s == spec) {
+        if let Some(i) = kept.iter().position(|(s, _, _)| s == spec) {
             let hit = kept.remove(i);
-            let client = hit.1.clone();
-            kept.push(hit);
-            return Ok(client);
+            if hit.1 == stamp {
+                let client = hit.2.clone();
+                kept.push(hit);
+                return Ok(client);
+            }
         }
         let client = build(spec)?;
         if kept.len() >= KEPT {
             kept.remove(0);
         }
-        kept.push((spec.clone(), client.clone()));
+        kept.push((spec.clone(), stamp, client.clone()));
         Ok(client)
     }
 
@@ -136,35 +168,64 @@ pub fn shared() -> &'static Clients {
     SHARED.get_or_init(Clients::default)
 }
 
+/// The proxy `spec` names, `None` for the system's or for none: what
+/// can be wrong with it is found here, without building a client.
+fn proxy_of(spec: &ProxySpec) -> Result<Option<reqwest::Proxy>, ClientError> {
+    let ProxySpec::Custom {
+        url,
+        user,
+        password,
+        no_proxy,
+    } = spec
+    else {
+        return Ok(None);
+    };
+    let url = url.trim();
+    let scheme = url.split_once("://").map(|(s, _)| s.to_ascii_lowercase());
+    if !matches!(scheme.as_deref(), Some("http" | "https")) {
+        return Err(ClientError::ProxyScheme(without_password(url)));
+    }
+    let mut proxy =
+        reqwest::Proxy::all(url).map_err(|e| ClientError::ProxyAddress(e.to_string()))?;
+    if !user.is_empty() {
+        proxy = proxy.basic_auth(user, password);
+    }
+    if !no_proxy.trim().is_empty() {
+        proxy = proxy.no_proxy(reqwest::NoProxy::from_string(no_proxy));
+    }
+    Ok(Some(proxy))
+}
+
+/// Whether `spec`'s proxy can be used, said before anything is sent. It
+/// reads no file, so it may be asked while drawing.
+pub fn check(spec: &ClientSpec) -> Result<(), ClientError> {
+    proxy_of(&spec.proxy).map(|_| ())
+}
+
 fn build(spec: &ClientSpec) -> Result<reqwest::Client, ClientError> {
     let mut builder = hs_core::ai::http_client_builder();
-    match &spec.proxy {
-        ProxySpec::System => {}
-        ProxySpec::None => builder = builder.no_proxy(),
-        ProxySpec::Custom {
-            url,
-            user,
-            password,
-            no_proxy,
-        } => {
-            let url = url.trim();
-            let scheme = url.split_once("://").map(|(s, _)| s.to_ascii_lowercase());
-            if !matches!(scheme.as_deref(), Some("http" | "https")) {
-                return Err(ClientError::ProxyScheme(without_password(url)));
-            }
-            let mut proxy =
-                reqwest::Proxy::all(url).map_err(|e| ClientError::ProxyAddress(e.to_string()))?;
-            if !user.is_empty() {
-                proxy = proxy.basic_auth(user, password);
-            }
-            if !no_proxy.trim().is_empty() {
-                proxy = proxy.no_proxy(reqwest::NoProxy::from_string(no_proxy));
-            }
-            builder = builder.proxy(proxy);
-        }
+    match proxy_of(&spec.proxy)? {
+        Some(proxy) => builder = builder.proxy(proxy),
+        None if spec.proxy == ProxySpec::None => builder = builder.no_proxy(),
+        None => {}
     }
     if let Some(jar) = &spec.cookies {
         builder = builder.cookie_provider(jar.0.clone());
+    }
+    if let Some(tls) = &spec.tls {
+        // An entry may name an authority only, for a server with a
+        // private one that asks for no certificate.
+        if !tls.cert.trim().is_empty() {
+            let pem = tls.identity_pem().map_err(ClientError::Certificate)?;
+            let identity =
+                reqwest::Identity::from_pem(&pem).map_err(|e| ClientError::Build(e.to_string()))?;
+            builder = builder.identity(identity);
+        }
+        if let Some(ca) = tls.authorities_pem().map_err(ClientError::Certificate)? {
+            let roots = reqwest::Certificate::from_pem_bundle(&ca)
+                .map_err(|e| ClientError::Build(e.to_string()))?;
+            builder = builder.tls_certs_merge(roots);
+        }
     }
     builder
         .build()
@@ -192,6 +253,7 @@ mod tests {
                 no_proxy: String::new(),
             },
             cookies: None,
+            tls: None,
         }
     }
 
@@ -233,11 +295,11 @@ mod tests {
         clients.get(&custom("http://127.0.0.1:999", "p")).unwrap();
         assert_eq!(clients.len(), KEPT);
         let kept = clients.kept.lock();
-        assert!(kept.iter().any(|(s, _)| *s == first));
+        assert!(kept.iter().any(|(s, _, _)| *s == first));
         assert!(
             !kept
                 .iter()
-                .any(|(s, _)| *s == custom("http://127.0.0.1:2", "p"))
+                .any(|(s, _, _)| *s == custom("http://127.0.0.1:2", "p"))
         );
     }
 

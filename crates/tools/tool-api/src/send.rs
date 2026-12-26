@@ -419,10 +419,10 @@ fn multipart(parts: &[(String, Option<String>, String, Vec<u8>)]) -> (String, Ve
 }
 
 /// [`send`] through the app's client for the request's settings.
-pub async fn send_prepared(p: &Prepared) -> Result<Exchange, String> {
+pub async fn send_prepared(p: &Prepared, i18n: &hs_core::i18n::I18n) -> Result<Exchange, String> {
     let client = crate::client::shared()
         .get(&p.client)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.localized(i18n))?;
     // What is stored of the jar, read once; a jar that cannot be read is
     // one with nothing stored, and the send goes on.
     if let Some(jar) = &p.client.cookies
@@ -430,10 +430,32 @@ pub async fn send_prepared(p: &Prepared) -> Result<Exchange, String> {
     {
         tracing::warn!("the stored cookie jar could not be read: {e}");
     }
-    send(&client, p).await
+    send(&client, p, i18n).await
 }
 
-pub async fn send(client: &reqwest::Client, p: &Prepared) -> Result<Exchange, String> {
+/// Why a request was not answered. A server that wanted a client
+/// certificate and got none refuses the handshake with an alert that
+/// says only that; this adds where one is set.
+fn send_error(e: &reqwest::Error, i18n: &hs_core::i18n::I18n) -> String {
+    let mut chain = String::new();
+    let mut source = std::error::Error::source(e);
+    while let Some(cause) = source {
+        chain.push_str(&cause.to_string());
+        chain.push(' ');
+        source = cause.source();
+    }
+    if chain.contains("CertificateRequired") || chain.contains("certificate required") {
+        i18n.t_args("api-cert-wanted", &[("detail", e.to_string().as_str())])
+    } else {
+        e.to_string()
+    }
+}
+
+async fn send(
+    client: &reqwest::Client,
+    p: &Prepared,
+    i18n: &hs_core::i18n::I18n,
+) -> Result<Exchange, String> {
     let method = reqwest::Method::from_bytes(p.method.as_bytes()).map_err(|e| e.to_string())?;
     let mut req = client
         .request(method, &p.url)
@@ -482,7 +504,7 @@ pub async fn send(client: &reqwest::Client, p: &Prepared) -> Result<Exchange, St
         }
     };
     let start = Instant::now();
-    let resp = req.send().await.map_err(|e| e.to_string())?;
+    let resp = req.send().await.map_err(|e| send_error(&e, i18n))?;
     let status = resp.status();
     let version = format!("{:?}", resp.version());
     let remote = resp

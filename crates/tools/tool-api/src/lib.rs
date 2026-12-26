@@ -21,6 +21,7 @@ mod runner_tab;
 pub mod script;
 pub mod searcher;
 pub mod send;
+pub mod tls;
 mod ui;
 
 use std::borrow::Cow;
@@ -861,8 +862,9 @@ impl ApiTool {
         let out = pending.clone();
         let waker = s.runtime.waker();
         let p2 = prepared.clone();
+        let i18n = s.i18n.clone();
         let task = s.runtime.spawn(async move {
-            let exchange = send::send_prepared(&p2).await;
+            let exchange = send::send_prepared(&p2, &i18n).await;
             // What the response set, kept for the next start.
             if let Some(jar) = &p2.client.cookies
                 && let Err(e) = jar.0.flush()

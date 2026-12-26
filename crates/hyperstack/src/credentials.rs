@@ -250,6 +250,8 @@ pub const GIT: &str = "git:";
 pub const REGISTRY: &str = "registry:";
 /// The id of the API Client's proxy password, the one row of its kind.
 pub const API_PROXY: &str = "api-proxy";
+/// The passphrase of an API Client certificate, by its place in the list.
+pub const API_CERT: &str = "api-cert:";
 pub const AI: &str = "ai:";
 
 fn blank(id: String, name: String, kind: &str) -> Row {
@@ -479,7 +481,30 @@ pub fn rows(s: &hs_core::Services) -> Vec<Row> {
         &settings.ai.providers,
     );
     out.extend(api_proxy_row(&settings.api.proxy, &s.t("settings-api")));
+    out.extend(api_certificate_rows(
+        &settings.api.certificates,
+        &s.t("settings-api"),
+    ));
     out
+}
+
+/// The API Client's client certificates that keep a passphrase; `name` is
+/// their page's.
+pub fn api_certificate_rows(
+    certificates: &[hs_core::settings::ApiCertificate],
+    name: &str,
+) -> Vec<Row> {
+    certificates
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| SecretRef::parse(&c.passphrase).is_some())
+        .map(|(i, c)| {
+            let mut r = blank(format!("{API_CERT}{i}"), name.to_string(), "api-cert");
+            r.host = c.host.clone();
+            r.password = Password::read(&c.passphrase);
+            r
+        })
+        .collect()
 }
 
 /// The API Client's proxy, when it keeps a password (Settings → API
@@ -523,6 +548,29 @@ mod tests {
         assert_eq!(row.host, "http://proxy.example:3128");
         assert_eq!(row.user, "ada");
         assert!(matches!(row.password, Password::Vault(_)));
+    }
+
+    /// A client certificate is listed while its passphrase is stored, under
+    /// its own place in the list (FEAT-0203).
+    #[test]
+    fn a_client_certificate_is_listed_only_while_it_keeps_a_passphrase() {
+        let cert = |host: &str, passphrase: &str| hs_core::settings::ApiCertificate {
+            host: host.into(),
+            passphrase: passphrase.into(),
+            ..Default::default()
+        };
+        let rows = api_certificate_rows(
+            &[
+                cert("plain.example", ""),
+                cert("partner.example:8443", "secret:01DK"),
+            ],
+            "API Client",
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "api-cert:1");
+        assert_eq!(rows[0].kind, "api-cert");
+        assert_eq!(rows[0].host, "partner.example:8443");
+        assert!(matches!(rows[0].password, Password::Vault(_)));
     }
 
     /// What `apply` writes, `row` reads back, for every kind that keeps a

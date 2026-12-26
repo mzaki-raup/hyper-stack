@@ -1733,3 +1733,36 @@ licences and sources ok (2026-12-26). `cargo tree -i cookie_store`:
 - Deleting an environment leaves its jar's vault entry behind.
 - The order of the cookies in a `Cookie` header is not fixed (the jar is
   a hash map); tests compare them sorted.
+
+## ADR-042 · Client certificates in the API Client: `p12-keystore` for PKCS#12 and `pkcs8` for encrypted keys
+
+**Date** 2026-12-26 · **Status** accepted · **Ledger** FEAT-0203 ·
+**Spec** `docs/tools/api-client.md` (the certificates addendum).
+
+**Context.** `reqwest` on rustls takes an identity as unencrypted PEM.
+Client certificates are handed out as PKCS#12 files or as PEM with an
+encrypted key, so both have to be opened first, with no C toolchain
+(ADR-004) and every crate passing `cargo deny`.
+
+**Options.**
+
+| Option | For | Against |
+|---|---|---|
+| **`p12-keystore` 0.4 and `pkcs8` 0.11 with `encryption`** | pure Rust; reads both what OpenSSL 3 writes and the older RC2/3DES files; `pkcs8` was already in the tree through `russh`; MIT or Apache-2.0 | six crates new to the tree, two of them (`cms`, `pkcs12`) release candidates |
+| `reqwest`'s `native-tls` identity | opens PKCS#12 itself | a second TLS stack in the exe, and OpenSSL on Linux |
+| PEM only, asking the user to convert | no new crate | the file most people are given does not work |
+
+**Decision.** `tool_api::tls` opens the files and hands `reqwest` one PEM
+text. Both crates are used there only. The old PEM encryption
+(`Proc-Type: 4,ENCRYPTED`) is refused with the command that converts it:
+its key derivation is MD5, and reading it would need more code or a
+crate for a format OpenSSL itself no longer writes by default.
+
+**Checked.** `cargo deny check`: advisories, bans, licences and sources
+ok (2026-12-26). Unit tests open every form `openssl` 3.5 wrote,
+`-legacy` included; a socket test runs them against a rustls server that
+requires a certificate.
+
+**Consequences.** New in the lock file: `p12-keystore`, `pkcs12`, `cms`,
+`x509-cert` 0.3, `der_derive` 0.8, `rc2`. The two release candidates are
+to be moved to their releases when those come.

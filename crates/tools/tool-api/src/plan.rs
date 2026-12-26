@@ -360,7 +360,7 @@ impl Plan<'_> {
                 }
             }
         };
-        let client = client_spec(s, &req, scopes, &mut missing)?;
+        let client = client_spec(s, &req, &url, scopes, &mut missing)?;
         if !missing.is_empty() {
             missing.sort();
             missing.dedup();
@@ -368,10 +368,10 @@ impl Plan<'_> {
                 .i18n
                 .t_args("api-missing-vars", &[("names", &missing.join(", "))]));
         }
-        // A proxy that cannot be used stops the send here, with the reason.
-        client::shared()
-            .get(&client)
-            .map_err(|e| s.i18n.t_args(e.key(), &[("detail", e.detail())]))?;
+        // A proxy that cannot be used stops the send here, with the
+        // reason. The client itself is built at the send, on the runtime:
+        // one with a certificate reads its files.
+        client::check(&client).map_err(|e| e.localized(&s.i18n))?;
         Ok((
             Prepared {
                 method: req.method.clone(),
@@ -394,6 +394,7 @@ impl Plan<'_> {
 pub(crate) fn client_spec(
     s: &Services,
     req: &Request,
+    url: &str,
     scopes: &Scopes,
     missing: &mut Vec<String>,
 ) -> Result<ClientSpec, String> {
@@ -444,7 +445,50 @@ pub(crate) fn client_spec(
     };
     let cookies = (s.settings.read().api.cookies && !req.settings.no_cookies)
         .then(|| crate::cookies::active(s));
-    Ok(ClientSpec { proxy, cookies })
+    let tls = certificate_for(s, url)?;
+    Ok(ClientSpec {
+        proxy,
+        cookies,
+        tls,
+    })
+}
+
+/// The client certificate Settings → API Client names for `url`'s host,
+/// with its passphrase read from the vault. A locked vault is an error
+/// when a passphrase is stored: the certificate cannot be opened without.
+fn certificate_for(s: &Services, url: &str) -> Result<Option<crate::tls::TlsSpec>, String> {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return Ok(None);
+    };
+    let (Some(host), Some(port)) = (parsed.host_str(), parsed.port_or_known_default()) else {
+        return Ok(None);
+    };
+    let entry = s
+        .settings
+        .read()
+        .api
+        .certificates
+        .iter()
+        .find(|c| c.is_for(host, port))
+        .cloned();
+    let Some(entry) = entry else {
+        return Ok(None);
+    };
+    let passphrase = match hs_core::secrets::SecretRef::parse(&entry.passphrase) {
+        None => String::new(),
+        Some(_) if s.secrets.is_locked() => return Err(s.t("api-cert-vault-locked")),
+        Some(r) => s
+            .secrets
+            .get(&r)
+            .map(|v| secrecy::ExposeSecret::expose_secret(&v).to_string())
+            .map_err(|e| e.to_string())?,
+    };
+    Ok(Some(crate::tls::TlsSpec {
+        cert: entry.cert,
+        key: entry.key,
+        passphrase,
+        ca: entry.ca,
+    }))
 }
 
 /// The variables a send starts from: the globals, the collection's own

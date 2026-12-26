@@ -381,7 +381,7 @@ pub async fn run(
                                 report.cancelled = true;
                                 break 'run;
                             }
-                            r = send::send_prepared(&prepared) => r,
+                            r = send::send_prepared(&prepared, &s.i18n) => r,
                         };
                         match sent {
                             Err(e) => row.error = e,

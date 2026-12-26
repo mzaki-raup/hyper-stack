@@ -105,8 +105,7 @@ and body, and an OAuth 2.0 token fetch against a mock endpoint that
 checks the grant, the Basic client credentials and the cache.
 
 Not yet: the OAuth 2 authorization-code flow and digest auth, `api`
-connections (§14), WebSocket/SSE/GraphQL/gRPC,
-client certificates, response diff,
+connections (§14), WebSocket/SSE/GraphQL/gRPC, response diff,
 `pm.sendRequest`.
 
 ## 1. Purpose
@@ -168,7 +167,8 @@ See the file format in [05-data-model-and-storage.md](../05-data-model-and-stora
   credentials, password and refresh grants with a token cache and Refresh
   Token Now - done; authorization code with PKCE using a local redirect
   listener on `127.0.0.1:<random>` - P1, not yet), AWS SigV4 (reusing the
-  S3 signer - done), NTLM (P2), mTLS client cert per connection.
+  S3 signer - done), NTLM (P2), mTLS client cert per host (FEAT-0203; see
+  its addendum).
 - **Settings** per request: follow redirects, timeout, retries, SSL verify
   (flagged), HTTP version, proxy override, send cookies.
   Built so far: the proxy override (FEAT-0201) and send cookies
@@ -452,6 +452,56 @@ sets.
 **The client cache.** The jar is part of the `ClientSpec`, so requests
 of one environment share a client and its jar, and a request with
 cookies off uses a client that has none.
+
+## Addendum (2026-12-26): client certificates per host (FEAT-0203)
+
+A server that asks for a client certificate (mutual TLS) is given the
+one Settings names for its host.
+
+- **Settings → API Client → Client Certificates** is a list. Each entry
+  has: **Host** - a host name or address, with `:port` to mean that port
+  only (`api.example.com`, `10.0.0.5:8443`); **Certificate File** - a PEM
+  file with the certificate and, after it, any chain, or a PKCS#12 file
+  (`.pfx`, `.p12`) that holds certificate and key together; **Key
+  File** - the PEM private key, left empty when the certificate file
+  holds it (a PKCS#12 file always does); **Passphrase** - of the key or
+  of the PKCS#12 file, kept in the vault as `secret:<ulid>` and never in
+  `settings.toml`; **CA File** - optional, a PEM file of certificate
+  authorities trusted in addition to the system's, for a server whose
+  own certificate comes from a private authority. An entry may name the
+  CA file alone, with no certificate: the host is then trusted and shown
+  none.
+- **Which entry a request takes.** The host of the request's URL, after
+  variables, compared without case; an entry with a port matches that
+  port only. The first entry that matches wins. A request to a host with
+  no entry is sent as before.
+- **Key formats.** PKCS#8 (`BEGIN PRIVATE KEY`), PKCS#1 (`BEGIN RSA
+  PRIVATE KEY`) and SEC1 (`BEGIN EC PRIVATE KEY`), and an encrypted
+  PKCS#8 key (`BEGIN ENCRYPTED PRIVATE KEY`) opened with the passphrase.
+  The older encryption of a PEM key (`Proc-Type: 4,ENCRYPTED`) is not
+  read; the message says to convert it to PKCS#8.
+- **When the files are read.** At the send, off the UI thread, and again
+  whenever a file's time or size changes, so a renewed certificate is
+  used without a restart. The certificate is part of the `ClientSpec`:
+  requests to one host share a client.
+- **What a failure says.** A file that cannot be read, is not what its
+  field says, holds no certificate or no key, a passphrase that does not
+  open it, an encrypted key with no passphrase stored, and a locked
+  vault when a passphrase is needed, each stop the send with a sentence
+  that names the file. A server that asked for a certificate and got
+  none: the send's error says so and points at this setting.
+- **Redirects.** The client that holds the certificate follows the
+  request's redirects, so a redirect to another server that asks for a
+  client certificate is offered the same one. A certificate is public;
+  the key never leaves the machine.
+- **Remove Certificate** asks first, unless the entry is still empty,
+  and deletes the stored passphrase from the vault with it.
+- **Settings → Security → Credentials** lists each stored passphrase, by
+  its host, to show, copy or replace.
+- Server verification is unchanged: the server's certificate is always
+  checked, against the system's authorities and the entry's CA file.
+  There is no switch to turn verification off (the Verify TLS setting of
+  §4 is not built).
 
 ## Addendum (2026-10-17): drag to reorder, at every level
 

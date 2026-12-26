@@ -582,6 +582,17 @@ language servers.
   opened and the editor stays where it was. Its row shows the class and
   line (`java.lang.Thread:1510`), the whole address as its tooltip
   (CR-0123).
+- **The traffic log** (CR-0124): with Settings → General → Behaviour →
+  Log Level at Debug, `hs-dap` writes one line for every message it
+  sends (`->`) and reads (`<-`): the kind, the command or event, its
+  sequence number, and of its contents only the thread, the frame, the
+  variables reference, the reason, the exit code, whether all threads
+  stopped or continued, and an output's category and size - `-> request
+  next seq=12 threadId=1`, `<- event stopped seq=40 reason=step
+  threadId=1`. So a stop nobody asked for can be told from a step that
+  was sent. A message's other contents - a launch's arguments and
+  environment, an expression, a value, the program's output - are never
+  written, and nothing is written at the default Info level.
 - **Out of scope for now**: conditional and logpoint breakpoints,
   attach pickers, hover evaluation, watch expressions, several sessions
   at once, and adapters that need a terminal.

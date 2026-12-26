@@ -150,11 +150,28 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.24.6
+Version : v0.24.7
 Features : FEAT-0197
 Bugs : BUG-0181
-Change Request : CR-0123
+Change Request : CR-0124
 ```
+
+---
+
+## v0.24.7 — Done 2026-12-26
+
+> The owner, 2026-12-26: "Log debugger traffic - add a debug-level log line per request and event, so a recurrence can be read", after two "Stopped: step" lines once followed one Continue and could not be made to happen again.
+
+### CR-0124 · Editor: the debugger's requests, responses and events are written to the log at debug level
+- **State:** Completed · **Spec:** docs/tools/editor.md §12
+- **Branch:** batch/v0.24.7
+- **Source:** the owner, 2026-12-26. Seen once on a v0.182 development build: one click on Continue was followed by "Stopped: step", the program's output and "Stopped: step" again. Seven sessions in the app and one against the Java debug adapter directly did not show it again, and nothing recorded what had been sent, so its cause is not known
+- **Scope:** `hs-dap` writes one line at debug level for every message it sends and every message it reads (`client::trace_line`): the direction, the kind, the command or event, its sequence number, and of its contents only the thread, the frame, the variables reference, the reason, the exit code, whether all threads stopped or continued, and an output's category and size. Nothing at the default Info level
+- **Assumed:** a message's other contents are never written - a launch's arguments and environment, an expression, a variable's value, the program's output - so the log holds no secret the redactor does not know; which button, key or palette command asked for a step is not logged
+- [x] Test: `a_traffic_line_names_the_message_and_never_its_values`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: scratch `--data-dir` with `log_level = "debug"`, 2026-12-26, `shop`, JDK 21: Debug shop-batch paused on line 5, Step Over, Continue. The log held 45 traffic lines for the session, in order: `-> request next seq=10 threadId=1`, `<- response next … ok`, `<- event stopped … reason=step threadId=1`, then `-> request continue seq=15 threadId=1`, `<- event thread … reason=exited`, `<- event terminated`; one `next` and one `continue` for the two clicks. The program's "nightly run" is nowhere in the log. Not looked at: the Info level in the app (the lines are debug-level by the code), another adapter, a session with a secret in its environment (the test covers it)
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
 
 ---
 

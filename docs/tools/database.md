@@ -174,7 +174,7 @@ per profile (max 4 sessions by default) with idle close.
 |---|---|
 | Ctrl+Enter | run the selection, else the statement at the cursor |
 | Ctrl+Shift+Enter, F5 | run script |
-| Ctrl+Shift+X | explain |
+| Ctrl+Shift+Q | explain |
 | Esc | cancel running |
 | Ctrl+Shift+R | refresh schema |
 | Ctrl+Space | completion |

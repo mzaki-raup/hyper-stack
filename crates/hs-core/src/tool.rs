@@ -412,6 +412,14 @@ pub trait Tool: Send {
         None
     }
 
+    /// Whether the tab shows a row of inner tabs now - the Editor's
+    /// files, the Database's queries, the Browser's pages - one of which
+    /// can be maximized to the window (FEAT-0198). An activity without
+    /// inner tabs keeps the default, and has no maximize.
+    fn inner_tabs(&self) -> bool {
+        false
+    }
+
     /// Optional toolbar row under the environment banner.
     fn toolbar(&mut self, _ui: &mut egui::Ui, _cx: &mut ToolContext) {}
 

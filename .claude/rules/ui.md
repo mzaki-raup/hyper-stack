@@ -365,6 +365,16 @@ look for it in `crates/hs-ui/src/` first.
   Material picture) and a tooltip with its name and keys; panels at the
   pane's foot have their buttons in the stripe's lower group (owner,
   2026-12-24) (FEAT-0180).
+- **An inner tab can have the window:** a row of inner tabs an
+  activity draws inside its own tab (the Editor's files, Database's
+  queries, the Browser's pages, a Git host's repositories) is a
+  `TabStrip` with `maximize` set: a double-click on it, or Maximize Tab
+  in a tab's menu, leaves only the title bar's logo, Snip, Read Aloud
+  and Restore, the two rows of tabs and the tab's content. The tool
+  leaves its own columns, bars and foot panels out while
+  `hs_ui::tabs::maximized` is true, and says it has inner tabs in
+  `Tool::inner_tabs`. A main tab is never maximized, and an activity
+  without inner tabs has no maximize (owner, 2026-12-26) (FEAT-0198).
 - **Scope of these rules:** every rule here applies to every pane,
   component, row, table and activity, not only the one it was found in.
   When the owner states a UI rule for one place that applies broadly, it

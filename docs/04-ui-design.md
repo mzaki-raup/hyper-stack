@@ -310,6 +310,7 @@ closing (CR-0029).
 | Pin | context menu | Ctrl+Shift+P → "Pin tab" |
 | Duplicate | context menu | — |
 | Close others / left / right | context menu | — |
+| Maximize an inner tab / restore (§2.6) | double-click the inner tab or its row · context menu | Ctrl+Alt+F11 |
 | Add to tab group / save all as group | context menu | — |
 | Colour tab | context menu | — |
 
@@ -350,6 +351,50 @@ ignored.
   opens the last workspace; `File → Open Workspace…` switches. Multiple
   windows are not required for v1 (one workspace per process; second instance
   opens a second process).
+
+### 2.6 Maximizing an inner tab (FEAT-0198, 2026-12-26)
+
+An **inner tab** - a tab in the row an activity draws inside one of its
+own tabs - can be given the whole window, to read it or to snip it
+without the chrome around it. A main tab, in the row under the title
+bar, cannot, and an activity without inner tabs has no maximize.
+
+| Activity | Its inner tabs | Left out while one is maximized, beside the shell's own |
+|---|---|---|
+| Editor | the files of a project | the stripe, the project column, the path row, the status row, the Terminal, Debug and Problems panels, the AI Assistant column |
+| Database | the queries and designers of a connection | the schema column, the AI Assistant column |
+| Browser | the pages | the address bar, the favourites bar, the favourites and logins editor column |
+| Git (a host's tab) | the repositories | the list of repositories |
+
+- **To maximize:** double-click an inner tab or the empty part of its
+  row, **Maximize Tab** in an inner tab's right-click menu, the palette's
+  *Maximize or Restore the Inner Tab*, or Ctrl+Alt+F11 (rebindable,
+  `view.maximize_tab`).
+- **What stays:** the window's own title bar; the HyperStack bar with
+  the logo and name, **Snip**, **Read Aloud** (when it is on in Settings)
+  and a **Restore** button beside them; the row of main tabs; the row of
+  inner tabs; the content of the inner tab in front - for a query its
+  editor and its results, for a Markdown file its preview.
+- **What is left out:** the Workspace and Environment pickers, Quick
+  Open, the bell, the vault lock and Settings in the bar; the
+  environment banner; the activity rail; the sidebar; the header band
+  and the toolbar; the status bar; the bottom dock; and the activity's
+  own columns and panels in the table above. A protected environment
+  keeps its coloured frame round the pane. Shortcuts still run what the
+  hidden buttons did.
+- **To restore:** the Restore button, the same double-click, **Restore
+  Window** in the menu, or the shortcut. Going to a tab that shows no
+  inner tabs - an activity's home, another activity - restores the
+  window by itself. Maximized is not kept across a restart.
+- **Snip** works as before: Snip Tab takes the pane, which is now the
+  inner tabs and the content alone, and Snip Window the window as it
+  looks.
+- Tools read `hs_ui::tabs::maximized(ctx)` and say they have inner tabs
+  through `Tool::inner_tabs`; the strip is `TabStrip::maximize`.
+- **Not maximized:** the rows of view switches other activities draw
+  (Redis' Keys / Console / Info, API Client's Params / Headers / Body,
+  Queue's Messages / Publish): they are views of one thing, not tabs
+  that are opened and closed.
 
 ## 3. Home tab and launcher
 
@@ -608,6 +653,7 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Shift, Shift · Ctrl+Alt+A | Search Everywhere |
 | Ctrl+B | toggle sidebar |
 | Ctrl+J | toggle bottom dock |
+| Ctrl+Alt+F11 | maximize the inner tab in front to the window, or restore the window (§2.6) |
 | Ctrl+` | quick terminal in dock |
 | Ctrl+Shift+E | switch environment |
 | Ctrl+, | settings |

@@ -304,6 +304,9 @@ pub enum TabMenuAction {
     Duplicate,
     /// Compact strips only: copy what the tab shows (a file path).
     CopyPath,
+    /// Maximize the tab to the window, or restore it (FEAT-0198). Only
+    /// on a strip that sets [`TabStrip::maximize`].
+    Maximize,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -314,6 +317,9 @@ pub struct TabStripResponse {
     /// Drag-reorder: move tab `from` to index `to` (in display order).
     pub reorder: Option<(usize, usize)>,
     pub new_tab: bool,
+    /// Maximize or restore was asked for: a double-click on a tab or on
+    /// the strip's empty part, or the menu's entry (FEAT-0198).
+    pub maximize: bool,
 }
 
 pub struct TabStripLabels {
@@ -329,6 +335,9 @@ pub struct TabStripLabels {
     pub duplicate_blocked: String,
     /// Compact strips only.
     pub copy_path: String,
+    /// The menu's entry on a strip whose tabs can be maximized, with its
+    /// glyph: Maximize Tab, or Restore Window while one is.
+    pub maximize: String,
 }
 
 pub struct TabStrip<'a> {
@@ -349,6 +358,38 @@ pub struct TabStrip<'a> {
     /// the built-in height for this kind of strip, which is what the
     /// tests and a strip drawn outside the app use.
     pub height: Option<f32>,
+    /// `Some` on an inner strip whose tabs can be maximized to the window
+    /// (FEAT-0198), with whether one is now: a double-click and the menu
+    /// then ask for it through [`TabStripResponse::maximize`]. `None` on
+    /// the window's own strip, whose tabs cannot.
+    pub maximize: Option<bool>,
+}
+
+/// Whether an inner tab is maximized to the window (FEAT-0198). The
+/// shell sets it each frame; a tool reads it to leave out its side
+/// columns and foot panels.
+pub fn maximized(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(egui::Id::new("hs-tab-maximized")))
+        .unwrap_or(false)
+}
+
+/// The command an inner strip asks the shell to run when
+/// [`TabStripResponse::maximize`] is set.
+pub const MAXIMIZE_COMMAND: &str = "view.maximize_tab";
+
+/// [`TabStripLabels::maximize`] for now: Maximize Tab, or Restore Window
+/// while a tab is maximized, each with its glyph.
+pub fn maximize_label(s: &hs_core::Services, ctx: &egui::Context) -> String {
+    if maximized(ctx) {
+        format!("{} {}", crate::icons::RESTORE, s.t("tab-restore"))
+    } else {
+        format!("{} {}", crate::icons::MAXIMIZE, s.t("tab-maximize"))
+    }
+}
+
+/// The shell's side of [`maximized`].
+pub fn set_maximized(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("hs-tab-maximized"), on));
 }
 
 /// Which of the "close the others" entries a tab's menu offers. An
@@ -512,6 +553,15 @@ impl TabStrip<'_> {
         let (strip_rect, _) =
             ui.allocate_exact_size(Vec2::new(full_width, total_height), Sense::hover());
         let painter = ui.painter_at(strip_rect);
+        // The strip's empty part takes the double-click too; the tabs
+        // are laid over it and take their own.
+        if self.maximize.is_some()
+            && ui
+                .interact(strip_rect, ui.id().with("strip-bg"), Sense::click())
+                .double_clicked()
+        {
+            resp.maximize = true;
+        }
 
         let drag_id = ui.id().with("tab-drag");
         let dragging: Option<usize> = ui.ctx().data(|d| d.get_temp(drag_id));
@@ -584,6 +634,9 @@ impl TabStrip<'_> {
             if ui.input(|i| i.pointer.any_released()) {
                 ui.ctx().data_mut(|d| d.remove::<usize>(drag_id));
             }
+        }
+        if matches!(resp.menu, Some((_, TabMenuAction::Maximize))) {
+            resp.maximize = true;
         }
         resp
     }
@@ -796,6 +849,9 @@ impl TabStrip<'_> {
         if r.middle_clicked() {
             resp.close = Some(tab.id());
         }
+        if self.maximize.is_some() && r.double_clicked() {
+            resp.maximize = true;
+        }
         if r.drag_started() {
             ui.ctx()
                 .data_mut(|d| d.insert_temp(id.with("drag-root"), ()));
@@ -807,14 +863,16 @@ impl TabStrip<'_> {
         let pinned = tab.pinned();
         let tid = tab.id();
         let compact = self.compact;
+        let maximize = self.maximize.is_some();
         if !tab.has_menu() {
             return;
         }
         let permanent = tab.permanent();
         // A permanent tab on its own has nothing to offer: every entry
         // acts on the tabs beside it, and there are none. An empty menu
-        // reads as a broken one (CR-0029).
-        if permanent && !scope.others() {
+        // reads as a broken one (CR-0029). Maximize is an entry of its
+        // own, on a strip that has it.
+        if permanent && !scope.others() && !maximize {
             return;
         }
         r.context_menu(|ui| {
@@ -871,11 +929,17 @@ impl TabStrip<'_> {
                 }
             }
             if permanent {
+                if maximize {
+                    pick(ui, &labels.maximize, TabMenuAction::Maximize);
+                }
                 return;
             }
             ui.separator();
             if compact {
                 pick(ui, &labels.copy_path, TabMenuAction::CopyPath);
+                if maximize {
+                    pick(ui, &labels.maximize, TabMenuAction::Maximize);
+                }
                 return;
             }
             if pinned {

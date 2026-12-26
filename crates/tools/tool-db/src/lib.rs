@@ -4903,6 +4903,11 @@ impl Tool for DbTool {
         true
     }
 
+    /// The query tabs are in sight once the connection is up.
+    fn inner_tabs(&self) -> bool {
+        self.cmd.is_some() && self.conn_error.is_none()
+    }
+
     fn home_is_dashboard(&self) -> bool {
         true
     }
@@ -5977,6 +5982,7 @@ impl DbTool {
             duplicate: String::new(),
             duplicate_blocked: String::new(),
             copy_path: String::new(),
+            maximize: hs_ui::tabs::maximize_label(s, ui.ctx()),
         };
         let (min_width, sub_h) = {
             let st = s.settings.read();
@@ -5996,10 +6002,16 @@ impl DbTool {
                     compact: true,
                     show_new_tab: true,
                     height: Some(sub_h),
+                    maximize: Some(hs_ui::tabs::maximized(ui.ctx())),
                 }
                 .show(ui, &tabs)
             })
             .inner;
+        if r.maximize {
+            cx.actions.push(hs_core::tool::Action::RunCommand {
+                id: hs_ui::tabs::MAXIMIZE_COMMAND.into(),
+            });
+        }
         if let Some(uid) = r.activated {
             if let Some(i) = self.docs.iter().position(|d| d.uid == uid) {
                 self.state.active_query = i;
@@ -6319,8 +6331,11 @@ impl DbTool {
         // The assistant takes its column before anything else is laid out,
         // so the editor and the results share what is left instead of the
         // assistant being drawn over the top of them.
+        // A maximized query tab has the window: no assistant column and
+        // no schema column (FEAT-0198).
+        let maximized = hs_ui::tabs::maximized(ui.ctx());
         let (mut content, assistant_rect) =
-            hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open);
+            hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open && !maximized);
         let outer = ui;
         let ui = &mut content;
         let s = cx.services;
@@ -6385,7 +6400,7 @@ impl DbTool {
                 .default_size(260.0)
                 .size_range(160.0..=460.0);
             // Hidden from the toolbar, as the Editor's column (CR-0069).
-            if self.show_schema {
+            if self.show_schema && !maximized {
                 column.show(ui, |ui| {
                     self.schema_column(ui, &theme, cx);
                 });

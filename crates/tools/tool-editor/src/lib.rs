@@ -2397,7 +2397,9 @@ impl EditorTool {
     // ---- ui pieces -----------------------------------------------------------
 
     /// The open files of this tab as a multi-row strip of file tabs.
-    fn file_tabs(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+    /// The row of file tabs. True when a tab asked to be maximized to
+    /// the window, or restored (FEAT-0198).
+    fn file_tabs(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) -> bool {
         struct FileTab {
             id: u64,
             title: String,
@@ -2493,6 +2495,7 @@ impl EditorTool {
             duplicate: String::new(),
             duplicate_blocked: String::new(),
             copy_path: s.t("editor-copy-path"),
+            maximize: hs_ui::tabs::maximize_label(s, ui.ctx()),
         };
         let (min_width, sub_h) = {
             let st = s.settings.read();
@@ -2512,6 +2515,7 @@ impl EditorTool {
                     compact: true,
                     show_new_tab: true,
                     height: Some(sub_h),
+                    maximize: Some(hs_ui::tabs::maximized(ui.ctx())),
                 }
                 .show(ui, &tabs)
             })
@@ -2554,6 +2558,7 @@ impl EditorTool {
                 _ => {}
             }
         }
+        r.maximize
     }
 
     /// The full path of the active file, under the file tabs and separated
@@ -3867,6 +3872,12 @@ impl Tool for EditorTool {
     /// terminal to open, so the strip of editor verbs above it acted on
     /// nothing. The shell leaves the bar out entirely rather than
     /// reserving an empty one.
+    /// The file tabs are in sight: not on the dashboard, and not while
+    /// Source Control has the pane.
+    fn inner_tabs(&self) -> bool {
+        !self.is_home && !self.git.has_main()
+    }
+
     fn draws_toolbar(&self) -> bool {
         !self.is_home
     }
@@ -4247,7 +4258,11 @@ impl Tool for EditorTool {
         // Left of it, the stripe that picks the column's view and stays
         // when the column is collapsed (FEAT-0180).
         let min = 200.0_f32;
-        if self.show_column {
+        // A maximized file tab has the window: the stripe, the column,
+        // the path row and the panels at the foot and the side are left
+        // out (FEAT-0198).
+        let maximized = hs_ui::tabs::maximized(ui.ctx());
+        if self.show_column && !maximized {
             egui::Panel::left(self.id.with("stripe"))
                 .exact_size(hs_ui::stripe::WIDTH)
                 .resizable(false)
@@ -4259,7 +4274,7 @@ impl Tool for EditorTool {
             .size_range(min..=(ui.available_width() * 0.5).max(min))
             .resizable(true);
         let mut column_actions = Vec::new();
-        if self.show_column && !self.tw.closed {
+        if self.show_column && !self.tw.closed && !maximized {
             column.show(ui, |ui| {
                 let mut inner = ToolContext {
                     services: cx.services,
@@ -4272,7 +4287,11 @@ impl Tool for EditorTool {
             });
         }
         cx.actions.append(&mut column_actions);
-        self.file_tabs(ui, s, &theme);
+        if self.file_tabs(ui, s, &theme) {
+            cx.actions.push(hs_core::tool::Action::RunCommand {
+                id: hs_ui::tabs::MAXIMIZE_COMMAND.into(),
+            });
+        }
         if self.git.has_main() {
             let size = self.doc().view.font_size;
             let actions = self.git.main_ui(ui, s, &theme, size);
@@ -4290,7 +4309,9 @@ impl Tool for EditorTool {
                 d.view.line_marks = m;
             }
         }
-        self.path_row(ui, s, &theme);
+        if !maximized {
+            self.path_row(ui, s, &theme);
+        }
         self.doc_mut().disk_banner(ui, s);
         let lsp_badge = {
             let pa = self.active;
@@ -4300,14 +4321,16 @@ impl Tool for EditorTool {
         };
         let counts = self.lsp.counts();
         let mut status = StatusRow::default();
-        egui::Panel::bottom(self.id.with("status"))
-            .exact_size(22.0 + hs_ui::form::PANE_GAP)
-            .resizable(false)
-            .show(ui, |ui| {
-                // Air between the code and the status bar (CR-0040).
-                ui.add_space(hs_ui::form::PANE_GAP);
-                status = self.doc_mut().status_row(ui, s, lsp_badge.as_ref(), counts);
-            });
+        if !maximized {
+            egui::Panel::bottom(self.id.with("status"))
+                .exact_size(22.0 + hs_ui::form::PANE_GAP)
+                .resizable(false)
+                .show(ui, |ui| {
+                    // Air between the code and the status bar (CR-0040).
+                    ui.add_space(hs_ui::form::PANE_GAP);
+                    status = self.doc_mut().status_row(ui, s, lsp_badge.as_ref(), counts);
+                });
+        }
         let encoding_error = status.encoding_error.take();
         if status.problems_clicked {
             self.lsp.toggle_problems();
@@ -4320,7 +4343,7 @@ impl Tool for EditorTool {
         if let Some(error) = encoding_error {
             cx.toast(ToastLevel::Error, error);
         }
-        if self.terminal.open {
+        if self.terminal.open && !maximized {
             let root = self.projects[self.active].root.clone();
             let mut out = terminal::PanelOut::default();
             egui::Panel::bottom(self.id.with("terminal"))
@@ -4344,7 +4367,7 @@ impl Tool for EditorTool {
                 cx.open("browser", Some(OpenRequest::Url { url }));
             }
         }
-        if self.debug.panel_open {
+        if self.debug.panel_open && !maximized {
             let root = self.projects[self.active].root.clone();
             egui::Panel::bottom(self.id.with("debug"))
                 .default_size(200.0)
@@ -4352,7 +4375,7 @@ impl Tool for EditorTool {
                 .resizable(true)
                 .show(ui, |ui| self.debug.panel_ui(ui, s, &theme, root.as_deref()));
         }
-        if self.lsp.panel_open {
+        if self.lsp.panel_open && !maximized {
             let root = self.projects[self.active].root.clone();
             egui::Panel::bottom(self.id.with("problems"))
                 .default_size(170.0)
@@ -4360,7 +4383,7 @@ impl Tool for EditorTool {
                 .resizable(true)
                 .show(ui, |ui| self.lsp.panel_ui(ui, s, &theme, root.as_deref()));
         }
-        if self.ai.open {
+        if self.ai.open && !maximized {
             let file_label = self.ai_file_label();
             let pa = self.active;
             let p = &mut self.projects[pa];

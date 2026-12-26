@@ -39,6 +39,7 @@ fn labels() -> TabStripLabels {
         duplicate: "Duplicate".into(),
         duplicate_blocked: "Already open".into(),
         copy_path: "Copy path".into(),
+        maximize: String::new(),
     }
 }
 
@@ -47,6 +48,56 @@ struct State {
     last: TabStripResponse,
     active: Option<u64>,
     new_tab_seen: bool,
+    maximize_seen: bool,
+}
+
+/// FEAT-0198: an inner strip offers Maximize in a tab's menu; the
+/// window's own strip, whose tabs cannot be maximized, does not.
+#[test]
+fn an_inner_strip_offers_maximize_and_the_window_strip_does_not() {
+    let theme = Theme::dark();
+    let mut labels = labels();
+    labels.maximize = "Maximize tab".into();
+    let tabs: Vec<T> = (1..=3)
+        .map(|i| T {
+            id: i,
+            title: format!("Tab {i}"),
+            pinned: false,
+        })
+        .collect();
+    for inner in [true, false] {
+        let mut harness = Harness::new_ui_state(
+            |ui, state: &mut State| {
+                ui.set_width(700.0);
+                let strip = TabStrip {
+                    theme: &theme,
+                    min_width: 140.0,
+                    gap: 4.0,
+                    active: Some(1),
+                    labels: &labels,
+                    compact: inner,
+                    show_new_tab: false,
+                    height: None,
+                    maximize: inner.then_some(false),
+                };
+                if strip.show(ui, &tabs).maximize {
+                    state.maximize_seen = true;
+                }
+            },
+            State::default(),
+        );
+        harness.run();
+        harness.get_by_label("Tab 2").click_secondary();
+        harness.run();
+        if inner {
+            harness.get_by_label("Maximize tab").click();
+            harness.run();
+            assert!(harness.state().maximize_seen, "the entry asks for maximize");
+        } else {
+            assert!(harness.query_by_label("Maximize tab").is_none());
+            assert!(!harness.state().maximize_seen);
+        }
+    }
 }
 
 #[test]
@@ -72,6 +123,7 @@ fn clicking_the_plus_button_requests_a_new_tab_and_strip_wraps() {
                 compact: false,
                 show_new_tab: true,
                 height: None,
+                maximize: None,
             };
             let r = strip.show(ui, &tabs);
             if let Some(id) = r.activated {

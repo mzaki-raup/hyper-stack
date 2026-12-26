@@ -237,19 +237,28 @@ impl GitTool {
         // A real width, not `available_width`: inside a horizontal layout
         // that is unbounded, and the column would grow every frame.
         let left = (full.x * 0.22).clamp(220.0, 320.0);
+        // A maximized repository tab has the window: the list of
+        // repositories is left out (FEAT-0198).
+        let maximized = hs_ui::tabs::maximized(ui.ctx());
         ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(left, full.y),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.set_min_width(left);
-                    ui.set_max_width(left);
-                    ui.add_space(hs_ui::form::PANE_GAP);
-                    h.column(ui, &theme, cx);
-                },
-            );
-            ui.separator();
-            let right = (full.x - left - 16.0).max(200.0);
+            if !maximized {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(left, full.y),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_min_width(left);
+                        ui.set_max_width(left);
+                        ui.add_space(hs_ui::form::PANE_GAP);
+                        h.column(ui, &theme, cx);
+                    },
+                );
+                ui.separator();
+            }
+            let right = if maximized {
+                full.x
+            } else {
+                (full.x - left - 16.0).max(200.0)
+            };
             ui.allocate_ui_with_layout(
                 egui::vec2(right, full.y),
                 egui::Layout::top_down(egui::Align::Min),
@@ -844,6 +853,13 @@ impl Tool for GitTool {
             }
         }
         true
+    }
+
+    /// A host's tab has a row of repository tabs; one repository's does not.
+    fn inner_tabs(&self) -> bool {
+        self.host
+            .as_ref()
+            .is_some_and(|h| !h.saved_tabs().is_empty())
     }
 
     fn draws_toolbar(&self) -> bool {

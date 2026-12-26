@@ -378,6 +378,11 @@ pub struct HyperStackApp {
     dock: DockState,
     dock_open: bool,
     sidebar_open: bool,
+    /// An inner tab has the window (FEAT-0198): the title bar keeps the
+    /// logo, Snip, Read Aloud and Restore; the two rows of tabs and the
+    /// tab's content are drawn, and nothing else. Not kept across a
+    /// restart.
+    maximized: bool,
     status: String,
     logging: Logging,
     vault_dialog: VaultDialog,
@@ -549,6 +554,7 @@ impl HyperStackApp {
                 && services.settings.read().general.show_fallback_notice,
             dock_open: false,
             sidebar_open: true,
+            maximized: false,
             services,
             registry: boot.registry,
             factories,
@@ -830,6 +836,15 @@ impl HyperStackApp {
     }
 
     /// Factory id of the active tab.
+    /// Whether the tab in front shows a row of inner tabs, one of which
+    /// can be maximized to the window (FEAT-0198). A main tab cannot.
+    fn can_maximize(&self) -> bool {
+        self.tabs
+            .active
+            .and_then(|a| self.tabs.tabs.iter().find(|t| t.id == a))
+            .is_some_and(|t| !(t.home && t.tool.home_is_dashboard()) && t.tool.inner_tabs())
+    }
+
     fn active_factory(&self) -> Option<String> {
         self.tabs
             .active
@@ -1653,6 +1668,12 @@ impl HyperStackApp {
             "palette.everywhere" => self.palette.toggle(PaletteMode::Everywhere),
             "view.sidebar" => self.sidebar_open = !self.sidebar_open,
             "view.dock" => self.dock_open = !self.dock_open,
+            "view.maximize_tab" => match toggled_maximize(self.maximized, self.can_maximize()) {
+                Some(on) => self.maximized = on,
+                None => self
+                    .toasts
+                    .push(ToastLevel::Info, self.services.t("tab-maximize-none")),
+            },
             "terminal.new" => self.open_tool("terminal", None),
             "app.settings" => self.open_settings(None),
             "home.show" => self.select_group("home"),
@@ -2071,6 +2092,11 @@ impl HyperStackApp {
                         "view.dock",
                         "cmd-toggle-dock",
                         hs_ui::icons::ph::SQUARE_HALF_BOTTOM,
+                    ),
+                    (
+                        "view.maximize_tab",
+                        "cmd-maximize-tab",
+                        hs_ui::icons::MAXIMIZE,
                     ),
                     ("app.settings", "cmd-settings", hs_ui::icons::ph::GEAR),
                     ("app.shortcuts", "cmd-shortcuts", hs_ui::icons::ph::KEYBOARD),
@@ -3243,6 +3269,27 @@ impl HyperStackApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         let theme = self.theme.clone();
+                        // A maximized inner tab keeps the logo, Snip and
+                        // Read Aloud, and Restore beside them (FEAT-0198).
+                        if self.maximized {
+                            if hs_ui::form::icon_button(
+                                ui,
+                                &theme,
+                                hs_ui::icons::RESTORE,
+                                20.0,
+                                true,
+                            )
+                            .tip(s.t("tab-restore-tip"))
+                            .clicked()
+                            {
+                                self.maximized = false;
+                            }
+                            if s.settings.read().accessibility.tts_enabled {
+                                self.tts_menu(ui);
+                            }
+                            self.snip_menu(ui);
+                            return;
+                        }
                         if hs_ui::form::icon_button(ui, &theme, hs_ui::icons::SETTINGS, 20.0, false)
                             .tip(s.t("settings"))
                             .clicked()
@@ -3522,6 +3569,7 @@ impl HyperStackApp {
             duplicate: s.t("tab-duplicate"),
             duplicate_blocked: s.t("tab-duplicate-blocked"),
             copy_path: s.t("editor-copy-path"),
+            maximize: String::new(),
         };
         let activity_title = |id: &str| -> String {
             self.factories
@@ -3560,6 +3608,7 @@ impl HyperStackApp {
             compact: false,
             show_new_tab: shows_new_tab(self.group.as_deref()),
             height: Some(height),
+            maximize: None,
         };
         let r = strip.show(ui, &views);
         if let Some(id) = r.activated {
@@ -3635,7 +3684,7 @@ impl HyperStackApp {
                         }
                     }
                 }
-                TabMenuAction::CopyPath => {}
+                TabMenuAction::CopyPath | TabMenuAction::Maximize => {}
                 TabMenuAction::Pin => self.pin_tab(id, true, &s),
                 TabMenuAction::Unpin => {
                     let is_settings = self
@@ -5165,6 +5214,14 @@ impl eframe::App for HyperStackApp {
             }
         }
 
+        // An inner tab that has the window (FEAT-0198): only where the
+        // tab in front still shows inner tabs - going to a tab without
+        // them gives the window back.
+        if self.maximized && !self.can_maximize() {
+            self.maximized = false;
+        }
+        let maximized = self.maximized;
+        hs_ui::tabs::set_maximized(ctx, maximized);
         egui::Panel::top("hs-top")
             .exact_size(TOP_BAR_HEIGHT)
             .resizable(false)
@@ -5181,19 +5238,23 @@ impl eframe::App for HyperStackApp {
         // pane's own column, which is where the buttons that act on the
         // pane belong, and which lets the rail and the sidebar start a
         // row higher (owner's requirement, 2026-10-25).
-        egui::Panel::top("hs-banner")
-            .resizable(false)
-            .show(root, |ui| self.env_banner(ui));
+        if !maximized {
+            egui::Panel::top("hs-banner")
+                .resizable(false)
+                .show(root, |ui| self.env_banner(ui));
+        }
         let rail_w = if self.services.settings.read().appearance.rail_labels {
             RAIL_WIDTH_LABELS
         } else {
             RAIL_WIDTH
         };
-        egui::Panel::left("hs-rail")
-            .exact_size(rail_w)
-            .resizable(false)
-            .show(root, |ui| self.rail(ui));
-        if self.sidebar_open {
+        if !maximized {
+            egui::Panel::left("hs-rail")
+                .exact_size(rail_w)
+                .resizable(false)
+                .show(root, |ui| self.rail(ui));
+        }
+        if self.sidebar_open && !maximized {
             // Each activity keeps its own width (its own egui panel id, so
             // egui's remembered size is per activity too); one not yet
             // dragged starts at the shared default.
@@ -5261,16 +5322,18 @@ impl eframe::App for HyperStackApp {
         // and skipped entirely when the tab has no toolbar, or an empty
         // strip would sit above a dashboard. The status bar below has
         // been the work pane's width for the same reason.
-        if self.has_toolbar() {
+        if self.has_toolbar() && !maximized {
             egui::Panel::top("hs-toolbar")
                 .resizable(false)
                 .show(root, |ui| self.toolbar(ui));
         }
-        egui::Panel::bottom("hs-status")
-            .exact_size(32.0)
-            .resizable(false)
-            .show(root, |ui| self.status_bar(ui));
-        if self.dock_open {
+        if !maximized {
+            egui::Panel::bottom("hs-status")
+                .exact_size(32.0)
+                .resizable(false)
+                .show(root, |ui| self.status_bar(ui));
+        }
+        if self.dock_open && !maximized {
             let h = self.services.settings.read().appearance.dock_height;
             let logs = self.logging.buffer.clone();
             let max_h = (root.available_height() * 0.6).clamp(100.0, 600.0);
@@ -6346,12 +6409,56 @@ fn shows_saved_item(shown: &str, deleted: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
+/// What Maximize Tab does (FEAT-0198): an inner tab takes the window only
+/// where the tab in front shows inner tabs, and the window is given back
+/// from anywhere. `None` when there is nothing to maximize.
+fn toggled_maximize(maximized: bool, inner_tabs: bool) -> Option<bool> {
+    match (maximized, inner_tabs) {
+        (true, _) => Some(false),
+        (false, true) => Some(true),
+        (false, false) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         loading_text, logo_bytes, next_on_rail, notification_popup_should_close, rail_order,
-        shows_saved_item,
+        shows_saved_item, toggled_maximize,
     };
+
+    /// FEAT-0198: only an inner tab is maximized - a main tab of an
+    /// activity without inner tabs is not - and Restore always works.
+    #[test]
+    fn only_an_inner_tab_is_maximized_and_restore_always_works() {
+        assert_eq!(toggled_maximize(false, true), Some(true));
+        assert_eq!(toggled_maximize(false, false), None);
+        assert_eq!(toggled_maximize(true, true), Some(false));
+        assert_eq!(toggled_maximize(true, false), Some(false));
+    }
+
+    /// FEAT-0198: a maximized inner tab leaves the window's own chrome
+    /// out. Each of these panels is shown only when nothing is maximized.
+    #[test]
+    fn a_maximized_tab_hides_the_shells_own_panels() {
+        let src = include_str!("app.rs");
+        let frame = region(
+            src,
+            "hs_ui::tabs::set_maximized(ctx, maximized);",
+            "fn top_bar(",
+        );
+        for panel in ["hs-banner", "hs-rail", "hs-toolbar", "hs-status", "hs-dock"] {
+            let at = frame
+                .find(&format!("(\"{panel}\")"))
+                .unwrap_or_else(|| panic!("{panel} is drawn in the frame"));
+            let before = &frame[..at];
+            let guard = before.rfind("if ").map(|i| &before[i..]).unwrap_or("");
+            assert!(
+                guard.contains("!maximized"),
+                "{panel} is left out while a tab is maximized: {guard}"
+            );
+        }
+    }
 
     /// The text of `src` from `from` up to the next `to`.
     fn region<'a>(src: &'a str, from: &str, to: &str) -> &'a str {

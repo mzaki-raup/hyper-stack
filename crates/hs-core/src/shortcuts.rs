@@ -210,6 +210,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("palette.quick_open", "Ctrl+P"),
     ("view.sidebar", "Ctrl+B"),
     ("view.dock", "Ctrl+J"),
+    ("view.maximize_tab", "Ctrl+Alt+F11"),
     ("terminal.new", "Ctrl+Shift+`"),
     ("terminal.find", "Ctrl+Shift+F"),
     ("env.switch", "Ctrl+Shift+E"),

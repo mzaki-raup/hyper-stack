@@ -151,7 +151,7 @@ Refs: BUG-0003
 
 ```
 Version : v0.24.8
-Features : FEAT-0197
+Features : FEAT-0198
 Bugs : BUG-0182
 Change Request : CR-0124
 ```
@@ -169,10 +169,21 @@ Change Request : CR-0124
 - **Cause:** a go-to is only sent to a server that has said it is ready (`Lsp::client_for`); before that the request returned without a word. A Java server takes from half a minute to minutes to start on a real project
 - **Scope:** F12, Ctrl+click, Ctrl+Alt+click, References, Show Usages, Go to Implementation and Go to Type Declaration, asked of a file whose server was started and is neither ready nor failed (`lsp::is_starting`), show an Info toast naming the server (`editor-lsp-wait`). The three that already said "not available for this file" say this instead
 - **Assumed:** the request is not kept and sent when the server is ready - the user asks again; rename, format, hover and completion are unchanged; a server that is ready but still indexing answers as before
-- [ ] Test: `a_server_that_is_starting_is_one_to_wait_for`
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: `a_server_that_is_starting_is_one_to_wait_for`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App:
 - [ ] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0198 · Shell: an inner tab can be maximized to the window
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md §2.6
+- **Branch:** batch/v0.24.8
+- **Source:** the owner, 2026-12-26: "Can you make all sub inner tab in Editor, Browser, Database, etc, can be maximize to the screen? It only remain the apps title bar, row bar of the main hyperstack apps title with logo, Snip, read aloud only. Sub taskbar list, work pane (hide the activity sidebar, folder/project column). Other need to be hide. […] double click on the sub taskbar or each sub tab have context menu […] restore back […] with button beside the read aloud or any shortcut key"; then, asked: both rows of tabs stay; the toolbar and the foot panels are hidden; "this only apply to activities that have inner sub tab, not all. Main tab cannot maximize"
+- **Scope:** the four activities that draw a row of inner tabs with `hs_ui::tabs::TabStrip` - Editor (files), Database (queries and designers), Browser (pages), Git (a host's repositories). `TabStrip::maximize` adds the double-click (a tab or the row's empty part) and the menu's Maximize Tab / Restore Window; `Tool::inner_tabs` says a tab has them; the shell keeps `maximized`, runs `view.maximize_tab` (palette, Ctrl+Alt+F11, rebindable), leaves out the banner, rail, sidebar, header band and toolbar, status bar and dock, and draws only the logo, Snip, Read Aloud and Restore in the bar. Each tool leaves out its own columns, bars and panels (spec §2.6's table)
+- **Assumed:** the rows of view switches other activities draw (Redis, API Client, Queue, Automation, Identity, Email, Analytics) are not tabs and are not maximized; maximized is not kept across a restart; going to a tab without inner tabs restores the window; the Markdown preview and a query's results are content and stay; the Browser's own status line and a docked inspector stay; Ctrl+Alt+F11 was free (F11 is Step Into)
+- [x] Test: `an_inner_strip_offers_maximize_and_the_window_strip_does_not` · `only_an_inner_tab_is_maximized_and_restore_always_works` · `a_maximized_tab_hides_the_shells_own_panels`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App:
+- [ ] Docs: spec · ui.md · README · CHANGELOG · CHECKLIST · screenshots
 
 ---
 

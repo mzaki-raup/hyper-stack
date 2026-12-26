@@ -584,15 +584,15 @@ Change Request : CR-0125
 
 ### FEAT-0206 · API: GraphQL body, introspection and schema explorer
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §4, §11
+- **State:** Completed · **Spec:** docs/tools/api-client.md §4, §11
 - **Branch:** batch/v0.25.0
 - **Scope:** a GraphQL body kind: a query editor and a variables editor, sent as the JSON GraphQL takes; Fetch Schema runs the introspection query and caches the schema per endpoint; a schema explorer column (types, fields, arguments, descriptions, filtered by a search field) that can be hidden; errors in the response's `errors` shown as such. Postman's `graphql` body mode imports and exports as this kind instead of plain JSON.
-- [ ] Spec first: the body's saved shape, the schema's cache and its Refresh, the explorer, what completion in the query editor is left for later
-- [ ] `BodyKind::GraphQl`, the editors, introspection as a Job, the explorer (`hs_ui::tree`), the Postman mapping
-- [ ] Test: the body sent for a query with variables; a recorded introspection answer into the explorer's tree; a server with introspection off says so; the Postman round trip
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a public or bench GraphQL endpoint: schema fetched, explored, a query with variables sent, an error shown; the tab through *Checking a screen*
-- [ ] Docs: spec · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the body's saved shape, the schema's cache and its Refresh, the explorer, what completion in the query editor is left for later — 2026-12-26: the addendum in docs/tools/api-client.md, with what is not there yet: colours in the query, completion, subscriptions
+- [x] `BodyKind::GraphQl`, the editors, introspection as a Job, the explorer (`hs_ui::tree`), the Postman mapping — `graphql.rs` and `gql_tab.rs`; `TreeNode::icon_tint` gives a tree's glyph its kind's colour
+- [x] Test: the body sent for a query with variables; a recorded introspection answer into the explorer's tree; a server with introspection off says so; the Postman round trip — 3 in `graphql::tests` (the introspection answer is a hand-made one), `postman::tests::a_graphql_body_makes_the_round_trip`, and `a_graphql_request_shows_its_schema_and_its_errors`, which also checks that nothing is drawn over the response in a low window (it fails with the layout before). The heading of the variables being drawn over in a very low pane was not reproduced in a test; that fix was seen in the app only. A server with introspection off: seen in the app, and its messages by `errors_say_where`; no test sends to one
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, with `--locked`: fmt, clippy, deny, the self-test, 2,689 tests in 133 result sets, all passed
+- [x] App: `--data-dir` on a scratch folder — a public or bench GraphQL endpoint: schema fetched, explored, a query with variables sent, an error shown; the tab through *Checking a screen* — 2026-12-26, debug build, a small local server made for this (not a public endpoint): schema fetched and refreshed, types and fields opened, a field picked and its type opened; a query sent with its variables, read in the server's log; an error of the server above the response; a server with introspection off reported in its own words; no answer's text in any file of the data folder. 1736x900, the window's least size: two overlaps found and fixed there. Not looked at: tooltips, Cancel while fetching
+- [x] Docs: spec · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS — spec, README (text and `api-graphql.png`), CHANGELOG, CHECKLIST, GOTCHAS
 
 ### BUG-0184 · API: History keeps a sent URL with its vault secrets in the clear
 

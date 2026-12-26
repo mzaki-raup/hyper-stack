@@ -27,10 +27,12 @@ pub enum BodyKind {
     Form,
     Multipart,
     Binary,
+    #[serde(rename = "graphql")]
+    GraphQl,
 }
 
 impl BodyKind {
-    pub const ALL: [BodyKind; 7] = [
+    pub const ALL: [BodyKind; 8] = [
         BodyKind::None,
         BodyKind::Json,
         BodyKind::Text,
@@ -38,6 +40,7 @@ impl BodyKind {
         BodyKind::Form,
         BodyKind::Multipart,
         BodyKind::Binary,
+        BodyKind::GraphQl,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -48,11 +51,12 @@ impl BodyKind {
             BodyKind::Form => "Form",
             BodyKind::Multipart => "Multipart",
             BodyKind::Binary => "Binary File",
+            BodyKind::GraphQl => "GraphQL",
         }
     }
     pub fn content_type(self) -> Option<&'static str> {
         match self {
-            BodyKind::Json => Some("application/json"),
+            BodyKind::Json | BodyKind::GraphQl => Some("application/json"),
             BodyKind::Text => Some("text/plain"),
             BodyKind::Xml => Some("application/xml"),
             BodyKind::Form => Some("application/x-www-form-urlencoded"),
@@ -65,8 +69,12 @@ impl BodyKind {
 #[serde(default)]
 pub struct Body {
     pub kind: BodyKind,
-    /// JSON, text or XML.
+    /// JSON, text, XML or a GraphQL query.
     pub text: String,
+    /// A GraphQL query's variables, a JSON object as typed; left out of
+    /// the file while empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub variables: String,
     /// Form and multipart fields. A multipart row whose `description` starts
     /// with `file:` sends the file at that path.
     pub form: Vec<Kv>,

@@ -292,7 +292,7 @@ store that already exists.
 | Editor: run/debug/language features (Zed-inspired) | Completed | Run (F5); LSP client (`hs-lsp`, 2026-10-15): completion, hover, diagnostics/Problems, definition, references, rename, format; DAP client (`hs-dap`, 2026-10-16): configurations, breakpoints, stepping, variables, call stack, console; both with an adapter/server table in Settings. Conditional breakpoints, watches and code actions are later requests |
 | Database cell viewer previews pictures and documents | Completed | `hs_core::sniff` |
 | Devtools: Jasypt, JWT, Firebase tokens, PKI messages, hashes, Base64 | Completed | `tool-devtools`, 19 unit tests with known answers |
-| API client (Postman-like, import/export, JavaScript scripts, variables, auth, snippets, libraries) | Completed (P0 + scripts) | `tool-api` on Boa; runner, OAuth 2, WebSocket/GraphQL pending |
+| API client (Postman-like, import/export, JavaScript scripts, variables, auth, snippets, libraries) | Completed (P0 + scripts) | `tool-api` on Boa; runner, WebSocket, Server-Sent Events and GraphQL since batch v0.25.0; OAuth 2 pending |
 | Graphics tool with AI assistant | Completed | `tool-graphics`; AI enhancement through a provider pending |
 | Browser with ad/script blocking, inspect, forced dark, per-workspace tabs, Shift+click links | Completed (Windows) | `tool-browser` + `browser_host` (WebView2); other platforms pending |
 | Print/snip of web, Markdown, console, code, query and result, S3 listing | Completed | Snip (PNG) and Print… (HTML) for every tool; Redis has no tool yet |
@@ -822,7 +822,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | API: client certificates per host (FEAT-0203) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
 | API: WebSocket requests (FEAT-0204) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
 | API: Server-Sent Events requests (FEAT-0205) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
-| API: GraphQL body, introspection and schema explorer (FEAT-0206) | Pending | |
+| API: GraphQL body, introspection and schema explorer (FEAT-0206) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet. The query has no colours yet |
 | API: History keeps a sent URL with its vault secrets in the clear (BUG-0184) | Completed | 2026-12-26 on `batch/v0.25.0`: reproduced, fixed (the escaped form too), gate and app check done; the batch is not merged yet |
 | API: a send that fails shows an error icon and no reason (BUG-0185) | Completed | 2026-12-26 on `batch/v0.25.0`: reproduced, fixed, gate and app check done; the batch is not merged yet |
 | API: a refused client certificate always says so (BUG-0186) | Completed | 2026-12-26 on `batch/v0.25.0`: found and fixed; the batch is not merged yet |

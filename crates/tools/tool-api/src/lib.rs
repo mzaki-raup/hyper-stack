@@ -12,6 +12,8 @@ pub mod client;
 pub mod cookies;
 mod cookies_tab;
 pub mod env_export;
+mod gql_tab;
+pub mod graphql;
 pub mod importers;
 pub mod model;
 pub(crate) mod plan;
@@ -160,6 +162,8 @@ pub struct Outcome {
     /// (BUG-0128). Taken by the viewer; `None` after that and for a send
     /// that failed.
     pub(crate) shown: Option<ui::BodyShown>,
+    /// What a GraphQL answer's `errors` say.
+    pub(crate) gql_errors: Vec<String>,
 }
 
 /// The level each script log line names, for its colour (CR-0077).
@@ -211,6 +215,8 @@ pub struct ApiTool {
     pub(crate) last: Option<Outcome>,
     /// The socket of a WebSocket request, its conversation and composer.
     pub(crate) ws: ws_tab::WsView,
+    /// The Body tab's schema explorer.
+    pub(crate) gql: gql_tab::GqlView,
     pub(crate) body_view: ui::BodyEditor,
     pub(crate) resp_view: ui::ResponseView,
     pub(crate) rename: Option<(String, String)>,
@@ -330,6 +336,7 @@ impl ApiTool {
             pending: None,
             last: None,
             ws: Default::default(),
+            gql: Default::default(),
             body_view: ui::BodyEditor::new(s),
             resp_view: ui::ResponseView::new(s),
             rename: None,
@@ -875,6 +882,7 @@ impl ApiTool {
                     changes: Vec::new(),
                     scopes,
                     shown: None,
+                    gql_errors: Vec::new(),
                 });
                 return;
             }
@@ -896,6 +904,7 @@ impl ApiTool {
         self.apply_changes(s, &pre_changes, cx);
         self.sent_title = format!("{} {}", prepared.method, prepared.url);
         let req_name = self.request.name.clone();
+        let gql = self.request.body.kind == BodyKind::GraphQl;
         let pending: Pending = Arc::new(Mutex::new(None));
         let out = pending.clone();
         let waker = s.runtime.waker();
@@ -925,6 +934,7 @@ impl ApiTool {
                 changes: Vec::new(),
                 scopes: scopes.clone(),
                 shown: None,
+                gql_errors: Vec::new(),
             };
             // An event stream has no finished answer to test: its head
             // goes to History, and its events to the conversation.
@@ -954,11 +964,17 @@ impl ApiTool {
                 Ok(ex) => {
                     let read = tokio::task::spawn_blocking(move || {
                         let shown = ui::BodyShown::of(&ex);
-                        (ex, shown)
+                        let errors = if gql {
+                            graphql::errors(&serde_json::from_slice(&ex.body).unwrap_or_default())
+                        } else {
+                            Vec::new()
+                        };
+                        (ex, shown, errors)
                     })
                     .await;
                     match read {
-                        Ok((ex, shown)) => {
+                        Ok((ex, shown, errors)) => {
+                            outcome.gql_errors = errors;
                             outcome.exchange = Ok(ex);
                             outcome.shown = Some(shown);
                         }
@@ -1541,6 +1557,7 @@ impl Tool for ApiTool {
             c("api.new_ws", "API: New WebSocket Request", None),
             c("api.ws_disconnect", "API: Disconnect WebSocket", None),
             c("api.sse_stop", "API: Stop Event Stream", None),
+            c("api.fetch_schema", "API: Fetch GraphQL Schema", None),
             c(
                 "api.import",
                 "API: Import Postman Collection or Environment…",
@@ -1581,6 +1598,13 @@ impl Tool for ApiTool {
             "api.ws_disconnect" => {
                 if self.ws.is_live() {
                     self.ws.disconnect();
+                }
+                true
+            }
+            "api.fetch_schema" => {
+                if self.request.body.kind == BodyKind::GraphQl {
+                    self.set_req_tab(2);
+                    self.fetch_schema(cx.services);
                 }
                 true
             }

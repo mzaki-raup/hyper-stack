@@ -566,6 +566,36 @@ one Settings names for its host.
 - **The runner** does not follow a stream: the request fails with a
   sentence.
 
+## Addendum (2026-12-26): GraphQL (FEAT-0206)
+
+- **The body.** A kind of its own beside JSON: the query in the body
+  editor, its variables in a field under it. Saved
+  as `"kind": "graphql"` with the query in `text` and the variables, as
+  typed, in `variables`. Sent as `{"query": …, "variables": …}` with
+  `application/json`; empty variables are left out, and ones that are not
+  a JSON object stop the send with the reason. `{{variables}}` work in
+  both. Choosing the kind turns a GET into a POST.
+- **The schema.** Fetch Schema sends the introspection query to the
+  request's URL with its headers, authentication, cookies, proxy and
+  certificate, as a Job with Cancel; no script runs. It only reads, so a
+  protected environment does not ask. The answer is kept in memory for the
+  environment and URL as written, for every tab, until the app closes;
+  Refresh Schema asks again. A server with introspection off is reported
+  with its own errors.
+- **The explorer** is a column left of the query that the Schema toggle
+  hides: the root types first, then the rest by name, each opening to its
+  fields, arguments and values. The filter finds a type by its name or a
+  field's. The picked row's signature, deprecation and description are
+  under the tree, with the way to its type.
+- **Errors.** A GraphQL server answers errors with a 200: the messages of
+  the answer's `errors`, with their path, stand above the response, the
+  first five of them.
+- **Postman** collections import and export the `graphql` body as this
+  kind; it was plain JSON before.
+- **Not yet:** the query's colours (the editor's grammars have no GraphQL),
+  completion and validation from the schema, an operation picker, building a query by ticking fields, subscriptions, a schema
+  kept on disk.
+
 ## Addendum (2026-10-17): drag to reorder, at every level
 
 The sidebar is a tree, so reordering happens **within a level**: a request

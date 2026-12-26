@@ -241,6 +241,23 @@ impl Plan<'_> {
         self.resolved(s, &req, &self.effective_auth(), scopes)
     }
 
+    /// The question for a GraphQL endpoint's schema, sent as the request
+    /// is but with no script run.
+    pub(crate) fn prepare_introspection(
+        &self,
+        s: &Services,
+        scopes: &Scopes,
+    ) -> Result<Prepared, String> {
+        let mut req = self.request.clone();
+        req.method = "POST".into();
+        req.body = crate::model::Body {
+            kind: BodyKind::Json,
+            text: crate::graphql::introspection_body(),
+            ..Default::default()
+        };
+        self.resolved(s, &req, &self.effective_auth(), scopes)
+    }
+
     /// `req` with its variables, authentication and client in place.
     fn resolved(
         &self,
@@ -340,6 +357,14 @@ impl Plan<'_> {
             BodyKind::Json | BodyKind::Text | BodyKind::Xml => BodyData::Text {
                 content_type: req.body.kind.content_type().unwrap_or("text/plain").into(),
                 text: resolve(s, scopes, &req.body.text, &mut missing),
+            },
+            BodyKind::GraphQl => BodyData::Text {
+                content_type: "application/json".into(),
+                text: crate::graphql::body(
+                    &resolve(s, scopes, &req.body.text, &mut missing),
+                    &resolve(s, scopes, &req.body.variables, &mut missing),
+                )
+                .map_err(|e| s.i18n.t_args("api-gql-bad-variables", &[("detail", &e)]))?,
             },
             BodyKind::Form => BodyData::Form(
                 req.body

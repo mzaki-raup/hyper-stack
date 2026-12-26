@@ -34,7 +34,7 @@ pub fn system_prompt(collections: &[Collection], request: &Request, location: &s
          - set_name {name}; set_method {method}; set_url {url}\n\
          - set_param {key, value, enabled?}; remove_param {key}\n\
          - set_header {key, value, enabled?}; remove_header {key}\n\
-         - set_body {kind: none|json|text|xml|form|multipart|binary, text?, form?: [{key, value}]}\n\
+         - set_body {kind: none|json|text|xml|form|multipart|binary|graphql (text is the query), text?, form?: [{key, value}]}\n\
          - set_auth {kind: inherit|none|basic|bearer|api_key, username?, password?, token?, key?, value?, add_to?: header|query}\n\
          - set_script {phase: pre|post, code, append?} (JavaScript with the `pm` API)\n\
          - set_docs {text} (Markdown)\n\
@@ -388,6 +388,7 @@ fn body_kind(s: &str) -> Option<BodyKind> {
         "form" | "urlencoded" | "x-www-form-urlencoded" => BodyKind::Form,
         "multipart" | "form-data" => BodyKind::Multipart,
         "binary" | "file" => BodyKind::Binary,
+        "graphql" => BodyKind::GraphQl,
         _ => return None,
     })
 }

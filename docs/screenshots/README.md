@@ -68,6 +68,8 @@ with one request against a JSON file served on the loopback address.
   a local echo server, with saved messages and a picked message.
 - `api-events.png` - new (FEAT-0205): an event stream from a local server,
   with a picked event.
+- `api-graphql.png` - new (FEAT-0206): a GraphQL request against a local
+  server, its schema fetched and a field picked.
 
 ## 2026-12-25: the Debug button's list and its Edit Configurations (batch v0.24.5)
 

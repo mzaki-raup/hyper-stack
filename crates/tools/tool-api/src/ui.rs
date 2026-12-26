@@ -57,6 +57,7 @@ impl BodyEditor {
         self.view.set_language(languages::by_extension(match kind {
             BodyKind::Json => "json",
             BodyKind::Xml => "xml",
+            BodyKind::GraphQl => "graphql",
             _ => "txt",
         }));
     }
@@ -79,7 +80,7 @@ impl BodyEditor {
     pub fn version(&self) -> u64 {
         self.buf.version()
     }
-    fn show(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, theme: &Theme) {
         let ed = EditorTheme::for_theme(theme);
         self.view.show(ui, &mut self.buf, &mut self.cursors, &ed);
     }
@@ -2098,6 +2099,10 @@ fn body_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
                 && t.request.body.kind != k
             {
                 t.request.body.kind = k;
+                // GraphQL is asked by POST; a GET carries no body.
+                if k == BodyKind::GraphQl && t.request.method == "GET" {
+                    t.request.method = "POST".into();
+                }
                 let text = t.body_view.text();
                 // Switching to JSON or XML lays out what is there.
                 t.body_view.set_text_pretty(&text, k);
@@ -2112,6 +2117,7 @@ fn body_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
             let ext = match t.request.body.kind {
                 BodyKind::Json => "json",
                 BodyKind::Xml => "xml",
+                BodyKind::GraphQl => "graphql",
                 _ => "txt",
             };
             let name = format!("{}.{ext}", hs_core::download::safe_name(&t.request.name));
@@ -2163,6 +2169,7 @@ fn body_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
             });
             t.request.body.text = t.body_view.text();
         }
+        BodyKind::GraphQl => crate::gql_tab::body(t, ui, s, theme),
         BodyKind::Form => kv_table(ui, theme, s, &mut t.request.body.form, "form"),
         BodyKind::Multipart => {
             kv_table(ui, theme, s, &mut t.request.body.form, "multipart");
@@ -2557,6 +2564,29 @@ fn response_panel(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Them
                     ui.colored_label(theme.error, s.t("api-script-error"));
                 }
             });
+            // A GraphQL server answers its errors with a 200.
+            if !last.gql_errors.is_empty() {
+                let shown = last.gql_errors.iter().take(5);
+                for e in shown {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("{} {e}", hs_ui::icons::ERROR))
+                                .color(theme.error),
+                        )
+                        .wrap(),
+                    );
+                }
+                let more = last.gql_errors.len().saturating_sub(5);
+                if more > 0 {
+                    form::hint(
+                        ui,
+                        theme,
+                        &s.i18n
+                            .t_args("api-gql-more-errors", &[("count", &more.to_string())]),
+                    );
+                }
+                ui.add_space(form::PANE_GAP);
+            }
             let cookies = ex
                 .headers
                 .iter()

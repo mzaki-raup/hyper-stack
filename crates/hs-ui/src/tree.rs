@@ -54,6 +54,8 @@ pub struct TreeNode {
     /// Colour for the label and badge instead of the default (Git status
     /// in the editor's project tree).
     pub tint: Option<egui::Color32>,
+    /// Colour for a glyph icon instead of the default: its item's kind's.
+    pub icon_tint: Option<egui::Color32>,
 }
 
 impl TreeNode {
@@ -70,6 +72,7 @@ impl TreeNode {
             leaf: true,
             badge: None,
             tint: None,
+            icon_tint: None,
         }
     }
     pub fn branch(
@@ -86,6 +89,7 @@ impl TreeNode {
             leaf: false,
             badge: None,
             tint: None,
+            icon_tint: None,
         }
     }
 }
@@ -217,7 +221,8 @@ fn show_node(
         selected,
         r.hovered(),
     );
-    paint_row_icon(ui, x0, rect.center().y, &node.icon, theme.text_muted);
+    let glyph_colour = node.icon_tint.unwrap_or(theme.text_muted);
+    paint_row_icon(ui, x0, rect.center().y, &node.icon, glyph_colour);
     let label_rect = ui.painter().text(
         egui::pos2(x0 + LABEL_X, rect.center().y),
         Align2::LEFT_CENTER,

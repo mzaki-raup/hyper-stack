@@ -641,6 +641,132 @@ fn an_event_stream_is_shown_as_it_comes_and_stop_hangs_up() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// FEAT-0206: a GraphQL body goes out as the JSON a server takes, Fetch
+/// Schema fills the explorer, and an error in a 200 is said.
+#[test]
+fn a_graphql_request_shows_its_schema_and_its_errors() {
+    use hs_core::tool::Tool;
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+
+    let tmp = std::env::temp_dir().join(format!("hs-api-gql-{}", hs_core::new_id()));
+    let paths = DataDir::resolve(Some(&tmp)).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/graphql", listener.local_addr().unwrap());
+    let asked: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let log = asked.clone();
+    std::thread::spawn(move || {
+        for tcp in listener.incoming() {
+            let mut tcp = tcp.unwrap();
+            // The whole request: its head, then as many bytes as it says.
+            let mut got = Vec::new();
+            let body = loop {
+                let mut part = [0u8; 4096];
+                let n = tcp.read(&mut part).unwrap();
+                got.extend_from_slice(&part[..n]);
+                let text = String::from_utf8_lossy(&got).into_owned();
+                let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                    continue;
+                };
+                let length: usize = head
+                    .lines()
+                    .filter_map(|l| l.split_once(':'))
+                    .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+                    .and_then(|(_, v)| v.trim().parse().ok())
+                    .unwrap_or(0);
+                if body.len() >= length {
+                    break body.to_string();
+                }
+            };
+            let answer = if body.contains("__schema") {
+                r#"{"data":{"__schema":{"queryType":{"name":"Query"},"types":[
+                    {"kind":"OBJECT","name":"Query","fields":[]},
+                    {"kind":"OBJECT","name":"Shipment","fields":[]}]}}}"#
+            } else {
+                r#"{"data":null,"errors":[{"message":"no such order","path":["order"]}]}"#
+            };
+            log.lock().unwrap().push(body);
+            let _ = write!(
+                tcp,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                answer.len()
+            );
+        }
+    });
+
+    let mut h = open_tab(s, &url);
+    {
+        let st = h.state_mut();
+        let mut cx = ToolContext {
+            services: st.services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut st.actions,
+            is_home: false,
+        };
+        let block = r#"{"actions":[{"op":"set_body","kind":"graphql","text":"{ order { id } }"}]}"#;
+        let rep = st.tool.apply_assistant_block(block, &mut cx).unwrap();
+        assert_eq!(rep.errors, Vec::<String>::new());
+    }
+    let run = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>, id: &str| {
+        let st = h.state_mut();
+        let mut cx = ToolContext {
+            services: st.services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut st.actions,
+            is_home: false,
+        };
+        assert!(st.tool.run_command(id, &mut cx));
+    };
+    let until = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>, wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            h.step();
+            let texts = painted_texts(h);
+            if texts.iter().any(|t| t.contains(wanted)) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "no {wanted:?}: {texts:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    run(&mut h, "api.fetch_schema");
+    until(&mut h, "Shipment");
+    run(&mut h, "api.send");
+    until(&mut h, "order: no such order");
+    let sent: serde_json::Value =
+        serde_json::from_str(asked.lock().unwrap().last().unwrap()).unwrap();
+    assert_eq!(sent, serde_json::json!({"query": "{ order { id } }"}));
+    // In a low window nothing of the body is drawn over the response: a
+    // panel in egui sets a clip area of its own, past the pane's.
+    h.set_size(egui::vec2(1400.0, 560.0));
+    h.run_steps(5);
+    let place = |wanted: &str| {
+        h.output()
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text().contains(wanted) => {
+                    Some((t.pos.y, c.clip_rect))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{wanted:?} is not drawn"))
+    };
+    let (_, clip) = place("Variables (JSON)");
+    let body_ends = clip.bottom();
+    let (response, _) = place("Console");
+    assert!(
+        body_ends <= response,
+        "the body is drawn to {body_ends}, over the response at {response}"
+    );
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// BUG-0128: a response of 16 MB is taken in without holding the window.
 /// Its bytes were copied, turned into text, laid out as JSON and made
 /// into the viewer's buffer on the frame it arrived - 225 ms for 12 MB in

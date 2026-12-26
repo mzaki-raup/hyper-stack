@@ -656,11 +656,22 @@ pub fn secret_field(
 
 /// A multi-line code field that fills the width.
 pub fn code_field(ui: &mut egui::Ui, value: &mut String, rows: usize) -> egui::Response {
+    let width = ui.available_width().min(FIELD_MAX_WIDTH + 170.0);
+    code_field_width(ui, value, rows, width)
+}
+
+/// [`code_field`] at a width the caller sets, for one that fills its pane.
+pub fn code_field_width(
+    ui: &mut egui::Ui,
+    value: &mut String,
+    rows: usize,
+    width: f32,
+) -> egui::Response {
     let out = egui::TextEdit::multiline(value)
         .code_editor()
         .margin(FIELD_MARGIN)
         .desired_rows(rows)
-        .desired_width(ui.available_width().min(FIELD_MAX_WIDTH + 170.0))
+        .desired_width(width)
         .show(ui);
     crate::varpeek::text_edit_tip(&out, value);
     out.response.response

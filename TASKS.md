@@ -158,12 +158,12 @@ Change Request : CR-0124
 
 ---
 
-## v0.24.8 — In-Progress
+## v0.24.8 — Done 2026-12-26
 
 > The owner, 2026-12-26: "Why is in editor, ctrl+click does nothing in earlier open the apps, but its working after a few minutes?", then "Add the message".
 
 ### BUG-0182 · Editor: Ctrl+click does nothing, and says nothing, while the language server is still starting
-- **State:** In-Progress · **Spec:** docs/tools/editor.md §11
+- **State:** Completed · **Spec:** docs/tools/editor.md §11
 - **Branch:** batch/v0.24.8
 - **Source:** the owner, 2026-12-26: Ctrl+click did nothing for the first minutes after the app opened, and worked later
 - **Cause:** a go-to is only sent to a server that has said it is ready (`Lsp::client_for`); before that the request returned without a word. A Java server takes from half a minute to minutes to start on a real project
@@ -171,19 +171,19 @@ Change Request : CR-0124
 - **Assumed:** the request is not kept and sent when the server is ready - the user asks again; rename, format, hover and completion are unchanged; a server that is ready but still indexing answers as before
 - [x] Test: `a_server_that_is_starting_is_one_to_wait_for`
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App:
-- [ ] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] App: 2026-12-26, scratch data, Java project `target/demo/shop`: F12 two seconds after opening the project showed the toast "jdtls is still starting. Try again when the status bar shows it is ready."; after the status bar showed jdtls ready, F12 went to the declaration as before
+- [x] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
 
 ### FEAT-0198 · Shell: an inner tab can be maximized to the window
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md §2.6
+- **State:** Completed · **Spec:** docs/04-ui-design.md §2.6
 - **Branch:** batch/v0.24.8
 - **Source:** the owner, 2026-12-26: "Can you make all sub inner tab in Editor, Browser, Database, etc, can be maximize to the screen? It only remain the apps title bar, row bar of the main hyperstack apps title with logo, Snip, read aloud only. Sub taskbar list, work pane (hide the activity sidebar, folder/project column). Other need to be hide. […] double click on the sub taskbar or each sub tab have context menu […] restore back […] with button beside the read aloud or any shortcut key"; then, asked: both rows of tabs stay; the toolbar and the foot panels are hidden; "this only apply to activities that have inner sub tab, not all. Main tab cannot maximize"; and, seeing it: "when maximize sub tab, hide the main outer tab row" "in maximize state, add snip to current tab only, without the other tab showing" and "the new snip maybe can rename to snip workpane. It will hide the tab of other open tab. If Snip the tab, it will snip current tab's tab with workpane and with other tab's tab"
 - **Scope:** the four activities that draw a row of inner tabs with `hs_ui::tabs::TabStrip` - Editor (files), Database (queries and designers), Browser (pages), Git (a host's repositories). `TabStrip::maximize` adds the double-click (a tab or the row's empty part) and the menu's Maximize Tab / Restore Window; `Tool::inner_tabs` says a tab has them; the shell keeps `maximized`, runs `view.maximize_tab` (palette, Ctrl+Alt+F11, rebindable), leaves out the row of main tabs, the banner, rail, sidebar, header band and toolbar, status bar and dock, and draws only the logo, Snip, Read Aloud and Restore in the bar. Each tool leaves out its own columns, bars and panels (spec §2.6's table)
 - **Assumed:** the rows of view switches other activities draw (Redis, API Client, Queue, Automation, Identity, Email, Analytics) are not tabs and are not maximized; maximized is not kept across a restart; going to a tab without inner tabs restores the window; the Markdown preview and a query's results are content and stay; the Browser's own status line and a docked inspector stay; Ctrl+Alt+F11 was free (F11 is Step Into)
 - [x] Test: `an_inner_strip_offers_maximize_and_the_window_strip_does_not` · `only_an_inner_tab_is_maximized_and_restore_always_works` · `a_maximized_tab_hides_the_shells_own_panels` · `a_maximized_tab_being_snipped_is_alone_in_its_row` · `only_snip_work_pane_hides_the_other_tabs`
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App:
-- [ ] Docs: spec · ui.md · README · CHANGELOG · CHECKLIST · screenshots
+- [x] App: 2026-12-26, scratch data, 1736x900. Editor: a double-click on a file tab, Maximize Tab in its menu, Ctrl+Alt+F11 and the Restore button each maximize or restore; maximized shows the logo, Snip and Restore in the bar (Read Aloud is off in the scratch settings), the row of file tabs and the code, and no main tabs, rail, sidebar, toolbars, project column or status bar. Snip Work Pane (menu, and Ctrl+Alt+Shift+S) gave Nightly.java alone in its row, both in the normal window (with the project column) and maximized; Snip This Tab maximized gave all three file tabs. Browser: a double-click on the page tab maximized it, the address bar and sidebar gone. Database home (no inner tabs): Ctrl+Alt+F11 gave the toast "This tab has no inner tabs to maximize." and the camera menu had no Snip Work Pane. Not seen on screen: a Database connection's query tabs and a Git host (the scratch data has neither), a narrow window, and the shortcut while the keyboard is in a Browser page (the web view keeps the keys, as for every shortcut)
+- [x] Docs: spec · ui.md · README · CHANGELOG · CHECKLIST · screenshots
 
 ---
 

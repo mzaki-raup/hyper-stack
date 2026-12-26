@@ -934,6 +934,10 @@ the shortcut brings the window back. On such a tab the camera menu also
 has **Snip Work Pane** (Ctrl+Alt+Shift+S), which takes the tab in front
 and its work with the other open inner tabs left out of the picture.
 
+| A maximized inner tab | Snip Work Pane |
+|---|---|
+| ![A maximized Editor tab](docs/screenshots/shell-maximized-tab.png) | ![Snip Work Pane: the tab in front alone](docs/screenshots/shell-snip-work-pane.png) |
+
 **Appearance** offers 29 colour schemes, each checked for readable
 contrast: HyperStack Dark and Light, Ayu, Catppuccin (Mocha, Macchiato,
 Latte), Dracula, Everforest, GitHub, Gruvbox, Kanagawa, Material

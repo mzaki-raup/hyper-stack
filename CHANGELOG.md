@@ -11,7 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Changed: Editor - with the Log Level at Debug, every request, response and event of a debug session is written to the log by its name, sequence number, thread and reason, never its values, so a stop nobody asked for can be told from a step that was sent (CR-0124)
+- (nothing yet)
+
+## 0.185.0 — 2026-12-26
+
+### Added
+
+- The debugger's requests, responses and events in the log at debug level (a261de29)
 
 ## 0.184.0 — 2026-12-25
 

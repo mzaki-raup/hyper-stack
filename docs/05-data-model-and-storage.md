@@ -459,3 +459,16 @@ removed when the setting's Remove is pressed. A request's file gains
 written only when it differs from the default, so files saved before
 are unchanged. The rules are in `docs/tools/api-client.md` (the addendum
 of the same date).
+
+## Addendum (2026-12-26): the API Client's cookie jar (FEAT-0202)
+
+`<workspace>/api/cookies.json` is an index and holds no cookie:
+`{"<environment id>": "secret:<ulid>"}`, with `none` for the jar of no
+environment. Each named vault entry (label *API Client cookies: <the
+environment's name>*) holds one jar as JSON, the cookies that have an
+expiry and have not passed it. Clear Cookies deletes the entry and its
+line of the index. `settings.toml` gains `[api] cookies` (default
+`true`), and a request's `settings` gains `no_cookies`, written only
+when set. An environment that is deleted leaves its jar's entry in the
+vault; nothing reads it again. The rules are in
+`docs/tools/api-client.md` (the addendum of the same date).

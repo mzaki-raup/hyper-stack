@@ -445,6 +445,10 @@ pub async fn run(
             }
         }
     }
+    // The cookies the run was given, stored once for the whole run.
+    if let Err(e) = crate::cookies::active(s).0.flush() {
+        tracing::warn!("the cookie jar could not be stored: {e}");
+    }
     report.millis = began.elapsed().as_millis() as u64;
     report
 }

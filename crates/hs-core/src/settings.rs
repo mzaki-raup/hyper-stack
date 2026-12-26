@@ -144,10 +144,22 @@ impl Default for Idm {
 }
 
 /// Settings → API Client (docs/tools/api-client.md, the proxy addendum).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Api {
     pub proxy: ApiProxy,
+    /// Send the cookies responses set, and keep them (the cookie
+    /// addendum). Off: no request sends or keeps one.
+    pub cookies: bool,
+}
+
+impl Default for Api {
+    fn default() -> Self {
+        Self {
+            proxy: ApiProxy::default(),
+            cookies: true,
+        }
+    }
 }
 
 /// Which proxy the API Client's requests go through.

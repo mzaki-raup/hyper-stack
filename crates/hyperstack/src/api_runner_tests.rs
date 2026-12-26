@@ -3,7 +3,7 @@
 //! the order, what one request's script hands the next, a data file's
 //! rows, stopping, cancelling, the protected environment and what a report
 //! may not hold. The proxy (FEAT-0201) is tried the same way, since a run
-//! sends through the path Send does.
+//! sends through the path Send does, and so is the cookie jar (FEAT-0202).
 
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -734,5 +734,258 @@ fn a_vault_secret_sent_in_a_url_is_not_written_to_the_report() {
         Vec::<std::path::PathBuf>::new(),
         "the secret is in no file of the data folder"
     );
+    let _ = std::fs::remove_dir_all(&b.tmp);
+}
+
+/// What a cookie server was asked: the path, and the `Cookie` header it
+/// came with (empty for none).
+type Asked = Arc<Mutex<Vec<(String, String)>>>;
+
+/// The value `/signin` sets, which no file may hold.
+const SID: &str = "c00kie-v4lue-not-for-disk";
+
+/// A server that sets cookies: `/signin` sets `sid` for an hour, `/hop`
+/// sets `hop` and redirects to `/landed`, and every other path answers
+/// `{}`. Returns its port.
+fn cookie_server() -> (u16, Asked) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked: Asked = Arc::default();
+    let log = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let log = log.clone();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                if reader.read_line(&mut first).unwrap_or(0) == 0 {
+                    return;
+                }
+                let mut cookie = String::new();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let line = line.trim_end();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if line.to_ascii_lowercase().starts_with("cookie:") {
+                        cookie = line[7..].trim().to_string();
+                    }
+                }
+                let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+                let (status, extra) = match path.as_str() {
+                    "/signin" => (
+                        "200 OK",
+                        format!("Set-Cookie: sid={SID}; Max-Age=3600; Path=/\r\n"),
+                    ),
+                    "/hop" => (
+                        "302 Found",
+                        "Set-Cookie: hop=1; Max-Age=3600; Path=/\r\nLocation: /landed\r\n"
+                            .to_string(),
+                    ),
+                    _ => ("200 OK", String::new()),
+                };
+                log.lock().unwrap().push((path, cookie));
+                let head = format!(
+                    "HTTP/1.1 {status}\r\n{extra}Content-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                );
+                let _ = stream.write_all(head.as_bytes());
+            });
+        }
+    });
+    (port, asked)
+}
+
+/// The cookies of a `Cookie` header, by name: the jar promises which
+/// cookies are sent, not their order.
+fn cookies_of(header: &str) -> Vec<&str> {
+    let mut cookies: Vec<&str> = header.split("; ").filter(|c| !c.is_empty()).collect();
+    cookies.sort_unstable();
+    cookies
+}
+
+/// Every file under `dir` that holds `needle`.
+fn files_holding(dir: &std::path::Path, needle: &[u8]) -> Vec<std::path::PathBuf> {
+    let mut hits = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            hits.extend(files_holding(&p, needle));
+        } else if let Ok(bytes) = std::fs::read(&p)
+            && bytes.windows(needle.len()).any(|w| w == needle)
+        {
+            hits.push(p);
+        }
+    }
+    hits
+}
+
+/// FEAT-0202: a cookie one request's response sets - a redirect's too -
+/// is sent by the next request to that host and to no other, is stored
+/// in the vault and in no file, and Clear empties what is stored.
+#[test]
+fn a_cookie_set_by_one_request_is_sent_by_the_next_and_kept_in_the_vault() {
+    use secrecy::SecretString;
+    let (port, asked) = cookie_server();
+    let base = format!("http://127.0.0.1:{port}");
+    let b = bench("cookies");
+    let s = &b.boot.services;
+    s.secrets
+        .initialize(&SecretString::from("master-for-a-test".to_string()))
+        .unwrap();
+
+    let items = vec![
+        Item::Request(request("Sign In", "GET", "{{base}}/signin")),
+        Item::Request(request("Hop", "GET", "{{base}}/hop")),
+        Item::Request(request("Orders", "GET", "{{base}}/orders")),
+        // The same server by another name is another host.
+        Item::Request(request(
+            "Elsewhere",
+            "GET",
+            &format!("http://localhost:{port}/elsewhere"),
+        )),
+    ];
+    let report = b.run(&b.input(collection(&base, items), Options::default()));
+    for row in &report.rows {
+        assert_eq!(row.error, "", "{}", row.name);
+    }
+    {
+        let asked = asked.lock().unwrap();
+        let cookie = |path: &str| {
+            let (_, c) = asked.iter().find(|(p, _)| p == path).unwrap();
+            cookies_of(c).join("; ")
+        };
+        assert_eq!(cookie("/signin"), "");
+        assert_eq!(cookie("/hop"), format!("sid={SID}"));
+        // The redirect's own cookie is there for where it leads.
+        assert_eq!(cookie("/landed"), format!("hop=1; sid={SID}"));
+        assert_eq!(cookie("/orders"), format!("hop=1; sid={SID}"));
+        assert_eq!(cookie("/elsewhere"), "");
+    }
+
+    // The run stored the jar: the index names a vault entry, and the
+    // value is in no file, the report's included.
+    runner::save_report(&runner::reports_dir(&b.tmp), &report).unwrap();
+    let jar = tool_api::cookies::active(s).0;
+    let index = std::fs::read_to_string(&jar.id().index).unwrap();
+    assert!(index.contains("secret:"), "{index}");
+    assert_eq!(
+        files_holding(&b.tmp, SID.as_bytes()),
+        Vec::<std::path::PathBuf>::new(),
+        "the cookie's value is in no file of the data folder"
+    );
+    let labels = |s: &hs_core::Services| -> Vec<String> {
+        let mut labels: Vec<String> = s.secrets.list().unwrap().into_iter().map(|e| e.1).collect();
+        labels.sort();
+        labels
+    };
+    assert_eq!(labels(s), ["API Client cookies"]);
+
+    // Clear Cookies: nothing is sent, and nothing is left stored.
+    jar.clear().unwrap();
+    assert_eq!(labels(s), Vec::<String>::new());
+    let index = std::fs::read_to_string(&jar.id().index).unwrap();
+    assert!(!index.contains("secret:"), "{index}");
+    asked.lock().unwrap().clear();
+    let after = vec![Item::Request(request("Orders", "GET", "{{base}}/orders"))];
+    b.run(&b.input(collection(&base, after), Options::default()));
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [("/orders".to_string(), String::new())]
+    );
+    let _ = std::fs::remove_dir_all(&b.tmp);
+}
+
+/// Each environment has a jar of its own, and no environment has one too.
+#[test]
+fn the_cookie_jar_is_the_active_environments_own() {
+    let (port, asked) = cookie_server();
+    let base = format!("http://127.0.0.1:{port}");
+    let b = bench("cookie-envs");
+    let s = &b.boot.services;
+    let mut ids = Vec::new();
+    for name in ["Staging", "Production"] {
+        let env = hs_core::environments::Environment {
+            name: name.into(),
+            ..Default::default()
+        };
+        ids.push(env.id.clone());
+        s.environments.write().upsert(env).unwrap();
+    }
+    let run = |path: &str| {
+        let items = vec![Item::Request(request(
+            "One",
+            "GET",
+            &format!("{{{{base}}}}{path}"),
+        ))];
+        let report = b.run(&b.input(collection(&base, items), Options::default()));
+        assert_eq!(report.rows[0].error, "");
+        asked.lock().unwrap().pop().unwrap().1
+    };
+
+    s.environments.write().active = Some(ids[0].clone());
+    run("/signin");
+    assert_eq!(run("/orders"), format!("sid={SID}"));
+    // Production was never signed in to, and neither was no environment.
+    s.environments.write().active = Some(ids[1].clone());
+    assert_eq!(run("/orders"), "");
+    s.environments.write().active = None;
+    assert_eq!(run("/orders"), "");
+    // Back in Staging the cookie is still there.
+    s.environments.write().active = Some(ids[0].clone());
+    assert_eq!(run("/orders"), format!("sid={SID}"));
+    let _ = std::fs::remove_dir_all(&b.tmp);
+}
+
+/// With cookies off - for one request, or in Settings - nothing is sent
+/// from the jar and nothing a response sets is kept.
+#[test]
+fn a_request_or_the_settings_can_leave_the_cookie_jar_out() {
+    let (port, asked) = cookie_server();
+    let base = format!("http://127.0.0.1:{port}");
+    let b = bench("cookie-off");
+    let s = &b.boot.services;
+    let run = |items: Vec<Item>| {
+        asked.lock().unwrap().clear();
+        let report = b.run(&b.input(collection(&base, items), Options::default()));
+        for row in &report.rows {
+            assert_eq!(row.error, "", "{}", row.name);
+        }
+        let asked = asked.lock().unwrap();
+        asked.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>()
+    };
+    let plain = |name: &str, path: &str| request(name, "GET", &format!("{{{{base}}}}{path}"));
+    let without = |name: &str, path: &str| {
+        let mut r = plain(name, path);
+        r.settings.no_cookies = true;
+        r
+    };
+
+    // A request with cookies off keeps none of what its response sets…
+    let sent = run(vec![
+        Item::Request(without("Sign In", "/signin")),
+        Item::Request(plain("Orders", "/orders")),
+    ]);
+    assert_eq!(sent, ["", ""]);
+    // …and sends none of what another request's kept.
+    let sent = run(vec![
+        Item::Request(plain("Sign In", "/signin")),
+        Item::Request(without("Quiet", "/orders")),
+        Item::Request(plain("Orders", "/orders")),
+    ]);
+    assert_eq!(sent, [String::new(), String::new(), format!("sid={SID}")]);
+
+    // Off in Settings: no request sends one, though the jar still has it.
+    s.settings.write().api.cookies = false;
+    let sent = run(vec![Item::Request(plain("Orders", "/orders"))]);
+    assert_eq!(sent, [""]);
+    s.settings.write().api.cookies = true;
+    let sent = run(vec![Item::Request(plain("Orders", "/orders"))]);
+    assert_eq!(sent, [format!("sid={SID}")]);
     let _ = std::fs::remove_dir_all(&b.tmp);
 }

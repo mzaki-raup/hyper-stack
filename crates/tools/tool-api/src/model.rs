@@ -173,6 +173,8 @@ pub struct RequestSettings {
     /// The proxy when `proxy` is [`ProxyChoice::Custom`]; takes
     /// `{{variables}}`.
     pub proxy_url: String,
+    /// Send no cookies from the jar and keep none the response sets.
+    pub no_cookies: bool,
 }
 
 impl RequestSettings {

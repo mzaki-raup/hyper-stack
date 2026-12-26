@@ -56,6 +56,11 @@ with one request against a JSON file served on the loopback address.
   proxy set to Custom - the URL, the user, the password shown as stored
   in the vault with its Remove button, and the No Proxy field with its
   hint. The proxy was a small script on the loopback address.
+- `api-cookies.png` - new (FEAT-0202): the Cookies tab after a sign-in
+  against a small script on the loopback address - two cookies of the
+  Scratch environment, one with an expiry and HttpOnly, one for the
+  session, Show Values ticked and the first row picked. The values are
+  the script's own.
 
 ## 2026-12-25: the Debug button's list and its Edit Configurations (batch v0.24.5)
 

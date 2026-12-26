@@ -45,6 +45,9 @@ impl std::fmt::Debug for ProxySpec {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct ClientSpec {
     pub proxy: ProxySpec,
+    /// The jar the client sends cookies from and keeps them in; `None`
+    /// for a client that does neither.
+    pub cookies: Option<crate::cookies::JarHandle>,
 }
 
 /// Why a client could not be made. [`ClientError::key`] and
@@ -160,6 +163,9 @@ fn build(spec: &ClientSpec) -> Result<reqwest::Client, ClientError> {
             builder = builder.proxy(proxy);
         }
     }
+    if let Some(jar) = &spec.cookies {
+        builder = builder.cookie_provider(jar.0.clone());
+    }
     builder
         .build()
         .map_err(|e| ClientError::Build(e.to_string()))
@@ -185,6 +191,7 @@ mod tests {
                 password: password.into(),
                 no_proxy: String::new(),
             },
+            cookies: None,
         }
     }
 

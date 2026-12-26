@@ -442,7 +442,9 @@ pub(crate) fn client_spec(
             }
         }
     };
-    Ok(ClientSpec { proxy })
+    let cookies = (s.settings.read().api.cookies && !req.settings.no_cookies)
+        .then(|| crate::cookies::active(s));
+    Ok(ClientSpec { proxy, cookies })
 }
 
 /// The variables a send starts from: the globals, the collection's own

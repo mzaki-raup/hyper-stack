@@ -10334,8 +10334,21 @@ fn api(
             form::row_hint(ui, theme, &s.t("settings-api-proxy-no-proxy-hint"));
         });
     });
-    if proxy != before {
-        s.settings.write().api.proxy = proxy;
+    let was_on = s.settings.read().api.cookies;
+    let mut cookies = was_on;
+    form::section(ui, theme, &s.t("settings-api-cookies"), |ui| {
+        form::field_grid(ui, "settings-api-cookies", |ui| {
+            form::label(ui, &s.t("settings-api-cookies-on"));
+            ui.checkbox(&mut cookies, "");
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("settings-api-cookies-hint"));
+        });
+    });
+    if proxy != before || cookies != was_on {
+        let mut settings = s.settings.write();
+        settings.api.proxy = proxy;
+        settings.api.cookies = cookies;
+        drop(settings);
         effects.push(SettingsEffect::SettingsChanged);
     }
 }

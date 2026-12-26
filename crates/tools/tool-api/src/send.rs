@@ -423,6 +423,13 @@ pub async fn send_prepared(p: &Prepared) -> Result<Exchange, String> {
     let client = crate::client::shared()
         .get(&p.client)
         .map_err(|e| e.to_string())?;
+    // What is stored of the jar, read once; a jar that cannot be read is
+    // one with nothing stored, and the send goes on.
+    if let Some(jar) = &p.client.cookies
+        && let Err(e) = jar.0.load()
+    {
+        tracing::warn!("the stored cookie jar could not be read: {e}");
+    }
     send(&client, p).await
 }
 

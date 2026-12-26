@@ -530,17 +530,18 @@ Change Request : CR-0125
 
 ### FEAT-0202 · API: the cookie jar
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §4, §5, §14
+- **State:** Completed · **Spec:** docs/tools/api-client.md §4, §5, §14
 - **Branch:** batch/v0.25.0
 - **Depends on:** FEAT-0201
 - **Scope:** cookies a response sets are kept per workspace and environment and sent with later requests they match (domain, path, secure, expiry); kept across restarts with their values in the vault's care, not plaintext; a Cookies manager (a `DataTable` by domain, Remove, Clear behind a confirmation); a switch per request and in Settings to send none.
-- [ ] Spec first: the jar's scope, what is stored and how, the manager, the switches
-- [ ] ADR if a cookie-store crate is added; `cargo deny check`
-- [ ] The jar on the cached client, its store, the manager, the switches
-- [ ] Test: a cookie set by one request is sent by the next and not to another domain or after it expires; the jar is per environment; a cookie's value is not in the data folder as plaintext (grep); Clear empties what is stored
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a sign-in that sets a cookie, a request that needs it, restart, the manager, Clear
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the jar's scope, what is stored and how, the manager, the switches — 2026-12-26: the addendum "the cookie jar" in docs/tools/api-client.md; docs/05 and docs/06 addenda
+- [x] ADR if a cookie-store crate is added; `cargo deny check` — ADR-041: `cookie_store` 0.22 (the version `reqwest` itself uses) behind `reqwest`'s `cookies` feature, with `publicsuffix` and `psl-types`; `cargo deny check` advisories, bans, licences and sources ok
+- [x] The jar on the cached client, its store, the manager, the switches — `tool_api::cookies` (`Jar`, a `reqwest` cookie provider; `JarHandle` in `ClientSpec`), `cookies_tab` (the Cookies tab, `api://cookies`, the sidebar's Cookies button, *API: Manage Cookies*), `settings.api.cookies`, a request's `settings.no_cookies`
+- [x] Test: a cookie set by one request is sent by the next and not to another domain or after it expires; the jar is per environment; a cookie's value is not in the data folder as plaintext (grep); Clear empties what is stored — 3 socket tests in `crates/hyperstack/src/api_runner_tests.rs` (sent by the next request and after a redirect, not to the same server by another host name, stored with no value in any file, Clear leaves no vault entry; a jar per environment and for none; the two switches) and 5 in `cookies::tests` (host, domain, path and Secure; expiry; stored and read back by a new jar; a locked vault; Remove and Clear), 1 in `cookies_tab::tests` (a covered value)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, with `--locked`, all exit 0 (133 test binaries)
+- [x] App: `--data-dir` on a scratch folder — a sign-in that sets a cookie, a request that needs it, restart, the manager, Clear — 2026-12-26, debug build, a script server on the loopback address. Vault locked: Sign In set two cookies, Orders was sent both, the Cookies tab listed them under its locked-vault notice, and no `cookies.json` was written. Unlocked: the jar was stored (the index holds one `secret:` reference; the value is in no file of the data folder), at the next send in the first build and on the unlock itself after the fix below. Show Values uncovered the values; Remove from the row's right-click menu asked and took the cookie out. After a restart and unlock the stored cookie was listed again (covered) and sent; Hop's redirect cookie was sent on to where it led; a request with No Cookies for This Request ticked sent none; Clear Cookies asked, emptied the table and left the index empty, and Orders then sent none. Settings → API Client shows the Cookies card under Proxy, labels and controls in line. Fixed from this check: Show Values was a toggle shorter than the buttons beside it (now a checkbox on the row's middle line); the jar was only stored at the next send after an unlock (now also when the Cookies tab reads it). **Not checked in the app** (tests only): Send and Keep Cookies turned off, a second environment's jar, a cookie's expiry passing, a narrow window (the window's minimum is 1720 wide)
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS — spec (the addendum, §0, §4), ADR-041, docs/05, docs/06, README (text and `api-cookies.png`), CHANGELOG, CHECKLIST; no GOTCHAS entry
+- **Notes:** a cookie without an expiry is not stored and ends with the app. Deleting an environment leaves its jar's vault entry behind (ADR-041). The jar hands cookies out in no fixed order; two of the new tests first compared a fixed order and were corrected to compare them sorted before anything else was built on them.
 
 ### FEAT-0203 · API: client certificates per host
 

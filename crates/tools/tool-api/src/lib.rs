@@ -9,6 +9,8 @@
 pub mod assertions;
 pub mod assist;
 pub mod client;
+pub mod cookies;
+mod cookies_tab;
 pub mod env_export;
 pub mod importers;
 pub mod model;
@@ -52,6 +54,9 @@ pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
 /// The API Client's colour in the rail, on its dashboard, on its request
 /// tabs and in their header band: one value, which the shell's
 /// `activity_colour("api")` reads too, so the two cannot drift.
+/// What opens the Cookies tab.
+pub(crate) const COOKIES_URI: &str = "api://cookies";
+
 pub const ACTIVITY_COLOUR: egui::Color32 = egui::Color32::from_rgb(0xfb, 0xbf, 0x24);
 
 pub struct ApiFactory;
@@ -129,6 +134,8 @@ pub(crate) enum TabMode {
         collection: String,
         folder: Option<String>,
     },
+    /// The cookie jar's manager.
+    Cookies,
 }
 
 /// The outcome of a send: the exchange or the error, plus what the scripts
@@ -231,6 +238,7 @@ pub struct ApiTool {
     pub(crate) manage_page: ui::ManagePage,
     /// A Runner tab's options, run and results.
     pub(crate) runner: runner_tab::RunnerView,
+    pub(crate) cookies: cookies_tab::CookiesView,
 }
 
 /// Cheap fingerprint of everything the assistant context is built from.
@@ -334,6 +342,7 @@ impl ApiTool {
             assistant_key: None,
             manage_page: ui::ManagePage::General,
             runner: Default::default(),
+            cookies: Default::default(),
             state,
         };
         // Reopen the saved request, else the draft.
@@ -854,6 +863,12 @@ impl ApiTool {
         let p2 = prepared.clone();
         let task = s.runtime.spawn(async move {
             let exchange = send::send_prepared(&p2).await;
+            // What the response set, kept for the next start.
+            if let Some(jar) = &p2.client.cookies
+                && let Err(e) = jar.0.flush()
+            {
+                tracing::warn!("the cookie jar could not be stored: {e}");
+            }
             let mut outcome = Outcome {
                 exchange,
                 prepared: Some(p2.clone()),
@@ -1195,6 +1210,7 @@ impl Tool for ApiTool {
                     .map(|c| Cow::Owned(format!("Run - {}", c.name)))
                     .unwrap_or(Cow::Borrowed("Run Collection"));
             }
+            TabMode::Cookies => return Cow::Borrowed("Cookies"),
             TabMode::Request => {}
         }
         if self.request.name.is_empty() {
@@ -1233,6 +1249,7 @@ impl Tool for ApiTool {
             TabMode::Manage(_) => Some(hs_ui::icons::ph::GEAR_SIX),
             TabMode::Library(_) => Some(hs_ui::icons::ph::PACKAGE),
             TabMode::Runner { .. } => Some(hs_ui::icons::ph::PLAY),
+            TabMode::Cookies => Some(hs_ui::icons::ph::COOKIE),
             TabMode::Request => None,
         }
     }
@@ -1285,6 +1302,10 @@ impl Tool for ApiTool {
             }
             TabMode::Runner { collection, folder } => {
                 runner_tab::show(self, &collection, folder.as_deref(), ui, cx, &theme);
+                return;
+            }
+            TabMode::Cookies => {
+                cookies_tab::show(self, ui, cx, &theme);
                 return;
             }
             TabMode::Request => {}
@@ -1469,6 +1490,7 @@ impl Tool for ApiTool {
                 "API: Run Collection",
                 Some("api.run_collection"),
             ),
+            c("api.cookies", "API: Manage Cookies", None),
             c("api.ai", "AI: Toggle Assistant", None),
         ]
     }
@@ -1501,6 +1523,16 @@ impl Tool for ApiTool {
             }
             "api.ai" => {
                 self.assistant.toggle("API client");
+                true
+            }
+            "api.cookies" => {
+                cx.open(
+                    "api",
+                    Some(OpenRequest::File {
+                        uri: COOKIES_URI.to_string(),
+                        line: None,
+                    }),
+                );
                 true
             }
             "api.run_collection" => {
@@ -1566,6 +1598,7 @@ impl Tool for ApiTool {
             TabMode::Library(id) => Some(library_item(id)),
             TabMode::Manage(cid) => Some(collection_item(cid)),
             TabMode::Runner { collection, .. } => Some(collection_item(collection)),
+            TabMode::Cookies => None,
             TabMode::Request => match (&self.state.collection, &self.state.request_id) {
                 (Some(c), Some(r)) => Some(request_item(c, r)),
                 _ => None,
@@ -1580,6 +1613,7 @@ impl Tool for ApiTool {
             TabMode::Runner { collection, folder } => {
                 return Some(run_uri(collection, folder.as_deref()));
             }
+            TabMode::Cookies => return Some(COOKIES_URI.to_string()),
             TabMode::Request => {}
         }
         match (&self.state.collection, &self.state.request_id) {
@@ -1607,6 +1641,10 @@ impl Tool for ApiTool {
                 // A library editor or a collection's management page takes
                 // the whole tab; ids are ulids, so these words cannot be
                 // mistaken for a collection id.
+                if rest == "cookies" {
+                    self.state.mode = TabMode::Cookies;
+                    return true;
+                }
                 if let Some(id) = rest.strip_prefix("library/") {
                     self.state.mode = TabMode::Library(id.to_string());
                     return true;

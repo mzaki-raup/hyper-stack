@@ -106,7 +106,7 @@ checks the grant, the Basic client credentials and the cache.
 
 Not yet: the OAuth 2 authorization-code flow and digest auth, `api`
 connections (§14), WebSocket/SSE/GraphQL/gRPC,
-cookie jar and client certificates, response diff,
+client certificates, response diff,
 `pm.sendRequest`.
 
 ## 1. Purpose
@@ -171,7 +171,8 @@ See the file format in [05-data-model-and-storage.md](../05-data-model-and-stora
   S3 signer - done), NTLM (P2), mTLS client cert per connection.
 - **Settings** per request: follow redirects, timeout, retries, SSL verify
   (flagged), HTTP version, proxy override, send cookies.
-  Built so far: the proxy override (FEAT-0201, see the addendum).
+  Built so far: the proxy override (FEAT-0201) and send cookies
+  (FEAT-0202); see their addenda.
 - **Docs**: Markdown description rendered in a tab; used by export.
 
 ## 5. Sending
@@ -407,6 +408,50 @@ cache keeps the sixteen most recent and drops the rest. Send, the runner
 and the token request of OAuth 2.0 all go through it. A proxy that
 cannot be used (a URL that is not one, a scheme other than http or
 https) fails the send with the reason, before anything is sent.
+
+## Addendum (2026-12-26): the cookie jar (FEAT-0202)
+
+Built 2026-12-26.
+
+**The jar.** There is one jar per workspace and environment, and one for
+no environment: a sign-in against Staging is not sent to Production's
+hosts by name alone, and is not there after the environment is switched.
+A cookie a response sets - the last response's and every redirect's on
+the way to it - is kept, and sent with later requests it matches: the
+host or its domain, the path, `Secure` only over https, and not after it
+expires. A request that has a `Cookie` header of its own sends that
+header as typed and the jar adds nothing to it.
+
+**What is stored.** Cookies that have an expiry (`Expires` or `Max-Age`)
+are kept across restarts: an environment's whole jar is one entry of the
+vault, and `<workspace>/api/cookies.json` holds only which entry belongs
+to which environment (`{"<environment id>": "secret:<ulid>"}`). No
+cookie's value is written anywhere else. A cookie without an expiry (a
+session cookie) lasts until the app closes, as in a browser. With the
+vault locked the jar works for the session: what is stored is read, and
+what changed is written, at the first send after the vault is unlocked,
+or when the Cookies tab is opened.
+A run of the collection runner writes once, when it ends.
+
+**The Cookies tab** (the sidebar's **Cookies** button, or *API: Manage
+Cookies* in the palette) shows the active environment's jar: a table of
+Domain, Name, Value, Path, Expires and Flags (Secure, HttpOnly). Values
+are covered until **Show Values** is ticked. **Remove** takes the
+picked cookie out (also in the row's right-click menu); **Clear
+Cookies** empties the jar and what is stored of it, behind a
+confirmation. While the stored jar cannot be read or cleared because the
+vault is locked, the tab says so.
+
+**The switches.** Settings → API Client → Cookies → *Send and Keep
+Cookies* (on by default; `[api] cookies` in `settings.toml`) turns the
+jar off for every request. A request's Settings tab has *No Cookies for
+This Request* (`settings.no_cookies` in its file, written only when
+set): the request sends none from the jar and keeps none its response
+sets.
+
+**The client cache.** The jar is part of the `ClientSpec`, so requests
+of one environment share a client and its jar, and a request with
+cookies off uses a client that has none.
 
 ## Addendum (2026-10-17): drag to reorder, at every level
 

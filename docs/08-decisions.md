@@ -1678,3 +1678,58 @@ ADR-004), and every crate passing `cargo deny`.
   are mapped from `CqlValue` by the tool's own code (dates through
   `hs_ui::datefield`, decimals and varints from their bytes), so
   `chrono-04`, `num-bigint-04` and `bigdecimal-04` stay off.
+
+## ADR-041 · The API Client's cookie jar: reqwest's cookie hook with `cookie_store`, stored as one vault entry per environment
+
+**Date** 2026-12-26 · **Status** accepted · **Ledger** FEAT-0202 ·
+**Spec** `docs/tools/api-client.md` (the cookie jar addendum).
+
+**Context.** The API Client is to keep the cookies responses set and
+send them with later requests they match, per workspace and
+environment, across restarts, with no value in plaintext on disk
+(docs/06). A send follows redirects inside `reqwest`, so a cookie set by
+a redirect's response is never seen by the code that sent the request.
+
+**Options.**
+
+| Option | For | Against |
+|---|---|---|
+| **`reqwest`'s `cookies` feature with our own `CookieStore` provider over the `cookie_store` crate** | the client asks the jar on every hop, so a redirect's cookie is kept and sent on to where it leads; `cookie_store` is the RFC 6265 matching `reqwest`'s own default jar uses (domain, path, Secure, expiry) and reads and writes JSON; MIT or Apache-2.0 | three crates new to the tree (`cookie_store`, `publicsuffix`, `psl-types`); feature unification turns `cookies` on for every `reqwest` in the build |
+| `reqwest`'s default jar (`cookie_store(true)`) | no code of ours | it cannot be listed, cleared or saved: no manager, nothing across a restart |
+| Our own matching, adding `Cookie` before a send and reading `Set-Cookie` after it | no new crate | it never sees a redirect hop, and it is the RFC's matching rules written again |
+
+**Decision.**
+
+- `cookie_store = "0.22"` in `[workspace.dependencies]`, the version
+  `reqwest` 0.13 itself depends on, so one copy is built; `tool-api`
+  alone names it and turns `reqwest`'s `cookies` feature on. A client
+  sends and keeps cookies only when it was built with a provider, and
+  only the API Client's clients are (`tool_api::client::build`); every
+  other `reqwest` client in the app behaves as before.
+- `tool_api::cookies::Jar` implements `reqwest::cookie::CookieStore`.
+  There is one per workspace and environment, and it is part of the
+  `ClientSpec` (the spec's proxy addendum), so requests of one
+  environment share a client and a jar.
+- **Storage is the vault.** `cookie_store`'s JSON of the persistent,
+  unexpired cookies is one vault entry per jar; the workspace's
+  `api/cookies.json` maps environment to `secret:<ulid>`. It is written
+  after a send and once after a run, only when it differs from what was
+  last written, and never while the vault is locked.
+- No public suffix list is loaded (`publicsuffix` comes with
+  `cookie_store`'s defaults, which `reqwest` asks for): a response may
+  set a cookie for a public suffix such as `com`. The jar belongs to
+  one user's own requests in one environment, so the cross-site
+  tracking that the list prevents in a browser does not arise; the
+  Cookies tab shows every cookie and its domain.
+
+**Checked.** `cargo deny check` with the three crates: advisories, bans,
+licences and sources ok (2026-12-26). `cargo tree -i cookie_store`:
+`reqwest` and `tool-api` only.
+
+**Consequences.**
+
+- A cookie without an expiry is not stored and ends with the app, as in
+  a browser: a sign-in that rests on one is made again after a restart.
+- Deleting an environment leaves its jar's vault entry behind.
+- The order of the cookies in a `Cookie` header is not fixed (the jar is
+  a hash map); tests compare them sorted.

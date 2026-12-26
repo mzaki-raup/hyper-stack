@@ -478,6 +478,8 @@ pub(crate) enum SideAction {
     NewFolder(String, Option<String>),
     /// Open the runner of a collection, or of one of its folders.
     Run(String, Option<String>),
+    /// Open the cookie jar's manager.
+    Cookies,
     Rename(String, String, String),
     Delete(String, Option<String>),
     Duplicate(String, String),
@@ -564,6 +566,12 @@ pub fn sidebar(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: 
         .clicked()
         {
             t.show_history = shown;
+        }
+        if form::button(ui, theme, ph::COOKIE, &s.t("api-cookies"))
+            .tip(s.t("api-cookies-tip"))
+            .clicked()
+        {
+            actions.push(SideAction::Cookies);
         }
     });
     ui.add(
@@ -914,6 +922,13 @@ pub(crate) fn apply_side_actions(t: &mut ApiTool, actions: Vec<SideAction>, cx: 
                 t.save_collection(&c, cx);
             }
             SideAction::Rename(c, id, name) => t.rename = Some((format!("{c}/{id}"), name)),
+            SideAction::Cookies => cx.open(
+                "api",
+                Some(hs_core::tool::OpenRequest::File {
+                    uri: crate::COOKIES_URI.to_string(),
+                    line: None,
+                }),
+            ),
             SideAction::Run(c, folder) => cx.open(
                 "api",
                 Some(hs_core::tool::OpenRequest::File {
@@ -1996,6 +2011,10 @@ fn settings_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme)
                 ProxyChoice::Custom => "api-req-proxy-custom-hint",
             }),
         );
+        form::label(ui, &s.t("api-req-no-cookies"));
+        ui.checkbox(&mut set.no_cookies, "");
+        ui.end_row();
+        form::row_hint(ui, theme, &s.t("api-req-no-cookies-hint"));
     });
 }
 

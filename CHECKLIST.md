@@ -816,13 +816,14 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Item | State | Notes |
 |---|---|---|
 | API: an assertions table per request (FEAT-0199) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
-| API: the collection runner with its report (FEAT-0200) | Pending | |
+| API: the collection runner with its report (FEAT-0200) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; Ctrl+F6, since the spec's Ctrl+Shift+R was taken; the batch is not merged yet |
 | API: a proxy, for the app and per request (FEAT-0201) | Pending | |
 | API: the cookie jar (FEAT-0202) | Pending | |
 | API: client certificates per host (FEAT-0203) | Pending | |
 | API: WebSocket requests (FEAT-0204) | Pending | |
 | API: Server-Sent Events requests (FEAT-0205) | Pending | |
 | API: GraphQL body, introspection and schema explorer (FEAT-0206) | Pending | |
+| API: History keeps a sent URL with its vault secrets in the clear (BUG-0184) | Pending | Found by reading the code during FEAT-0200; not reproduced yet |
 
 ### v0.26.0 — NoSQL depth (`batch/v0.26.0`)
 

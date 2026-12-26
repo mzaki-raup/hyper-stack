@@ -12,6 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 ## Unreleased
 
 - Added: API Client - an Assertions tab beside Scripts: a table of checks on the response (status, a header, a JSON path, the body, the response time, the size; equals, contains, matches a regex, less or greater than, exists, type, length) run with no script written, their results ahead of the scripts' in the Tests tab; `{{variables}}` resolve in them, and a collection exported to Postman carries them as `pm.test` calls (FEAT-0199)
+- Added: API Client - a collection runner: Run… on a collection or folder (Ctrl+F6, *Run Collection* in the palette) opens a Runner tab that sends its requests in order with their scripts and assertions, as a Job with progress and cancel; iterations, a delay, a CSV or JSON data file whose rows become variables, stop on the first failure; results arrive in a table with the picked request's tests, console and response beside it; the report is saved under the workspace's `reports/`, past runs open again and a report exports as an HTML page. In a protected environment the requests that write are skipped unless allowed, and no vault secret is written to a report (FEAT-0200)
 
 ## 0.186.1 — 2026-12-26
 

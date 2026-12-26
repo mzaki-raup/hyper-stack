@@ -3,6 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(test)]
+mod api_runner_tests;
+#[cfg(test)]
 mod api_tests;
 mod app;
 mod bootstrap;

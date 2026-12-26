@@ -152,7 +152,7 @@ Refs: BUG-0003
 ```
 Version : v0.30.0
 Features : FEAT-0229
-Bugs : BUG-0183
+Bugs : BUG-0184
 Change Request : CR-0125
 ```
 
@@ -503,16 +503,17 @@ Change Request : CR-0125
 
 ### FEAT-0200 · API: the collection runner with its report
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §9, §15
+- **State:** Completed · **Spec:** docs/tools/api-client.md §9, §15
 - **Branch:** batch/v0.25.0
 - **Depends on:** FEAT-0199
 - **Scope:** Run on a collection or folder: its requests in order with their scripts and assertions, as a Job with progress and cancel; iterations, a delay between requests, a CSV or JSON data file whose rows become variables, stop on the first failure. A Runner tab shows each request's result as it arrives and the totals; the report is saved under the workspace's `reports/` and can be exported. Ctrl+Shift+R. The command-line `hyperstack run` (P2 in the spec) is not in this item.
-- [ ] Spec first: the order, what a data row sets, what stops a run, the report's file, the tab
-- [ ] The run loop on the runtime over the existing send path, the Runner tab (`DataTable`, the picked row's request and response beside it), the saved report
-- [ ] Test: against a mock server over a real socket - order, variables set by one request used by the next, a data file's rows, stop on failure, cancel midway, the report's totals
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a collection run with a data file, a failing assertion, cancel; the report opened again; the tab through *Checking a screen*
-- [ ] Docs: spec · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the order, what a data row sets, what stops a run, the report's file, the tab — 2026-12-26: §9 rewritten, §15's key corrected
+- [x] The run loop on the runtime over the existing send path, the Runner tab (`DataTable`, the picked row's request and response beside it), the saved report — `plan.rs` (what Send and a run share, moved out of the tab), `runner.rs`, `runner_tab.rs`
+- [x] Test: against a mock server over a real socket - order, variables set by one request used by the next, a data file's rows, stop on failure, cancel midway, the report's totals — 7 tests in `crates/hyperstack/src/api_runner_tests.rs` (those, and a request that cannot be sent, the protected environment, and a vault secret sent in a URL that is in no file of the data folder afterwards); 6 unit tests in `runner::tests`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, all exit 0 (133 test binaries). The first run failed twice and both are fixed: clippy's type-complexity on one field, and `the_defaults_parse_and_do_not_collide` - see Notes. After the gate only the Runner tab's layout changed (the data file field's width, the Result heading's size): fmt, `cargo clippy -p tool-api --all-targets` and the build ran again, exit 0
+- [x] App: `--data-dir` on a scratch folder — a collection run with a data file, a failing assertion, cancel; the report opened again; the tab through *Checking a screen* — 2026-12-26, debug build, a script server on the loopback address: Run… in the collection's menu opened the Runner tab; a two-row CSV set Iterations to 2 and named its columns; the run showed as a Job ("Run Shop Checks · 40%"), rows arrived one by one, the token Login's script set reached Account / Me (200, 2 / 2); Get Order failed 2 / 3 with "got length 2"; Cancel during the slow request ended the run with 9 of 10 and the report says cancelled; Past Runs opened that report again without the response; Export HTML… wrote the page; the collection's file was unchanged. Found and fixed there: the data file's field cut the path short, then pushed Clear to the next row; the Result heading was smaller than the sub-headings under it. **Not checked in the app** (tests only): the protected environment's checkbox, Ctrl+F6, Run… on a folder, a narrow window (the window's minimum is 1720 wide)
+- [x] Docs: spec · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS — spec §0, §9, §15; README (text and `api-runner.png`); CHANGELOG; CHECKLIST; docs/02; no GOTCHAS entry
+- **Notes:** the key is **Ctrl+F6**, not the spec's Ctrl+Shift+R: that is Database's Refresh Schema, Ctrl+Alt+Shift+R is Identity's realm picker, and no two defaults may share a key; §15 says so. What a script sets in a run is not saved to the workspace (the spec's choice; Postman's "keep variable values" is not built). Seen while here and not changed: History writes a sent URL as it was sent, so a vault secret used in a URL is in `history.jsonl` in the clear - filed as BUG-0184.
 
 ### FEAT-0201 · API: a proxy, for the app and per request
 
@@ -590,6 +591,18 @@ Change Request : CR-0125
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — a public or bench GraphQL endpoint: schema fetched, explored, a query with variables sent, an error shown; the tab through *Checking a screen*
 - [ ] Docs: spec · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0184 · API: History keeps a sent URL with its vault secrets in the clear
+
+- **State:** Pending · **Spec:** docs/tools/api-client.md §5 (History), docs/06-security.md
+- **Branch:** batch/v0.25.0
+- **Scope:** found by reading the code while building FEAT-0200, not yet reproduced. A history entry's `url` is the prepared URL, after `secret:` references are resolved (`ApiTool::poll`), and it is written to `<workspace>/api/history.jsonl`. A request that sends a vault secret in its URL - an API key as a query parameter, by the Auth tab's "query" choice or by hand - would leave the secret's value in that file. The rule is that a secret is redacted in logs and history. BUG-0183 is allocated in batch v0.24.9, which is not on this branch yet.
+- [ ] Reproduce: a test that sends a request whose URL holds a `secret:` reference and then greps the data folder for the value
+- [ ] Fix: the URL kept in History has its secret values replaced (`plan::secret_values` with `hs_core::secrets::redact`, as the runner's report does)
+- [ ] Test: the reproducing test passes; an entry opened from History still sends (it keeps the request as written, with its references)
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a request with a secret in its URL sent, then History's row and the file read
+- [ ] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
 
 ## v0.24.9 — Done 2026-12-26
 

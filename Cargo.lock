@@ -9756,6 +9756,7 @@ dependencies = [
  "base64 0.22.1",
  "boa_engine",
  "chrono",
+ "csv",
  "egui",
  "hs-core",
  "hs-editor",
@@ -9769,6 +9770,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "tracing",
 ]
 

@@ -790,8 +790,8 @@ collection keeps its own filter, and a read in flight can be cancelled
 | **Authentication** — inherit, none, Basic, Bearer, API key, **OAuth 2.0** (client credentials, password and refresh-token grants, token cached until it expires) or **AWS Signature V4** at the collection, folder or request level | **Documentation** — the collection's Markdown source in the Documentation tab, saved with the collection |
 | ![Variable tooltip](docs/screenshots/api-variable-tooltip.png) | ![Open Here cards](docs/screenshots/api-open-here.png) |
 | **Variable tooltips** - hover a `{{variable}}` in the endpoint to see its value, or that it is not set | **Open Here** - the dashboard's cards for the open tabs, each with the tab's icon and the request's method in its colour |
-| ![Assertions](docs/screenshots/api-assertions.png) | |
-| **Assertions** - checks on the response without a script: the status, a header, a JSON path, the body, the time or the size, compared with an expected value; the results are in the Tests tab with the scripts' own | |
+| ![Assertions](docs/screenshots/api-assertions.png) | ![Collection runner](docs/screenshots/api-runner.png) |
+| **Assertions** - checks on the response without a script: the status, a header, a JSON path, the body, the time or the size, compared with an expected value; the results are in the Tests tab with the scripts' own | **Collection runner** - Run… on a collection or folder sends its requests in order, each with its scripts and assertions: iterations, a delay, a CSV or JSON data file whose rows become variables, stop on the first failure, cancel at any time. Results fill a table with the picked request's tests, console and response beside it; every run's report is kept under the workspace's `reports/`, opens again from Past Runs and exports as an HTML page |
 
 Collections are JSON files in the workspace; variables resolve through the
 collection, the active environment (vault secrets only when sending) and

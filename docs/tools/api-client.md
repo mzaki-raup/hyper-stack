@@ -102,7 +102,7 @@ and body, and an OAuth 2.0 token fetch against a mock endpoint that
 checks the grant, the Basic client credentials and the cache.
 
 Not yet: the OAuth 2 authorization-code flow and digest auth, `api`
-connections (§14), the collection runner, WebSocket/SSE/GraphQL/gRPC,
+connections (§14), WebSocket/SSE/GraphQL/gRPC,
 cookie jar, proxies and client certificates, response diff,
 `pm.sendRequest`.
 
@@ -258,11 +258,62 @@ variables block Send with an inline fix.
 
 ## 9. Collection runner (P1)
 
-Select collection/folder, environment, iterations, delay, data file (CSV/JSON
-rows become variables), stop-on-failure, "allow protected environment" (off by
-default). Runs as a Job with a live table of request/status/time/assertions and
-an HTML/JSON report saved under `reports/`. CLI entry `hyperstack run
-<collection> --env <name>` for CI (P2).
+Built 2026-12-26 (FEAT-0200). **Run…** in a collection's or a folder's
+right-click menu, *Run Collection* in the palette and Ctrl+F6 (the
+collection of the request in front) open a **Runner** tab for that
+collection or folder; there is one per collection or folder.
+
+**What runs, and in what order.** Every request under the collection or
+folder, in the sidebar's order, a folder's requests before what follows
+the folder. Each goes through the same path as Send: inherited
+authentication and scripts, `{{variables}}`, its Assertions table (§8) and
+its scripts' tests. With more than one iteration the whole list runs
+again.
+
+**Options.**
+
+| Option | What it does |
+|---|---|
+| Iterations | 1 to 1000 times through the list |
+| Delay (ms) | a wait before every request but the first |
+| Data File | a CSV file with a header row, or a JSON array of objects: row *n* gives iteration *n* its variables, above every other scope. Picking a file sets Iterations to its row count; with more iterations than rows the last row is used again |
+| Stop on First Failure | the run ends after the first request that failed |
+| Allow Writes to the Protected Environment | shown only when the active environment is protected, off by default. Without it a request whose method is not GET, HEAD or OPTIONS is not sent: its row says so and it is counted as skipped, not as failed |
+
+**Variables.** A run starts from the globals, the collection's variables
+and the active environment as they are when Run is pressed. What a script
+sets is seen by the requests after it, to the end of the run, and is
+**not** saved to the workspace: a run changes nothing but its report.
+
+**A request failed** when it could not be sent, when a test or an
+assertion failed, or when one of its scripts threw.
+
+**The run is a Job**: its progress is requests done of the total, and
+Cancel (the tab's button or the Jobs list) stops the request in flight.
+What ran before the cancel is kept and reported.
+
+**The tab** has the options and Run or Cancel in its first rows, then the
+totals (requests, failed, skipped, tests, time), then a table that fills
+as results arrive - iteration, request, status, time, size, tests passed
+of the total - with the picked row's detail beside it: its URL, its tests
+with what each got, what its scripts logged, and the response's headers
+and the first 64 KiB of its body. Headers and body are kept for the tab
+only, never written to the report.
+
+**The report** is written when the run ends, cancelled or not, to
+`<workspace>/reports/api-run-<date>-<time>-<collection>.json`: the
+collection, folder and environment, the options, when it started and how
+long it took, and for each request its name, method, URL, status, time,
+size, tests and error. The value of every vault secret the collection,
+the globals or the environment refers to is replaced with `***` in the
+report and in the tab, so a key sent in a URL or echoed in a test's
+message is not written down. **Past Runs** lists the reports of this
+collection, newest first, and opens one in the table again (without the
+response detail, which was never saved). **Export HTML…** writes the
+report in front as one self-contained page.
+
+Not built: the command-line `hyperstack run <collection> --env <name>`
+(P2).
 
 ## 10. WebSocket and SSE (P1)
 
@@ -309,7 +360,7 @@ environment's default `api` connection applies.
 | Ctrl+Alt+E | set variable from selected response value |
 | Ctrl+Shift+D | duplicate request |
 | Alt+1…6 | request sub-tabs |
-| Ctrl+Shift+R | run collection (runner) |
+| Ctrl+F6 | run collection (runner). Ctrl+Shift+R, first written here, is Database's Refresh Schema, and no two defaults share a key |
 
 ## 16. Tests
 

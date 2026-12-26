@@ -476,6 +476,8 @@ pub(crate) enum SideAction {
     Open(String, String),
     NewRequest(String, Option<String>),
     NewFolder(String, Option<String>),
+    /// Open the runner of a collection, or of one of its folders.
+    Run(String, Option<String>),
     Rename(String, String, String),
     Delete(String, Option<String>),
     Duplicate(String, String),
@@ -685,6 +687,13 @@ pub fn sidebar(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: 
                         ui.close();
                     }
                     ui.separator();
+                    if ui
+                        .button(format!("{} {}", ph::PLAY, s.t("api-run-menu")))
+                        .clicked()
+                    {
+                        actions.push(SideAction::Run(c.id.clone(), None));
+                        ui.close();
+                    }
                     if ui
                         .button(format!("{} {}", ph::GEAR, s.t("api-manage-collection")))
                         .clicked()
@@ -905,6 +914,13 @@ pub(crate) fn apply_side_actions(t: &mut ApiTool, actions: Vec<SideAction>, cx: 
                 t.save_collection(&c, cx);
             }
             SideAction::Rename(c, id, name) => t.rename = Some((format!("{c}/{id}"), name)),
+            SideAction::Run(c, folder) => cx.open(
+                "api",
+                Some(hs_core::tool::OpenRequest::File {
+                    uri: crate::run_uri(&c, folder.as_deref()),
+                    line: None,
+                }),
+            ),
             SideAction::ManageCollection(c) => cx.open(
                 "api",
                 Some(hs_core::tool::OpenRequest::File {
@@ -1143,6 +1159,13 @@ fn items_ui(
                         .clicked()
                     {
                         actions.push(SideAction::NewFolder(collection.into(), Some(f.id.clone())));
+                        ui.close();
+                    }
+                    if ui
+                        .button(format!("{} {}", ph::PLAY, s.t("api-run-menu")))
+                        .clicked()
+                    {
+                        actions.push(SideAction::Run(collection.into(), Some(f.id.clone())));
                         ui.close();
                     }
                     if ui
@@ -2522,15 +2545,25 @@ fn console(
             if logs.is_empty() {
                 ui.colored_label(theme.text_muted, "—");
             }
-            let mono = egui::TextStyle::Monospace.resolve(ui.style());
-            for (i, l) in logs.iter().enumerate() {
-                // The Logs activity's level colours (CR-0077) on the level
-                // word only, its span read once when the outcome arrived.
-                let span = levels.get(i).and_then(Option::as_ref);
-                let job = hs_ui::loglevel::line_job(theme, l, span, mono.clone(), theme.text);
-                ui.add(egui::Label::new(job).wrap());
-            }
+            console_lines(ui, theme, logs, levels);
         });
+}
+
+/// What scripts logged, a line each, for a caller that scrolls on its own.
+pub(crate) fn console_lines(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    logs: &[String],
+    levels: &[Option<hs_ui::loglevel::Span>],
+) {
+    let mono = egui::TextStyle::Monospace.resolve(ui.style());
+    for (i, l) in logs.iter().enumerate() {
+        // The Logs activity's level colours (CR-0077) on the level
+        // word only, its span read once when the outcome arrived.
+        let span = levels.get(i).and_then(Option::as_ref);
+        let job = hs_ui::loglevel::line_job(theme, l, span, mono.clone(), theme.text);
+        ui.add(egui::Label::new(job).wrap());
+    }
 }
 
 fn dialogs(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {

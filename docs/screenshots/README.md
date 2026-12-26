@@ -47,6 +47,11 @@ with one request against a JSON file served on the loopback address.
   switched off), and under it the response's Tests tab after Send: four
   checks passed and "JSON Path $.items has length 3" failed with "got
   length 2".
+- `api-runner.png` - new (FEAT-0200): the Runner tab after a run of five
+  requests over a two-row data file - the options, the totals (10
+  requests, 2 failed, 10 of 12 tests), the results table and the picked
+  request's Result column with its tests and response headers. The server
+  was a small script on the loopback address.
 
 ## 2026-12-25: the Debug button's list and its Edit Configurations (batch v0.24.5)
 

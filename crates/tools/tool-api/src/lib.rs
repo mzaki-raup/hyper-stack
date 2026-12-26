@@ -11,14 +11,16 @@ pub mod assist;
 pub mod env_export;
 pub mod importers;
 pub mod model;
+pub(crate) mod plan;
 pub mod postman;
+pub mod runner;
+mod runner_tab;
 pub mod script;
 pub mod searcher;
 pub mod send;
 mod ui;
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -34,12 +36,9 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use hs_ui::tip::TipExt;
-use model::{
-    Auth, AuthKind, Body, BodyKind, Collection, Globals, HistoryEntry, Item, Kv, PackageLibrary,
-    Request,
-};
+use model::{Body, BodyKind, Collection, Globals, HistoryEntry, Item, Kv, PackageLibrary, Request};
 use script::{Change, Scope, Scopes, TestResult};
-use send::{BodyData, Exchange, Prepared};
+use send::{Exchange, Prepared};
 
 pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
     id: "api",
@@ -96,6 +95,10 @@ pub(crate) enum ApiAsk {
     Export(String),
     /// A collection file to import.
     Import,
+    /// A run's data file.
+    RunData,
+    /// Where to write a run's report as a page.
+    RunReport,
 }
 
 pub(crate) enum ImportDone {
@@ -120,6 +123,11 @@ pub(crate) enum TabMode {
     Request,
     Library(String),
     Manage(String),
+    /// The runner of a collection, or of one of its folders.
+    Runner {
+        collection: String,
+        folder: Option<String>,
+    },
 }
 
 /// The outcome of a send: the exchange or the error, plus what the scripts
@@ -216,6 +224,8 @@ pub struct ApiTool {
     assistant_key: Option<AssistantKey>,
     /// The category open on a Manage Collection tab.
     pub(crate) manage_page: ui::ManagePage,
+    /// A Runner tab's options, run and results.
+    pub(crate) runner: runner_tab::RunnerView,
 }
 
 /// Cheap fingerprint of everything the assistant context is built from.
@@ -317,6 +327,7 @@ impl ApiTool {
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
             assistant_key: None,
             manage_page: ui::ManagePage::General,
+            runner: Default::default(),
             state,
         };
         // Reopen the saved request, else the draft.
@@ -378,41 +389,6 @@ impl ApiTool {
         cx.actions.push(hs_core::tool::Action::CloseTabsShowing {
             item: library_item(id),
         });
-    }
-
-    /// The code of the library called `name` (or with that id), when it is
-    /// enabled.
-    fn library_code(&self, name: &str) -> Option<String> {
-        self.libraries
-            .iter()
-            .find(|l| l.enabled && (l.id == name || l.name.eq_ignore_ascii_case(name)))
-            .map(|l| l.code.clone())
-    }
-
-    /// Package libraries a set of scripts and a collection ask for, each
-    /// once, in first-mention order: the collection's own list first, then
-    /// every `// @library <name>` directive.
-    fn package_libraries(&self, collection: Option<&Collection>, scripts: &[&str]) -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
-        if let Some(c) = collection {
-            names.extend(c.library_refs.iter().cloned());
-        }
-        for s in scripts {
-            names.extend(PackageLibrary::directives(s));
-        }
-        let mut out = Vec::new();
-        let mut seen: Vec<String> = Vec::new();
-        for n in names {
-            let key = n.to_lowercase();
-            if seen.contains(&key) {
-                continue;
-            }
-            seen.push(key);
-            if let Some(code) = self.library_code(&n) {
-                out.push(code);
-            }
-        }
-        out
     }
 
     pub(crate) fn is_dirty(&self) -> bool {
@@ -774,139 +750,41 @@ impl ApiTool {
         self.export_pending = Some(slot);
     }
 
-    /// Auth after inheritance: request → folders (innermost first) → collection.
-    fn effective_auth(&self) -> Auth {
-        if self.request.auth.kind != AuthKind::Inherit {
-            return self.request.auth.clone();
-        }
-        if let (Some(cid), Some(rid)) = (&self.state.collection, &self.state.request_id)
-            && let Some(c) = self.collections.iter().find(|c| &c.id == cid)
-        {
-            if let Some((_, folders)) = c.find(rid) {
-                for f in folders.iter().rev() {
-                    if f.auth.kind != AuthKind::Inherit {
-                        return f.auth.clone();
-                    }
-                }
-            }
-            if c.auth.kind != AuthKind::Inherit {
-                return c.auth.clone();
-            }
-        }
-        Auth {
-            kind: AuthKind::None,
-            ..Default::default()
-        }
+    /// The open request as it is to be sent: the body editor's text is its
+    /// body.
+    fn plan_request(&self) -> Request {
+        let mut r = self.request.clone();
+        r.body.text = self.body_view.text();
+        r
     }
 
-    /// Scripts and libraries above the request, outermost first.
-    fn inherited_scripts(&self) -> (Vec<String>, Vec<String>, Vec<String>) {
-        let mut pre = Vec::new();
-        let mut post = Vec::new();
-        let mut libs = Vec::new();
+    /// `request` with what stands above the open request.
+    fn plan<'a>(&'a self, request: &'a Request) -> plan::Plan<'a> {
         let collection = self
             .state
             .collection
             .as_ref()
             .and_then(|cid| self.collections.iter().find(|c| &c.id == cid));
-        if let Some(c) = collection {
-            libs.extend(
-                c.libraries
-                    .iter()
-                    .filter(|l| l.enabled)
-                    .map(|l| l.code.clone()),
-            );
-            pre.push(c.pre_script.clone());
-            post.push(c.post_script.clone());
-            if let Some(rid) = &self.state.request_id
-                && let Some((_, folders)) = c.find(rid)
-            {
-                for f in folders {
-                    pre.push(f.pre_script.clone());
-                    post.push(f.post_script.clone());
-                }
-            }
+        let folders = match (collection, &self.state.request_id) {
+            (Some(c), Some(rid)) => c.find(rid).map(|(_, f)| f).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        plan::Plan {
+            request,
+            collection,
+            folders,
+            saved: self.state.request_id.is_some(),
+            libraries: &self.libraries,
         }
-        // Package libraries named by the collection or by any script in the
-        // chain (collection, folders, the request itself) run first.
-        let mut scripts: Vec<&str> = pre.iter().map(String::as_str).collect();
-        scripts.extend(post.iter().map(String::as_str));
-        scripts.push(&self.request.pre_script);
-        scripts.push(&self.request.post_script);
-        let packages = self.package_libraries(collection, &scripts);
-        libs.splice(0..0, packages);
-        (pre, post, libs)
     }
 
     fn scopes(&self, s: &Services) -> Scopes {
-        let mut scopes = Scopes::default();
-        for v in self.globals.values.iter().filter(|v| v.enabled) {
-            scopes.globals.insert(v.key.clone(), v.value.clone());
-        }
-        if let Some(cid) = &self.state.collection
-            && let Some(c) = self.collections.iter().find(|c| &c.id == cid)
-        {
-            for v in c.variables.iter().filter(|v| v.enabled) {
-                scopes.collection.insert(v.key.clone(), v.value.clone());
-            }
-        }
-        for (k, v) in s.environments.read().available_vars(None) {
-            scopes.environment.insert(k, v);
-        }
-        scopes
-    }
-
-    /// `{{var}}` through the script scopes, then the HyperStack built-ins,
-    /// then `secret:` references through the vault.
-    fn resolve(
-        &self,
-        s: &Services,
-        scopes: &Scopes,
-        text: &str,
-        missing: &mut Vec<String>,
-    ) -> String {
-        let extra: HashMap<String, String> = scopes
-            .globals
-            .iter()
-            .chain(scopes.collection.iter())
-            .chain(scopes.environment.iter())
-            .chain(scopes.local.iter())
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        let out = match s.environments.read().substitute(text, None, &[&extra]) {
-            Ok(t) => t,
-            Err(names) => {
-                missing.extend(names);
-                text.to_string()
-            }
-        };
-        resolve_secrets(s, &out)
-    }
-
-    /// The enabled rows of the Assertions table, each with the name its
-    /// result is shown under and its variables resolved. A variable that
-    /// is not set stays as written, and the row fails saying what it got.
-    fn named_assertions(
-        &self,
-        s: &Services,
-        scopes: &Scopes,
-    ) -> Vec<(String, assertions::Assertion)> {
-        self.request
-            .assertions
-            .iter()
-            .filter(|a| a.enabled)
-            .map(|a| {
-                let mut a = a.clone();
-                let mut missing = Vec::new();
-                a.target = self.resolve(s, scopes, &a.target, &mut missing);
-                a.expected = self.resolve(s, scopes, &a.expected, &mut missing);
-                let name = a.name(
-                    &s.t(a.source.label_key()),
-                    &s.t(a.op.label_key()).to_lowercase(),
-                );
-                (name, a)
-            })
-            .collect()
+        let collection = self
+            .state
+            .collection
+            .as_ref()
+            .and_then(|cid| self.collections.iter().find(|c| &c.id == cid));
+        plan::scopes(&self.globals, collection, s)
     }
 
     /// Everything resolved and ready to send, after the pre-request scripts.
@@ -917,221 +795,8 @@ impl ApiTool {
         logs: &mut Vec<String>,
         script_error: &mut Option<String>,
     ) -> Result<(Prepared, Vec<Change>), String> {
-        let (pre, _, libs) = self.inherited_scripts();
-        let mut req = self.request.clone();
-        req.body.text = self.body_view.text();
-        let auth = self.effective_auth();
-        // Pre-request scripts see and may change the unresolved request.
-        let mut changes = Vec::new();
-        let code: String = pre
-            .into_iter()
-            .chain(std::iter::once(req.pre_script.clone()))
-            .filter(|c| !c.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join("\n;\n");
-        if !code.trim().is_empty() {
-            let headers: Vec<(String, String)> = req
-                .headers
-                .iter()
-                .filter(|h| h.enabled)
-                .map(|h| (h.key.clone(), h.value.clone()))
-                .collect();
-            let params: Vec<(String, String)> = req
-                .params
-                .iter()
-                .filter(|p| p.enabled)
-                .map(|p| (p.key.clone(), p.value.clone()))
-                .collect();
-            let form: Vec<(String, String)> = req
-                .body
-                .form
-                .iter()
-                .filter(|p| p.enabled)
-                .map(|p| (p.key.clone(), p.value.clone()))
-                .collect();
-            let input = script::Input {
-                request: script::request_value(
-                    &req.name,
-                    &req.method,
-                    &req.url,
-                    &headers,
-                    &params,
-                    &format!("{:?}", req.body.kind).to_lowercase(),
-                    &req.body.text,
-                    &form,
-                ),
-                response: None,
-                scopes: scopes.clone(),
-                libraries: libs,
-            };
-            let out = script::run(&code, input);
-            logs.extend(out.logs);
-            *scopes = out.scopes;
-            changes = out.changes;
-            if let Some(e) = out.error {
-                *script_error = Some(e);
-            }
-            if let Some(v) = out.request {
-                apply_script_request(&mut req, &v);
-            }
-        }
-        let mut missing = Vec::new();
-        let mut url = self.resolve(s, scopes, req.url.trim(), &mut missing);
-        let query: Vec<String> = req
-            .params
-            .iter()
-            .filter(|p| p.enabled && !p.key.is_empty())
-            .map(|p| {
-                format!(
-                    "{}={}",
-                    send::urlencode(&self.resolve(s, scopes, &p.key, &mut missing)),
-                    send::urlencode(&self.resolve(s, scopes, &p.value, &mut missing))
-                )
-            })
-            .collect();
-        if !query.is_empty() {
-            url.push(if url.contains('?') { '&' } else { '?' });
-            url.push_str(&query.join("&"));
-        }
-        if !url.starts_with("http://") && !url.starts_with("https://") {
-            url = format!("http://{url}");
-        }
-        let mut headers: Vec<(String, String)> = req
-            .headers
-            .iter()
-            .filter(|h| h.enabled && !h.key.is_empty())
-            .map(|h| {
-                (
-                    self.resolve(s, scopes, &h.key, &mut missing),
-                    self.resolve(s, scopes, &h.value, &mut missing),
-                )
-            })
-            .collect();
-        match auth.kind {
-            AuthKind::Basic => {
-                use base64::Engine;
-                let raw = format!(
-                    "{}:{}",
-                    self.resolve(s, scopes, &auth.username, &mut missing),
-                    self.resolve(s, scopes, &auth.password, &mut missing)
-                );
-                headers.push((
-                    "Authorization".into(),
-                    format!(
-                        "Basic {}",
-                        base64::engine::general_purpose::STANDARD.encode(raw.as_bytes())
-                    ),
-                ));
-            }
-            AuthKind::Bearer => headers.push((
-                "Authorization".into(),
-                format!(
-                    "Bearer {}",
-                    self.resolve(s, scopes, &auth.token, &mut missing)
-                ),
-            )),
-            AuthKind::ApiKey => {
-                let k = self.resolve(s, scopes, &auth.key, &mut missing);
-                let v = self.resolve(s, scopes, &auth.value, &mut missing);
-                if auth.add_to == "query" {
-                    url.push(if url.contains('?') { '&' } else { '?' });
-                    url.push_str(&format!("{}={}", send::urlencode(&k), send::urlencode(&v)));
-                } else {
-                    headers.push((k, v));
-                }
-            }
-            _ => {}
-        }
-        let dynamic = match auth.kind {
-            AuthKind::OAuth2 => send::DynamicAuth::OAuth2 {
-                token_url: self.resolve(s, scopes, &auth.token_url, &mut missing),
-                grant: auth.grant.clone(),
-                client_id: self.resolve(s, scopes, &auth.client_id, &mut missing),
-                client_secret: self.resolve(s, scopes, &auth.client_secret, &mut missing),
-                scope: self.resolve(s, scopes, &auth.scope, &mut missing),
-                audience: self.resolve(s, scopes, &auth.audience, &mut missing),
-                username: self.resolve(s, scopes, &auth.username, &mut missing),
-                password: self.resolve(s, scopes, &auth.password, &mut missing),
-                refresh_token: self.resolve(s, scopes, &auth.token, &mut missing),
-            },
-            AuthKind::AwsSigV4 => send::DynamicAuth::SigV4 {
-                access_key: self.resolve(s, scopes, &auth.access_key, &mut missing),
-                secret_key: self.resolve(s, scopes, &auth.secret_key, &mut missing),
-                session_token: self.resolve(s, scopes, &auth.session_token, &mut missing),
-                region: self.resolve(s, scopes, &auth.region, &mut missing),
-                service: self.resolve(s, scopes, &auth.service, &mut missing),
-            },
-            _ => send::DynamicAuth::None,
-        };
-        let body = match req.body.kind {
-            BodyKind::None => BodyData::None,
-            BodyKind::Json | BodyKind::Text | BodyKind::Xml => BodyData::Text {
-                content_type: req.body.kind.content_type().unwrap_or("text/plain").into(),
-                text: self.resolve(s, scopes, &req.body.text, &mut missing),
-            },
-            BodyKind::Form => BodyData::Form(
-                req.body
-                    .form
-                    .iter()
-                    .filter(|f| f.enabled)
-                    .map(|f| {
-                        (
-                            self.resolve(s, scopes, &f.key, &mut missing),
-                            self.resolve(s, scopes, &f.value, &mut missing),
-                        )
-                    })
-                    .collect(),
-            ),
-            BodyKind::Multipart => {
-                let mut parts = Vec::new();
-                for f in req.body.form.iter().filter(|f| f.enabled) {
-                    if f.description.starts_with("file:") {
-                        let path = self.resolve(s, scopes, &f.value, &mut missing);
-                        let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-                        let name = std::path::Path::new(&path)
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_else(|| "file".into());
-                        let ct = hs_core::sniff::sniff(&bytes).mime.to_string();
-                        parts.push((f.key.clone(), Some(name), ct, bytes));
-                    } else {
-                        parts.push((
-                            f.key.clone(),
-                            None,
-                            "text/plain".into(),
-                            self.resolve(s, scopes, &f.value, &mut missing).into_bytes(),
-                        ));
-                    }
-                }
-                BodyData::Multipart(parts)
-            }
-            BodyKind::Binary => {
-                let path = self.resolve(s, scopes, &req.body.file, &mut missing);
-                let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-                BodyData::Binary {
-                    content_type: hs_core::sniff::sniff(&bytes).mime.to_string(),
-                    bytes,
-                }
-            }
-        };
-        if !missing.is_empty() {
-            missing.sort();
-            missing.dedup();
-            return Err(s
-                .i18n
-                .t_args("api-missing-vars", &[("names", &missing.join(", "))]));
-        }
-        Ok((
-            Prepared {
-                method: req.method.clone(),
-                url,
-                headers,
-                body,
-                timeout_secs: 60,
-                auth: dynamic,
-            },
-            changes,
-        ))
+        let request = self.plan_request();
+        self.plan(&request).prepare(s, scopes, logs, script_error)
     }
 
     /// Send the open request (after the protected-environment check).
@@ -1161,16 +826,12 @@ impl ApiTool {
             }
         };
         let (prepared, pre_changes) = prepared;
+        let request = self.plan_request();
+        let plan = self.plan(&request);
+        let (post_code, libs) = plan.post_code();
+        let asserts = plan.named_assertions(s, &scopes);
         self.apply_changes(s, &pre_changes, cx);
         self.sent_title = format!("{} {}", prepared.method, prepared.url);
-        let (_, post, libs) = self.inherited_scripts();
-        let post_code: String = post
-            .into_iter()
-            .chain(std::iter::once(self.request.post_script.clone()))
-            .filter(|c| !c.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join("\n;\n");
-        let asserts = self.named_assertions(s, &scopes);
         let req_name = self.request.name.clone();
         let pending: Pending = Arc::new(Mutex::new(None));
         let out = pending.clone();
@@ -1190,61 +851,16 @@ impl ApiTool {
                 scopes: scopes.clone(),
                 shown: None,
             };
-            // The table's checks first, then the scripts' tests.
-            if let Ok(ex) = &outcome.exchange
-                && !asserts.is_empty()
-            {
-                let (status, millis) = (ex.status, ex.millis);
-                let (headers, body) = (ex.headers.clone(), ex.body.clone());
-                outcome.tests = tokio::task::spawn_blocking(move || {
-                    let text = String::from_utf8_lossy(&body);
-                    let reply = assertions::Reply {
-                        status,
-                        headers: &headers,
-                        body: &text,
-                        millis,
-                        size: body.len(),
-                    };
-                    assertions::evaluate(&asserts, &reply)
-                })
-                .await
-                .unwrap_or_default();
-            }
-            if let Ok(ex) = &outcome.exchange
-                && !post_code.trim().is_empty()
-            {
-                let body = String::from_utf8_lossy(&ex.body).into_owned();
-                let headers: Vec<(String, String)> = p2.headers.clone();
-                let input = script::Input {
-                    request: script::request_value(
-                        &req_name,
-                        &p2.method,
-                        &p2.url,
-                        &headers,
-                        &[],
-                        "",
-                        "",
-                        &[],
-                    ),
-                    response: Some(script::response_value(
-                        ex.status,
-                        &ex.status_text,
-                        &ex.headers,
-                        &body,
-                        ex.millis,
-                    )),
-                    scopes,
-                    libraries: libs,
-                };
-                let r = tokio::task::spawn_blocking(move || script::run(&post_code, input))
-                    .await
-                    .unwrap_or_default();
-                outcome.logs.extend(r.logs);
-                outcome.tests.extend(r.tests);
-                outcome.changes = r.changes;
-                outcome.scopes = r.scopes;
-                if r.error.is_some() {
-                    outcome.script_error = r.error;
+            if let Ok(ex) = &outcome.exchange {
+                let after =
+                    plan::after_response(ex, &p2, &req_name, asserts, post_code, libs, scopes)
+                        .await;
+                outcome.tests = after.tests;
+                outcome.logs.extend(after.logs);
+                outcome.changes = after.changes;
+                outcome.scopes = after.scopes;
+                if after.error.is_some() {
+                    outcome.script_error = after.error;
                 }
             }
             outcome.log_levels = log_levels(&outcome.logs);
@@ -1351,6 +967,8 @@ impl ApiTool {
                 self.export_postman_to(&collection, path, cx)
             }
             Some((ApiAsk::Import, path)) => self.import_postman_file(&path, cx),
+            Some((ApiAsk::RunData, path)) => self.runner.read_data(path, cx),
+            Some((ApiAsk::RunReport, path)) => self.runner.export(path, cx),
             None => {}
         }
         // An import finished reading and parsing: apply it here, where the
@@ -1460,61 +1078,6 @@ impl ApiTool {
     }
 }
 
-/// A `pm.request` object back into the request: method, url, headers,
-/// params, body text (a script may add or remove any of them).
-fn apply_script_request(req: &mut Request, v: &serde_json::Value) {
-    if let Some(m) = v.get("method").and_then(|m| m.as_str()) {
-        req.method = m.to_uppercase();
-    }
-    if let Some(u) = v.get("url").and_then(|u| u.as_str()) {
-        req.url = u.to_string();
-    }
-    if let Some(h) = v.get("headers").and_then(|h| h.as_object()) {
-        req.headers = h
-            .iter()
-            .map(|(k, val)| Kv::new(k, val.as_str().unwrap_or(&val.to_string())))
-            .collect();
-    }
-    if let Some(p) = v.get("params").and_then(|p| p.as_object()) {
-        req.params = p
-            .iter()
-            .map(|(k, val)| Kv::new(k, val.as_str().unwrap_or(&val.to_string())))
-            .collect();
-    }
-    if let Some(t) = v
-        .get("body")
-        .and_then(|b| b.get("text"))
-        .and_then(|t| t.as_str())
-    {
-        req.body.text = t.to_string();
-    }
-}
-
-/// Replace every `secret:<id>` with its vault value (when unlocked).
-fn resolve_secrets(s: &Services, text: &str) -> String {
-    if !text.contains("secret:") || s.secrets.is_locked() {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(i) = rest.find("secret:") {
-        out.push_str(&rest[..i]);
-        let after = &rest[i..];
-        let end = after[7..]
-            .find(|c: char| !c.is_ascii_alphanumeric())
-            .map(|e| e + 7)
-            .unwrap_or(after.len());
-        let token = &after[..end];
-        match hs_core::secrets::SecretRef::parse(token).and_then(|r| s.secrets.get(&r).ok()) {
-            Some(v) => out.push_str(secrecy::ExposeSecret::expose_secret(&v)),
-            None => out.push_str(token),
-        }
-        rest = &after[end..];
-    }
-    out.push_str(rest);
-    out
-}
-
 impl Tool for ApiTool {
     fn wants_home_tab(&self) -> bool {
         true
@@ -1608,6 +1171,14 @@ impl Tool for ApiTool {
                     .map(|c| Cow::Owned(format!("Manage Collection - {}", c.name)))
                     .unwrap_or(Cow::Borrowed("Manage Collection"));
             }
+            TabMode::Runner { collection, .. } => {
+                return self
+                    .collections
+                    .iter()
+                    .find(|c| &c.id == collection)
+                    .map(|c| Cow::Owned(format!("Run - {}", c.name)))
+                    .unwrap_or(Cow::Borrowed("Run Collection"));
+            }
             TabMode::Request => {}
         }
         if self.request.name.is_empty() {
@@ -1645,6 +1216,7 @@ impl Tool for ApiTool {
         match self.state.mode {
             TabMode::Manage(_) => Some(hs_ui::icons::ph::GEAR_SIX),
             TabMode::Library(_) => Some(hs_ui::icons::ph::PACKAGE),
+            TabMode::Runner { .. } => Some(hs_ui::icons::ph::PLAY),
             TabMode::Request => None,
         }
     }
@@ -1693,6 +1265,10 @@ impl Tool for ApiTool {
             }
             TabMode::Manage(cid) => {
                 ui::manage_tab(self, &cid, ui, cx, &theme);
+                return;
+            }
+            TabMode::Runner { collection, folder } => {
+                runner_tab::show(self, &collection, folder.as_deref(), ui, cx, &theme);
                 return;
             }
             TabMode::Request => {}
@@ -1872,6 +1448,11 @@ impl Tool for ApiTool {
             ),
             c("api.curl", "API: Import curl Command…", None),
             c("api.copy_curl", "API: Copy as curl", None),
+            c(
+                "api.run_collection",
+                "API: Run Collection",
+                Some("api.run_collection"),
+            ),
             c("api.ai", "AI: Toggle Assistant", None),
         ]
     }
@@ -1904,6 +1485,24 @@ impl Tool for ApiTool {
             }
             "api.ai" => {
                 self.assistant.toggle("API client");
+                true
+            }
+            "api.run_collection" => {
+                // The collection this tab is about, whatever the tab shows.
+                let collection = match &self.state.mode {
+                    TabMode::Manage(c) | TabMode::Runner { collection: c, .. } => Some(c.clone()),
+                    _ => self.state.collection.clone(),
+                };
+                match collection {
+                    Some(c) => cx.open(
+                        "api",
+                        Some(OpenRequest::File {
+                            uri: run_uri(&c, None),
+                            line: None,
+                        }),
+                    ),
+                    None => cx.toast(ToastLevel::Info, cx.services.t("api-run-none")),
+                }
                 true
             }
             "api.copy_curl" => {
@@ -1950,6 +1549,7 @@ impl Tool for ApiTool {
         match &self.state.mode {
             TabMode::Library(id) => Some(library_item(id)),
             TabMode::Manage(cid) => Some(collection_item(cid)),
+            TabMode::Runner { collection, .. } => Some(collection_item(collection)),
             TabMode::Request => match (&self.state.collection, &self.state.request_id) {
                 (Some(c), Some(r)) => Some(request_item(c, r)),
                 _ => None,
@@ -1961,6 +1561,9 @@ impl Tool for ApiTool {
         match &self.state.mode {
             TabMode::Library(id) => return Some(format!("api://library/{id}")),
             TabMode::Manage(cid) => return Some(format!("api://manage/{cid}")),
+            TabMode::Runner { collection, folder } => {
+                return Some(run_uri(collection, folder.as_deref()));
+            }
             TabMode::Request => {}
         }
         match (&self.state.collection, &self.state.request_id) {
@@ -1994,6 +1597,14 @@ impl Tool for ApiTool {
                 }
                 if let Some(cid) = rest.strip_prefix("manage/") {
                     self.state.mode = TabMode::Manage(cid.to_string());
+                    return true;
+                }
+                if let Some(what) = rest.strip_prefix("run/") {
+                    let (collection, folder) = match what.split_once('/') {
+                        Some((c, f)) => (c.to_string(), Some(f.to_string())),
+                        None => (what.to_string(), None),
+                    };
+                    self.state.mode = TabMode::Runner { collection, folder };
                     return true;
                 }
                 if let Some((c, r)) = rest.split_once('/') {
@@ -2238,6 +1849,14 @@ fn libraries_after_change(
 
 /// The saved-item key of a collection (its Manage tab), under which its
 /// requests' keys lie, so deleting it closes them all (BUG-0139).
+/// The address of the Runner tab of a collection or of one of its folders.
+pub(crate) fn run_uri(collection: &str, folder: Option<&str>) -> String {
+    match folder {
+        Some(f) => format!("api://run/{collection}/{f}"),
+        None => format!("api://run/{collection}"),
+    }
+}
+
 fn collection_item(c: &str) -> String {
     format!("api://{c}")
 }

@@ -4261,7 +4261,7 @@ impl Tool for EditorTool {
         // A maximized file tab has the window: the stripe, the column,
         // the path row and the panels at the foot and the side are left
         // out (FEAT-0198).
-        let maximized = hs_ui::tabs::maximized(ui.ctx());
+        let maximized = hs_ui::tabs::alone(ui.ctx());
         if self.show_column && !maximized {
             egui::Panel::left(self.id.with("stripe"))
                 .exact_size(hs_ui::stripe::WIDTH)

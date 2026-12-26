@@ -93,6 +93,21 @@ fn a_maximized_tab_being_snipped_is_alone_in_its_row() {
     assert!(harness.query_by_label("New tab").is_none());
 }
 
+/// CR-0125: a tool leaves its own columns out while a tab is maximized
+/// and while Snip Work Pane takes the picture, and at no other time.
+#[test]
+fn a_tool_draws_the_tab_alone_when_maximized_or_snipped() {
+    let ctx = egui::Context::default();
+    assert!(!hs_ui::tabs::alone(&ctx));
+    hs_ui::tabs::set_snip_solo(&ctx, true);
+    assert!(hs_ui::tabs::alone(&ctx));
+    hs_ui::tabs::set_snip_solo(&ctx, false);
+    hs_ui::tabs::set_maximized(&ctx, true);
+    assert!(hs_ui::tabs::alone(&ctx));
+    hs_ui::tabs::set_maximized(&ctx, false);
+    assert!(!hs_ui::tabs::alone(&ctx));
+}
+
 /// FEAT-0198: an inner strip offers Maximize in a tab's menu; the
 /// window's own strip, whose tabs cannot be maximized, does not.
 #[test]

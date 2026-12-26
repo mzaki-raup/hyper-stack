@@ -11,7 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Changed: Snip Work Pane in the normal window leaves the pane's own side columns, bars and foot panels out of the picture, as it does when the tab is maximized: the tab in front and its work alone (CR-0125)
+- Fixed: Browser - Ctrl+Alt+F11 (Maximize or Restore the Inner Tab) did nothing while the keyboard was in a page; the page now hands that key back to the app like the tab keys (BUG-0183)
 
 ## 0.186.0 — 2026-12-26
 

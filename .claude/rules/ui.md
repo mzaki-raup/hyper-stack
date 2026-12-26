@@ -378,8 +378,10 @@ look for it in `crates/hs-ui/src/` first.
   without inner tabs has no maximize (owner, 2026-12-26) (FEAT-0198).
   A tab with inner tabs has Snip Work Pane in the camera menu,
   maximized or not: the tab in front and its work, with the other open
-  inner tabs left out of the row for the picture; Snip This Tab shows
-  the row as it looks.
+  inner tabs left out of the row for the picture, and the tool's own
+  columns, bars and foot panels left out as when maximized
+  (`hs_ui::tabs::alone`, CR-0125); Snip This Tab shows the pane as it
+  looks.
 - **Scope of these rules:** every rule here applies to every pane,
   component, row, table and activity, not only the one it was found in.
   When the owner states a UI rule for one place that applies broadly, it

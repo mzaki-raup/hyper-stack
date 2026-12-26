@@ -789,6 +789,8 @@ and ADR-025.
 | Shell: the app opens on Home with the tabs restored (CR-0120) | Completed | Test and gate run 2026-12-25; seen in the app |
 | Shell: an inner tab can be maximized to the window (FEAT-0198) | Completed | Editor, Database, Browser and Git hosts; `TabStrip::maximize`, `Tool::inner_tabs`, `view.maximize_tab` |
 | Editor: a go-to asked while the language server starts says so (BUG-0182) | Completed | `lsp::is_starting`, `LspAction::Starting` |
+| Shell: Snip Work Pane leaves the pane's own columns out (CR-0125) | In-Progress | `hs_ui::tabs::alone` |
+| Browser: Maximize Tab's key works while a page has the keyboard (BUG-0183) | In-Progress | `PAGE_ACTIONS` |
 | Editor: a Java server that cannot read the JDK says so (BUG-0178) | Completed | Test and gate run 2026-12-25; the warning seen in the log, not on screen |
 | Editor: the file's own words when the server has nothing (FEAT-0195) | Completed | Test and gate run 2026-12-25; seen in the app, what was not looked at is in the item's App box |
 | Shell: a workspace opens on Home (CR-0121) | Completed | Test and gate run 2026-12-25; seen in the app |

@@ -392,7 +392,9 @@ bar, cannot, and an activity without inner tabs has no maximize.
   2026-12-26: "Add this to when non-maximize snip too"), the camera
   menu has a third entry, **Snip Work Pane** (Ctrl+Alt+Shift+S, `snip.pane`): the tab in front -
   its own tab in the row, and its work - with the other open tabs and
-  the add button left out of the row for the picture. **Snip This Tab**
+  the add button left out of the row for the picture, and the pane's
+  own side columns, bars and foot panels left out too, as when
+  maximized (a tool reads `hs_ui::tabs::alone`; CR-0125). **Snip This Tab**
   takes the pane as it looks, the other tabs' tabs with it, and Snip the
   Window the window (owner, 2026-12-26: "the new snip maybe can rename
   to snip workpane. It will hide the tab of other open tab. If Snip the

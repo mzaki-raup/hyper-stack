@@ -123,7 +123,7 @@ fn found_in(e: &HistoryEntry, q: &Query) -> Option<&'static str> {
     {
         return Some("query");
     }
-    if q.matches(&r.body.text) {
+    if q.matches(&r.body.text) || q.matches(&r.body.variables) {
         return Some("body");
     }
     None

@@ -31,6 +31,7 @@ pub struct Settings {
     pub etl: Etl,
     pub email: Email,
     pub scratchpad: Scratchpad,
+    pub api: Api,
 }
 
 /// A container registry and how to sign in to it.
@@ -140,6 +141,99 @@ impl Default for Idm {
             timeout_secs: 15,
         }
     }
+}
+
+/// Settings → API Client (docs/tools/api-client.md, the proxy addendum).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Api {
+    pub proxy: ApiProxy,
+    /// Send the cookies responses set, and keep them (the cookie
+    /// addendum). Off: no request sends or keeps one.
+    pub cookies: bool,
+    /// The client certificates, by host (the certificates addendum).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub certificates: Vec<ApiCertificate>,
+}
+
+impl Default for Api {
+    fn default() -> Self {
+        Self {
+            proxy: ApiProxy::default(),
+            cookies: true,
+            certificates: Vec::new(),
+        }
+    }
+}
+
+/// The client certificate a host is shown. `passphrase` is a
+/// `secret:<ulid>`, never the passphrase itself.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ApiCertificate {
+    /// A host name or address, with `:port` for that port only.
+    pub host: String,
+    /// A PEM certificate (and chain), or a PKCS#12 file.
+    pub cert: String,
+    /// The PEM key; empty when `cert` holds it.
+    pub key: String,
+    pub passphrase: String,
+    /// More certificate authorities to trust, PEM; empty for none.
+    pub ca: String,
+}
+
+impl ApiCertificate {
+    /// Whether this entry is for `host` on `port`: the names compared
+    /// without case, and the port only when the entry names one.
+    pub fn is_for(&self, host: &str, port: u16) -> bool {
+        let entry = self.host.trim();
+        if entry.is_empty() {
+            return false;
+        }
+        // `[::1]:8443` and `host:8443` name a port; a bare IPv6 address
+        // has colons and none.
+        let (name, wanted) = match entry.rsplit_once(':') {
+            Some((n, p)) if !n.is_empty() && (!n.contains(':') || n.ends_with(']')) => {
+                match p.parse::<u16>() {
+                    Ok(p) => (n, Some(p)),
+                    Err(_) => (entry, None),
+                }
+            }
+            _ => (entry, None),
+        };
+        let bare = |h: &str| {
+            h.trim_matches(|c| c == '[' || c == ']')
+                .to_ascii_lowercase()
+        };
+        bare(name) == bare(host) && wanted.is_none_or(|p| p == port)
+    }
+}
+
+/// Which proxy the API Client's requests go through.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    /// The operating system's, or the `HTTP_PROXY` family of variables.
+    #[default]
+    System,
+    /// Straight to the host, whatever the system says.
+    None,
+    /// The one named here.
+    Custom,
+}
+
+/// The API Client's proxy. `password` is a `secret:<ulid>`, never the
+/// password itself.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ApiProxy {
+    pub mode: ProxyMode,
+    /// `http://host:port` or `https://host:port`.
+    pub url: String,
+    pub user: String,
+    pub password: String,
+    /// Hosts reached directly, separated by commas.
+    pub no_proxy: String,
 }
 
 /// The Scratchpad's own settings (docs/tools/scratchpad.md §3).
@@ -709,6 +803,7 @@ impl Default for Settings {
             etl: Etl::default(),
             email: Email::default(),
             scratchpad: Scratchpad::default(),
+            api: Api::default(),
         }
     }
 }
@@ -1146,6 +1241,43 @@ mod tests {
         assert!(back.appearance.material_icons("editor"));
     }
     use super::*;
+
+    #[test]
+    fn a_client_certificate_is_for_its_host_and_for_a_port_only_when_it_names_one() {
+        let cert = |host: &str| ApiCertificate {
+            host: host.into(),
+            ..ApiCertificate::default()
+        };
+        assert!(cert("api.example.com").is_for("API.Example.com", 443));
+        assert!(cert(" api.example.com ").is_for("api.example.com", 8443));
+        assert!(!cert("api.example.com").is_for("www.example.com", 443));
+        assert!(!cert("example.com").is_for("api.example.com", 443));
+        assert!(cert("api.example.com:8443").is_for("api.example.com", 8443));
+        assert!(!cert("api.example.com:8443").is_for("api.example.com", 443));
+        assert!(cert("10.0.0.5:8443").is_for("10.0.0.5", 8443));
+        // IPv6: the URL's host comes in brackets, and a bare address has
+        // colons that are not a port.
+        assert!(cert("[::1]:8443").is_for("[::1]", 8443));
+        assert!(!cert("[::1]:8443").is_for("[::1]", 443));
+        assert!(cert("::1").is_for("[::1]", 443));
+        assert!(!cert("").is_for("", 443));
+    }
+
+    #[test]
+    fn client_certificates_are_written_only_when_there_are_some() {
+        let mut settings = Settings::default();
+        let text = toml::to_string(&settings).unwrap();
+        assert!(!text.contains("certificates"), "{text}");
+        settings.api.certificates.push(ApiCertificate {
+            host: "api.example.com".into(),
+            cert: "C:/certs/client.pem".into(),
+            passphrase: "secret:01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
+            ..ApiCertificate::default()
+        });
+        let text = toml::to_string(&settings).unwrap();
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(back.api.certificates, settings.api.certificates);
+    }
 
     #[test]
     fn tab_heights_round_trip_and_the_inner_strip_never_outgrows_the_main_one() {

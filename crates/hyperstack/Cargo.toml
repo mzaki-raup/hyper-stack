@@ -66,6 +66,11 @@ egui_kittest = { workspace = true }
 tempfile = { workspace = true }
 # The ER diagram hand-over is asserted as a real document (phase H).
 hs-diagram = { workspace = true }
+# The API Client's client certificates are tried against a TLS server that
+# asks for one (FEAT-0203).
+rustls = { workspace = true }
+# And its WebSocket requests against a server of their own (FEAT-0204).
+tokio-tungstenite = { workspace = true }
 
 # The frame tests time the UI thread's own CPU work (BUG-0168).
 [target.'cfg(windows)'.dev-dependencies]

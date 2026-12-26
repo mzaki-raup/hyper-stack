@@ -6,18 +6,30 @@
 //! resolve through collection variables, the active HyperStack
 //! environment (secrets from the vault at send time) and globals.
 
+pub mod assertions;
 pub mod assist;
+pub mod client;
+pub mod cookies;
+mod cookies_tab;
 pub mod env_export;
+mod gql_tab;
+pub mod graphql;
 pub mod importers;
 pub mod model;
+pub(crate) mod plan;
 pub mod postman;
+pub mod runner;
+mod runner_tab;
 pub mod script;
 pub mod searcher;
 pub mod send;
+mod sse;
+pub mod tls;
 mod ui;
+pub mod ws;
+mod ws_tab;
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -33,12 +45,9 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use hs_ui::tip::TipExt;
-use model::{
-    Auth, AuthKind, Body, BodyKind, Collection, Globals, HistoryEntry, Item, Kv, PackageLibrary,
-    Request,
-};
+use model::{Body, BodyKind, Collection, Globals, HistoryEntry, Item, Kv, PackageLibrary, Request};
 use script::{Change, Scope, Scopes, TestResult};
-use send::{BodyData, Exchange, Prepared};
+use send::{Exchange, Prepared};
 
 pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
     id: "api",
@@ -51,6 +60,9 @@ pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
 /// The API Client's colour in the rail, on its dashboard, on its request
 /// tabs and in their header band: one value, which the shell's
 /// `activity_colour("api")` reads too, so the two cannot drift.
+/// What opens the Cookies tab.
+pub(crate) const COOKIES_URI: &str = "api://cookies";
+
 pub const ACTIVITY_COLOUR: egui::Color32 = egui::Color32::from_rgb(0xfb, 0xbf, 0x24);
 
 pub struct ApiFactory;
@@ -95,6 +107,10 @@ pub(crate) enum ApiAsk {
     Export(String),
     /// A collection file to import.
     Import,
+    /// A run's data file.
+    RunData,
+    /// Where to write a run's report as a page.
+    RunReport,
 }
 
 pub(crate) enum ImportDone {
@@ -119,6 +135,13 @@ pub(crate) enum TabMode {
     Request,
     Library(String),
     Manage(String),
+    /// The runner of a collection, or of one of its folders.
+    Runner {
+        collection: String,
+        folder: Option<String>,
+    },
+    /// The cookie jar's manager.
+    Cookies,
 }
 
 /// The outcome of a send: the exchange or the error, plus what the scripts
@@ -139,6 +162,8 @@ pub struct Outcome {
     /// (BUG-0128). Taken by the viewer; `None` after that and for a send
     /// that failed.
     pub(crate) shown: Option<ui::BodyShown>,
+    /// What a GraphQL answer's `errors` say.
+    pub(crate) gql_errors: Vec<String>,
 }
 
 /// The level each script log line names, for its colour (CR-0077).
@@ -188,6 +213,10 @@ pub struct ApiTool {
     pub(crate) filter: String,
     pub(crate) pending: Option<(Pending, tokio::task::AbortHandle)>,
     pub(crate) last: Option<Outcome>,
+    /// The socket of a WebSocket request, its conversation and composer.
+    pub(crate) ws: ws_tab::WsView,
+    /// The Body tab's schema explorer.
+    pub(crate) gql: gql_tab::GqlView,
     pub(crate) body_view: ui::BodyEditor,
     pub(crate) resp_view: ui::ResponseView,
     pub(crate) rename: Option<(String, String)>,
@@ -205,6 +234,10 @@ pub struct ApiTool {
     pub(crate) new_collection: Option<String>,
     pub(crate) show_history: bool,
     pub(crate) sent_title: String,
+    /// The value of every vault secret the request in flight refers to,
+    /// taken when it was sent: History keeps its URL without them
+    /// (BUG-0184).
+    sent_secrets: Vec<String>,
     /// Text to copy on the next frame (commands have no `egui::Context`).
     pub(crate) copy_pending: Option<String>,
     /// A toast raised by a UI helper that had no `ToolContext`.
@@ -215,6 +248,9 @@ pub struct ApiTool {
     assistant_key: Option<AssistantKey>,
     /// The category open on a Manage Collection tab.
     pub(crate) manage_page: ui::ManagePage,
+    /// A Runner tab's options, run and results.
+    pub(crate) runner: runner_tab::RunnerView,
+    pub(crate) cookies: cookies_tab::CookiesView,
 }
 
 /// Cheap fingerprint of everything the assistant context is built from.
@@ -299,6 +335,8 @@ impl ApiTool {
             filter: String::new(),
             pending: None,
             last: None,
+            ws: Default::default(),
+            gql: Default::default(),
             body_view: ui::BodyEditor::new(s),
             resp_view: ui::ResponseView::new(s),
             rename: None,
@@ -311,11 +349,14 @@ impl ApiTool {
             new_collection: None,
             show_history: false,
             sent_title: String::new(),
+            sent_secrets: Vec::new(),
             copy_pending: None,
             copy_pending_toast: None,
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
             assistant_key: None,
             manage_page: ui::ManagePage::General,
+            runner: Default::default(),
+            cookies: Default::default(),
             state,
         };
         // Reopen the saved request, else the draft.
@@ -379,41 +420,6 @@ impl ApiTool {
         });
     }
 
-    /// The code of the library called `name` (or with that id), when it is
-    /// enabled.
-    fn library_code(&self, name: &str) -> Option<String> {
-        self.libraries
-            .iter()
-            .find(|l| l.enabled && (l.id == name || l.name.eq_ignore_ascii_case(name)))
-            .map(|l| l.code.clone())
-    }
-
-    /// Package libraries a set of scripts and a collection ask for, each
-    /// once, in first-mention order: the collection's own list first, then
-    /// every `// @library <name>` directive.
-    fn package_libraries(&self, collection: Option<&Collection>, scripts: &[&str]) -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
-        if let Some(c) = collection {
-            names.extend(c.library_refs.iter().cloned());
-        }
-        for s in scripts {
-            names.extend(PackageLibrary::directives(s));
-        }
-        let mut out = Vec::new();
-        let mut seen: Vec<String> = Vec::new();
-        for n in names {
-            let key = n.to_lowercase();
-            if seen.contains(&key) {
-                continue;
-            }
-            seen.push(key);
-            if let Some(code) = self.library_code(&n) {
-                out.push(code);
-            }
-        }
-        out
-    }
-
     pub(crate) fn is_dirty(&self) -> bool {
         match &self.saved {
             Some(saved) => *saved != self.request,
@@ -436,6 +442,7 @@ impl ApiTool {
             self.body_view.set_text_pretty(&r.body.text, r.body.kind);
             self.request = r;
             self.last = None;
+            self.ws = Default::default();
         }
     }
 
@@ -500,6 +507,33 @@ impl ApiTool {
         self.request = Request::default();
         self.body_view.set_text("", BodyKind::None);
         self.last = None;
+        self.ws = Default::default();
+    }
+
+    /// Open the request's WebSocket.
+    fn ws_connect(&mut self, s: &Services, scopes: &Scopes) {
+        if self.ws.is_live() {
+            return;
+        }
+        // A URL a variable gave its ws:// shows as one from here on.
+        self.request.method = model::WS.into();
+        let request = self.plan_request();
+        match self.plan(&request).prepare_ws(s, scopes) {
+            Ok(p) => self.ws.connect(s, p),
+            Err(e) => self.ws.fail(e),
+        }
+    }
+
+    /// Whether Send opens a WebSocket: the request says so, or its URL
+    /// does once its variables are in.
+    fn is_ws(&self, s: &Services, scopes: &Scopes) -> bool {
+        self.request.method == model::WS
+            || ws::is_ws(&plan::resolve(
+                s,
+                scopes,
+                &self.request.url,
+                &mut Vec::new(),
+            ))
     }
 
     /// Write every collection's place back, after a drag has moved one.
@@ -773,113 +807,41 @@ impl ApiTool {
         self.export_pending = Some(slot);
     }
 
-    /// Auth after inheritance: request → folders (innermost first) → collection.
-    fn effective_auth(&self) -> Auth {
-        if self.request.auth.kind != AuthKind::Inherit {
-            return self.request.auth.clone();
-        }
-        if let (Some(cid), Some(rid)) = (&self.state.collection, &self.state.request_id)
-            && let Some(c) = self.collections.iter().find(|c| &c.id == cid)
-        {
-            if let Some((_, folders)) = c.find(rid) {
-                for f in folders.iter().rev() {
-                    if f.auth.kind != AuthKind::Inherit {
-                        return f.auth.clone();
-                    }
-                }
-            }
-            if c.auth.kind != AuthKind::Inherit {
-                return c.auth.clone();
-            }
-        }
-        Auth {
-            kind: AuthKind::None,
-            ..Default::default()
-        }
+    /// The open request as it is to be sent: the body editor's text is its
+    /// body.
+    fn plan_request(&self) -> Request {
+        let mut r = self.request.clone();
+        r.body.text = self.body_view.text();
+        r
     }
 
-    /// Scripts and libraries above the request, outermost first.
-    fn inherited_scripts(&self) -> (Vec<String>, Vec<String>, Vec<String>) {
-        let mut pre = Vec::new();
-        let mut post = Vec::new();
-        let mut libs = Vec::new();
+    /// `request` with what stands above the open request.
+    fn plan<'a>(&'a self, request: &'a Request) -> plan::Plan<'a> {
         let collection = self
             .state
             .collection
             .as_ref()
             .and_then(|cid| self.collections.iter().find(|c| &c.id == cid));
-        if let Some(c) = collection {
-            libs.extend(
-                c.libraries
-                    .iter()
-                    .filter(|l| l.enabled)
-                    .map(|l| l.code.clone()),
-            );
-            pre.push(c.pre_script.clone());
-            post.push(c.post_script.clone());
-            if let Some(rid) = &self.state.request_id
-                && let Some((_, folders)) = c.find(rid)
-            {
-                for f in folders {
-                    pre.push(f.pre_script.clone());
-                    post.push(f.post_script.clone());
-                }
-            }
+        let folders = match (collection, &self.state.request_id) {
+            (Some(c), Some(rid)) => c.find(rid).map(|(_, f)| f).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        plan::Plan {
+            request,
+            collection,
+            folders,
+            saved: self.state.request_id.is_some(),
+            libraries: &self.libraries,
         }
-        // Package libraries named by the collection or by any script in the
-        // chain (collection, folders, the request itself) run first.
-        let mut scripts: Vec<&str> = pre.iter().map(String::as_str).collect();
-        scripts.extend(post.iter().map(String::as_str));
-        scripts.push(&self.request.pre_script);
-        scripts.push(&self.request.post_script);
-        let packages = self.package_libraries(collection, &scripts);
-        libs.splice(0..0, packages);
-        (pre, post, libs)
     }
 
     fn scopes(&self, s: &Services) -> Scopes {
-        let mut scopes = Scopes::default();
-        for v in self.globals.values.iter().filter(|v| v.enabled) {
-            scopes.globals.insert(v.key.clone(), v.value.clone());
-        }
-        if let Some(cid) = &self.state.collection
-            && let Some(c) = self.collections.iter().find(|c| &c.id == cid)
-        {
-            for v in c.variables.iter().filter(|v| v.enabled) {
-                scopes.collection.insert(v.key.clone(), v.value.clone());
-            }
-        }
-        for (k, v) in s.environments.read().available_vars(None) {
-            scopes.environment.insert(k, v);
-        }
-        scopes
-    }
-
-    /// `{{var}}` through the script scopes, then the HyperStack built-ins,
-    /// then `secret:` references through the vault.
-    fn resolve(
-        &self,
-        s: &Services,
-        scopes: &Scopes,
-        text: &str,
-        missing: &mut Vec<String>,
-    ) -> String {
-        let extra: HashMap<String, String> = scopes
-            .globals
-            .iter()
-            .chain(scopes.collection.iter())
-            .chain(scopes.environment.iter())
-            .chain(scopes.local.iter())
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        let out = match s.environments.read().substitute(text, None, &[&extra]) {
-            Ok(t) => t,
-            Err(names) => {
-                missing.extend(names);
-                text.to_string()
-            }
-        };
-        resolve_secrets(s, &out)
+        let collection = self
+            .state
+            .collection
+            .as_ref()
+            .and_then(|cid| self.collections.iter().find(|c| &c.id == cid));
+        plan::scopes(&self.globals, collection, s)
     }
 
     /// Everything resolved and ready to send, after the pre-request scripts.
@@ -890,230 +852,21 @@ impl ApiTool {
         logs: &mut Vec<String>,
         script_error: &mut Option<String>,
     ) -> Result<(Prepared, Vec<Change>), String> {
-        let (pre, _, libs) = self.inherited_scripts();
-        let mut req = self.request.clone();
-        req.body.text = self.body_view.text();
-        let auth = self.effective_auth();
-        // Pre-request scripts see and may change the unresolved request.
-        let mut changes = Vec::new();
-        let code: String = pre
-            .into_iter()
-            .chain(std::iter::once(req.pre_script.clone()))
-            .filter(|c| !c.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join("\n;\n");
-        if !code.trim().is_empty() {
-            let headers: Vec<(String, String)> = req
-                .headers
-                .iter()
-                .filter(|h| h.enabled)
-                .map(|h| (h.key.clone(), h.value.clone()))
-                .collect();
-            let params: Vec<(String, String)> = req
-                .params
-                .iter()
-                .filter(|p| p.enabled)
-                .map(|p| (p.key.clone(), p.value.clone()))
-                .collect();
-            let form: Vec<(String, String)> = req
-                .body
-                .form
-                .iter()
-                .filter(|p| p.enabled)
-                .map(|p| (p.key.clone(), p.value.clone()))
-                .collect();
-            let input = script::Input {
-                request: script::request_value(
-                    &req.name,
-                    &req.method,
-                    &req.url,
-                    &headers,
-                    &params,
-                    &format!("{:?}", req.body.kind).to_lowercase(),
-                    &req.body.text,
-                    &form,
-                ),
-                response: None,
-                scopes: scopes.clone(),
-                libraries: libs,
-            };
-            let out = script::run(&code, input);
-            logs.extend(out.logs);
-            *scopes = out.scopes;
-            changes = out.changes;
-            if let Some(e) = out.error {
-                *script_error = Some(e);
-            }
-            if let Some(v) = out.request {
-                apply_script_request(&mut req, &v);
-            }
-        }
-        let mut missing = Vec::new();
-        let mut url = self.resolve(s, scopes, req.url.trim(), &mut missing);
-        let query: Vec<String> = req
-            .params
-            .iter()
-            .filter(|p| p.enabled && !p.key.is_empty())
-            .map(|p| {
-                format!(
-                    "{}={}",
-                    send::urlencode(&self.resolve(s, scopes, &p.key, &mut missing)),
-                    send::urlencode(&self.resolve(s, scopes, &p.value, &mut missing))
-                )
-            })
-            .collect();
-        if !query.is_empty() {
-            url.push(if url.contains('?') { '&' } else { '?' });
-            url.push_str(&query.join("&"));
-        }
-        if !url.starts_with("http://") && !url.starts_with("https://") {
-            url = format!("http://{url}");
-        }
-        let mut headers: Vec<(String, String)> = req
-            .headers
-            .iter()
-            .filter(|h| h.enabled && !h.key.is_empty())
-            .map(|h| {
-                (
-                    self.resolve(s, scopes, &h.key, &mut missing),
-                    self.resolve(s, scopes, &h.value, &mut missing),
-                )
-            })
-            .collect();
-        match auth.kind {
-            AuthKind::Basic => {
-                use base64::Engine;
-                let raw = format!(
-                    "{}:{}",
-                    self.resolve(s, scopes, &auth.username, &mut missing),
-                    self.resolve(s, scopes, &auth.password, &mut missing)
-                );
-                headers.push((
-                    "Authorization".into(),
-                    format!(
-                        "Basic {}",
-                        base64::engine::general_purpose::STANDARD.encode(raw.as_bytes())
-                    ),
-                ));
-            }
-            AuthKind::Bearer => headers.push((
-                "Authorization".into(),
-                format!(
-                    "Bearer {}",
-                    self.resolve(s, scopes, &auth.token, &mut missing)
-                ),
-            )),
-            AuthKind::ApiKey => {
-                let k = self.resolve(s, scopes, &auth.key, &mut missing);
-                let v = self.resolve(s, scopes, &auth.value, &mut missing);
-                if auth.add_to == "query" {
-                    url.push(if url.contains('?') { '&' } else { '?' });
-                    url.push_str(&format!("{}={}", send::urlencode(&k), send::urlencode(&v)));
-                } else {
-                    headers.push((k, v));
-                }
-            }
-            _ => {}
-        }
-        let dynamic = match auth.kind {
-            AuthKind::OAuth2 => send::DynamicAuth::OAuth2 {
-                token_url: self.resolve(s, scopes, &auth.token_url, &mut missing),
-                grant: auth.grant.clone(),
-                client_id: self.resolve(s, scopes, &auth.client_id, &mut missing),
-                client_secret: self.resolve(s, scopes, &auth.client_secret, &mut missing),
-                scope: self.resolve(s, scopes, &auth.scope, &mut missing),
-                audience: self.resolve(s, scopes, &auth.audience, &mut missing),
-                username: self.resolve(s, scopes, &auth.username, &mut missing),
-                password: self.resolve(s, scopes, &auth.password, &mut missing),
-                refresh_token: self.resolve(s, scopes, &auth.token, &mut missing),
-            },
-            AuthKind::AwsSigV4 => send::DynamicAuth::SigV4 {
-                access_key: self.resolve(s, scopes, &auth.access_key, &mut missing),
-                secret_key: self.resolve(s, scopes, &auth.secret_key, &mut missing),
-                session_token: self.resolve(s, scopes, &auth.session_token, &mut missing),
-                region: self.resolve(s, scopes, &auth.region, &mut missing),
-                service: self.resolve(s, scopes, &auth.service, &mut missing),
-            },
-            _ => send::DynamicAuth::None,
-        };
-        let body = match req.body.kind {
-            BodyKind::None => BodyData::None,
-            BodyKind::Json | BodyKind::Text | BodyKind::Xml => BodyData::Text {
-                content_type: req.body.kind.content_type().unwrap_or("text/plain").into(),
-                text: self.resolve(s, scopes, &req.body.text, &mut missing),
-            },
-            BodyKind::Form => BodyData::Form(
-                req.body
-                    .form
-                    .iter()
-                    .filter(|f| f.enabled)
-                    .map(|f| {
-                        (
-                            self.resolve(s, scopes, &f.key, &mut missing),
-                            self.resolve(s, scopes, &f.value, &mut missing),
-                        )
-                    })
-                    .collect(),
-            ),
-            BodyKind::Multipart => {
-                let mut parts = Vec::new();
-                for f in req.body.form.iter().filter(|f| f.enabled) {
-                    if f.description.starts_with("file:") {
-                        let path = self.resolve(s, scopes, &f.value, &mut missing);
-                        let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-                        let name = std::path::Path::new(&path)
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_else(|| "file".into());
-                        let ct = hs_core::sniff::sniff(&bytes).mime.to_string();
-                        parts.push((f.key.clone(), Some(name), ct, bytes));
-                    } else {
-                        parts.push((
-                            f.key.clone(),
-                            None,
-                            "text/plain".into(),
-                            self.resolve(s, scopes, &f.value, &mut missing).into_bytes(),
-                        ));
-                    }
-                }
-                BodyData::Multipart(parts)
-            }
-            BodyKind::Binary => {
-                let path = self.resolve(s, scopes, &req.body.file, &mut missing);
-                let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-                BodyData::Binary {
-                    content_type: hs_core::sniff::sniff(&bytes).mime.to_string(),
-                    bytes,
-                }
-            }
-        };
-        if !missing.is_empty() {
-            missing.sort();
-            missing.dedup();
-            return Err(s
-                .i18n
-                .t_args("api-missing-vars", &[("names", &missing.join(", "))]));
-        }
-        Ok((
-            Prepared {
-                method: req.method.clone(),
-                url,
-                headers,
-                body,
-                timeout_secs: 60,
-                auth: dynamic,
-            },
-            changes,
-        ))
+        let request = self.plan_request();
+        self.plan(&request).prepare(s, scopes, logs, script_error)
     }
 
     /// Send the open request (after the protected-environment check).
     pub(crate) fn send(&mut self, cx: &mut ToolContext) {
         let s = cx.services;
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.ws.is_following() {
             return;
         }
         let mut scopes = self.scopes(s);
+        if self.is_ws(s, &scopes) {
+            self.ws_connect(s, &scopes);
+            return;
+        }
         let mut logs = Vec::new();
         let mut script_error = None;
         let prepared = match self.prepare(s, &mut scopes, &mut logs, &mut script_error) {
@@ -1129,28 +882,48 @@ impl ApiTool {
                     changes: Vec::new(),
                     scopes,
                     shown: None,
+                    gql_errors: Vec::new(),
                 });
                 return;
             }
         };
         let (prepared, pre_changes) = prepared;
+        let request = self.plan_request();
+        let plan = self.plan(&request);
+        let (post_code, libs) = plan.post_code();
+        let asserts = plan.named_assertions(s, &scopes);
+        // The request as written and what stands above it, with the
+        // variables as the scripts left them.
+        let mut written = vec![serde_json::to_string(&request).unwrap_or_default()];
+        written.extend(
+            plan.collection
+                .map(|c| serde_json::to_string(c).unwrap_or_default()),
+        );
+        let sent_secrets = plan::secret_values_in(s, written, &scopes);
+        self.sent_secrets = sent_secrets;
         self.apply_changes(s, &pre_changes, cx);
         self.sent_title = format!("{} {}", prepared.method, prepared.url);
-        let (_, post, libs) = self.inherited_scripts();
-        let post_code: String = post
-            .into_iter()
-            .chain(std::iter::once(self.request.post_script.clone()))
-            .filter(|c| !c.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join("\n;\n");
         let req_name = self.request.name.clone();
+        let gql = self.request.body.kind == BodyKind::GraphQl;
         let pending: Pending = Arc::new(Mutex::new(None));
         let out = pending.clone();
         let waker = s.runtime.waker();
-        let client = hs_core::ai::http_client();
         let p2 = prepared.clone();
+        let i18n = s.i18n.clone();
+        let talk = Arc::new(Mutex::new(ws::Talk::default()));
+        let tell = ws::Tell::new(s, talk.clone());
         let task = s.runtime.spawn(async move {
-            let exchange = send::send(&client, &p2).await;
+            let (exchange, stream) = match send::open(&p2, &i18n).await {
+                Ok(send::Answer::Whole(ex)) => (Ok(ex), None),
+                Ok(send::Answer::Events { head, client, resp }) => (Ok(head), Some((client, resp))),
+                Err(e) => (Err(e), None),
+            };
+            // What the response set, kept for the next start.
+            if let Some(jar) = &p2.client.cookies
+                && let Err(e) = jar.0.flush()
+            {
+                tracing::warn!("the cookie jar could not be stored: {e}");
+            }
             let mut outcome = Outcome {
                 exchange,
                 prepared: Some(p2.clone()),
@@ -1161,64 +934,60 @@ impl ApiTool {
                 changes: Vec::new(),
                 scopes: scopes.clone(),
                 shown: None,
+                gql_errors: Vec::new(),
             };
-            if let Ok(ex) = &outcome.exchange
-                && !post_code.trim().is_empty()
-            {
-                let body = String::from_utf8_lossy(&ex.body).into_owned();
-                let headers: Vec<(String, String)> = p2.headers.clone();
-                let input = script::Input {
-                    request: script::request_value(
-                        &req_name,
-                        &p2.method,
-                        &p2.url,
-                        &headers,
-                        &[],
-                        "",
-                        "",
-                        &[],
-                    ),
-                    response: Some(script::response_value(
-                        ex.status,
-                        &ex.status_text,
-                        &ex.headers,
-                        &body,
-                        ex.millis,
-                    )),
-                    scopes,
-                    libraries: libs,
-                };
-                let r = tokio::task::spawn_blocking(move || script::run(&post_code, input))
-                    .await
-                    .unwrap_or_default();
-                outcome.logs.extend(r.logs);
-                outcome.tests = r.tests;
-                outcome.changes = r.changes;
-                outcome.scopes = r.scopes;
-                if r.error.is_some() {
-                    outcome.script_error = r.error;
+            // An event stream has no finished answer to test: its head
+            // goes to History, and its events to the conversation.
+            if let Some((client, resp)) = stream {
+                outcome.log_levels = log_levels(&outcome.logs);
+                tell.events();
+                *out.lock() = Some(outcome);
+                sse::follow(resp, &client, &p2, &i18n, &tell).await;
+                return;
+            }
+            if let Ok(ex) = &outcome.exchange {
+                let after =
+                    plan::after_response(ex, &p2, &req_name, asserts, post_code, libs, scopes)
+                        .await;
+                outcome.tests = after.tests;
+                outcome.logs.extend(after.logs);
+                outcome.changes = after.changes;
+                outcome.scopes = after.scopes;
+                if after.error.is_some() {
+                    outcome.script_error = after.error;
                 }
             }
             outcome.log_levels = log_levels(&outcome.logs);
             // Read the body for the viewer here, on the blocking pool: it
             // is work in proportion to the body (BUG-0128).
-            if let Ok(ex) = std::mem::replace(&mut outcome.exchange, Err(String::new())) {
-                let read = tokio::task::spawn_blocking(move || {
-                    let shown = ui::BodyShown::of(&ex);
-                    (ex, shown)
-                })
-                .await;
-                match read {
-                    Ok((ex, shown)) => {
-                        outcome.exchange = Ok(ex);
-                        outcome.shown = Some(shown);
+            match std::mem::replace(&mut outcome.exchange, Err(String::new())) {
+                Ok(ex) => {
+                    let read = tokio::task::spawn_blocking(move || {
+                        let shown = ui::BodyShown::of(&ex);
+                        let errors = if gql {
+                            graphql::errors(&serde_json::from_slice(&ex.body).unwrap_or_default())
+                        } else {
+                            Vec::new()
+                        };
+                        (ex, shown, errors)
+                    })
+                    .await;
+                    match read {
+                        Ok((ex, shown, errors)) => {
+                            outcome.gql_errors = errors;
+                            outcome.exchange = Ok(ex);
+                            outcome.shown = Some(shown);
+                        }
+                        Err(e) => outcome.exchange = Err(e.to_string()),
                     }
-                    Err(e) => outcome.exchange = Err(e.to_string()),
                 }
+                // Why the send failed goes back as it was (BUG-0185).
+                Err(e) => outcome.exchange = Err(e),
             }
             *out.lock() = Some(outcome);
             waker.request_repaint();
         });
+        self.ws.expect(talk, task.abort_handle());
         self.pending = Some((pending, task.abort_handle()));
         self.last = None;
     }
@@ -1303,6 +1072,8 @@ impl ApiTool {
                 self.export_postman_to(&collection, path, cx)
             }
             Some((ApiAsk::Import, path)) => self.import_postman_file(&path, cx),
+            Some((ApiAsk::RunData, path)) => self.runner.read_data(path, cx),
+            Some((ApiAsk::RunReport, path)) => self.runner.export(path, cx),
             None => {}
         }
         // An import finished reading and parsing: apply it here, where the
@@ -1373,10 +1144,12 @@ impl ApiTool {
                 let entry = HistoryEntry {
                     at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                     method: self.request.method.clone(),
+                    // As it was sent, less the vault's values: a key
+                    // sent as a query parameter is not kept (BUG-0184).
                     url: outcome
                         .prepared
                         .as_ref()
-                        .map(|p| p.url.clone())
+                        .map(|p| hs_core::secrets::redact(&p.url, &self.sent_secrets))
                         .unwrap_or_default(),
                     status: ex.status,
                     millis: ex.millis,
@@ -1410,61 +1183,6 @@ impl ApiTool {
             abort.abort();
         }
     }
-}
-
-/// A `pm.request` object back into the request: method, url, headers,
-/// params, body text (a script may add or remove any of them).
-fn apply_script_request(req: &mut Request, v: &serde_json::Value) {
-    if let Some(m) = v.get("method").and_then(|m| m.as_str()) {
-        req.method = m.to_uppercase();
-    }
-    if let Some(u) = v.get("url").and_then(|u| u.as_str()) {
-        req.url = u.to_string();
-    }
-    if let Some(h) = v.get("headers").and_then(|h| h.as_object()) {
-        req.headers = h
-            .iter()
-            .map(|(k, val)| Kv::new(k, val.as_str().unwrap_or(&val.to_string())))
-            .collect();
-    }
-    if let Some(p) = v.get("params").and_then(|p| p.as_object()) {
-        req.params = p
-            .iter()
-            .map(|(k, val)| Kv::new(k, val.as_str().unwrap_or(&val.to_string())))
-            .collect();
-    }
-    if let Some(t) = v
-        .get("body")
-        .and_then(|b| b.get("text"))
-        .and_then(|t| t.as_str())
-    {
-        req.body.text = t.to_string();
-    }
-}
-
-/// Replace every `secret:<id>` with its vault value (when unlocked).
-fn resolve_secrets(s: &Services, text: &str) -> String {
-    if !text.contains("secret:") || s.secrets.is_locked() {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(i) = rest.find("secret:") {
-        out.push_str(&rest[..i]);
-        let after = &rest[i..];
-        let end = after[7..]
-            .find(|c: char| !c.is_ascii_alphanumeric())
-            .map(|e| e + 7)
-            .unwrap_or(after.len());
-        let token = &after[..end];
-        match hs_core::secrets::SecretRef::parse(token).and_then(|r| s.secrets.get(&r).ok()) {
-            Some(v) => out.push_str(secrecy::ExposeSecret::expose_secret(&v)),
-            None => out.push_str(token),
-        }
-        rest = &after[end..];
-    }
-    out.push_str(rest);
-    out
 }
 
 impl Tool for ApiTool {
@@ -1560,6 +1278,15 @@ impl Tool for ApiTool {
                     .map(|c| Cow::Owned(format!("Manage Collection - {}", c.name)))
                     .unwrap_or(Cow::Borrowed("Manage Collection"));
             }
+            TabMode::Runner { collection, .. } => {
+                return self
+                    .collections
+                    .iter()
+                    .find(|c| &c.id == collection)
+                    .map(|c| Cow::Owned(format!("Run - {}", c.name)))
+                    .unwrap_or(Cow::Borrowed("Run Collection"));
+            }
+            TabMode::Cookies => return Cow::Borrowed("Cookies"),
             TabMode::Request => {}
         }
         if self.request.name.is_empty() {
@@ -1597,6 +1324,8 @@ impl Tool for ApiTool {
         match self.state.mode {
             TabMode::Manage(_) => Some(hs_ui::icons::ph::GEAR_SIX),
             TabMode::Library(_) => Some(hs_ui::icons::ph::PACKAGE),
+            TabMode::Runner { .. } => Some(hs_ui::icons::ph::PLAY),
+            TabMode::Cookies => Some(hs_ui::icons::ph::COOKIE),
             TabMode::Request => None,
         }
     }
@@ -1645,6 +1374,14 @@ impl Tool for ApiTool {
             }
             TabMode::Manage(cid) => {
                 ui::manage_tab(self, &cid, ui, cx, &theme);
+                return;
+            }
+            TabMode::Runner { collection, folder } => {
+                runner_tab::show(self, &collection, folder.as_deref(), ui, cx, &theme);
+                return;
+            }
+            TabMode::Cookies => {
+                cookies_tab::show(self, ui, cx, &theme);
                 return;
             }
             TabMode::Request => {}
@@ -1817,6 +1554,10 @@ impl Tool for ApiTool {
             c("api.send", "API: Send Request", Some("run.alt")),
             c("file.save", "API: Save Request", Some("file.save")),
             c("api.new", "API: New Request", None),
+            c("api.new_ws", "API: New WebSocket Request", None),
+            c("api.ws_disconnect", "API: Disconnect WebSocket", None),
+            c("api.sse_stop", "API: Stop Event Stream", None),
+            c("api.fetch_schema", "API: Fetch GraphQL Schema", None),
             c(
                 "api.import",
                 "API: Import Postman Collection or Environment…",
@@ -1824,6 +1565,12 @@ impl Tool for ApiTool {
             ),
             c("api.curl", "API: Import curl Command…", None),
             c("api.copy_curl", "API: Copy as curl", None),
+            c(
+                "api.run_collection",
+                "API: Run Collection",
+                Some("api.run_collection"),
+            ),
+            c("api.cookies", "API: Manage Cookies", None),
             c("api.ai", "AI: Toggle Assistant", None),
         ]
     }
@@ -1842,6 +1589,31 @@ impl Tool for ApiTool {
                 self.new_request();
                 true
             }
+            "api.new_ws" => {
+                self.new_request();
+                self.request.method = model::WS.into();
+                self.request.url = "wss://".into();
+                true
+            }
+            "api.ws_disconnect" => {
+                if self.ws.is_live() {
+                    self.ws.disconnect();
+                }
+                true
+            }
+            "api.fetch_schema" => {
+                if self.request.body.kind == BodyKind::GraphQl {
+                    self.set_req_tab(2);
+                    self.fetch_schema(cx.services);
+                }
+                true
+            }
+            "api.sse_stop" => {
+                if self.ws.is_following() {
+                    self.ws.disconnect();
+                }
+                true
+            }
             "api.import" => {
                 self.file_ask.ask(ApiAsk::Import, || {
                     hs_core::file_dialog::Dialog::new()
@@ -1856,6 +1628,34 @@ impl Tool for ApiTool {
             }
             "api.ai" => {
                 self.assistant.toggle("API client");
+                true
+            }
+            "api.cookies" => {
+                cx.open(
+                    "api",
+                    Some(OpenRequest::File {
+                        uri: COOKIES_URI.to_string(),
+                        line: None,
+                    }),
+                );
+                true
+            }
+            "api.run_collection" => {
+                // The collection this tab is about, whatever the tab shows.
+                let collection = match &self.state.mode {
+                    TabMode::Manage(c) | TabMode::Runner { collection: c, .. } => Some(c.clone()),
+                    _ => self.state.collection.clone(),
+                };
+                match collection {
+                    Some(c) => cx.open(
+                        "api",
+                        Some(OpenRequest::File {
+                            uri: run_uri(&c, None),
+                            line: None,
+                        }),
+                    ),
+                    None => cx.toast(ToastLevel::Info, cx.services.t("api-run-none")),
+                }
                 true
             }
             "api.copy_curl" => {
@@ -1902,6 +1702,8 @@ impl Tool for ApiTool {
         match &self.state.mode {
             TabMode::Library(id) => Some(library_item(id)),
             TabMode::Manage(cid) => Some(collection_item(cid)),
+            TabMode::Runner { collection, .. } => Some(collection_item(collection)),
+            TabMode::Cookies => None,
             TabMode::Request => match (&self.state.collection, &self.state.request_id) {
                 (Some(c), Some(r)) => Some(request_item(c, r)),
                 _ => None,
@@ -1913,6 +1715,10 @@ impl Tool for ApiTool {
         match &self.state.mode {
             TabMode::Library(id) => return Some(format!("api://library/{id}")),
             TabMode::Manage(cid) => return Some(format!("api://manage/{cid}")),
+            TabMode::Runner { collection, folder } => {
+                return Some(run_uri(collection, folder.as_deref()));
+            }
+            TabMode::Cookies => return Some(COOKIES_URI.to_string()),
             TabMode::Request => {}
         }
         match (&self.state.collection, &self.state.request_id) {
@@ -1940,12 +1746,24 @@ impl Tool for ApiTool {
                 // A library editor or a collection's management page takes
                 // the whole tab; ids are ulids, so these words cannot be
                 // mistaken for a collection id.
+                if rest == "cookies" {
+                    self.state.mode = TabMode::Cookies;
+                    return true;
+                }
                 if let Some(id) = rest.strip_prefix("library/") {
                     self.state.mode = TabMode::Library(id.to_string());
                     return true;
                 }
                 if let Some(cid) = rest.strip_prefix("manage/") {
                     self.state.mode = TabMode::Manage(cid.to_string());
+                    return true;
+                }
+                if let Some(what) = rest.strip_prefix("run/") {
+                    let (collection, folder) = match what.split_once('/') {
+                        Some((c, f)) => (c.to_string(), Some(f.to_string())),
+                        None => (what.to_string(), None),
+                    };
+                    self.state.mode = TabMode::Runner { collection, folder };
                     return true;
                 }
                 if let Some((c, r)) = rest.split_once('/') {
@@ -2139,8 +1957,10 @@ impl ApiTool {
             .active_env()
             .filter(|e| e.protected)
             .map(|e| e.name.clone());
+        // Anything can be sent over an open WebSocket, so opening one asks.
         if let Some(env) = protected
-            && !matches!(self.request.method.as_str(), "GET" | "HEAD" | "OPTIONS")
+            && (!matches!(self.request.method.as_str(), "GET" | "HEAD" | "OPTIONS")
+                || self.is_ws(cx.services, &self.scopes(cx.services)))
         {
             self.confirm_send = Some(env);
             return;
@@ -2190,6 +2010,14 @@ fn libraries_after_change(
 
 /// The saved-item key of a collection (its Manage tab), under which its
 /// requests' keys lie, so deleting it closes them all (BUG-0139).
+/// The address of the Runner tab of a collection or of one of its folders.
+pub(crate) fn run_uri(collection: &str, folder: Option<&str>) -> String {
+    match folder {
+        Some(f) => format!("api://run/{collection}/{f}"),
+        None => format!("api://run/{collection}"),
+    }
+}
+
 fn collection_item(c: &str) -> String {
     format!("api://{c}")
 }

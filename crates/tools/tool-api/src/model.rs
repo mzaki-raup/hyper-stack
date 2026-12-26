@@ -27,10 +27,12 @@ pub enum BodyKind {
     Form,
     Multipart,
     Binary,
+    #[serde(rename = "graphql")]
+    GraphQl,
 }
 
 impl BodyKind {
-    pub const ALL: [BodyKind; 7] = [
+    pub const ALL: [BodyKind; 8] = [
         BodyKind::None,
         BodyKind::Json,
         BodyKind::Text,
@@ -38,6 +40,7 @@ impl BodyKind {
         BodyKind::Form,
         BodyKind::Multipart,
         BodyKind::Binary,
+        BodyKind::GraphQl,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -48,11 +51,12 @@ impl BodyKind {
             BodyKind::Form => "Form",
             BodyKind::Multipart => "Multipart",
             BodyKind::Binary => "Binary File",
+            BodyKind::GraphQl => "GraphQL",
         }
     }
     pub fn content_type(self) -> Option<&'static str> {
         match self {
-            BodyKind::Json => Some("application/json"),
+            BodyKind::Json | BodyKind::GraphQl => Some("application/json"),
             BodyKind::Text => Some("text/plain"),
             BodyKind::Xml => Some("application/xml"),
             BodyKind::Form => Some("application/x-www-form-urlencoded"),
@@ -65,8 +69,12 @@ impl BodyKind {
 #[serde(default)]
 pub struct Body {
     pub kind: BodyKind,
-    /// JSON, text or XML.
+    /// JSON, text, XML or a GraphQL query.
     pub text: String,
+    /// A GraphQL query's variables, a JSON object as typed; left out of
+    /// the file while empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub variables: String,
     /// Form and multipart fields. A multipart row whose `description` starts
     /// with `file:` sends the file at that path.
     pub form: Vec<Kv>,
@@ -157,7 +165,90 @@ pub struct Request {
     pub auth: Auth,
     pub pre_script: String,
     pub post_script: String,
+    /// The Assertions table: checks run on the response without a script.
+    pub assertions: Vec<crate::assertions::Assertion>,
     pub docs: String,
+    /// The Settings tab; left out of the file while nothing is set.
+    #[serde(skip_serializing_if = "RequestSettings::is_default")]
+    pub settings: RequestSettings,
+    /// The messages kept with a WebSocket request (FEAT-0204); left out
+    /// of the file while there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<SavedMessage>,
+}
+
+/// What stands for a method in a WebSocket request, whose handshake is
+/// always a GET: the list, the tab and the search show it as one.
+pub const WS: &str = "WS";
+
+/// A message saved with a WebSocket request; takes `{{variables}}`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SavedMessage {
+    pub name: String,
+    pub kind: MessageKind,
+    pub text: String,
+}
+
+/// How a message's text goes on the wire.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageKind {
+    #[default]
+    Text,
+    /// A text message; the composer says it is JSON.
+    Json,
+    /// Written as Base64.
+    Binary,
+}
+
+impl MessageKind {
+    pub const ALL: [MessageKind; 3] = [MessageKind::Text, MessageKind::Json, MessageKind::Binary];
+}
+
+/// What a request sets for itself, over Settings → API Client.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct RequestSettings {
+    pub proxy: ProxyChoice,
+    /// The proxy when `proxy` is [`ProxyChoice::Custom`]; takes
+    /// `{{variables}}`.
+    pub proxy_url: String,
+    /// Send no cookies from the jar and keep none the response sets.
+    pub no_cookies: bool,
+}
+
+impl RequestSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Which proxy a request goes through.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyChoice {
+    /// What Settings → API Client says.
+    #[default]
+    Inherit,
+    /// Straight to the host.
+    None,
+    /// `RequestSettings::proxy_url`.
+    Custom,
+}
+
+impl ProxyChoice {
+    pub const ALL: [ProxyChoice; 3] =
+        [ProxyChoice::Inherit, ProxyChoice::None, ProxyChoice::Custom];
+
+    /// The Fluent key of its name.
+    pub fn key(self) -> &'static str {
+        match self {
+            ProxyChoice::Inherit => "api-req-proxy-inherit",
+            ProxyChoice::None => "api-req-proxy-none",
+            ProxyChoice::Custom => "api-req-proxy-custom",
+        }
+    }
 }
 
 impl Default for Request {
@@ -173,7 +264,10 @@ impl Default for Request {
             auth: Auth::default(),
             pre_script: String::new(),
             post_script: String::new(),
+            assertions: Vec::new(),
             docs: String::new(),
+            settings: RequestSettings::default(),
+            messages: Vec::new(),
         }
     }
 }
@@ -184,6 +278,10 @@ pub const METHODS: [&str; 8] = [
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
+// Both variants are large (a folder holds its own auth and scripts), the
+// items live in a `Vec`, and boxing the request would change every match
+// on an item for a few hundred bytes a row.
+#[allow(clippy::large_enum_variant)]
 pub enum Item {
     Request(Request),
     Folder(Folder),

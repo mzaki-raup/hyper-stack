@@ -448,3 +448,35 @@ profile's shape: the profile gets the picked connection's user and a new
 `secret:<ulid>` of its own, holding a copy of the secret. No profile
 points at another profile's secret. The rules are in
 `docs/06-security.md` (the addendum of the same date).
+
+## Addendum (2026-12-26): the API Client's proxy (FEAT-0201)
+
+`settings.toml` gains `[api.proxy]`: `mode` (`system`, the default,
+`none` or `custom`), `url`, `user`, `password` and `no_proxy`. `password`
+is a `secret:<ulid>` or empty, never the password; the vault's entry is
+removed when the setting's Remove is pressed. A request's file gains
+`settings` (`proxy`: `inherit`, `none` or `custom`, and `proxy_url`),
+written only when it differs from the default, so files saved before
+are unchanged. The rules are in `docs/tools/api-client.md` (the addendum
+of the same date).
+
+## Addendum (2026-12-26): the API Client's cookie jar (FEAT-0202)
+
+`<workspace>/api/cookies.json` is an index and holds no cookie:
+`{"<environment id>": "secret:<ulid>"}`, with `none` for the jar of no
+environment. Each named vault entry (label *API Client cookies: <the
+environment's name>*) holds one jar as JSON, the cookies that have an
+expiry and have not passed it. Clear Cookies deletes the entry and its
+line of the index. `settings.toml` gains `[api] cookies` (default
+`true`), and a request's `settings` gains `no_cookies`, written only
+when set. An environment that is deleted leaves its jar's entry in the
+vault; nothing reads it again. The rules are in
+`docs/tools/api-client.md` (the addendum of the same date).
+
+## Addendum (2026-12-26): the API Client's client certificates (FEAT-0203)
+
+`settings.toml` gains a list, `[[api.certificates]]`, written only when
+it has an entry: `host` (with `:port` for that port only), `cert`, `key`,
+`ca` (paths, as typed) and `passphrase`, a `secret:<ulid>`. The files
+are read where they are and never copied into the data folder. Removing
+an entry deletes its vault entry.

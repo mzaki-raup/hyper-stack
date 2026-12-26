@@ -37,6 +37,40 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-26: the API Client's Assertions tab (FEAT-0199, batch v0.25.0)
+
+Taken from the debug build of `batch/v0.25.0` the same way (scratch
+`--data-dir`, 1736x900, `magick -colors 256 -depth 8`), on a collection
+with one request against a JSON file served on the loopback address.
+
+- `api-assertions.png` - new: the Assertions tab with six rows (one
+  switched off), and under it the response's Tests tab after Send: four
+  checks passed and "JSON Path $.items has length 3" failed with "got
+  length 2".
+- `api-runner.png` - new (FEAT-0200): the Runner tab after a run of five
+  requests over a two-row data file - the options, the totals (10
+  requests, 2 failed, 10 of 12 tests), the results table and the picked
+  request's Result column with its tests and response headers. The server
+  was a small script on the loopback address.
+- `api-proxy.png` - new (FEAT-0201): Settings → API Client with the
+  proxy set to Custom - the URL, the user, the password shown as stored
+  in the vault with its Remove button, and the No Proxy field with its
+  hint. The proxy was a small script on the loopback address.
+- `api-cookies.png` - new (FEAT-0202): the Cookies tab after a sign-in
+  against a small script on the loopback address - two cookies of the
+  Scratch environment, one with an expiry and HttpOnly, one for the
+  session, Show Values ticked and the first row picked. The values are
+  the script's own.
+- `api-certificates.png` - new (FEAT-0203): Settings → API Client scrolled
+  to Client Certificates with one entry - a PKCS#12 file, its passphrase
+  shown as stored in the vault, and a CA file. Host and paths are made up.
+- `api-websocket.png` - new (FEAT-0204): a WebSocket request connected to
+  a local echo server, with saved messages and a picked message.
+- `api-events.png` - new (FEAT-0205): an event stream from a local server,
+  with a picked event.
+- `api-graphql.png` - new (FEAT-0206): a GraphQL request against a local
+  server, its schema fetched and a field picked.
+
 ## 2026-12-25: the Debug button's list and its Edit Configurations (batch v0.24.5)
 
 Taken from the debug build of `batch/v0.24.5` the same way (scratch

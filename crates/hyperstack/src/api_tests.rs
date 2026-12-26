@@ -421,6 +421,352 @@ fn send_and_wait(h: &mut egui_kittest::Harness<'_, ApiTab<'_>>) {
     }
 }
 
+/// BUG-0185: a send that fails says why. The text was dropped on its way
+/// to the pane, which then drew the error icon with nothing beside it.
+#[test]
+fn a_send_that_fails_says_why() {
+    use hs_core::tool::Tool;
+    use std::time::{Duration, Instant};
+
+    let tmp = std::env::temp_dir().join(format!("hs-api-failed-{}", hs_core::new_id()));
+    let paths = DataDir::resolve(Some(&tmp)).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    // A port nothing listens on: bound for a moment, then given back.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut h = open_tab(&boot.services, &format!("http://127.0.0.1:{port}/"));
+    {
+        let st = h.state_mut();
+        let mut cx = ToolContext {
+            services: st.services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut st.actions,
+            is_home: false,
+        };
+        assert!(st.tool.run_command("api.send", &mut cx));
+    }
+    let error = |h: &egui_kittest::Harness<'_, ApiTab<'_>>| {
+        painted_texts(h)
+            .into_iter()
+            .find(|t| t.starts_with(hs_ui::icons::ERROR))
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while error(&h).is_none() && Instant::now() < deadline {
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let shown = error(&h).expect("the failed send never came on screen");
+    assert!(
+        shown.contains("error sending request"),
+        "the pane says why the send failed, not only that it did: {shown:?}"
+    );
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// FEAT-0204: Send on a URL whose variable holds `ws://` opens a
+/// WebSocket. In a protected environment it asks first; once connected
+/// what the server says is on screen, and none of it reaches the disk.
+#[test]
+fn a_websocket_request_asks_connects_and_keeps_its_talk_off_the_disk() {
+    use hs_core::tool::Tool;
+    use std::time::{Duration, Instant};
+
+    let tmp = std::env::temp_dir().join(format!("hs-api-ws-{}", hs_core::new_id()));
+    let paths = DataDir::resolve(Some(&tmp)).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("ws://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        use tokio_tungstenite::tungstenite::{Message, accept};
+        let (tcp, _) = listener.accept().unwrap();
+        let mut ws = accept(tcp).unwrap();
+        ws.send(Message::text("a greeting nobody saved")).unwrap();
+        while ws.read().is_ok() {}
+    });
+    let mut env = hs_core::environments::Environment {
+        name: "Production".into(),
+        protected: true,
+        ..Default::default()
+    };
+    {
+        let mut envs = s.environments.write();
+        envs.upsert(env.clone()).unwrap();
+        envs.active = Some(env.id.clone());
+        envs.set_var(None, "feed", &base).unwrap();
+        env = envs.by_id(&env.id).cloned().unwrap();
+    }
+
+    let mut h = open_tab(s, "{{feed}}/live");
+    let run = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>, id: &str| {
+        let st = h.state_mut();
+        let mut cx = ToolContext {
+            services: st.services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut st.actions,
+            is_home: false,
+        };
+        assert!(st.tool.run_command(id, &mut cx));
+    };
+    let on_screen = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>, wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            h.step();
+            if painted_texts(h).iter().any(|t| t.contains(wanted)) {
+                return true;
+            }
+            if Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    run(&mut h, "api.send");
+    assert!(
+        on_screen(&mut h, &s.t("api-protected-title")),
+        "a protected environment is asked about before a socket opens"
+    );
+    assert_eq!(h.state().tool.request().method, "GET", "nothing opened yet");
+    env.protected = false;
+    s.environments.write().upsert(env).unwrap();
+    run(&mut h, "api.send");
+    assert!(
+        on_screen(&mut h, "a greeting nobody saved"),
+        "the server's message never came on screen: {:?}",
+        painted_texts(&h)
+    );
+    assert_eq!(h.state().tool.request().method, tool_api::model::WS);
+
+    run(&mut h, "file.save");
+    let kept: String = crate::settings_tests::files_under(&tmp)
+        .iter()
+        .filter_map(|p| std::fs::read(p).ok())
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .collect();
+    assert!(kept.contains(r#""method": "WS""#), "saved as a WebSocket");
+    assert!(!kept.contains("a greeting nobody saved"));
+    run(&mut h, "api.ws_disconnect");
+    assert!(on_screen(&mut h, &s.t("api-ws-state-closed")));
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// FEAT-0205: an answer that is an event stream is shown as its events
+/// come, Stop hangs up, and nothing of them reaches the disk.
+#[test]
+fn an_event_stream_is_shown_as_it_comes_and_stop_hangs_up() {
+    use hs_core::tool::Tool;
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    let tmp = std::env::temp_dir().join(format!("hs-api-sse-{}", hs_core::new_id()));
+    let paths = DataDir::resolve(Some(&tmp)).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/events", listener.local_addr().unwrap());
+    let gone = Arc::new(AtomicBool::new(false));
+    let hung_up = gone.clone();
+    std::thread::spawn(move || {
+        let (mut tcp, _) = listener.accept().unwrap();
+        let mut head = [0u8; 4096];
+        let _ = tcp.read(&mut head).unwrap();
+        tcp.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n\
+              event: price\ndata: an event nobody saved\n\n",
+        )
+        .unwrap();
+        // Until the client goes away.
+        while tcp.read(&mut head).is_ok_and(|n| n > 0) {}
+        hung_up.store(true, Ordering::SeqCst);
+    });
+
+    let mut h = open_tab(s, &url);
+    let run = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>, id: &str| {
+        let st = h.state_mut();
+        let mut cx = ToolContext {
+            services: st.services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut st.actions,
+            is_home: false,
+        };
+        assert!(st.tool.run_command(id, &mut cx));
+    };
+    let until = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>,
+                 done: &dyn Fn(&[String]) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            h.step();
+            let texts = painted_texts(h);
+            if done(&texts) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "never came: {texts:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let shows = |texts: &[String], wanted: &str| texts.iter().any(|t| t.contains(wanted));
+
+    run(&mut h, "api.send");
+    until(&mut h, &|t| {
+        shows(t, "an event nobody saved") && shows(t, "price")
+    });
+    run(&mut h, "api.sse_stop");
+    until(&mut h, &|t| {
+        gone.load(Ordering::SeqCst) && shows(t, &s.t("api-sse-state-stopped"))
+    });
+    assert!(
+        shows(&painted_texts(&h), "an event nobody saved"),
+        "Stop keeps what came"
+    );
+    run(&mut h, "file.save");
+    for file in crate::settings_tests::files_under(&tmp) {
+        let text = std::fs::read(&file).unwrap_or_default();
+        assert!(
+            !String::from_utf8_lossy(&text).contains("an event nobody saved"),
+            "{}",
+            file.display()
+        );
+    }
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// FEAT-0206: a GraphQL body goes out as the JSON a server takes, Fetch
+/// Schema fills the explorer, and an error in a 200 is said.
+#[test]
+fn a_graphql_request_shows_its_schema_and_its_errors() {
+    use hs_core::tool::Tool;
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+
+    let tmp = std::env::temp_dir().join(format!("hs-api-gql-{}", hs_core::new_id()));
+    let paths = DataDir::resolve(Some(&tmp)).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/graphql", listener.local_addr().unwrap());
+    let asked: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let log = asked.clone();
+    std::thread::spawn(move || {
+        for tcp in listener.incoming() {
+            let mut tcp = tcp.unwrap();
+            // The whole request: its head, then as many bytes as it says.
+            let mut got = Vec::new();
+            let body = loop {
+                let mut part = [0u8; 4096];
+                let n = tcp.read(&mut part).unwrap();
+                got.extend_from_slice(&part[..n]);
+                let text = String::from_utf8_lossy(&got).into_owned();
+                let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                    continue;
+                };
+                let length: usize = head
+                    .lines()
+                    .filter_map(|l| l.split_once(':'))
+                    .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+                    .and_then(|(_, v)| v.trim().parse().ok())
+                    .unwrap_or(0);
+                if body.len() >= length {
+                    break body.to_string();
+                }
+            };
+            let answer = if body.contains("__schema") {
+                r#"{"data":{"__schema":{"queryType":{"name":"Query"},"types":[
+                    {"kind":"OBJECT","name":"Query","fields":[]},
+                    {"kind":"OBJECT","name":"Shipment","fields":[]}]}}}"#
+            } else {
+                r#"{"data":null,"errors":[{"message":"no such order","path":["order"]}]}"#
+            };
+            log.lock().unwrap().push(body);
+            let _ = write!(
+                tcp,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                answer.len()
+            );
+        }
+    });
+
+    let mut h = open_tab(s, &url);
+    {
+        let st = h.state_mut();
+        let mut cx = ToolContext {
+            services: st.services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut st.actions,
+            is_home: false,
+        };
+        let block = r#"{"actions":[{"op":"set_body","kind":"graphql","text":"{ order { id } }"}]}"#;
+        let rep = st.tool.apply_assistant_block(block, &mut cx).unwrap();
+        assert_eq!(rep.errors, Vec::<String>::new());
+    }
+    let run = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>, id: &str| {
+        let st = h.state_mut();
+        let mut cx = ToolContext {
+            services: st.services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut st.actions,
+            is_home: false,
+        };
+        assert!(st.tool.run_command(id, &mut cx));
+    };
+    let until = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>, wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            h.step();
+            let texts = painted_texts(h);
+            if texts.iter().any(|t| t.contains(wanted)) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "no {wanted:?}: {texts:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    run(&mut h, "api.fetch_schema");
+    until(&mut h, "Shipment");
+    run(&mut h, "api.send");
+    until(&mut h, "order: no such order");
+    let sent: serde_json::Value =
+        serde_json::from_str(asked.lock().unwrap().last().unwrap()).unwrap();
+    assert_eq!(sent, serde_json::json!({"query": "{ order { id } }"}));
+    // In a low window nothing of the body is drawn over the response: a
+    // panel in egui sets a clip area of its own, past the pane's.
+    h.set_size(egui::vec2(1400.0, 560.0));
+    h.run_steps(5);
+    let place = |wanted: &str| {
+        h.output()
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text().contains(wanted) => {
+                    Some((t.pos.y, c.clip_rect))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{wanted:?} is not drawn"))
+    };
+    let (_, clip) = place("Variables (JSON)");
+    let body_ends = clip.bottom();
+    let (response, _) = place("Console");
+    assert!(
+        body_ends <= response,
+        "the body is drawn to {body_ends}, over the response at {response}"
+    );
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// BUG-0128: a response of 16 MB is taken in without holding the window.
 /// Its bytes were copied, turned into text, laid out as JSON and made
 /// into the viewer's buffer on the frame it arrived - 225 ms for 12 MB in
@@ -477,6 +823,83 @@ fn a_large_response_is_taken_in_without_holding_the_frame() {
     assert!(
         stored.contains(&url),
         "the request is in the stored history: {stored:?}"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// BUG-0184: a vault secret sent in a URL is not written to History. The
+/// entry's URL was the one sent, its `secret:` references resolved, so an
+/// API key passed as a query parameter was in `history.jsonl` in the
+/// clear.
+#[test]
+fn a_vault_secret_sent_in_a_url_is_not_written_to_history() {
+    use secrecy::SecretString;
+    use std::time::{Duration, Instant};
+
+    const KEY: &str = "k-51c07e9d-not-for-disk";
+    let tmp = std::env::temp_dir().join(format!("hs-api-history-{}", hs_core::new_id()));
+    let paths = DataDir::resolve(Some(&tmp)).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+    s.secrets
+        .initialize(&SecretString::from("master-for-a-test".to_string()))
+        .unwrap();
+    let secret = s
+        .secrets
+        .create("api key", &SecretString::from(KEY.to_string()))
+        .unwrap();
+    let url = format!(
+        "{}?key={}",
+        serve(b"{}".to_vec(), "application/json"),
+        secret.to_string_ref()
+    );
+    let mut h = open_tab(s, &url);
+    send_and_wait(&mut h);
+
+    fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                files(&p, out);
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    // The entry is written off the frame: wait for it.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut stored = String::new();
+    while Instant::now() < deadline && stored.is_empty() {
+        let mut all = Vec::new();
+        files(&tmp, &mut all);
+        stored = all
+            .iter()
+            .find(|p| p.file_name().is_some_and(|n| n == "history.jsonl"))
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .unwrap_or_default();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        stored.contains("/big?key="),
+        "the request is in History: {stored:?}"
+    );
+    // The request is kept as it was written, so the entry sends again.
+    assert!(
+        stored.contains(&secret.to_string_ref()),
+        "the entry keeps the request's reference: {stored:?}"
+    );
+    let mut all = Vec::new();
+    files(&tmp, &mut all);
+    let holding: Vec<_> = all
+        .into_iter()
+        .filter(|p| {
+            std::fs::read(p).is_ok_and(|b| b.windows(KEY.len()).any(|w| w == KEY.as_bytes()))
+        })
+        .collect();
+    assert_eq!(
+        holding,
+        Vec::<std::path::PathBuf>::new(),
+        "the secret is in no file of the data folder"
     );
     let _ = std::fs::remove_dir_all(&tmp);
 }

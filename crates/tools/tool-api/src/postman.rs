@@ -1,6 +1,6 @@
 //! Postman Collection v2.1 import and export, and Postman environment
 //! import. Scripts come across as they are (the runtime speaks the `pm.*`
-//! API); what has no HyperStack equivalent (OAuth 2 flows, GraphQL bodies)
+//! API); what has no HyperStack equivalent (OAuth 2 flows)
 //! is kept in the request's docs so nothing is silently lost.
 
 use serde_json::{Value, json};
@@ -233,15 +233,20 @@ fn body_of(v: Option<&Value>) -> (Body, Option<String>) {
             let q = b.get("graphql").cloned().unwrap_or(Value::Null);
             (
                 Body {
-                    kind: BodyKind::Json,
-                    text: serde_json::to_string_pretty(&json!({
-                        "query": q.get("query").cloned().unwrap_or(Value::String(String::new())),
-                        "variables": q.get("variables").and_then(|v| v.as_str()).and_then(|t| serde_json::from_str::<Value>(t).ok()).unwrap_or(json!({})),
-                    }))
-                    .unwrap_or_default(),
+                    kind: BodyKind::GraphQl,
+                    text: s(&q, "query"),
+                    // Text in an export of the app, an object in some
+                    // written by hand.
+                    variables: match q.get("variables") {
+                        Some(Value::String(v)) => v.clone(),
+                        Some(v @ Value::Object(_)) => {
+                            serde_json::to_string_pretty(v).unwrap_or_default()
+                        }
+                        _ => String::new(),
+                    },
                     ..Default::default()
                 },
-                Some("Imported from a Postman GraphQL body.".into()),
+                None,
             )
         }
         _ => (Body::default(), None),
@@ -618,6 +623,10 @@ fn request_json(r: &Request) -> Value {
                 }
             }).collect::<Vec<_>>()
         })),
+        BodyKind::GraphQl => Some(json!({
+            "mode": "graphql",
+            "graphql": { "query": r.body.text, "variables": r.body.variables }
+        })),
         BodyKind::Binary => Some(json!({ "mode": "file", "file": { "src": r.body.file } })),
     };
     if let Some(b) = body {
@@ -627,7 +636,11 @@ fn request_json(r: &Request) -> Value {
         req["description"] = Value::String(r.docs.clone());
     }
     let mut item = json!({ "name": r.name, "request": req, "response": [] });
-    let ev = events_json(&r.pre_script, &r.post_script);
+    // Postman has no assertions table: its rows go out as tests, ahead of
+    // the request's own.
+    let mut tests = crate::assertions::to_script(&r.assertions);
+    tests.push_str(&r.post_script);
+    let ev = events_json(&r.pre_script, &tests);
     if !ev.as_array().is_some_and(|a| a.is_empty()) {
         item["event"] = ev;
     }
@@ -731,6 +744,23 @@ mod tests {
         assert_eq!(again.requests().len(), 2);
         assert_eq!(again.requests()[0].1.body.text, "{\"a\":1}");
         assert_eq!(again.auth.kind, AuthKind::Bearer);
+    }
+
+    #[test]
+    fn a_graphql_body_makes_the_round_trip() {
+        let c = import_collection(
+            r#"{"info":{"name":"G","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+            "item":[{"name":"q","request":{"method":"POST","url":"http://x/graphql",
+            "body":{"mode":"graphql","graphql":{"query":"query($n: Int) { a(n: $n) }","variables":"{\"n\": 3}"}}}}]}"#,
+        )
+        .unwrap();
+        let again = import_collection(&export_collection(&c)).unwrap();
+        for c in [&c, &again] {
+            let body = &c.requests()[0].1.body;
+            assert_eq!(body.kind, BodyKind::GraphQl);
+            assert_eq!(body.text, "query($n: Int) { a(n: $n) }");
+            assert_eq!(body.variables, r#"{"n": 3}"#);
+        }
     }
 
     #[test]

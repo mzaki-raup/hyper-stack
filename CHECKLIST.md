@@ -237,13 +237,13 @@ store that already exists.
 | Item | State | Notes |
 |---|---|---|
 | Containers: Docker/Podman, Compose, remote over SSH | Completed | The Container activity, 2026-10-24: Docker, Podman, Kubernetes and Windows containers, images, Compose, pod logs into Logs, a shell in a pod (see the Container activity section above) |
-| API: Rhai scripts, runner, WebSocket/SSE, GraphQL, cookies/proxy/certs | Pending | |
+| API: Rhai scripts, runner, WebSocket/SSE, GraphQL, cookies/proxy/certs | Pending | Filed 2026-12-26 as task batch v0.25.0 (FEAT-0199 to FEAT-0206, the section at the end of this file). Rhai is closed by ADR-020 - scripts are JavaScript on Boa and are built - so what is left of "scripts" is the assertions table (owner, 2026-12-26) |
 | SQL: SQL Server, inline editing, explain, CSV import, Excel export | Completed | Inline editing, explain tree, CSV import and Excel export landed as depth programme phase B (2026-10-30); the ER diagram, DDL generator and the schema and data compares as phase H (2026-10-31); SQL Server with FEAT-0068 (2026-11-01) |
 | NoSQL: Elasticsearch/OpenSearch | Completed | Built as depth phase M (FEAT-0167 to FEAT-0171, 2026-12-04): the connection, the Search tab, the Logs source, Open in Kibana and the health card; what is still to be seen on screen is in the phase M row below. OpenSearch untested (none on the bench). OpenSearch 2.17.1 tried 2026-12-23 (phase M row) |
-| NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication | Pending | Indexes are listed (name, definition, unique - `docs/tools/nosql.md` §12); nothing else of this row is written |
+| NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication | Pending | Indexes are listed (name, definition, unique - `docs/tools/nosql.md` §12); nothing else of this row is written. Filed 2026-12-26 as task batch v0.26.0 (FEAT-0207 to FEAT-0215) |
 | Redis: dashboard, slowlog, pub/sub, streams, big-key finder, bulk ops | Completed | Depth programme phase A, 2026-10-30 |
 | Logs: Docker/k8s/journalctl/Event Log sources, merge, statistics, alerts | Completed | Docker and Kubernetes sources through the Container activity (2026-10-24); journald, Event Log, merge, statistics and alerts as depth programme phase D (2026-10-30) |
-| Editor: tree-sitter, minimap, snippets, formatter, three-way merge | Pending | |
+| Editor: tree-sitter, minimap, snippets, formatter, three-way merge | Pending | Filed 2026-12-26 as task batch v0.27.0 (FEAT-0216 to FEAT-0221). VS Code extensions are deferred: the Editor stays as it is (owner, 2026-12-26) |
 | Editor: AI assistant (1min.AI / OpenAI-compatible, edit blocks, Cascade; ADR-019) | Completed | 2026-10-11, owner's request ahead of the roadmap: chat with file/selection context, diffs with Apply/Reject (one undo step each), Cascade rounds, Settings → AI Assistant with several providers, Fetch Models and Test Connection; exercised in the app against a mock server speaking both the 1min.AI and the OpenAI SSE formats; API key stored in the vault and the data folder grepped clean. Not yet tried against the live 1min.AI service or a real LM Studio |
 | Editor: several project roots, each with its own editor tabs | Completed | 2026-10-12: one editor tab, a row of file tabs per project, Other Files row, close guards, Ctrl+F4 / Ctrl+Alt+PgUp/PgDn, routing from other tools via `uri_affinity`, one-file layouts migrated; tool-level test with real services, and exercised in the app (command-line folder, tree, terminal Ctrl+click, unsaved-close dialog, restart restore) |
 | Editor: one window tab per project with a multi-row strip of file tabs inside (replaces "Open Files In") | Completed | 2026-10-12, owner's request: exercised in the app (a two-project tab split into two project tabs, 13 files wrapping in the file strip, 10 project tabs wrapping in the window strip, close and the file-tab menu), editor tool test, tab strip kittest |
@@ -252,8 +252,8 @@ store that already exists.
 | Git: log graph, blame, merge/rebase/cherry-pick, conflicts | Completed | The Git activity, 2026-10-29/30 (phases 2 and 3 in the Git activity section) |
 | SSH: port-forward UI, broadcast, server monitor | Completed | Depth programme phase E, 2026-10-30 |
 | S3: metadata/tags/versions, sync, policy viewer | Completed | Depth programme phase F, 2026-10-30 |
-| Shell: drag and drop, global search, installed mode | Pending | |
-| Delivery: Linux x64 via `cargo-zigbuild`, beta channel, mirror source | Pending | |
+| Shell: drag and drop, global search, installed mode | Pending | Drag and drop and global search filed 2026-12-26 as task batch v0.28.0 (FEAT-0222 to FEAT-0224). Installed mode is not wanted: the app stays portable (owner, 2026-12-26: "Remain Portable, not need install mode") |
+| Delivery: Linux x64 via `cargo-zigbuild`, beta channel, mirror source | Pending | On hold (owner, 2026-12-26: "For linux and MacOS release, hold on first") |
 | Devtools: network tools, process viewer, snippets, `.env` editor, scratchpad | Completed | Network Check, Listening Ports, Snippets and the .env editor as depth programme phase G (2026-10-30); the scratchpad is its own activity |
 
 ## Phase 3 — Reach
@@ -261,13 +261,13 @@ store that already exists.
 | Item | State | Notes |
 |---|---|---|
 | Kubernetes | Completed | In the Container activity, 2026-10-24: contexts, namespaces, workloads, pod logs/exec/port-forward, describe, apply with a dry-run diff |
-| gRPC, mock server, OpenAPI export | Pending | |
+| gRPC, mock server, OpenAPI export | Pending | Filed 2026-12-26 as task batch v0.29.0 (FEAT-0225 to FEAT-0227) |
 | SQL: ER diagram, DDL, schema/data compare, ClickHouse/DuckDB | Completed | ER diagram, DDL and the compares in phase H (2026-10-31); ClickHouse and DuckDB with FEAT-0068 (2026-11-01), verified by `tests/engines.rs` and on screen |
 | NoSQL: Cassandra/ScyllaDB | Completed | Depth phase I (FEAT-0172 to FEAT-0174), 2026-12-04: the connection, keyspaces → tables → rows with paging by state and reviewed writes, the CQL console; Cassandra 5.0.9 on the bench; ScyllaDB untested (none on the bench); Address Translation for nodes advertised at an address this machine cannot reach (FEAT-0175, seen on screen); the gate green, released in v0.163.0 and v0.164.0; the on-screen check finished 2026-12-18 (FEAT-0173, FEAT-0174 Completed). ScyllaDB 6.2.3 tried 2026-12-23 (phase I row) |
 | Forge integration (GitHub/GitLab/Forgejo) | Completed | Project listing, clone and avatars done (Git activity phase 4, 2026-10-29); a tab per host with its repositories, the Files view, shallow clones and clone into a picked folder (FEAT-0100 to FEAT-0102, CR-0053, 2026-11-05); PRs, issues and CI status built 2026-12-03 (depth phase J, FEAT-0162 to FEAT-0166), the gate green, released in v0.161.0; the on-screen checks were seen in the 2026-12-18 and 2026-12-19 rounds, and every item is Completed (2026-12-20) |
-| Plugin API (WASM) | Pending | |
-| Detachable tabs, audit log, presentation mode | Pending | |
-| macOS runner and bundle, aarch64 builds | Pending | |
+| Plugin API (WASM) | Pending | Deferred, no item filed (owner, 2026-12-26: "Defer WASM, Remain what Hyperstack have now, for now") |
+| Detachable tabs, audit log, presentation mode | Pending | Audit log and presentation mode filed 2026-12-26 as task batch v0.30.0 (FEAT-0228, FEAT-0229); the audit log records writes and destructive commands only (owner, 2026-12-26). Detachable tabs not filed |
+| macOS runner and bundle, aarch64 builds | Pending | On hold (owner, 2026-12-26) |
 
 ## UI follow-up (2026-10-14)
 
@@ -292,7 +292,7 @@ store that already exists.
 | Editor: run/debug/language features (Zed-inspired) | Completed | Run (F5); LSP client (`hs-lsp`, 2026-10-15): completion, hover, diagnostics/Problems, definition, references, rename, format; DAP client (`hs-dap`, 2026-10-16): configurations, breakpoints, stepping, variables, call stack, console; both with an adapter/server table in Settings. Conditional breakpoints, watches and code actions are later requests |
 | Database cell viewer previews pictures and documents | Completed | `hs_core::sniff` |
 | Devtools: Jasypt, JWT, Firebase tokens, PKI messages, hashes, Base64 | Completed | `tool-devtools`, 19 unit tests with known answers |
-| API client (Postman-like, import/export, JavaScript scripts, variables, auth, snippets, libraries) | Completed (P0 + scripts) | `tool-api` on Boa; runner, OAuth 2, WebSocket/GraphQL pending |
+| API client (Postman-like, import/export, JavaScript scripts, variables, auth, snippets, libraries) | Completed (P0 + scripts) | `tool-api` on Boa; runner, WebSocket, Server-Sent Events and GraphQL since batch v0.25.0; OAuth 2 pending |
 | Graphics tool with AI assistant | Completed | `tool-graphics`; AI enhancement through a provider pending |
 | Browser with ad/script blocking, inspect, forced dark, per-workspace tabs, Shift+click links | Completed (Windows) | `tool-browser` + `browser_host` (WebView2); other platforms pending |
 | Print/snip of web, Markdown, console, code, query and result, S3 listing | Completed | Snip (PNG) and Print… (HTML) for every tool; Redis has no tool yet |
@@ -802,3 +802,75 @@ and ADR-025.
 | Editor: no Java Debug for a Kotlin entry point (BUG-0181) | Completed | Test and gate run 2026-12-25; seen in the app |
 | Editor: Call Stack names a class without a file by its class (CR-0123) | Completed | Test and gate run 2026-12-25; seen in the app |
 | Build: Clippy 1.101 and a test module that is not last (BUG-0177) | Completed | Fixed and gate run under Rust 1.101, 2026-12-25 |
+
+## Phase 2 and 3, what is left (filed 2026-12-26, task batches v0.25.0 to v0.30.0)
+
+The owner, 2026-12-26: "can you continue on these from the checklist", then
+the seven answers recorded in the rows above. Six batches in the order they
+run, one branch each; the items are in `TASKS.md`. Not filed: installed mode
+(not wanted), the plugin API and VS Code extensions (deferred), detachable
+tabs, and the Linux and macOS delivery rows (on hold).
+
+### v0.25.0 — API depth (`batch/v0.25.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| API: an assertions table per request (FEAT-0199) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
+| API: the collection runner with its report (FEAT-0200) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; Ctrl+F6, since the spec's Ctrl+Shift+R was taken; the batch is not merged yet |
+| API: a proxy, for the app and per request (FEAT-0201) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; http and https proxies, SOCKS not built; the batch is not merged yet |
+| API: the cookie jar (FEAT-0202) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; cookies with an expiry are stored, in the vault only; the batch is not merged yet |
+| API: client certificates per host (FEAT-0203) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
+| API: WebSocket requests (FEAT-0204) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
+| API: Server-Sent Events requests (FEAT-0205) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
+| API: GraphQL body, introspection and schema explorer (FEAT-0206) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet. The query has no colours yet |
+| API: History keeps a sent URL with its vault secrets in the clear (BUG-0184) | Completed | 2026-12-26 on `batch/v0.25.0`: reproduced, fixed (the escaped form too), gate and app check done; the batch is not merged yet |
+| API: a send that fails shows an error icon and no reason (BUG-0185) | Completed | 2026-12-26 on `batch/v0.25.0`: reproduced, fixed, gate and app check done; the batch is not merged yet |
+| API: a refused client certificate always says so (BUG-0186) | Completed | 2026-12-26 on `batch/v0.25.0`: found and fixed; the batch is not merged yet |
+
+### v0.26.0 — NoSQL depth (`batch/v0.26.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| NoSQL: create and drop an index (FEAT-0207) | Pending | |
+| NoSQL: Explain, with the plan as a tree (FEAT-0208) | Pending | |
+| NoSQL: schema inference from a sample (FEAT-0209) | Pending | |
+| NoSQL: export a collection (FEAT-0210) | Pending | |
+| NoSQL: import into a collection (FEAT-0211) | Pending | |
+| NoSQL: copy a collection to another connection (FEAT-0212) | Pending | |
+| NoSQL: CouchDB design documents and views (FEAT-0213) | Pending | |
+| NoSQL: CouchDB replication (FEAT-0214) | Pending | |
+| NoSQL: DynamoDB (FEAT-0215) | Pending | |
+
+### v0.27.0 — Editor depth (`batch/v0.27.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Editor: tree-sitter highlighting for twelve languages (FEAT-0216) | Pending | |
+| Editor: folding (FEAT-0217) | Pending | |
+| Editor: the minimap (FEAT-0218) | Pending | |
+| Editor: snippets with tab stops (FEAT-0219) | Pending | |
+| Editor: an external formatter, and Format on Save (FEAT-0220) | Pending | |
+| Editor: the three-way merge editor (FEAT-0221) | Pending | |
+
+### v0.28.0 — Shell (`batch/v0.28.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Shell: files dropped on the window (FEAT-0222) | Pending | |
+| Shell: dragging between tools (FEAT-0223) | Pending | |
+| Shell: Search Everywhere finds saved items of every tool (FEAT-0224) | Pending | |
+
+### v0.29.0 — API reach (`batch/v0.29.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| API: export a collection as OpenAPI 3 (FEAT-0225) | Pending | |
+| API: the mock server (FEAT-0226) | Pending | |
+| API: gRPC (FEAT-0227) | Pending | |
+
+### v0.30.0 — Reach (`batch/v0.30.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Shell: the audit log of writes and destructive commands (FEAT-0228) | Pending | |
+| Shell: presentation mode (FEAT-0229) | Pending | |

@@ -150,13 +150,487 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.24.9
-Features : FEAT-0198
-Bugs : BUG-0183
+Version : v0.30.0
+Features : FEAT-0229
+Bugs : BUG-0185
 Change Request : CR-0125
 ```
 
 ---
+
+## v0.30.0 — Planned
+
+> The owner, 2026-12-26: "can you continue on these from the checklist … Phase 3 - Reach … Audit log, presentation mode". Sixth of six batches filed that day (v0.25.0 to v0.30.0), run in that order. The plugin API (WASM) is deferred and has no item ("Defer WASM, Remain what Hyperstack have now, for now"); detachable tabs were not asked for.
+
+### FEAT-0228 · Shell: an audit log of writes and destructive commands
+
+- **State:** Pending · **Spec:** docs/06-security.md (a new section), docs/05-data-model-and-storage.md
+- **Branch:** batch/v0.30.0
+- **Source:** the owner, 2026-12-26: "Audit log scope: writes and destructive commands only"; docs/02-features.md "Session audit log of commands run (local only)"
+- **Scope:** one local record per write or destructive command in any tool: time, tool, connection, environment, verb, target and outcome; a statement is stored redacted and a value never. Reads are not recorded. No tool runs its commands through one shared function, so each tool's guarded run path calls one recorder on `Services`. Identity's own log (`idm/audit.jsonl`) stays as it is.
+- [ ] Spec first: what a record holds and never holds, where it is stored under the data folder, how long it is kept, which verbs of which tools count as a write
+- [ ] `hs_core` recorder on `Services`: append off the UI thread, redaction through `hs_core::secrets::redact`, a size or age cap
+- [ ] Every tool with a write path records through it: Database, NoSQL, Redis, S3, Queue, Containers, SSH file actions, Identity (beside its own log), ETL, Automation, Git hosts
+- [ ] The viewer: a `DataTable` with filters by tool, connection, environment and time, the picked row's detail, Export, and Clear behind a typed confirmation; a palette command and a shortcut
+- [ ] Test: a write is recorded and a read is not; a refused write on a protected environment is recorded as refused; a secret written by a test is not in the data folder afterwards (grep)
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a write in three tools on the bench, each seen in the viewer; filter, export, Clear; the viewer through *Checking a screen*
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0229 · Shell: presentation mode
+
+- **State:** Pending · **Spec:** docs/06-security.md §7 · docs/04-ui-design.md
+- **Branch:** batch/v0.30.0
+- **Source:** the owner, 2026-12-26; docs/06-security.md §7: "masks all hostnames, usernames and IPs in titles, trees and status bar, for screen sharing"
+- **Scope:** a palette command and a rebindable shortcut turn it on and off; while on, host names, user names and IP addresses are masked in what the shell draws (tab titles, the header band, the sidebar's connection rows, the status bar, Home's Recent) and a mark in the title bar says so. What a tool draws itself (terminal output, query results, a log) is not masked in this item; the spec says so. Off at every start.
+- [ ] Spec first: what is masked, where, what is not, and how a masked name still tells two connections apart
+- [ ] One masker in `hs_core` (host, user and IP as whole tokens, never a substring) and the mode's flag where every drawer can read it
+- [ ] The shell's titles, header band, sidebar rows, status bar and Home apply it; the title-bar mark; the command and shortcut
+- [ ] Test: the masker on host names, `user@host`, IPv4, IPv6 and a URL; a title drawn with the mode on shows none of them; two connections keep different masked names
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — SSH, Database and S3 tabs open, the mode on and off; titles, header band, sidebar and status bar looked at
+- [ ] Docs: spec · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+## v0.29.0 — Planned
+
+> The owner, 2026-12-26: "Phase 3 - Reach … gRPC, mock server, OpenAPI export". Fifth of the six batches filed that day. "New dependencies: gRPC (B3) … Carry on."
+
+### FEAT-0225 · API: export a collection as OpenAPI 3
+
+- **State:** Pending · **Spec:** docs/tools/api-client.md §7
+- **Branch:** batch/v0.29.0
+- **Scope:** a collection (or folder) written as an OpenAPI 3 document, JSON or YAML: one operation per request, `servers` from the base URL variable, parameters, request body and saved examples. Export beside the Postman export in Manage Collection.
+- [ ] Spec first: what maps to what, and what a collection holds that OpenAPI cannot say (scripts, auth helpers) and is left out
+- [ ] `exporters::openapi` with JSON and YAML writers; the Export menu entry, a palette command
+- [ ] Test: a collection exported and read back by the existing importer gives the same requests; two requests on one path with different methods share a path item; a name that is not a valid `operationId` is made one
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — export a collection both ways, import the file again
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0226 · API: the mock server
+
+- **State:** Pending · **Spec:** docs/tools/api-client.md §13
+- **Branch:** batch/v0.29.0
+- **Depends on:** FEAT-0225
+- **Scope:** a local HTTP server made from a collection's saved examples or an OpenAPI file: matching by method and path (path parameters, then query and header rules), templated values (`{{$uuid}}` and the request's own parts), a request log, run as a Job with Stop. Bound to 127.0.0.1 unless the user chooses another address, behind a warning.
+- [ ] Spec first: where an example is saved, the matching order, the templates, what the log keeps, the bind address rule
+- [ ] ADR for the server crate (`hyper` is already in the tree through `reqwest`); `cargo deny check`
+- [ ] Saved examples on a request, if the model has none yet
+- [ ] The server on the runtime, the Mock tab (port, Start / Stop, the routes, the log as a `DataTable`), palette commands
+- [ ] Test: over a real socket — a route matched by method and path parameter, the most specific rule wins, a templated body, an unmatched request answered 404 and logged, Stop frees the port
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a mock started from a collection and from an OpenAPI file, called from a request tab; the log; Stop; the tab through *Checking a screen*
+- [ ] Docs: spec · ADR · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0227 · API: gRPC
+
+- **State:** Pending · **Spec:** docs/tools/api-client.md §12
+- **Branch:** batch/v0.29.0
+- **Scope:** a gRPC request kind: the services of a server read by reflection or from imported `.proto` files, a service tree, a message written as JSON, unary and server-streaming calls, metadata, TLS and the client certificate of FEAT-0203, cancel.
+- [ ] Spec first: the request's saved shape, reflection and proto import, what streaming shows, errors as status and message
+- [ ] ADR for the crate family (`tonic`, a dynamic-message crate, a proto compiler that needs no `protoc`); `cargo deny check`; the build stays static on MSVC and compiles on Linux and macOS
+- [ ] Reflection client and proto import into one descriptor pool, cached per endpoint
+- [ ] The request tab: service and method `pick_field`s, the message editor with a skeleton from the descriptor, metadata `KvEditor`, the response and the stream's messages
+- [ ] Test: against an in-process server — reflection lists its services, a unary call round-trips a message with every scalar kind, a server stream is read to its end and cancelled midway, a bad field name is refused before the call
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a bench gRPC server with reflection: tree, unary, stream, cancel, an error status
+- [ ] Docs: spec · ADR · bench/README · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+## v0.28.0 — Planned
+
+> The owner, 2026-12-26: "Shell: drag and drop, global search, installed mode", then "Remain Portable, not need install mode". Fourth of the six batches filed that day. Installed mode has no item; ADR-017's per-user fallback stays as it is.
+
+### FEAT-0222 · Shell: files dropped on the window open where they belong
+
+- **State:** Pending · **Spec:** docs/04-ui-design.md · docs/03-architecture.md (`ToolDescriptor.accepts`)
+- **Branch:** batch/v0.28.0
+- **Scope:** a file or folder dragged from the OS onto the window: onto a tab that accepts local files (an S3 or SFTP listing uploads it there, behind that tool's guards), else it opens in the Editor; a drop target is outlined while the files hover. Nothing handles an OS drop today.
+- [ ] Spec first: which tab takes a drop and what it does with it, the hover outline, several files at once, a folder
+- [ ] The shell reads egui's hovered and dropped files and routes by `Accept` through `OpenRequest`; tools that take uploads handle `OpenRequest::File` as an upload when their listing is in front
+- [ ] Test: a dropped file routed to the front tab when it accepts local files and to the Editor when it does not; a protected environment refuses the upload
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a file dropped on the Editor, on Home, on an S3 listing and on an SFTP pane
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0223 · Shell: dragging between tools
+
+- **State:** Pending · **Spec:** docs/04-ui-design.md · docs/03-architecture.md
+- **Branch:** batch/v0.28.0
+- **Depends on:** FEAT-0222
+- **Scope:** one typed drag payload in `hs_ui` (local file, remote file, text, connection) and the three routes docs/02 names: a file to the Editor, a file to SFTP or S3, a result to an API request's body. A drag over the tab strip brings that tab to the front after a moment, so the drop can land in it.
+- [ ] Spec first: the payload kinds, the sources, the targets, what each drop does, the outline
+- [ ] The payload and its drop zone helper in `hs_ui`; sources: the Editor's project tree, an S3 object, an SFTP file, a Database result's cell or rows; targets by `Accept`
+- [ ] Test: each route with egui_kittest (payload set, drop zone accepts, the tool receives the `OpenRequest`); a payload a tab does not accept shows no outline
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — each of the three routes by hand, and a drag over the tab strip
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0224 · Shell: Search Everywhere finds the saved items of every tool
+
+- **State:** Pending · **Spec:** docs/04-ui-design.md §4
+- **Branch:** batch/v0.28.0
+- **Scope:** Search Everywhere (FEAT-0182) reaches connections, commands and the quick-open items of open tabs only. Each tool registers a provider at start-up that lists its saved items from the workspace - saved queries, API requests, SSH hosts, S3 buckets, Devtools snippets, Scratchpad notes, Logs sources - so they are found with the tool closed; picking one opens it in its tool. Each row wears its kind's mark.
+- [ ] Spec first: the provider's shape (docs/04 already promises "a provider trait"), what each tool lists, how a pick opens, the cost cap
+- [ ] The provider trait and registry in `hs_core`, filled in `bootstrap`; the list built off the UI thread and cached until the workspace changes
+- [ ] Providers for Database, API, SSH, S3, Devtools, Scratchpad and Logs; a tab per kind in the palette where the count warrants one
+- [ ] Test: a saved query and a saved request are found with no tab open and open their tool; a deleted item is gone from the next search; ten thousand items rank within a frame's budget
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — Shift, Shift with every tool closed: a query, a request, a host, a note found and opened
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+## v0.27.0 — Planned
+
+> The owner, 2026-12-26: "Editor: tree-sitter, minimap, snippets, formatter, three-way merge". Third of the six batches filed that day. Languages, the owner's answer: "Rust, Java, JavaScript/TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML/CSS and Bash." VS Code extensions are deferred ("remain what hyperstack have now, for now").
+
+### FEAT-0216 · Editor: tree-sitter highlighting
+
+- **State:** Pending · **Spec:** docs/tools/editor.md §4.4 · docs/08-decisions.md (ADR-005, and a new ADR)
+- **Branch:** batch/v0.27.0
+- **Source:** the owner, 2026-12-26: "tree-sitter (D1) … bring a new crate family. Carry on."
+- **Scope:** the highlighter becomes a trait (the spec has said so since ADR-005; the code has one concrete `LineHighlighter`). Tree-sitter highlights Rust, Java, JavaScript, TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML, CSS and Bash; every other language keeps `syntect`. The tree is re-parsed incrementally on an edit and never on the UI thread for a large file; a line over 4,000 characters keeps today's limit.
+- [ ] Spec first, and the ADR: the crates and each grammar's licence against `deny.toml`, what the exe grows by, the trait, the fallback, how captures map to the theme's colours
+- [ ] `cargo deny check` with the grammars in; the build static on MSVC, and compiling on Linux and macOS
+- [ ] The trait in `hs-editor`, `syntect` behind it unchanged; the tree-sitter highlighter with its queries, edits applied to the tree
+- [ ] Test: each of the thirteen grammars colours a keyword, a string and a comment; an edit in the middle of a file re-colours only what changed; a 50,000-line file stays within the frame budget; a language without a grammar still highlights through `syntect`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a file of each language looked at in a light and a dark theme, typing in a large file
+- [ ] Docs: spec · ADR · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0217 · Editor: folding
+
+- **State:** Pending · **Spec:** docs/tools/editor.md §4.5
+- **Branch:** batch/v0.27.0
+- **Depends on:** FEAT-0216
+- **Scope:** fold markers in the gutter; ranges from the syntax tree where there is a grammar and from indentation where there is none; Fold, Unfold, Fold All and Unfold All as commands with keys; a folded range shows a marker at its end and opens when the cursor, a search hit or a go-to lands inside it. Folded ranges are kept with the tab. BUG-0064 was closed by removing the promise from the docs; this builds it.
+- [ ] Spec first: where ranges come from, what a folded line looks like, what unfolds one, what is saved
+- [ ] The view's line mapping (document line to drawn row) with folds; every user of it (cursor moves, selection, find, the gutter's breakpoints and blame, scrolling) goes through it
+- [ ] Test: a fold hides its lines and the lines after it keep their numbers; cursor down steps over a fold; a find hit inside a fold opens it; an edit above a fold moves it; multi-cursor edits with a fold between them
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — fold and unfold in Rust, JSON and a plain text file; Fold All in a large file; breakpoints and Ctrl+click beside a fold
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0218 · Editor: the minimap
+
+- **State:** Pending · **Spec:** docs/tools/editor.md §4.5, §8
+- **Branch:** batch/v0.27.0
+- **Depends on:** FEAT-0216
+- **Scope:** a scaled picture of the file at the editor's right edge with the visible part marked; a click or a drag scrolls; drawn from the highlighter's spans and cached per buffer version, never rebuilt per frame; Settings → Editor → Show Minimap, and a toolbar-free toggle command. Left out while an inner tab is maximized only if it is a column of the pane; the spec decides.
+- [ ] Spec first: width, what a line is drawn as, the cache, the setting, large files
+- [ ] The minimap in `hs-editor`'s view; the setting and the command
+- [ ] Test: the cache is rebuilt on an edit and not on a frame; a click at the middle scrolls to the middle; a 100,000-line file draws within the frame budget
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — on and off, click, drag, a long file, a narrow window, both themes
+- [ ] Docs: spec · README (screenshot retaken) · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0219 · Editor: snippets with tab stops
+
+- **State:** Pending · **Spec:** docs/tools/editor.md §4.3
+- **Branch:** batch/v0.27.0
+- **Scope:** a snippet is inserted with its tab stops and placeholders (`$1`, `${1:name}`, `$0`, the same stop in several places); Tab and Shift+Tab move between them. Completions the language server marks as snippets expand this way (today they are flattened to text). The user's own snippets, per language, are edited in Settings and offered in completion.
+- [ ] Spec first: the snippet grammar that is supported, the keys, where the user's snippets are stored, how they rank beside the server's
+- [ ] The parser and the tab-stop session in `hs-editor`; LSP snippet completions through it; the Settings page and the store
+- [ ] Test: the grammar (nested placeholder, escaped `$`, a repeated stop edited once changes all); Tab order; an edit outside the snippet ends the session; a user snippet offered for its language only
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a snippet completion from rust-analyzer, a user snippet made in Settings and used; the page through *Checking a screen*
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0220 · Editor: an external formatter, and Format on Save
+
+- **State:** Pending · **Spec:** docs/tools/editor.md §5, §7, §8
+- **Branch:** batch/v0.27.0
+- **Scope:** a formatter command per language in Settings (rustfmt, prettier, black, sqlfluff, gofmt, …), run through `hs_core::paths::background_command` with the buffer on stdin and a timeout, as a Job that can be cancelled. Format Document uses it first, then the language server, then the built-in JSON formatter. Format on Save is a setting, off by default. A failure is a toast and a Problems entry, and the buffer is left alone. §7's Ctrl+K Ctrl+F is corrected to the keys the code binds.
+- [ ] Spec first: the setting's shape, the order of formatters, the timeout, what a failure does, Format on Save
+- [ ] The runner (stdin to stdout, the file's folder as the working directory, never a shell string), the Settings rows with a "not installed" hint, the save path
+- [ ] Test: a formatter that rewrites stdin is applied as one undo step; a non-zero exit leaves the buffer and reports stderr; a timeout cancels the process; the order (external, then LSP, then built-in)
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — rustfmt on a Rust file by key and on save; a command that does not exist; the Settings rows through *Checking a screen*
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0221 · Editor: the three-way merge editor
+
+- **State:** Pending · **Spec:** docs/tools/editor.md §4.7 · docs/tools/git.md
+- **Branch:** batch/v0.27.0
+- **Scope:** a conflicted file opens with base, ours and theirs and an editable result: each conflict takes Ours, Theirs, Both or the user's own text; conflicts are stepped through by key; Save writes the result and Mark Resolved stages it. The three versions are read from Git's index stages, not from the markers, so it works without `merge.conflictStyle=diff3`. The Git activity's two-way picker is replaced by it; the Editor opens it for a conflicted file. docs/02-features.md says the three-way editor was done on 2026-10-18 and it was not; that line is corrected.
+- [ ] Spec first: the layout at the default and a narrow width, the result's rules, the keys, what Save and Mark Resolved do
+- [ ] `hs_git`: the three stages of a path, and a three-way merge of them into chunks (clean and conflicting); the view in a crate both `tool-git` and `tool-editor` may use
+- [ ] Test: a merge with one clean and one conflicting chunk on each side; a file added on both sides (no base); a deleted side; Both keeps order; the result written equals what `git merge-file` gives for the clean chunks
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a real conflict in a scratch repository resolved from the Git activity and from the Editor, staged, `git status` clean; the pane through *Checking a screen*
+- [ ] Docs: spec · docs/02 · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+## v0.26.0 — Planned
+
+> The owner, 2026-12-26: "NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication". Second of the six batches filed that day. The spec's stale parts (two sections numbered 12, a trait listing that is not the code's) are corrected with the first item that touches them.
+
+### FEAT-0207 · NoSQL: create and drop an index
+
+- **State:** Pending · **Spec:** docs/tools/nosql.md §8, §12
+- **Branch:** batch/v0.26.0
+- **Scope:** on the Indexes tab, New Index and Drop. MongoDB: fields with their order, unique, sparse, TTL, a partial filter. CouchDB: a Mango index. Cassandra: a secondary index through the reviewed-write path the console already classifies. Drop asks for the index's name typed; both are refused on a protected environment until writes are unlocked. CouchDB's Unique column stops showing a hard-coded "no".
+- [ ] Spec first: the form per engine, what each engine cannot do, the guards
+- [ ] `DocStore::create_index` / `drop_index` (default: not supported), the three drivers, the runner commands, the dialog (`hs_ui::dialog::button_row`, a modal keyed by engine), the empty-table hint
+- [ ] Test: unit - the command built per engine from the form; live (`HS_MONGO`, `HS_COUCH`, `HS_CASSANDRA`) - an index created, listed, dropped; a protected tab refuses both
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — bench MongoDB, CouchDB and Cassandra: create, see it listed, drop with the typed name; the dialog through *Checking a screen*
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0208 · NoSQL: Explain, with the plan as a tree
+
+- **State:** Pending · **Spec:** docs/tools/nosql.md §6, §14
+- **Branch:** batch/v0.26.0
+- **Scope:** the drivers and the runner command exist (MongoDB `executionStats`, CouchDB `_explain`) and nothing calls them. An Explain button beside Find, Ctrl+Shift+X, and the answer as a tree with the figures that matter first (index used or a full scan, documents examined against returned, time), the raw JSON beside it.
+- [ ] Spec first: the tree per engine and which figures lead
+- [ ] The button, the key, the palette command, the plan view; loading, error and "this engine has no explain" states
+- [ ] Test: a recorded MongoDB plan and a recorded CouchDB plan into trees, a collection scan flagged; live - Explain on an indexed and an unindexed filter
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — bench MongoDB and CouchDB, with and without an index
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0209 · NoSQL: schema inference from a sample
+
+- **State:** Pending · **Spec:** docs/tools/nosql.md §9, §14
+- **Branch:** batch/v0.26.0
+- **Scope:** a Schema tab: sample N documents (1,000 by default, the first or a random sample where the engine can), then per path its types with their share, how often it is present, and an example; export as JSON Schema 2020-12. Runs as a Job; the result is cached until Refresh. Ctrl+Shift+I.
+- [ ] Spec first: the sample, the columns, nested documents and arrays, the JSON Schema that is written
+- [ ] The inference as a pure function over documents (beside `flatten.rs`), the Job, the tab as a `DataTable`, Export
+- [ ] Test: mixed types on one path counted, a path missing from some documents, arrays of documents, an empty collection's empty state, the JSON Schema validates its own sample
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a bench collection with mixed documents; Export opened in the Editor
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0210 · NoSQL: export a collection
+
+- **State:** Pending · **Spec:** docs/tools/nosql.md §10
+- **Branch:** batch/v0.26.0
+- **Scope:** Export on a collection or on the current filter's result: a JSON array, JSON lines, MongoDB Extended JSON, or CSV with nested paths flattened as the table shows them. Streamed page by page to the file as a Job with progress and cancel; a cancelled export says how far it got.
+- [ ] Spec first: the formats, what a type that JSON lacks becomes in each, the CSV's columns
+- [ ] The writers in `tool-nosql` (a tool may not use `tool-db`'s), the Job, the dialog
+- [ ] Test: each format round-trips a document with a date, an ObjectId, a nested document and an array; a cancel leaves a valid file; 100,000 documents without holding them in memory
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — each format from bench MongoDB and CouchDB, opened in the Editor
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0211 · NoSQL: import into a collection
+
+- **State:** Pending · **Spec:** docs/tools/nosql.md §10
+- **Branch:** batch/v0.26.0
+- **Depends on:** FEAT-0210
+- **Scope:** Import from a JSON array, JSON lines or CSV: a preview of the first rows, a type per CSV column, insert or upsert on a chosen key, a batch size, skip or stop on a bad row, and a dry run that writes nothing. A Job with progress and cancel; refused on a protected environment until writes are unlocked.
+- [ ] Spec first: the dialog, the mapping, upsert per engine, what a dry run reports
+- [ ] The readers, the Job over the drivers' bulk writes, the dialog with its preview
+- [ ] Test: each format into documents; an upsert replaces and does not duplicate; a bad row skipped and counted, or stops; a dry run writes nothing; a protected tab refuses
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — FEAT-0210's exports imported into a new collection on bench MongoDB and CouchDB; the dialog through *Checking a screen*
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0212 · NoSQL: copy a collection to another connection
+
+- **State:** Pending · **Spec:** docs/tools/nosql.md §10
+- **Branch:** batch/v0.26.0
+- **Depends on:** FEAT-0211
+- **Scope:** Copy To… on a collection: a target connection (a `growing_combo` of the saved ones of a kind that can take it), database and collection name; streamed as a Job, resumable from the last `_id` copied; per field drop, mask or rename. The target's environment is checked, not the source's: a protected target refuses until its writes are unlocked.
+- [ ] Spec first: which engine pairs copy, the resume rule, the transforms, the guard on the target
+- [ ] A second store opened for the Job only, the copy loop, the dialog
+- [ ] Test: live - a collection copied between two databases, cancelled midway and resumed to the same count; a masked field is masked at the target; a protected target refuses
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — bench MongoDB to a second database and CouchDB to CouchDB, one into a protected environment
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0213 · NoSQL: CouchDB design documents and views
+
+- **State:** Pending · **Spec:** docs/tools/nosql.md §2, §8
+- **Branch:** batch/v0.26.0
+- **Scope:** a database's design documents and their views in the browse column; a view queried with key, start and end key, reduce, group and limit, the rows in the table; a design document's map and reduce functions edited in the editor engine and saved with its revision, behind the write guard.
+- [ ] Spec first: the tree, the query form, the editor, a save that meets a newer revision
+- [ ] `_design_docs`, `_view` and the design-document read and write in `couch.rs`; the form and the editor
+- [ ] Test: a recorded listing into the tree; the query string for each option; live (`HS_COUCH`) - a view created, queried with and without reduce, edited, a stale revision refused
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — bench CouchDB: a view made, queried, edited
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0214 · NoSQL: CouchDB replication
+
+- **State:** Pending · **Spec:** docs/tools/nosql.md §8
+- **Branch:** batch/v0.26.0
+- **Scope:** a Replication tab on a CouchDB connection: the `_replicator` documents with their state from `_scheduler/docs` (or `_active_tasks`), New Replication (source, target, one-shot or continuous, create target), and Cancel behind a confirmation. A password in a source or target URL goes to the vault, never into the saved form.
+- [ ] Spec first: the table, the form, the states, where a credential is kept
+- [ ] The calls in `couch.rs`, the tab, the dialog
+- [ ] Test: recorded answers into rows and states; live - a one-shot replication between two bench databases completes and the counts match; a test that writes a password greps the data folder afterwards
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — bench CouchDB: one-shot and continuous, cancel
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0215 · NoSQL: DynamoDB
+
+- **State:** Pending · **Spec:** docs/tools/nosql.md §2, §6, §11, §12 · ADR-008b, ADR-011
+- **Branch:** batch/v0.26.0
+- **Depends on:** FEAT-0209, FEAT-0210
+- **Scope:** a DynamoDB connection (region, an endpoint for DynamoDB Local, access key and secret in the vault, or a profile imported as S3 does) through `hs_core::objstore::sigv4` and `reqwest`, not the AWS SDK. Tables, items by Query when the key is given and by Scan otherwise with a cost warning before a Scan of a large table, put and delete behind the guards, indexes (GSIs and LSIs) listed read-only, DeleteTable not offered. The `hs-db-driver` skill is the procedure.
+- [ ] Spec first: the profile, Query and Scan, the type mapping to and from DynamoDB's attribute values, what is not offered
+- [ ] A DynamoDB Local container on the bench and `HS_DYNAMO` in bench/README.md
+- [ ] `StoreKind::Dynamo`, the profile fields and form, the driver, the kind in both `KINDS` lists and the launcher, its mark
+- [ ] Test: unit - the signed request against a known vector, attribute values both ways, Query chosen over Scan when the key is in the filter; live (`HS_DYNAMO`) - a table's items read, put, deleted, paged; a test that writes the secret greps the data folder
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — bench DynamoDB Local: connect, browse, Query, Scan with its warning, put, delete, Schema and Export; the form through *Checking a screen*
+- [ ] Docs: spec · bench/README · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** AWS itself is not on this machine; the live check is DynamoDB Local only, and the item's App box will say so.
+
+---
+
+## v0.25.0 — In-Progress
+
+> The owner, 2026-12-26: "can you continue on these from the checklist … API: Rhai scripts, runner, WebSocket/SSE, GraphQL, cookies/proxy/certs", then "Take it as closed by ADR-020 (Boa), so A1 is assertions only." First of six batches filed that day (v0.25.0 to v0.30.0), one branch each.
+
+### FEAT-0199 · API: an assertions table per request
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md §8 (and §7's stale "translated to Rhai")
+- **Branch:** batch/v0.25.0
+- **Scope:** scripts are JavaScript on Boa (ADR-020) and stay. Beside them, a request has an Assertions table - what to check (status, a header, a JSON path, the body's text, the response time, the size), a comparison, and the expected value - run after the response with no script written. Results join `pm.test`'s in the Tests tab. The spec's Rhai wording is replaced by what ADR-020 decided.
+- [x] Spec first: the sources, the comparisons, the JSON path subset, how a result reads, the saved shape; the Rhai lines corrected — 2026-12-26: §8 rewritten (the table of checks, `2xx`, the path subset, comparing, variables, results, Postman), §7 and §16 no longer say Rhai; validation against a JSON Schema is written down as not built (it needs a validator crate the app does not carry)
+- [x] The model (saved with the request, exported to and from Postman as a generated test script where it can be), the evaluator as a pure function, the table (`table::edit_table`), results in the Tests tab — `assertions.rs`; a Postman export writes the rows as `pm.test` lines ahead of the request's own test script. An import keeps a Postman test script as a script: turning scripts back into rows is not built
+- [x] Test: each source with each comparison; a JSON path into arrays and nested objects; a path that is not there fails with a sentence; variables in the expected value; a request without assertions is unchanged — 15 tests in `assertions::tests` (the exported lines are run through the script engine too); `cargo test -p tool-api` 63 passed. Variables in the expected value were checked in the app (`{{customer}}`), not by a unit test: resolving is the tool's `resolve`, which has its own
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, all exit 0. The workspace clippy, tests and deny ran before the app check's one fix (`source_changed`); after it fmt, `cargo clippy -p tool-api --all-targets`, `cargo test -p tool-api` and `--self-test` on the rebuilt exe ran again, exit 0. The whole gate runs once more before the batch is pushed
+- [x] App: `--data-dir` on a scratch folder — a request with five assertions, one failing; the table and the Tests tab through *Checking a screen* — 2026-12-26, debug build, a JSON file served on the loopback address: the tab reads Assertions (5), Send gives 4/5, the Tests tab lists four passed and "JSON Path $.items has length 3 · got length 2"; `{{customer}}` compared as its value; the row switched off did not run; Remove, Add Assertion and Save wrote the rows to the collection file. Found and fixed there: a row changed from Header to Response Time kept its header name, greyed out where it could not be removed. Every input a field's height on one middle line, the header band, the marks in the Check dropdown, the remove buttons in one column. Not checked: a narrow window - the window's minimum is 1720 wide and the table's floors add up to 780
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS — spec §7, §8; README (text and `api-assertions.png`); CHANGELOG; CHECKLIST; docs/02; docs/07; no GOTCHAS entry (nothing new to warn of)
+
+### FEAT-0200 · API: the collection runner with its report
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md §9, §15
+- **Branch:** batch/v0.25.0
+- **Depends on:** FEAT-0199
+- **Scope:** Run on a collection or folder: its requests in order with their scripts and assertions, as a Job with progress and cancel; iterations, a delay between requests, a CSV or JSON data file whose rows become variables, stop on the first failure. A Runner tab shows each request's result as it arrives and the totals; the report is saved under the workspace's `reports/` and can be exported. Ctrl+Shift+R. The command-line `hyperstack run` (P2 in the spec) is not in this item.
+- [x] Spec first: the order, what a data row sets, what stops a run, the report's file, the tab — 2026-12-26: §9 rewritten, §15's key corrected
+- [x] The run loop on the runtime over the existing send path, the Runner tab (`DataTable`, the picked row's request and response beside it), the saved report — `plan.rs` (what Send and a run share, moved out of the tab), `runner.rs`, `runner_tab.rs`
+- [x] Test: against a mock server over a real socket - order, variables set by one request used by the next, a data file's rows, stop on failure, cancel midway, the report's totals — 7 tests in `crates/hyperstack/src/api_runner_tests.rs` (those, and a request that cannot be sent, the protected environment, and a vault secret sent in a URL that is in no file of the data folder afterwards); 6 unit tests in `runner::tests`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, all exit 0 (133 test binaries). The first run failed twice and both are fixed: clippy's type-complexity on one field, and `the_defaults_parse_and_do_not_collide` - see Notes. After the gate only the Runner tab's layout changed (the data file field's width, the Result heading's size): fmt, `cargo clippy -p tool-api --all-targets` and the build ran again, exit 0
+- [x] App: `--data-dir` on a scratch folder — a collection run with a data file, a failing assertion, cancel; the report opened again; the tab through *Checking a screen* — 2026-12-26, debug build, a script server on the loopback address: Run… in the collection's menu opened the Runner tab; a two-row CSV set Iterations to 2 and named its columns; the run showed as a Job ("Run Shop Checks · 40%"), rows arrived one by one, the token Login's script set reached Account / Me (200, 2 / 2); Get Order failed 2 / 3 with "got length 2"; Cancel during the slow request ended the run with 9 of 10 and the report says cancelled; Past Runs opened that report again without the response; Export HTML… wrote the page; the collection's file was unchanged. Found and fixed there: the data file's field cut the path short, then pushed Clear to the next row; the Result heading was smaller than the sub-headings under it. **Not checked in the app** (tests only): the protected environment's checkbox, Ctrl+F6, Run… on a folder, a narrow window (the window's minimum is 1720 wide)
+- [x] Docs: spec · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS — spec §0, §9, §15; README (text and `api-runner.png`); CHANGELOG; CHECKLIST; docs/02; no GOTCHAS entry
+- **Notes:** the key is **Ctrl+F6**, not the spec's Ctrl+Shift+R: that is Database's Refresh Schema, Ctrl+Alt+Shift+R is Identity's realm picker, and no two defaults may share a key; §15 says so. What a script sets in a run is not saved to the workspace (the spec's choice; Postman's "keep variable values" is not built). Seen while here and not changed: History writes a sent URL as it was sent, so a vault secret used in a URL is in `history.jsonl` in the clear - filed as BUG-0184.
+
+### FEAT-0201 · API: a proxy, for the app and per request
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md §4, §14 · docs/05-data-model-and-storage.md
+- **Branch:** batch/v0.25.0
+- **Scope:** Settings → API Client → Proxy: none, the system's, or a URL with an optional user and a password in the vault, and a No Proxy list; a request's Settings tab can override it. The send path stops using the one shared client and builds (and caches) a client per combination of proxy, cookie and certificate settings, which FEAT-0202 and FEAT-0203 then use.
+- [x] Spec first: the settings, the override, what the cache keys on — 2026-12-26: the addendum "the proxy and the client cache" in docs/tools/api-client.md; docs/05's addendum for `[api.proxy]` and a request's `settings`
+- [x] The client cache in the send path, the settings rows (`form::field_grid`, `secret_field`), the request override — `tool_api::client` (`ClientSpec`, `Clients`, sixteen kept), `plan::client_spec`, `send::send_prepared`; `hs_core::settings::Api`; Settings → API Client (a new page) and the request's Settings tab; the password is listed and editable under Settings → Security → Credentials
+- [x] Test: a request through a local proxy over a real socket reaches it and carries its credentials; a host on the No Proxy list does not; the password is not in the data folder (grep); two requests with the same settings share a client — 4 socket tests in `crates/hyperstack/src/api_runner_tests.rs` (those, a request's own choice both ways, and a proxy that cannot be used: a locked vault, a SOCKS address, no address); 4 unit tests in `client::tests` (shared client, the cache's bound, the error and the printed spec without the password); 1 in `credentials::tests`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, with `--locked`, all exit 0. Clippy failed the first run on `large_enum_variant` (a request grew past the gap it allows beside a folder); `Item` has a scoped allow with its reason, and fmt and clippy ran again, exit 0. Tests, deny, the build and the self-test passed on the run before that one attribute
+- [x] App: `--data-dir` on a scratch folder — a local proxy: on, off, per request; the Settings card through *Checking a screen* — 2026-12-26, debug build, a script proxy and a script server on the loopback address: Settings → API Client set to Custom with a URL, a user and a password stored in the vault (the row then reads Stored in the Vault with Remove; `settings.toml` holds the `secret:` reference; Security → Credentials lists it as API Client · Proxy); Login sent through the proxy with credentials (the proxy's log, and the response's remote address is the proxy's); the request's Settings tab set to No Proxy went straight to the server, and the tab wears its dot; This Proxy with a SOCKS address was refused with the sentence, nothing sent; the password and its Basic form are in no file of the data folder. The card: labels in one column, controls at one x, hints under their rows. **Not checked in the app** (tests only): Proxy set to None, the No Proxy list, a locked vault, Remove, a narrow window (the window's minimum is 1720 wide)
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS — spec (the addendum, §0, §4), docs/05, README (text and `api-proxy.png`), CHANGELOG, CHECKLIST; no GOTCHAS entry
+- **Notes:** the spec's §5 and §14 put the proxy on an `api` connection profile; there are none yet, so it is a setting of the app and a choice of the request, and the addendum says so. SOCKS proxies are not built: reqwest's `socks` feature brings a crate that is not in the tree. The request's own proxy takes no password field: its URL takes `{{variables}}`, so a secret variable carries one.
+
+### FEAT-0202 · API: the cookie jar
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md §4, §5, §14
+- **Branch:** batch/v0.25.0
+- **Depends on:** FEAT-0201
+- **Scope:** cookies a response sets are kept per workspace and environment and sent with later requests they match (domain, path, secure, expiry); kept across restarts with their values in the vault's care, not plaintext; a Cookies manager (a `DataTable` by domain, Remove, Clear behind a confirmation); a switch per request and in Settings to send none.
+- [x] Spec first: the jar's scope, what is stored and how, the manager, the switches — 2026-12-26: the addendum "the cookie jar" in docs/tools/api-client.md; docs/05 and docs/06 addenda
+- [x] ADR if a cookie-store crate is added; `cargo deny check` — ADR-041: `cookie_store` 0.22 (the version `reqwest` itself uses) behind `reqwest`'s `cookies` feature, with `publicsuffix` and `psl-types`; `cargo deny check` advisories, bans, licences and sources ok
+- [x] The jar on the cached client, its store, the manager, the switches — `tool_api::cookies` (`Jar`, a `reqwest` cookie provider; `JarHandle` in `ClientSpec`), `cookies_tab` (the Cookies tab, `api://cookies`, the sidebar's Cookies button, *API: Manage Cookies*), `settings.api.cookies`, a request's `settings.no_cookies`
+- [x] Test: a cookie set by one request is sent by the next and not to another domain or after it expires; the jar is per environment; a cookie's value is not in the data folder as plaintext (grep); Clear empties what is stored — 3 socket tests in `crates/hyperstack/src/api_runner_tests.rs` (sent by the next request and after a redirect, not to the same server by another host name, stored with no value in any file, Clear leaves no vault entry; a jar per environment and for none; the two switches) and 5 in `cookies::tests` (host, domain, path and Secure; expiry; stored and read back by a new jar; a locked vault; Remove and Clear), 1 in `cookies_tab::tests` (a covered value)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, with `--locked`, all exit 0 (133 test binaries)
+- [x] App: `--data-dir` on a scratch folder — a sign-in that sets a cookie, a request that needs it, restart, the manager, Clear — 2026-12-26, debug build, a script server on the loopback address. Vault locked: Sign In set two cookies, Orders was sent both, the Cookies tab listed them under its locked-vault notice, and no `cookies.json` was written. Unlocked: the jar was stored (the index holds one `secret:` reference; the value is in no file of the data folder), at the next send in the first build and on the unlock itself after the fix below. Show Values uncovered the values; Remove from the row's right-click menu asked and took the cookie out. After a restart and unlock the stored cookie was listed again (covered) and sent; Hop's redirect cookie was sent on to where it led; a request with No Cookies for This Request ticked sent none; Clear Cookies asked, emptied the table and left the index empty, and Orders then sent none. Settings → API Client shows the Cookies card under Proxy, labels and controls in line. Fixed from this check: Show Values was a toggle shorter than the buttons beside it (now a checkbox on the row's middle line); the jar was only stored at the next send after an unlock (now also when the Cookies tab reads it). **Not checked in the app** (tests only): Send and Keep Cookies turned off, a second environment's jar, a cookie's expiry passing, a narrow window (the window's minimum is 1720 wide)
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS — spec (the addendum, §0, §4), ADR-041, docs/05, docs/06, README (text and `api-cookies.png`), CHANGELOG, CHECKLIST; no GOTCHAS entry
+- **Notes:** a cookie without an expiry is not stored and ends with the app. Deleting an environment leaves its jar's vault entry behind (ADR-041). The jar hands cookies out in no fixed order; two of the new tests first compared a fixed order and were corrected to compare them sorted before anything else was built on them.
+
+### FEAT-0203 · API: client certificates per host
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md §4, §14 · docs/06-security.md
+- **Branch:** batch/v0.25.0
+- **Depends on:** FEAT-0201
+- **Scope:** Settings → API Client → Certificates: per host (and port), a client certificate and key (PEM files, or one PFX) with the passphrase in the vault, and an optional CA file; a request to that host presents it. Verify TLS stays the per-request switch it is.
+- [x] Spec first: the list, the file kinds, where a passphrase is kept, what an unreadable file says — 2026-12-26: the addendum in docs/tools/api-client.md, before the code; ADR-042 for the two crates
+- [x] The identity on the cached client (keyed by host), the Settings list (`table::edit_table`, Browse buttons with their room), the errors as sentences — `tool_api::tls`, `ClientSpec::tls`; **the list is a form per entry, not an `edit_table`**: five fields, three of them paths with a Browse button, do not fit one row
+- [x] Test: against a local TLS server that requires a client certificate - with it the request succeeds, without it the failure is a sentence; a wrong passphrase; the passphrase is not in the data folder (grep) — `a_host_is_shown_its_client_certificate_and_refuses_a_request_without_one` (a rustls server; PEM, encrypted key, both PKCS#12 kinds, wrong and missing passphrase, a missing file, a locked vault), 5 in `tls::tests`, 2 in hs-core's settings
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, 102 test binaries, 2,673 tests, the doc tests; the self-test on the app that build made
+- [x] App: `--data-dir` on a scratch folder — a local mTLS server; the Settings card through *Checking a screen* — 2026-12-26, debug build, against a local server that requires a certificate: the empty list; a CA alone, refused with the sentence that names this page; `client.pfx` with its passphrase stored, answered `200 OK` with the client's name, and the passphrase in no file of the data folder; the entry under Security → Credentials; Remove Certificate asking first, then the entry and its vault entry gone. Not looked at on screen: Browse, a wrong passphrase, a locked vault and a narrow window (the wrong passphrase and the locked vault are in the socket test)
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS — spec, ADR-042, docs/05, docs/06, README (text and `api-certificates.png`), CHANGELOG, CHECKLIST; the GOTCHAS entry of this work is BUG-0185's
+
+### FEAT-0204 · API: WebSocket requests
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md §10 · ADR-010
+- **Branch:** batch/v0.25.0
+- **Depends on:** FEAT-0201
+- **Scope:** a WebSocket request kind, saved in a collection like any request: URL, headers, auth and variables; Connect and Disconnect; a message composer (text, JSON, binary as Base64) with saved messages; the conversation as a table (direction, time, size, a preview) with the picked message whole beside it; ping and close shown; a cap on what is kept. Cancel closes the socket.
+- [x] Spec first: the saved shape, the log's cap, binary, what a close shows, the proxy and certificate settings applying — 2026-12-26: the addendum in docs/tools/api-client.md; WS stands where the method does
+- [x] `tokio-tungstenite` as a direct dependency (it is in the lock file already) and `cargo deny check`; the session on the runtime with a bounded channel to the UI; the tab — `tool_api::ws`, `ws_tab`; the handshake is reqwest's, so its proxy, certificate and cookies apply. **The task writes a capped shared log instead of a bounded channel**: a tab in the background drains nothing (GOTCHAS)
+- [x] Test: against a local echo server over a real socket - connect with a header, send and receive text and binary, a server close with its code, a refused handshake as a sentence, the cap dropping the oldest — 4 in `ws::tests` (one over a real socket) and `a_websocket_request_asks_connects_and_keeps_its_talk_off_the_disk`; `wss://` has no test of its own and was tried in the app
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, with `--locked`: fmt, clippy, deny, the self-test, 2,679 tests in 133 result sets, all passed. After it one line changed (the panel's height): clippy again over the workspace and the 254 tests of hyperstack and tool-api
+- [x] App: `--data-dir` on a scratch folder — a local echo server: connect, send, a burst of messages, disconnect, saved and reopened; the tab through *Checking a screen* — 2026-12-26, debug build, two local echo servers, plain and TLS: connected over `ws://` and over `wss://` (a CA file set for the host; HTTP/1.1 chosen though the server offered h2 first); a saved message sent and its echo read; a burst of 1,200 kept the newest 1,000 and said 203 were dropped; a picked message whole beside the table; Disconnect; the server's own close (4001) with its reason; a refused token, "403 Forbidden. It said: token not valid."; no text of the talk in any file of the data folder. The panel opened at three rows and was made to keep its height, then looked at again. 1736x900, which is the window's least size. Not looked at: tooltips, the binary kind, Save Message and Remove Message by hand
+- [x] Docs: spec · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS — spec, README (text and `api-websocket.png`), CHANGELOG, CHECKLIST, GOTCHAS
+
+### FEAT-0205 · API: Server-Sent Events requests
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md §10
+- **Branch:** batch/v0.25.0
+- **Depends on:** FEAT-0204
+- **Scope:** a response with `text/event-stream` (or a request marked as a stream) is read as events as they arrive: a table of event, id, time and data, the picked event whole beside it, the same view and cap as the WebSocket log; reconnect with `Last-Event-ID` and the server's `retry`; Stop ends it.
+- [x] Spec first: when a response is a stream, the parser's rules, reconnection, the cap — 2026-12-26: the addendum in docs/tools/api-client.md; the answer's type decides, nothing marks the request beforehand
+- [x] The parser as a pure function over chunks, the stream on the runtime, the view shared with FEAT-0204 — `tool_api::sse`; the view, log and cap are the WebSocket's (`ws_tab`). The 60 seconds of a request are kept by the app now, not by reqwest, whose limit would have cut a stream off
+- [x] Test: the parser on events split across chunks, multi-line data, comments, `retry`; against a local server - events arrive in order, a dropped connection reconnects with the last id, Stop ends the request — 4 in `sse::tests` (one stream cut at every byte; the limit, the reconnection and the 204 against a local server) and `an_event_stream_is_shown_as_it_comes_and_stop_hangs_up`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, with `--locked`: fmt, clippy, deny, the self-test, 2,684 tests in 133 result sets, all passed (run once for this and BUG-0186 together)
+- [x] App: `--data-dir` on a scratch folder — a local event stream: events arriving, the server restarted, Stop — 2026-12-26, debug build, a local server that sends four events and hangs up: events listed as they came, the state changing to "asking for it again in 2 s" and back, the server's log showing the last ID each time; an event picked and shown whole; Stop, after which the server saw the client go; no event text in any file of the data folder. 1736x900, the window's least size. The server itself was not restarted: each hang-up was the dropped connection
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS — spec, README (text and `api-events.png`), CHANGELOG, CHECKLIST, GOTCHAS
+
+### FEAT-0206 · API: GraphQL body, introspection and schema explorer
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md §4, §11
+- **Branch:** batch/v0.25.0
+- **Scope:** a GraphQL body kind: a query editor and a variables editor, sent as the JSON GraphQL takes; Fetch Schema runs the introspection query and caches the schema per endpoint; a schema explorer column (types, fields, arguments, descriptions, filtered by a search field) that can be hidden; errors in the response's `errors` shown as such. Postman's `graphql` body mode imports and exports as this kind instead of plain JSON.
+- [x] Spec first: the body's saved shape, the schema's cache and its Refresh, the explorer, what completion in the query editor is left for later — 2026-12-26: the addendum in docs/tools/api-client.md, with what is not there yet: colours in the query, completion, subscriptions
+- [x] `BodyKind::GraphQl`, the editors, introspection as a Job, the explorer (`hs_ui::tree`), the Postman mapping — `graphql.rs` and `gql_tab.rs`; `TreeNode::icon_tint` gives a tree's glyph its kind's colour
+- [x] Test: the body sent for a query with variables; a recorded introspection answer into the explorer's tree; a server with introspection off says so; the Postman round trip — 3 in `graphql::tests` (the introspection answer is a hand-made one), `postman::tests::a_graphql_body_makes_the_round_trip`, and `a_graphql_request_shows_its_schema_and_its_errors`, which also checks that nothing is drawn over the response in a low window (it fails with the layout before). The heading of the variables being drawn over in a very low pane was not reproduced in a test; that fix was seen in the app only. A server with introspection off: seen in the app, and its messages by `errors_say_where`; no test sends to one
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, with `--locked`: fmt, clippy, deny, the self-test, 2,689 tests in 133 result sets, all passed
+- [x] App: `--data-dir` on a scratch folder — a public or bench GraphQL endpoint: schema fetched, explored, a query with variables sent, an error shown; the tab through *Checking a screen* — 2026-12-26, debug build, a small local server made for this (not a public endpoint): schema fetched and refreshed, types and fields opened, a field picked and its type opened; a query sent with its variables, read in the server's log; an error of the server above the response; a server with introspection off reported in its own words; no answer's text in any file of the data folder. 1736x900, the window's least size: two overlaps found and fixed there. Not looked at: tooltips, Cancel while fetching
+- [x] Docs: spec · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS — spec, README (text and `api-graphql.png`), CHANGELOG, CHECKLIST, GOTCHAS
+
+### BUG-0184 · API: History keeps a sent URL with its vault secrets in the clear
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md §5 (History), docs/06-security.md
+- **Branch:** batch/v0.25.0
+- **Scope:** found by reading the code while building FEAT-0200, then reproduced. A history entry's `url` is the prepared URL, after `secret:` references are resolved (`ApiTool::poll`), and it is written to `<workspace>/api/history.jsonl`. A request that sends a vault secret in its URL - an API key as a query parameter, by the Auth tab's "query" choice or by hand - would leave the secret's value in that file. The rule is that a secret is redacted in logs and history. BUG-0183 is allocated in batch v0.24.9, which is not on this branch yet.
+- [x] Reproduce: a test that sends a request whose URL holds a `secret:` reference and then greps the data folder for the value — 2026-12-26: `a_vault_secret_sent_in_a_url_is_not_written_to_history` failed, the value in `workspaces/default/api/history.jsonl`
+- [x] Fix: the URL kept in History has its secret values replaced (`plan::secret_values` with `hs_core::secrets::redact`, as the runner's report does) — the values are read when the request is sent (`sent_secrets`), from the open request as written, its collection and the variables. A second form found on the way: a value sent as a Param is escaped in the URL, and the plain value's replacement missed it, in History and in FEAT-0200's report; `secret_values_in` now gives both forms
+- [x] Test: the reproducing test passes; an entry opened from History still sends (it keeps the request as written, with its references) — the test passes and asserts the stored entry still holds the `secret:` reference; `a_vault_secret_escaped_in_a_url_is_not_written_to_the_report` failed before the second fix and passes. Opening the entry and sending it again was not run as a test
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, with `--locked`, all exit 0 (133 test binaries)
+- [x] App: `--data-dir` on a scratch folder — a request with a secret in its URL sent, then History's row and the file read — 2026-12-26, debug build, a scratch vault: a Postman environment with a secret variable imported (the value went to the vault), a request with API Key auth added to the query from that variable, sent to a script server on the loopback address, 200. History's row reads `…/order?key=***`, the file's `url` the same, and no file of the data folder holds the key, as it is or escaped (it has `/ + =`). The entry opened as a draft with `{{api_key}}` in its Auth tab; the draft was not sent again
+- [x] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS — spec §0's History line; CHANGELOG (Security); CHECKLIST; GOTCHAS → Security and Vault
+- **Notes:** entries written before the fix are not rewritten; Clear History removes them (said in CHANGELOG). Seen and left as it is: Print of a request shows the URL as it was sent, the secret included - what the user asked to print, and not a file the app keeps; the owner may want it masked too.
+
+### BUG-0185 · API: a send that fails shows an error icon and no reason
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md §5
+- **Branch:** batch/v0.25.0
+- **Scope:** found while checking FEAT-0203 in the app, and older than this batch (37b665f1, BUG-0128, 2026-12-11). The send task took the exchange out with `if let Ok(ex) = mem::replace(&mut outcome.exchange, Err(String::new()))`: for a failed send the pattern did not match and the empty text stayed in place of the reason. A refused connection, an unknown host, a timeout and a TLS failure all showed the icon alone. The collection runner takes another path and always had its text.
+- [x] Reproduce: a test that sends to a port nothing listens on and reads what the pane paints — 2026-12-26: `api_tests::a_send_that_fails_says_why`, failing with the icon alone
+- [x] Fix: the failed exchange is put back as it was
+- [x] Test: the reproducing test passes
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, 102 test binaries, 2,673 tests, the doc tests; the self-test on the app that build made, run once for this and FEAT-0203 together
+- [x] App: `--data-dir` on a scratch folder — a send that fails, read on screen — 2026-12-26, debug build: a server that refused the handshake; the icon alone before the fix, the whole sentence after it
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0186 · API: a refused client certificate is sometimes a general send error
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md, the FEAT-0203 addendum
+- **Branch:** batch/v0.25.0
+- **Scope:** found by FEAT-0205's gate: `a_host_is_shown_its_client_certificate_and_refuses_a_request_without_one` failed once in 40 runs alone, and 8 or more in 200 with four at a time. A server that refuses the certificate can close before the request is handed to the connection; hyper then answers `connection was not ready` and drops the TLS alert, so the advice on where to set a certificate was missing.
+- [x] Reproduce: the whole error chain printed over 100 runs — 2026-12-26: 1 had no alert in its chain, `Canceled, "connection was not ready"`
+- [x] Fix: `send::go` asks again, three times at most, when that is the cause; hyper says it only for a request that was never sent, so it is safe for any method. WebSocket handshakes go through it too
+- [x] The test's server: it closed over the client's unread request, and the reset (10053) could overtake the alert, 4 runs in 400 after the fix above; it reads to the end now. The app cannot tell such a reset from any other, and does not ask again: the request may have gone out
+- [x] Test: the test above, 400 runs, four at a time — none failed. It is a race, so no test fails every time without the fix
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, with `--locked`: fmt, clippy, deny, the self-test, 2,684 tests in 133 result sets, all passed
+- [x] App: 2026-12-26, debug build, a local server that wants a certificate, a CA file set and no certificate: five sends, the last read on screen with the advice
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
 
 ## v0.24.9 — Done 2026-12-26
 

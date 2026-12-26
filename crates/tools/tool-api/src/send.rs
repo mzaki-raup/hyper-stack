@@ -31,6 +31,8 @@ pub struct Prepared {
     pub timeout_secs: u64,
     /// Authentication resolved at send time (OAuth 2.0 token, SigV4).
     pub auth: DynamicAuth,
+    /// What the client that sends it is built with (the proxy).
+    pub client: crate::client::ClientSpec,
 }
 
 /// Authentication that is computed at send time rather than written into
@@ -416,11 +418,145 @@ fn multipart(parts: &[(String, Option<String>, String, Vec<u8>)]) -> (String, Ve
     (boundary, body)
 }
 
-pub async fn send(client: &reqwest::Client, p: &Prepared) -> Result<Exchange, String> {
+/// [`send`] through the app's client for the request's settings.
+pub async fn send_prepared(p: &Prepared, i18n: &hs_core::i18n::I18n) -> Result<Exchange, String> {
+    match open(p, i18n).await? {
+        Answer::Whole(ex) => Ok(ex),
+        Answer::Events { .. } => Err(i18n.t("api-sse-not-here")),
+    }
+}
+
+/// What a send was answered with.
+pub(crate) enum Answer {
+    Whole(Exchange),
+    /// An event stream: the answer so far, with no body, and what goes on
+    /// reading it.
+    Events {
+        head: Exchange,
+        client: reqwest::Client,
+        resp: reqwest::Response,
+    },
+}
+
+/// Send `p`. The request's time limit runs to the headers and to the end
+/// of an ordinary body; an event stream has none.
+pub(crate) async fn open(p: &Prepared, i18n: &hs_core::i18n::I18n) -> Result<Answer, String> {
+    let client = client_for(p, i18n)?;
+    let start = Instant::now();
+    let resp = ask(&client, p, i18n).await?;
+    let mut head = Exchange {
+        status: resp.status().as_u16(),
+        status_text: resp.status().canonical_reason().unwrap_or("").to_string(),
+        version: format!("{:?}", resp.version()),
+        headers: resp
+            .headers()
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("<binary>").to_string()))
+            .collect(),
+        body: Vec::new(),
+        millis: start.elapsed().as_millis() as u64,
+        remote: resp
+            .remote_addr()
+            .map(|a| a.to_string())
+            .unwrap_or_default(),
+    };
+    if resp.status().is_success() && crate::sse::is_stream(content_type(&resp)) {
+        return Ok(Answer::Events { head, client, resp });
+    }
+    let left = limit(p).saturating_sub(start.elapsed());
+    head.body = tokio::time::timeout(left, resp.bytes())
+        .await
+        .map_err(|_| too_late(p, i18n))?
+        .map_err(|e| e.to_string())?
+        .to_vec();
+    head.millis = start.elapsed().as_millis() as u64;
+    Ok(Answer::Whole(head))
+}
+
+fn limit(p: &Prepared) -> Duration {
+    Duration::from_secs(p.timeout_secs.max(1))
+}
+
+fn too_late(p: &Prepared, i18n: &hs_core::i18n::I18n) -> String {
+    i18n.t_args(
+        "api-send-timeout",
+        &[("seconds", &limit(p).as_secs().to_string())],
+    )
+}
+
+pub(crate) fn content_type(resp: &reqwest::Response) -> &str {
+    resp.headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+}
+
+/// The app's client for the request's settings, its cookies read.
+pub(crate) fn client_for(
+    p: &Prepared,
+    i18n: &hs_core::i18n::I18n,
+) -> Result<reqwest::Client, String> {
+    let client = crate::client::shared()
+        .get(&p.client)
+        .map_err(|e| e.localized(i18n))?;
+    // What is stored of the jar, read once; a jar that cannot be read is
+    // one with nothing stored, and the send goes on.
+    if let Some(jar) = &p.client.cookies
+        && let Err(e) = jar.0.load()
+    {
+        tracing::warn!("the stored cookie jar could not be read: {e}");
+    }
+    Ok(client)
+}
+
+/// Every cause under an error, in words.
+fn causes(e: &reqwest::Error) -> String {
+    let mut chain = String::new();
+    let mut source = std::error::Error::source(e);
+    while let Some(cause) = source {
+        chain.push_str(&cause.to_string());
+        chain.push(' ');
+        source = cause.source();
+    }
+    chain
+}
+
+/// Send a request, and once more, three times at most, when it never went
+/// out: a server that refuses the client's certificate can close before
+/// the request is handed to the connection, and hyper then says only that
+/// the connection was not ready. Nothing was sent, so asking again is safe
+/// for any method, and the next refusal most likely says why.
+pub(crate) async fn go(mut req: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+    for _ in 0..3 {
+        let Some(again) = req.try_clone() else { break };
+        match req.send().await {
+            Err(e) if causes(&e).contains("connection was not ready") => req = again,
+            answer => return answer,
+        }
+    }
+    req.send().await
+}
+
+/// Why a request was not answered. A server that wanted a client
+/// certificate and got none refuses the handshake with an alert that
+/// says only that; this adds where one is set.
+pub(crate) fn send_error(e: &reqwest::Error, i18n: &hs_core::i18n::I18n) -> String {
+    let chain = causes(e);
+    if chain.contains("CertificateRequired") || chain.contains("certificate required") {
+        i18n.t_args("api-cert-wanted", &[("detail", e.to_string().as_str())])
+    } else {
+        e.to_string()
+    }
+}
+
+/// Send `p` and wait, within its time limit, for the answer's headers.
+pub(crate) async fn ask(
+    client: &reqwest::Client,
+    p: &Prepared,
+    i18n: &hs_core::i18n::I18n,
+) -> Result<reqwest::Response, String> {
     let method = reqwest::Method::from_bytes(p.method.as_bytes()).map_err(|e| e.to_string())?;
-    let mut req = client
-        .request(method, &p.url)
-        .timeout(Duration::from_secs(p.timeout_secs.max(1)));
+    let mut req = client.request(method, &p.url);
     for (k, v) in &p.headers {
         req = req.header(k.as_str(), v.as_str());
     }
@@ -464,29 +600,10 @@ pub async fn send(client: &reqwest::Client, p: &Prepared) -> Result<Exchange, St
             req.body(bytes.clone())
         }
     };
-    let start = Instant::now();
-    let resp = req.send().await.map_err(|e| e.to_string())?;
-    let status = resp.status();
-    let version = format!("{:?}", resp.version());
-    let remote = resp
-        .remote_addr()
-        .map(|a| a.to_string())
-        .unwrap_or_default();
-    let headers: Vec<(String, String)> = resp
-        .headers()
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("<binary>").to_string()))
-        .collect();
-    let body = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
-    Ok(Exchange {
-        status: status.as_u16(),
-        status_text: status.canonical_reason().unwrap_or("").to_string(),
-        version,
-        headers,
-        body,
-        millis: start.elapsed().as_millis() as u64,
-        remote,
-    })
+    tokio::time::timeout(limit(p), go(req))
+        .await
+        .map_err(|_| too_late(p, i18n))?
+        .map_err(|e| send_error(&e, i18n))
 }
 
 fn sh_quote(s: &str) -> String {
@@ -671,6 +788,7 @@ mod tests {
             },
             timeout_secs: 30,
             auth: DynamicAuth::None,
+            client: Default::default(),
         };
         let c = as_curl(&p);
         assert!(c.starts_with("curl"));
@@ -736,6 +854,7 @@ mod tests {
             },
             timeout_secs: 30,
             auth: DynamicAuth::None,
+            client: Default::default(),
         };
         let h = sigv4_headers(
             &p,
@@ -854,6 +973,7 @@ mod tests {
                 password: String::new(),
                 refresh_token: String::new(),
             },
+            client: Default::default(),
         };
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()

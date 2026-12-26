@@ -387,3 +387,27 @@ Logs source file (that keeps `stdin_secret` as the reference) or
 `Debug`. A locked vault fails the command with "the vault is locked"
 rather than running it without. A test saves a connection with a sudo
 password and greps every file under the data folder for it.
+
+## Addendum (2026-12-26): cookies are kept in the vault (FEAT-0202)
+
+A session cookie is a credential: whoever has it is signed in. The API
+Client's cookie jar therefore stores nothing outside the vault - one
+entry per workspace environment, holding that jar as JSON - and the
+workspace's `api/cookies.json` keeps only the `secret:<ulid>` of each.
+The jar is never written while the vault is locked: it then lasts the
+session and is stored at the first send, or the first opening of the
+Cookies tab, after the unlock. The Cookies tab covers every value until
+Show Values is ticked, and its rows have no Copy Row. A collection run's
+saved report and History keep no response header, so no `Set-Cookie`
+reaches them. Tests set a cookie over a real socket and search every
+file of the data folder for its value.
+
+## Addendum (2026-12-26): client certificate passphrases (FEAT-0203)
+
+The passphrase of a client certificate's key is stored in the vault and
+settings hold its reference. With the vault locked, a request to that
+host is not sent. The opened key lives in memory, in the HTTP client
+built with it, for as long as the client is kept (sixteen at most,
+until the app closes). `TlsSpec`'s `Debug` leaves the passphrase out. A
+test sends through a server that demands a certificate and then searches
+every file of the data folder for the passphrase.

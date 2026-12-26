@@ -863,13 +863,17 @@ pub enum AiError {
 }
 
 pub fn http_client() -> reqwest::Client {
+    http_client_builder().build().unwrap_or_default()
+}
+
+/// What [`http_client`] is built from, for a caller that adds its own
+/// settings (the API Client's proxy).
+pub fn http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         // A long answer streams for minutes; only a silent connection fails.
         .read_timeout(Duration::from_secs(120))
         .user_agent(concat!("HyperStack/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .unwrap_or_default()
 }
 
 /// Send the conversation and stream the answer: `on_text` gets each piece

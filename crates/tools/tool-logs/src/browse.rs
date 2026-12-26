@@ -223,6 +223,7 @@ impl Browse {
                     leaf: !folder,
                     badge,
                     tint: None,
+                    icon_tint: None,
                 }
             })
             .collect()

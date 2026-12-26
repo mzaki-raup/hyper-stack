@@ -57,7 +57,10 @@
   a Bruno folder never stalls the frame; only the native file dialog runs
   on the UI thread (2026-10-22).
 - **History** (`<workspace>/api/history.jsonl`, last 200), one click
-  re-opens an entry as a draft.
+  re-opens an entry as a draft. An entry's URL is the one that was sent
+  with every vault secret's value replaced by `***`, as the value is and
+  as a URL escapes it; the request under it is kept as written, with its
+  `secret:` references, so it sends again (BUG-0184, 2026-12-26).
 - **Guards**: a non-GET request against a protected environment asks
   first, naming the environment, method and URL.
 - **AI Assistant**: quick actions write a **Pre-request Script**, a
@@ -102,8 +105,7 @@ and body, and an OAuth 2.0 token fetch against a mock endpoint that
 checks the grant, the Basic client credentials and the cache.
 
 Not yet: the OAuth 2 authorization-code flow and digest auth, `api`
-connections (§14), the collection runner, WebSocket/SSE/GraphQL/gRPC,
-cookie jar, proxies and client certificates, response diff,
+connections (§14), SSE/GraphQL/gRPC, response diff,
 `pm.sendRequest`.
 
 ## 1. Purpose
@@ -165,9 +167,12 @@ See the file format in [05-data-model-and-storage.md](../05-data-model-and-stora
   credentials, password and refresh grants with a token cache and Refresh
   Token Now - done; authorization code with PKCE using a local redirect
   listener on `127.0.0.1:<random>` - P1, not yet), AWS SigV4 (reusing the
-  S3 signer - done), NTLM (P2), mTLS client cert per connection.
+  S3 signer - done), NTLM (P2), mTLS client cert per host (FEAT-0203; see
+  its addendum).
 - **Settings** per request: follow redirects, timeout, retries, SSL verify
   (flagged), HTTP version, proxy override, send cookies.
+  Built so far: the proxy override (FEAT-0201) and send cookies
+  (FEAT-0202); see their addenda.
 - **Docs**: Markdown description rendered in a tab; used by export.
 
 ## 5. Sending
@@ -203,30 +208,117 @@ variables block Send with an inline fix.
 - Import: Postman v2.1 (collections + environments + globals), Insomnia v4,
   Bruno folders, OpenAPI 3.x / Swagger 2 (operations → requests with example
   bodies from schemas, servers → `api` connections, security schemes → auth),
-  HAR (P1), curl (single). Postman JavaScript tests/pre-request scripts are
-  translated to Rhai for the common `pm.test`, `pm.expect`, `pm.environment.set`
-  patterns; untranslatable parts are kept as commented text.
+  HAR (P1), curl (single). Postman JavaScript tests and pre-request scripts
+  are kept as they are and run on the `pm` shim (ADR-020); nothing is
+  translated.
 - Export: Postman v2.1, OpenAPI 3 (P2), curl per request, Markdown docs.
 
 ## 8. Tests and scripts (P1)
 
-- **Assertions** without code: status is / in range, header equals/contains,
-  body contains, JSONPath equals / exists / type / length / matches regex,
-  response time below, schema validation against a JSON Schema (from OpenAPI
-  components when imported).
-- **Scripts** in Rhai with a `req`, `res`, `env`, `vars`, `console`, `crypto`
-  (hash, HMAC, base64, JWT decode) API; pre-request can mutate the request;
-  post-response can set variables and add assertions. Sandbox: no I/O, step
-  and memory limits, 5 s timeout.
+- **Assertions** without code (FEAT-0199): the request editor's Assertions
+  tab, beside Scripts, is a table of rows saved with the request. A row is
+  a switch, what to check, a header's name or a path where the check needs
+  one, a comparison, and the expected value:
+
+  | Check | Looks at | Comparisons |
+  |---|---|---|
+  | Status | the status code | equals, does not equal, is less than, is greater than |
+  | Header | one response header, its name in any case | equals, does not equal, contains, does not contain, matches regex, exists, does not exist |
+  | JSON Path | a value in the JSON body | all of the above, is of type, has length |
+  | Body | the body's text | equals, does not equal, contains, does not contain, matches regex |
+  | Response Time | milliseconds | is less than, is greater than |
+  | Size | the body's bytes | equals, is less than, is greater than |
+
+  - **Status in a range:** an expected value of `2xx` (any digit, then
+    `xx`) is any status of that hundred; a wider range is two rows.
+  - **Paths** are a subset of JSONPath: `$.a.b`, `$.items[0]`,
+    `$.items[-1]` (from the end), `$['a key']`, with the leading `$.`
+    optional. Wildcards, slices and filters are a script's work.
+  - **Comparing:** a number in the body equals an expected value that
+    reads as the same number (`1` and `1.0`); anything else is compared as
+    text, a string as itself and other values as their JSON. Contains on
+    an array asks whether one of its items equals the value. Is of type
+    takes `string`, `number`, `boolean`, `object`, `array` or `null`. Has
+    length counts a string's characters, an array's items or an object's
+    keys.
+  - **Variables:** `{{name}}` in a header name, a path or an expected
+    value is resolved as it is in the request, from the scopes as they
+    stand after the pre-request scripts.
+  - **Results** join the scripts' in the response's Tests tab, the
+    table's rows first, each named by its row ("Status equals 200"). A
+    row that fails says what it got; a path that is not there, a body
+    that is not JSON, or an expected value that is not a number where one
+    is needed, fails with a sentence. A row switched off is not run.
+    Assertions run when the request was answered, whatever the status.
+  - **Postman** has no such table: an exported collection carries the
+    rows as generated `pm.test` calls ahead of the request's own test
+    script. They are not turned back into rows on import.
+  - **Not built:** validation against a JSON Schema, which needs a
+    validator the app does not carry.
+- **Scripts** are JavaScript on the Boa engine with Postman's `pm` object
+  (ADR-020, which replaced the Rhai plan of ADR-010): pre-request can
+  change the request; post-response can set variables and add tests.
+  §0 lists what of `pm` is there.
 - Results in the response "Tests" tab and the Problems dock.
 
 ## 9. Collection runner (P1)
 
-Select collection/folder, environment, iterations, delay, data file (CSV/JSON
-rows become variables), stop-on-failure, "allow protected environment" (off by
-default). Runs as a Job with a live table of request/status/time/assertions and
-an HTML/JSON report saved under `reports/`. CLI entry `hyperstack run
-<collection> --env <name>` for CI (P2).
+Built 2026-12-26 (FEAT-0200). **Run…** in a collection's or a folder's
+right-click menu, *Run Collection* in the palette and Ctrl+F6 (the
+collection of the request in front) open a **Runner** tab for that
+collection or folder; there is one per collection or folder.
+
+**What runs, and in what order.** Every request under the collection or
+folder, in the sidebar's order, a folder's requests before what follows
+the folder. Each goes through the same path as Send: inherited
+authentication and scripts, `{{variables}}`, its Assertions table (§8) and
+its scripts' tests. With more than one iteration the whole list runs
+again.
+
+**Options.**
+
+| Option | What it does |
+|---|---|
+| Iterations | 1 to 1000 times through the list |
+| Delay (ms) | a wait before every request but the first |
+| Data File | a CSV file with a header row, or a JSON array of objects: row *n* gives iteration *n* its variables, above every other scope. Picking a file sets Iterations to its row count; with more iterations than rows the last row is used again |
+| Stop on First Failure | the run ends after the first request that failed |
+| Allow Writes to the Protected Environment | shown only when the active environment is protected, off by default. Without it a request whose method is not GET, HEAD or OPTIONS is not sent: its row says so and it is counted as skipped, not as failed |
+
+**Variables.** A run starts from the globals, the collection's variables
+and the active environment as they are when Run is pressed. What a script
+sets is seen by the requests after it, to the end of the run, and is
+**not** saved to the workspace: a run changes nothing but its report.
+
+**A request failed** when it could not be sent, when a test or an
+assertion failed, or when one of its scripts threw.
+
+**The run is a Job**: its progress is requests done of the total, and
+Cancel (the tab's button or the Jobs list) stops the request in flight.
+What ran before the cancel is kept and reported.
+
+**The tab** has the options and Run or Cancel in its first rows, then the
+totals (requests, failed, skipped, tests, time), then a table that fills
+as results arrive - iteration, request, status, time, size, tests passed
+of the total - with the picked row's detail beside it: its URL, its tests
+with what each got, what its scripts logged, and the response's headers
+and the first 64 KiB of its body. Headers and body are kept for the tab
+only, never written to the report.
+
+**The report** is written when the run ends, cancelled or not, to
+`<workspace>/reports/api-run-<date>-<time>-<collection>.json`: the
+collection, folder and environment, the options, when it started and how
+long it took, and for each request its name, method, URL, status, time,
+size, tests and error. The value of every vault secret the collection,
+the globals or the environment refers to is replaced with `***` in the
+report and in the tab, so a key sent in a URL or echoed in a test's
+message is not written down. **Past Runs** lists the reports of this
+collection, newest first, and opens one in the table again (without the
+response detail, which was never saved). **Export HTML…** writes the
+report in front as one self-contained page.
+
+Not built: the command-line `hyperstack run <collection> --env <name>`
+(P2).
 
 ## 10. WebSocket and SSE (P1)
 
@@ -273,14 +365,236 @@ environment's default `api` connection applies.
 | Ctrl+Alt+E | set variable from selected response value |
 | Ctrl+Shift+D | duplicate request |
 | Alt+1…6 | request sub-tabs |
-| Ctrl+Shift+R | run collection (runner) |
+| Ctrl+F6 | run collection (runner). Ctrl+Shift+R, first written here, is Database's Refresh Schema, and no two defaults share a key |
 
 ## 16. Tests
 
 Importer fixtures for each format; URL/param/variable resolution tests;
-auth signers (SigV4 known-answer tests, digest RFC vectors); Rhai sandbox
+auth signers (SigV4 known-answer tests, digest RFC vectors); script sandbox
 limits; integration against a local `httpbin`-style test server; snapshot
 tests of the response viewer.
+
+## Addendum (2026-12-26): the proxy and the client cache (FEAT-0201)
+
+Built 2026-12-26. Replaces what §5 and §14 say of a client per `api`
+connection: there are no `api` connection profiles yet, so the proxy is
+a setting of the app and a choice of the request.
+
+**Settings → API Client → Proxy** (`[api.proxy]` in `settings.toml`):
+
+| Setting | Values |
+|---|---|
+| Proxy | **System** (the default: the proxy the operating system or the `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` variables name, as before this change), **None** (every request goes straight to its host), **Custom** |
+| URL | Custom only: `http://host:port` or `https://host:port`. SOCKS is not built |
+| User | Custom only, optional |
+| Password | Custom only, optional: typed once, kept in the vault as `secret:<ulid>`, listed under Settings → Security → Stored Credentials. With a password stored and the vault locked a send fails with a sentence that says so; it is never sent without it |
+| No Proxy | Custom only: hosts that are reached directly, separated by commas - a host (`localhost`), a domain and what is under it (`.example.com`), an address or a range (`10.0.0.0/8`) |
+
+**A request's Settings tab** (the last of the request's tabs) has
+**Proxy**: *Use Settings* (the default, and not written to the request's
+file), *No Proxy*, or *This Proxy* with a URL. The URL takes
+`{{variables}}`, so a proxy that needs a password takes it from a secret
+variable (`http://user:{{proxy_password}}@host:3128`); nothing typed
+there is put in the vault. The Settings page's No Proxy list does not
+apply to a request's own proxy.
+
+**The client cache.** A send no longer shares one HTTP client. What a
+client is built with is a `ClientSpec` (`tool_api::client`): today the
+proxy as resolved (kind, URL, user, password, No Proxy); the cookie jar
+(FEAT-0202) and a host's certificates (FEAT-0203) join it. The first
+send with a spec builds its client and later sends with an equal spec
+reuse it and its connections; changed settings make a new spec. The
+cache keeps the sixteen most recent and drops the rest. Send, the runner
+and the token request of OAuth 2.0 all go through it. A proxy that
+cannot be used (a URL that is not one, a scheme other than http or
+https) fails the send with the reason, before anything is sent.
+
+## Addendum (2026-12-26): the cookie jar (FEAT-0202)
+
+Built 2026-12-26.
+
+**The jar.** There is one jar per workspace and environment, and one for
+no environment: a sign-in against Staging is not sent to Production's
+hosts by name alone, and is not there after the environment is switched.
+A cookie a response sets - the last response's and every redirect's on
+the way to it - is kept, and sent with later requests it matches: the
+host or its domain, the path, `Secure` only over https, and not after it
+expires. A request that has a `Cookie` header of its own sends that
+header as typed and the jar adds nothing to it.
+
+**What is stored.** Cookies that have an expiry (`Expires` or `Max-Age`)
+are kept across restarts: an environment's whole jar is one entry of the
+vault, and `<workspace>/api/cookies.json` holds only which entry belongs
+to which environment (`{"<environment id>": "secret:<ulid>"}`). No
+cookie's value is written anywhere else. A cookie without an expiry (a
+session cookie) lasts until the app closes, as in a browser. With the
+vault locked the jar works for the session: what is stored is read, and
+what changed is written, at the first send after the vault is unlocked,
+or when the Cookies tab is opened.
+A run of the collection runner writes once, when it ends.
+
+**The Cookies tab** (the sidebar's **Cookies** button, or *API: Manage
+Cookies* in the palette) shows the active environment's jar: a table of
+Domain, Name, Value, Path, Expires and Flags (Secure, HttpOnly). Values
+are covered until **Show Values** is ticked. **Remove** takes the
+picked cookie out (also in the row's right-click menu); **Clear
+Cookies** empties the jar and what is stored of it, behind a
+confirmation. While the stored jar cannot be read or cleared because the
+vault is locked, the tab says so.
+
+**The switches.** Settings → API Client → Cookies → *Send and Keep
+Cookies* (on by default; `[api] cookies` in `settings.toml`) turns the
+jar off for every request. A request's Settings tab has *No Cookies for
+This Request* (`settings.no_cookies` in its file, written only when
+set): the request sends none from the jar and keeps none its response
+sets.
+
+**The client cache.** The jar is part of the `ClientSpec`, so requests
+of one environment share a client and its jar, and a request with
+cookies off uses a client that has none.
+
+## Addendum (2026-12-26): client certificates per host (FEAT-0203)
+
+A server that asks for a client certificate (mutual TLS) is given the
+one Settings names for its host.
+
+- **Settings → API Client → Client Certificates** is a list. Each entry
+  has: **Host** - a host name or address, with `:port` to mean that port
+  only (`api.example.com`, `10.0.0.5:8443`); **Certificate File** - a PEM
+  file with the certificate and, after it, any chain, or a PKCS#12 file
+  (`.pfx`, `.p12`) that holds certificate and key together; **Key
+  File** - the PEM private key, left empty when the certificate file
+  holds it (a PKCS#12 file always does); **Passphrase** - of the key or
+  of the PKCS#12 file, kept in the vault as `secret:<ulid>` and never in
+  `settings.toml`; **CA File** - optional, a PEM file of certificate
+  authorities trusted in addition to the system's, for a server whose
+  own certificate comes from a private authority. An entry may name the
+  CA file alone, with no certificate: the host is then trusted and shown
+  none.
+- **Which entry a request takes.** The host of the request's URL, after
+  variables, compared without case; an entry with a port matches that
+  port only. The first entry that matches wins. A request to a host with
+  no entry is sent as before.
+- **Key formats.** PKCS#8 (`BEGIN PRIVATE KEY`), PKCS#1 (`BEGIN RSA
+  PRIVATE KEY`) and SEC1 (`BEGIN EC PRIVATE KEY`), and an encrypted
+  PKCS#8 key (`BEGIN ENCRYPTED PRIVATE KEY`) opened with the passphrase.
+  The older encryption of a PEM key (`Proc-Type: 4,ENCRYPTED`) is not
+  read; the message says to convert it to PKCS#8.
+- **When the files are read.** At the send, off the UI thread, and again
+  whenever a file's time or size changes, so a renewed certificate is
+  used without a restart. The certificate is part of the `ClientSpec`:
+  requests to one host share a client.
+- **What a failure says.** A file that cannot be read, is not what its
+  field says, holds no certificate or no key, a passphrase that does not
+  open it, an encrypted key with no passphrase stored, and a locked
+  vault when a passphrase is needed, each stop the send with a sentence
+  that names the file. A server that asked for a certificate and got
+  none: the send's error says so and points at this setting.
+- **Redirects.** The client that holds the certificate follows the
+  request's redirects, so a redirect to another server that asks for a
+  client certificate is offered the same one. A certificate is public;
+  the key never leaves the machine.
+- **Remove Certificate** asks first, unless the entry is still empty,
+  and deletes the stored passphrase from the vault with it.
+- **Settings → Security → Credentials** lists each stored passphrase, by
+  its host, to show, copy or replace.
+- Server verification is unchanged: the server's certificate is always
+  checked, against the system's authorities and the entry's CA file.
+  There is no switch to turn verification off (the Verify TLS setting of
+  §4 is not built).
+
+## Addendum (2026-12-26): WebSocket requests (FEAT-0204)
+
+- **What makes one.** Its method is **WS**, chosen in the method
+  dropdown, which turns `https://` into `wss://` and back; typing a
+  `ws://` or `wss://` URL chooses it too, and a URL whose variable holds
+  one becomes one at Connect. There is no second kind of file: the URL,
+  Params, Headers, Auth, Docs and Settings are the request's own, and it
+  is saved, moved, duplicated and searched like any other. New WebSocket
+  Request (command palette) starts one with `wss://`. Scripts and
+  Assertions are not shown for it.
+- **Not run elsewhere.** The collection runner and Copy as cURL say that
+  a WebSocket request is opened and connected, not sent.
+- **Saved with it:** `messages`, a list of `{name, kind, text}`, left out
+  of the file while empty. `kind` is `text`, `json` or `binary`; binary
+  is written as Base64. The composer's unsent text is not saved.
+- **Connecting.** Connect resolves the request as Send does, scripts
+  excepted: Pre-request and Tests scripts and Assertions are for an
+  answer, and do not run. The handshake is a GET upgraded by the same
+  cached client, so the proxy, client certificate, CA, cookies and
+  authentication of the request apply. A `Sec-WebSocket-Protocol` header
+  names subprotocols. A refused handshake shows its status and the start
+  of its body as a sentence.
+- **Protected environments.** Connect asks first there, since anything
+  may be sent once the socket is open.
+- **The conversation** is a table - direction, time, size, a one-line
+  preview - with the picked message whole beside it, JSON laid out. Ping,
+  pong and close are rows; a close shows its code and reason. A filter
+  narrows it.
+- **The cap.** The newest 1,000 messages and at most 16 MB are kept, the
+  oldest dropped first with a line saying how many. A message over 16 MB
+  closes the socket. The conversation lives in the tab only: nothing of
+  it is written to disk or to History.
+- **Ending.** Disconnect sends a close and waits two seconds for the
+  answer; closing the tab, or opening another request in it, ends the
+  socket at once.
+- **Not yet:** automatic reconnection, `permessage-deflate`.
+
+## Addendum (2026-12-26): Server-Sent Events (FEAT-0205)
+
+- **When.** An answer to Send whose status is a success and whose type is
+  `text/event-stream` is read as events as they arrive; nothing marks the
+  request beforehand. The response pane then shows the conversation view
+  of the WebSocket addendum with the columns time, event, ID, bytes and
+  data, the same cap, filter, Clear and message pane. Cancel is **Stop**.
+- **The parser** follows the HTML standard: CR, LF and CRLF line ends,
+  data on several lines, comments, `id`, `retry`, a byte order mark; an
+  event with no data is not shown, nor one cut off by the end. An event
+  over 16 MB is left out.
+- **Reconnection.** When the stream ends or drops it is asked for again
+  after the server's `retry` (three seconds without one, five minutes at
+  most), with the `Last-Event-ID` last seen, for as long as it takes; the
+  state says so. A 204 ends it, and so does an answer that is neither a
+  stream nor a 5xx, with its status in the sentence.
+- **Time limits.** The 60 seconds of a request run to the headers and,
+  for an ordinary answer, to the end of its body; a stream has no limit.
+- **Scripts.** The pre-request script runs once; Tests scripts and
+  Assertions do not run: there is no finished answer. History keeps the
+  request with the answer's status; no event reaches it or the disk.
+- **Closing.** Stop, a new Send and closing the tab end the connection; a
+  tab in the background goes on reading.
+- **The runner** does not follow a stream: the request fails with a
+  sentence.
+
+## Addendum (2026-12-26): GraphQL (FEAT-0206)
+
+- **The body.** A kind of its own beside JSON: the query in the body
+  editor, its variables in a field under it. Saved
+  as `"kind": "graphql"` with the query in `text` and the variables, as
+  typed, in `variables`. Sent as `{"query": …, "variables": …}` with
+  `application/json`; empty variables are left out, and ones that are not
+  a JSON object stop the send with the reason. `{{variables}}` work in
+  both. Choosing the kind turns a GET into a POST.
+- **The schema.** Fetch Schema sends the introspection query to the
+  request's URL with its headers, authentication, cookies, proxy and
+  certificate, as a Job with Cancel; no script runs. It only reads, so a
+  protected environment does not ask. The answer is kept in memory for the
+  environment and URL as written, for every tab, until the app closes;
+  Refresh Schema asks again. A server with introspection off is reported
+  with its own errors.
+- **The explorer** is a column left of the query that the Schema toggle
+  hides: the root types first, then the rest by name, each opening to its
+  fields, arguments and values. The filter finds a type by its name or a
+  field's. The picked row's signature, deprecation and description are
+  under the tree, with the way to its type.
+- **Errors.** A GraphQL server answers errors with a 200: the messages of
+  the answer's `errors`, with their path, stand above the response, the
+  first five of them.
+- **Postman** collections import and export the `graphql` body as this
+  kind; it was plain JSON before.
+- **Not yet:** the query's colours (the editor's grammars have no GraphQL),
+  completion and validation from the schema, an operation picker, building a query by ticking fields, subscriptions, a schema
+  kept on disk.
 
 ## Addendum (2026-10-17): drag to reorder, at every level
 

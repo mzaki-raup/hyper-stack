@@ -15,7 +15,7 @@ use hs_ui::kv_editor::{KvEditor, KvRow};
 use hs_ui::theme::Theme;
 
 use crate::ApiTool;
-use crate::model::{Auth, AuthKind, BodyKind, Collection, Folder, Item, Kv, METHODS, Request};
+use crate::model::{Auth, AuthKind, BodyKind, Collection, Folder, Item, Kv, METHODS, Request, WS};
 use crate::send::Exchange;
 use hs_ui::tip::TipExt;
 
@@ -57,6 +57,7 @@ impl BodyEditor {
         self.view.set_language(languages::by_extension(match kind {
             BodyKind::Json => "json",
             BodyKind::Xml => "xml",
+            BodyKind::GraphQl => "graphql",
             _ => "txt",
         }));
     }
@@ -79,7 +80,7 @@ impl BodyEditor {
     pub fn version(&self) -> u64 {
         self.buf.version()
     }
-    fn show(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, theme: &Theme) {
         let ed = EditorTheme::for_theme(theme);
         self.view.show(ui, &mut self.buf, &mut self.cursors, &ed);
     }
@@ -266,7 +267,7 @@ impl ResponseView {
         self.sniffed = Some(sniffed);
     }
 
-    fn show(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
         for uri in self.stale.drain(..) {
             ui.ctx().forget_image(&uri);
         }
@@ -414,6 +415,7 @@ pub fn method_rgb(method: &str) -> Option<egui::Color32> {
         "PUT" => egui::Color32::from_rgb(0xF5, 0x9E, 0x0B),
         "PATCH" => egui::Color32::from_rgb(0xA8, 0x55, 0xF7),
         "DELETE" => egui::Color32::from_rgb(0xEF, 0x44, 0x44),
+        crate::model::WS => egui::Color32::from_rgb(0x14, 0xB8, 0xA6),
         // HEAD, OPTIONS and TRACE have no colour of their own: they are
         // rare enough that one would be noise.
         _ => return None,
@@ -476,6 +478,10 @@ pub(crate) enum SideAction {
     Open(String, String),
     NewRequest(String, Option<String>),
     NewFolder(String, Option<String>),
+    /// Open the runner of a collection, or of one of its folders.
+    Run(String, Option<String>),
+    /// Open the cookie jar's manager.
+    Cookies,
     Rename(String, String, String),
     Delete(String, Option<String>),
     Duplicate(String, String),
@@ -562,6 +568,12 @@ pub fn sidebar(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: 
         .clicked()
         {
             t.show_history = shown;
+        }
+        if form::button(ui, theme, ph::COOKIE, &s.t("api-cookies"))
+            .tip(s.t("api-cookies-tip"))
+            .clicked()
+        {
+            actions.push(SideAction::Cookies);
         }
     });
     ui.add(
@@ -685,6 +697,13 @@ pub fn sidebar(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: 
                         ui.close();
                     }
                     ui.separator();
+                    if ui
+                        .button(format!("{} {}", ph::PLAY, s.t("api-run-menu")))
+                        .clicked()
+                    {
+                        actions.push(SideAction::Run(c.id.clone(), None));
+                        ui.close();
+                    }
                     if ui
                         .button(format!("{} {}", ph::GEAR, s.t("api-manage-collection")))
                         .clicked()
@@ -905,6 +924,20 @@ pub(crate) fn apply_side_actions(t: &mut ApiTool, actions: Vec<SideAction>, cx: 
                 t.save_collection(&c, cx);
             }
             SideAction::Rename(c, id, name) => t.rename = Some((format!("{c}/{id}"), name)),
+            SideAction::Cookies => cx.open(
+                "api",
+                Some(hs_core::tool::OpenRequest::File {
+                    uri: crate::COOKIES_URI.to_string(),
+                    line: None,
+                }),
+            ),
+            SideAction::Run(c, folder) => cx.open(
+                "api",
+                Some(hs_core::tool::OpenRequest::File {
+                    uri: crate::run_uri(&c, folder.as_deref()),
+                    line: None,
+                }),
+            ),
             SideAction::ManageCollection(c) => cx.open(
                 "api",
                 Some(hs_core::tool::OpenRequest::File {
@@ -1143,6 +1176,13 @@ fn items_ui(
                         .clicked()
                     {
                         actions.push(SideAction::NewFolder(collection.into(), Some(f.id.clone())));
+                        ui.close();
+                    }
+                    if ui
+                        .button(format!("{} {}", ph::PLAY, s.t("api-run-menu")))
+                        .clicked()
+                    {
+                        actions.push(SideAction::Run(collection.into(), Some(f.id.clone())));
                         ui.close();
                     }
                     if ui
@@ -1623,8 +1663,14 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
                         .color(method_colour(theme, &t.request.method)),
                 )
                 .show_ui(ui, |ui| {
-                    for m in METHODS {
-                        if hs_ui::form::selectable_label(ui, t.request.method == m, m).clicked() {
+                    for m in METHODS.into_iter().chain([WS]) {
+                        if hs_ui::form::selectable_label(ui, t.request.method == m, m).clicked()
+                            && t.request.method != m
+                        {
+                            if t.request.method == WS || m == WS {
+                                t.request.url = crate::ws::with_scheme(&t.request.url, m == WS);
+                                t.ws = Default::default();
+                            }
                             t.request.method = m.into();
                         }
                     }
@@ -1641,6 +1687,18 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
             w,
         );
         hs_ui::varpeek::var_peek(ui, theme, s, "api-url-peek", &t.request.url);
+        // A typed scheme says which of the two the request is.
+        if out.response.changed() {
+            let url = t.request.url.trim_start();
+            if crate::ws::is_ws(url) {
+                t.request.method = WS.into();
+            } else if t.request.method == WS
+                && (url.starts_with("http://") || url.starts_with("https://"))
+            {
+                t.request.method = "GET".into();
+                t.ws = Default::default();
+            }
+        }
         if let Some((k, v)) = out.add_var
             && let Err(e) = s.environments.write().set_var(None, &k, &v)
         {
@@ -1649,7 +1707,34 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
         if out.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             send = true;
         }
-        if t.pending.is_some() {
+        if t.ws.is_live() {
+            if !t.ws.is_open() {
+                ui.spinner();
+            }
+            if ui
+                .button(format!("{} {}", ph::PLUGS, s.t("api-ws-disconnect")))
+                .clicked()
+            {
+                t.ws.disconnect();
+            }
+        } else if t.request.method == WS {
+            if form::primary_button(
+                ui,
+                theme,
+                &format!("{} {}", ph::PLUGS_CONNECTED, s.t("api-ws-connect")),
+            )
+            .clicked()
+            {
+                send = true;
+            }
+        } else if t.ws.is_following() {
+            if ui
+                .button(format!("{} {}", ph::STOP, s.t("api-sse-stop")))
+                .clicked()
+            {
+                t.ws.disconnect();
+            }
+        } else if t.pending.is_some() {
             ui.spinner();
             if ui
                 .button(format!("{} {}", ph::X, s.t("api-cancel")))
@@ -1725,7 +1810,11 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
         .default_size(resp_h)
         .size_range(80.0..=(total - 120.0).max(80.0))
         .show(ui, |ui| {
-            response_panel(t, ui, s, theme);
+            if t.request.method == WS || t.ws.has_events() {
+                crate::ws_tab::conversation(t, ui, s, theme);
+            } else {
+                response_panel(t, ui, s, theme);
+            }
         });
     request_editor(t, ui, cx, theme);
     if send {
@@ -1736,8 +1825,148 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
     }
 }
 
+/// The Body tab's number, which a WebSocket request's Message tab takes.
+const MESSAGE_TAB: usize = 2;
+/// The Scripts tab's.
+const SCRIPTS_TAB: usize = 4;
+/// The Assertions tab's number among the request editor's tabs.
+const ASSERTIONS_TAB: usize = 6;
+/// The Settings tab's.
+const SETTINGS_TAB: usize = 7;
+
+/// The request's Assertions table (§8): what to check, how, and against
+/// what, run on the response with no script written.
+fn assertions_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+    use crate::assertions::{Assertion, Source};
+    use hs_ui::table::{EditColumn, edit_table};
+
+    form::hint(ui, theme, &s.t("api-assert-hint"));
+    ui.add_space(form::ROW_GAP);
+    let (h_on, h_source, h_target, h_op, h_expected) = (
+        s.t("api-assert-col-on"),
+        s.t("api-assert-col-source"),
+        s.t("api-assert-col-target"),
+        s.t("api-assert-col-op"),
+        s.t("api-assert-col-expected"),
+    );
+    let columns = [
+        EditColumn::new(&h_on, 60.0),
+        EditColumn::new(&h_source, 170.0),
+        EditColumn::new(&h_target, 200.0),
+        EditColumn::new(&h_op, 170.0),
+        EditColumn::new(&h_expected, 180.0),
+        EditColumn::new("", 0.0),
+    ];
+    let empty = s.t("api-assert-empty");
+    let remove_tip = s.t("api-assert-remove");
+    let (header_hint, path_hint) = (s.t("api-assert-header-hint"), s.t("api-assert-path-hint"));
+    let rows = &mut t.request.assertions;
+    let n = rows.len();
+    let mut remove = None;
+    edit_table(
+        ui,
+        theme,
+        "api-assertions",
+        &columns,
+        n,
+        Some(&empty),
+        |ui, i, col| {
+            let w = ui.available_width() - 6.0;
+            let a = &mut rows[i];
+            match col {
+                0 => {
+                    ui.checkbox(&mut a.enabled, "");
+                }
+                1 => {
+                    let was = a.source;
+                    form::mark_combo(
+                        ui,
+                        egui::ComboBox::from_id_salt(("api-assert-source", i)).width(w),
+                        source_mark(a.source),
+                        s.t(a.source.label_key()),
+                        |ui| {
+                            for source in Source::ALL {
+                                form::mark_selectable_value(
+                                    ui,
+                                    &mut a.source,
+                                    source,
+                                    source_mark(source),
+                                    s.t(source.label_key()),
+                                );
+                            }
+                        },
+                    );
+                    if a.source != was {
+                        a.source_changed();
+                    }
+                }
+                2 => {
+                    let hint = match a.source {
+                        Source::Header => header_hint.as_str(),
+                        Source::JsonPath => path_hint.as_str(),
+                        _ => "",
+                    };
+                    ui.add_enabled(
+                        a.source.takes_target(),
+                        form::line_edit(&mut a.target)
+                            .hint_text(hint)
+                            .desired_width(w),
+                    );
+                }
+                3 => {
+                    egui::ComboBox::from_id_salt(("api-assert-op", i))
+                        .width(w)
+                        .selected_text(s.t(a.op.label_key()))
+                        .show_ui(ui, |ui| {
+                            for op in a.source.ops() {
+                                form::selectable_value(ui, &mut a.op, *op, s.t(op.label_key()));
+                            }
+                        });
+                }
+                4 => {
+                    ui.add_enabled(
+                        a.op.takes_expected(),
+                        form::line_edit(&mut a.expected).desired_width(w),
+                    );
+                }
+                _ => {
+                    if form::icon_button(ui, theme, ph::TRASH, 14.0, false)
+                        .tip(&remove_tip)
+                        .clicked()
+                    {
+                        remove = Some(i);
+                    }
+                }
+            }
+        },
+    );
+    if let Some(i) = remove {
+        rows.remove(i);
+    }
+    ui.add_space(form::ROW_GAP);
+    if form::button(ui, theme, ph::PLUS, &s.t("api-assert-add")).clicked() {
+        rows.push(Assertion::new());
+    }
+}
+
+/// Each kind of thing an assertion looks at, in its own colour of the
+/// shared palette, the same in the closed dropdown and its rows.
+fn source_mark(source: crate::assertions::Source) -> form::Mark {
+    use crate::assertions::Source;
+    let (glyph, place) = match source {
+        Source::Status => (ph::HASH, 0),
+        Source::Header => (ph::LIST_BULLETS, 1),
+        Source::JsonPath => (ph::BRACKETS_CURLY, 2),
+        Source::Body => (ph::TEXT_ALIGN_LEFT, 3),
+        Source::Time => (ph::TIMER, 4),
+        Source::Size => (ph::RULER, 5),
+    };
+    form::Mark::glyph(glyph, Some(hs_ui::palette8::by_index(place)))
+}
+
 fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {
     let s = cx.services;
+    let ws = t.request.method == WS;
     let counts = [
         t.request
             .params
@@ -1749,31 +1978,55 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
             .iter()
             .filter(|p| p.enabled && !p.key.is_empty())
             .count(),
-        usize::from(t.request.body.kind != BodyKind::None),
+        if ws {
+            t.request.messages.len()
+        } else {
+            usize::from(t.request.body.kind != BodyKind::None)
+        },
         usize::from(t.request.auth.kind != AuthKind::Inherit),
         usize::from(
             !t.request.pre_script.trim().is_empty() || !t.request.post_script.trim().is_empty(),
         ),
         usize::from(!t.request.docs.trim().is_empty()),
+        t.request.assertions.iter().filter(|a| a.enabled).count(),
+        usize::from(!t.request.settings.is_default()),
     ];
     let labels = [
         (ph::SLIDERS_HORIZONTAL, "api-tab-params"),
         (ph::LIST_BULLETS, "api-tab-headers"),
-        (ph::BRACKETS_CURLY, "api-tab-body"),
+        if ws {
+            (ph::CHAT_TEXT, "api-tab-message")
+        } else {
+            (ph::BRACKETS_CURLY, "api-tab-body")
+        },
         (ph::LOCK_KEY, "api-tab-auth"),
         (ph::CODE, "api-tab-scripts"),
         (ph::BOOK_OPEN, "api-tab-docs"),
+        (ph::LIST_CHECKS, "api-tab-assertions"),
+        (ph::GEAR, "api-tab-settings"),
     ];
+    // Scripts and assertions read an answer; a WebSocket has none.
+    let open = match t.req_tab() {
+        SCRIPTS_TAB | ASSERTIONS_TAB if ws => MESSAGE_TAB,
+        i => i,
+    };
     hs_ui::toolbar::sub_strip(ui, |ui| {
-        for (i, (icon, key)) in labels.iter().enumerate() {
-            let text = if counts[i] > 0 && i < 2 {
+        // Assertions sits beside Scripts; it is last in the lists because
+        // the open tab is saved by its number, and Docs keeps its own.
+        for i in [0, 1, 2, 3, 4, ASSERTIONS_TAB, 5, SETTINGS_TAB] {
+            if ws && matches!(i, SCRIPTS_TAB | ASSERTIONS_TAB) {
+                continue;
+            }
+            let (icon, key) = &labels[i];
+            let counted = matches!(i, 0 | 1 | ASSERTIONS_TAB) || (ws && i == MESSAGE_TAB);
+            let text = if counts[i] > 0 && counted {
                 format!("{} ({})", s.t(key), counts[i])
             } else if counts[i] > 0 {
                 format!("{} •", s.t(key))
             } else {
                 s.t(key)
             };
-            if hs_ui::toolbar::tab(ui, theme, t.req_tab() == i, icon, &text).clicked() {
+            if hs_ui::toolbar::tab(ui, theme, open == i, icon, &text).clicked() {
                 t.set_req_tab(i);
             }
         }
@@ -1782,12 +2035,15 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
     egui::ScrollArea::vertical()
         .id_salt("api-request-body")
         .auto_shrink([false, false])
-        .show(ui, |ui| match t.req_tab() {
+        .show(ui, |ui| match open {
+            MESSAGE_TAB if ws => crate::ws_tab::composer(t, ui, cx, theme),
             0 => kv_table(ui, theme, s, &mut t.request.params, "params"),
             1 => kv_table(ui, theme, s, &mut t.request.headers, "headers"),
             2 => body_tab(t, ui, s, theme),
             3 => auth_tab(t, ui, s, theme),
             4 => scripts_tab(t, ui, s, theme),
+            ASSERTIONS_TAB => assertions_tab(t, ui, s, theme),
+            SETTINGS_TAB => settings_tab(t, ui, s, theme),
             _ => {
                 ui.add(
                     egui::TextEdit::multiline(&mut t.request.docs)
@@ -1799,6 +2055,43 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
         });
 }
 
+/// The request's Settings tab: what this request sets for itself over
+/// Settings → API Client. So far the proxy.
+fn settings_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+    use crate::model::ProxyChoice;
+    let set = &mut t.request.settings;
+    form::field_grid(ui, "api-request-settings", |ui| {
+        form::label(ui, &s.t("api-req-proxy"));
+        egui::ComboBox::from_id_salt("api-req-proxy")
+            .width(form::FIELD_MIN_WIDTH)
+            .selected_text(s.t(set.proxy.key()))
+            .show_ui(ui, |ui| {
+                for choice in ProxyChoice::ALL {
+                    form::selectable_value(ui, &mut set.proxy, choice, s.t(choice.key()));
+                }
+            });
+        ui.end_row();
+        if set.proxy == ProxyChoice::Custom {
+            form::label(ui, &s.t("api-req-proxy-url"));
+            form::text_field(ui, &mut set.proxy_url, "http://127.0.0.1:3128");
+            ui.end_row();
+        }
+        form::row_hint(
+            ui,
+            theme,
+            &s.t(match set.proxy {
+                ProxyChoice::Inherit => "api-req-proxy-inherit-hint",
+                ProxyChoice::None => "api-req-proxy-none-hint",
+                ProxyChoice::Custom => "api-req-proxy-custom-hint",
+            }),
+        );
+        form::label(ui, &s.t("api-req-no-cookies"));
+        ui.checkbox(&mut set.no_cookies, "");
+        ui.end_row();
+        form::row_hint(ui, theme, &s.t("api-req-no-cookies-hint"));
+    });
+}
+
 fn body_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
     ui.horizontal_wrapped(|ui| {
         for k in BodyKind::ALL {
@@ -1806,6 +2099,10 @@ fn body_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
                 && t.request.body.kind != k
             {
                 t.request.body.kind = k;
+                // GraphQL is asked by POST; a GET carries no body.
+                if k == BodyKind::GraphQl && t.request.method == "GET" {
+                    t.request.method = "POST".into();
+                }
                 let text = t.body_view.text();
                 // Switching to JSON or XML lays out what is there.
                 t.body_view.set_text_pretty(&text, k);
@@ -1820,6 +2117,7 @@ fn body_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
             let ext = match t.request.body.kind {
                 BodyKind::Json => "json",
                 BodyKind::Xml => "xml",
+                BodyKind::GraphQl => "graphql",
                 _ => "txt",
             };
             let name = format!("{}.{ext}", hs_core::download::safe_name(&t.request.name));
@@ -1871,6 +2169,7 @@ fn body_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
             });
             t.request.body.text = t.body_view.text();
         }
+        BodyKind::GraphQl => crate::gql_tab::body(t, ui, s, theme),
         BodyKind::Form => kv_table(ui, theme, s, &mut t.request.body.form, "form"),
         BodyKind::Multipart => {
             kv_table(ui, theme, s, &mut t.request.body.form, "multipart");
@@ -2265,6 +2564,29 @@ fn response_panel(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Them
                     ui.colored_label(theme.error, s.t("api-script-error"));
                 }
             });
+            // A GraphQL server answers its errors with a 200.
+            if !last.gql_errors.is_empty() {
+                let shown = last.gql_errors.iter().take(5);
+                for e in shown {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("{} {e}", hs_ui::icons::ERROR))
+                                .color(theme.error),
+                        )
+                        .wrap(),
+                    );
+                }
+                let more = last.gql_errors.len().saturating_sub(5);
+                if more > 0 {
+                    form::hint(
+                        ui,
+                        theme,
+                        &s.i18n
+                            .t_args("api-gql-more-errors", &[("count", &more.to_string())]),
+                    );
+                }
+                ui.add_space(form::PANE_GAP);
+            }
             let cookies = ex
                 .headers
                 .iter()
@@ -2383,15 +2705,25 @@ fn console(
             if logs.is_empty() {
                 ui.colored_label(theme.text_muted, "—");
             }
-            let mono = egui::TextStyle::Monospace.resolve(ui.style());
-            for (i, l) in logs.iter().enumerate() {
-                // The Logs activity's level colours (CR-0077) on the level
-                // word only, its span read once when the outcome arrived.
-                let span = levels.get(i).and_then(Option::as_ref);
-                let job = hs_ui::loglevel::line_job(theme, l, span, mono.clone(), theme.text);
-                ui.add(egui::Label::new(job).wrap());
-            }
+            console_lines(ui, theme, logs, levels);
         });
+}
+
+/// What scripts logged, a line each, for a caller that scrolls on its own.
+pub(crate) fn console_lines(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    logs: &[String],
+    levels: &[Option<hs_ui::loglevel::Span>],
+) {
+    let mono = egui::TextStyle::Monospace.resolve(ui.style());
+    for (i, l) in logs.iter().enumerate() {
+        // The Logs activity's level colours (CR-0077) on the level
+        // word only, its span read once when the outcome arrived.
+        let span = levels.get(i).and_then(Option::as_ref);
+        let job = hs_ui::loglevel::line_job(theme, l, span, mono.clone(), theme.text);
+        ui.add(egui::Label::new(job).wrap());
+    }
 }
 
 fn dialogs(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {

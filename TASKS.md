@@ -160,6 +160,8 @@ Change Request : CR-0125
 
 ## v0.24.9 — Done 2026-12-26
 
+> **Shipped in:** app v0.186.1, 2026-12-26 (CI run 938 on the branch, release run 939 on `main`)
+
 > The owner, 2026-12-26, of two limits reported after v0.186.0: "fix these".
 
 ### BUG-0183 · Browser: Maximize Tab's key does nothing while a page has the keyboard

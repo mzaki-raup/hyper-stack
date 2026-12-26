@@ -373,6 +373,13 @@ pub fn maximized(ctx: &egui::Context) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether a tool draws the tab in front and its work alone, without its
+/// own side columns, bars and foot panels: an inner tab is maximized, or
+/// Snip Work Pane is taking the picture (CR-0125).
+pub fn alone(ctx: &egui::Context) -> bool {
+    maximized(ctx) || snip_solo(ctx)
+}
+
 /// The command an inner strip asks the shell to run when
 /// [`TabStripResponse::maximize`] is set.
 pub const MAXIMIZE_COMMAND: &str = "view.maximize_tab";

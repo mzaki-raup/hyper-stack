@@ -239,7 +239,7 @@ impl GitTool {
         let left = (full.x * 0.22).clamp(220.0, 320.0);
         // A maximized repository tab has the window: the list of
         // repositories is left out (FEAT-0198).
-        let maximized = hs_ui::tabs::maximized(ui.ctx());
+        let maximized = hs_ui::tabs::alone(ui.ctx());
         ui.horizontal_top(|ui| {
             if !maximized {
                 ui.allocate_ui_with_layout(

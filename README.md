@@ -932,7 +932,8 @@ Snip, Read Aloud and a Restore button stay in the title bar, over the row
 of inner tabs and the tab's content; Restore, the same double-click or
 the shortcut brings the window back. On such a tab the camera menu also
 has **Snip Work Pane** (Ctrl+Alt+Shift+S), which takes the tab in front
-and its work with the other open inner tabs left out of the picture.
+and its work alone: the other open inner tabs and the pane's own side
+columns and panels are left out of the picture.
 
 | A maximized inner tab | Snip Work Pane |
 |---|---|

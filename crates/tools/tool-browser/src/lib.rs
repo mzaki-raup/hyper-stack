@@ -307,7 +307,8 @@ pub const INIT_SCRIPT: &str = r#"
 "#;
 
 /// The shortcuts a page with the keyboard hands back to the app: the ones
-/// that open and turn tabs and activities, and nothing else. A page can
+/// that open and turn tabs and activities and maximize the page's tab,
+/// and nothing else. A page can
 /// post any message it likes, so this list is also all a page can ever
 /// make the app do - none of them changes or sends anything.
 ///
@@ -323,6 +324,9 @@ pub const PAGE_ACTIONS: &[&str] = &[
     "tab.prev",
     "activity.next",
     "activity.prev",
+    // Maximize or restore the page's tab (BUG-0183): it changes what the
+    // window shows and nothing else.
+    "view.maximize_tab",
 ];
 
 /// The key combinations of `PAGE_ACTIONS` as they are bound now, written
@@ -1025,7 +1029,7 @@ impl Tool for BrowserTool {
         let mut go: Option<String> = None;
         // A maximized page has the window: no address bar, no
         // favourites bar and no editor column (FEAT-0198).
-        let maximized = hs_ui::tabs::maximized(ui.ctx());
+        let maximized = hs_ui::tabs::alone(ui.ctx());
         if !maximized {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -1550,6 +1554,11 @@ mod tests {
             assert!(keys.iter().any(|k| k == combo), "{combo} in {keys:?}");
         }
         assert_eq!(keys.len(), PAGE_ACTIONS.len());
+        // BUG-0183: Maximize Tab works while a page has the keyboard.
+        assert_eq!(
+            page_action(&keymap, "Ctrl+Alt+F11"),
+            Some("view.maximize_tab")
+        );
         assert_eq!(page_action(&keymap, "Ctrl+T"), Some("tab.new"));
         assert_eq!(
             page_action(&keymap, "Ctrl+Shift+Tab"),

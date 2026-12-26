@@ -291,11 +291,12 @@ mean its pages here:
 none of the app's shortcuts would work exactly where a browser's are
 expected. The page hands a short list of them back:
 
-- The list is `PAGE_ACTIONS`: New Tab, New, the four tab-turning actions
-  and the two activity ones (docs/04 §7) - as they are **bound now**, so
+- The list is `PAGE_ACTIONS`: New Tab, New, the four tab-turning actions,
+  the two activity ones and Maximize or Restore the Inner Tab
+  (BUG-0183) (docs/04 §7) - as they are **bound now**, so
   a rebound key follows. Nothing else: a page can post any message it
   likes, and this list is all a message can make the app do. None of the
-  eight changes or sends anything; the most one does is open a tab.
+  nine changes or sends anything; the most one does is open a tab.
 - A page's script could still post one of them with no key pressed, so
   three more things stand in its way. The host takes a key only while
   the keys it names are **held down on the keyboard** at that moment

@@ -6333,7 +6333,7 @@ impl DbTool {
         // assistant being drawn over the top of them.
         // A maximized query tab has the window: no assistant column and
         // no schema column (FEAT-0198).
-        let maximized = hs_ui::tabs::maximized(ui.ctx());
+        let maximized = hs_ui::tabs::alone(ui.ctx());
         let (mut content, assistant_rect) =
             hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open && !maximized);
         let outer = ui;

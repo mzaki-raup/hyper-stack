@@ -385,6 +385,36 @@ on closing the tab), the driver no longer waited for. A view in the tree
 wears an eye glyph, and **NoSQL: Next Page** / **Previous Page** are
 palette commands for every store.
 
+## Addendum (2026-12-26): create and drop an index (FEAT-0207)
+
+- **The Indexes tab** has New Index, Drop Index and Refresh above its
+  table. The list belongs to the collection it was read from: another
+  collection's is read before anything is shown, so a drop never lands on
+  the wrong one. Unique says Yes or No, and nothing for CouchDB and Qdrant,
+  which have no such thing (it said no for every CouchDB index).
+- **New Index** is one form that shows what the store has, and under it
+  the command it makes, which is what runs:
+
+| Store | The form | The command |
+|---|---|---|
+| MongoDB | fields in their order, each ascending or descending; unique, sparse, a time to live in seconds (one date field), a partial filter | `createIndexes`, shown as the shell's `createIndex` |
+| CouchDB | fields in their order, all one way; a partial filter (a selector) | `POST /<db>/_index`, type `json` |
+| Cassandra | one column | `CREATE INDEX` |
+| Qdrant | not offered: its payload indexes are read only here | |
+
+  With no name typed, MongoDB's and CouchDB's is made of the fields and their
+  direction, as MongoDB's shell does it (`status_1_at_-1`): CouchDB's own is
+  a 40-character hash, which nobody could type to drop it. Cassandra names
+  its own (`orders_status_idx`). A server that refuses says why in the
+  dialog, which stays open; what it says is its own sentence, not the
+  driver's debug text (BUG-0187).
+- **Drop** asks for the index's name typed. `_id_`, `_all_docs` and a
+  primary key cannot be dropped, so the button is off for them.
+- **Guards:** both are writes: refused on a read-only connection, and on a
+  protected environment until the tab unlocks writes.
+- **Not yet:** text, geo and wildcard keys, usage figures (`$indexStats`),
+  storage-attached (SAI) indexes with their options.
+
 ## Cassandra / ScyllaDB (depth phase I, 2026-12-03)
 
 **This section is the design; the connection (FEAT-0172), the

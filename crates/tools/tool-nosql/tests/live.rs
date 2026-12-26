@@ -1,9 +1,9 @@
 //! Driver tests against real servers, skipped unless the environment names
 //! them: `HS_MONGO=127.0.0.1:27017`,
 //! `HS_COUCH=http://admin:password@127.0.0.1:5984` and
-//! `HS_CASSANDRA=127.0.0.1:9042:dev:password:shop` (bench/README.md; the
-//! Cassandra test only reads). The MongoDB and CouchDB tests write only
-//! inside a database called `hstest` and clean up after themselves.
+//! `HS_CASSANDRA=127.0.0.1:9042:dev:password:shop` (bench/README.md). What
+//! they write - the documents, and the indexes of FEAT-0207 - is inside a
+//! database or keyspace called `hstest`, and they clean up after themselves.
 //!
 //! `docker run -d -p 27017:27017 mongo:7` and
 //! `docker run -d -p 5984:5984 -e COUCHDB_USER=admin -e COUCHDB_PASSWORD=… couchdb:3`
@@ -820,5 +820,170 @@ fn cassandra_address_translation_moves_a_node() {
         let s = CassandraStore::connect(&working).await.expect("connect");
         assert!(!s.version().is_empty());
         eprintln!("translated to localhost:9042: Cassandra {}", s.version());
+    });
+}
+
+/// An index on one field made from its form, listed, and dropped by the
+/// handle the list gives (FEAT-0207).
+async fn an_index_comes_and_goes(s: &mut dyn DocStore, c: &ContainerRef, field: &str) {
+    use tool_nosql::indexes::{IndexField, IndexSpec};
+    const NAME: &str = "hs_test_index";
+    // A clean slate, however the last run ended.
+    for i in s.indexes(c).await.expect("indexes") {
+        if i.name == NAME {
+            s.drop_index(c, &i.handle.expect("droppable"))
+                .await
+                .expect("drop");
+        }
+    }
+    let spec = IndexSpec {
+        name: NAME.into(),
+        fields: vec![IndexField {
+            name: field.into(),
+            descending: false,
+        }],
+        ..Default::default()
+    };
+    s.create_index(c, &spec).await.expect("create");
+    let list = s.indexes(c).await.expect("indexes");
+    let made = list.iter().find(|i| i.name == NAME).expect("listed");
+    assert!(made.definition.contains(field), "{}", made.definition);
+    // Its own key cannot be dropped.
+    assert!(list.iter().any(|i| i.handle.is_none()), "{list:?}");
+    let handle = made.handle.clone().expect("droppable");
+    s.drop_index(c, &handle).await.expect("drop");
+    let list = s.indexes(c).await.expect("indexes");
+    assert!(list.iter().all(|i| i.name != NAME), "{list:?}");
+}
+
+#[test]
+fn mongo_makes_and_drops_an_index_with_its_options() {
+    use tool_nosql::indexes::{IndexField, IndexSpec};
+    let Some(cfg) = mongo_config() else {
+        eprintln!("HS_MONGO not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let mut s = MongoStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest", "index_orders");
+        // The collection has to be there for its indexes to be listed.
+        let doc = Document::new(
+            serde_json::json!({"_id": "one", "status": "paid"}),
+            "one",
+            None,
+        );
+        let _ = s.put(&c, &doc, PutMode::Insert).await;
+        an_index_comes_and_goes(&mut s, &c, "status").await;
+        // `z` before `a`: the order typed, which a sorted map would lose.
+        let field = |name: &str, descending| IndexField {
+            name: name.into(),
+            descending,
+        };
+        let spec = IndexSpec {
+            fields: vec![field("z", true), field("a", false)],
+            unique: true,
+            partial: r#"{"total": {"$gt": 5}}"#.into(),
+            ..Default::default()
+        };
+        s.create_index(&c, &spec).await.expect("create");
+        let list = s.indexes(&c).await.expect("indexes");
+        let made = list
+            .iter()
+            .find(|i| i.name == "z_-1_a_1")
+            .expect("named by the shell's rule");
+        assert_eq!(made.unique, Some(true));
+        // Which the server does not say of its own key, though it is.
+        let own = list.iter().find(|i| i.name == "_id_").expect("its own key");
+        assert_eq!(own.unique, Some(true));
+        // What the server refuses is said: a name taken by other fields.
+        let clash = IndexSpec {
+            name: made.name.clone(),
+            fields: vec![field("other", false)],
+            ..Default::default()
+        };
+        let e = s.create_index(&c, &clash).await.unwrap_err();
+        eprintln!("a clash says: {e}");
+        assert!(e.message.contains(&made.name), "{e}");
+        // BUG-0187: the server's sentence, not the driver's debug dump.
+        for noise in ["RawDocumentBuf", "labels:", "source:"] {
+            assert!(!e.message.contains(noise), "{e}");
+        }
+        // The same of a write it refuses: a second document called `one`.
+        let e = s.put(&c, &doc, PutMode::Insert).await.unwrap_err();
+        eprintln!("a duplicate says: {e}");
+        assert!(e.message.starts_with("E11000"), "{e}");
+        let ttl = IndexSpec {
+            fields: vec![field("seen", false)],
+            ttl_secs: Some(3600),
+            ..Default::default()
+        };
+        s.create_index(&c, &ttl).await.expect("a time to live");
+        for name in ["z_-1_a_1", "seen_1"] {
+            s.drop_index(&c, name).await.expect("drop");
+        }
+        s.delete_many(&c, "{}", false).await.expect("clean up");
+    });
+}
+
+#[test]
+fn couch_makes_and_drops_a_mango_index() {
+    let Some(cfg) = couch_config() else {
+        eprintln!("HS_COUCH not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        // A database of its own: the test beside this one deletes `hstest`.
+        let http = reqwest::Client::new();
+        let db = format!("{}/hstest_indexes", cfg.url);
+        let r = http
+            .put(&db)
+            .basic_auth(&cfg.user, cfg.password.clone())
+            .send()
+            .await
+            .expect("create");
+        assert!(
+            r.status().is_success() || r.status() == 412,
+            "{}",
+            r.status()
+        );
+        let mut s = CouchStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest_indexes", "hstest_indexes");
+        an_index_comes_and_goes(&mut s, &c, "status").await;
+        http.delete(&db)
+            .basic_auth(&cfg.user, cfg.password.clone())
+            .send()
+            .await
+            .expect("clean up");
+    });
+}
+
+#[test]
+fn cassandra_makes_and_drops_an_index() {
+    let Some(cfg) = cassandra_config() else {
+        eprintln!("HS_CASSANDRA not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let mut s = CassandraStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest", "orders");
+        an_index_comes_and_goes(&mut s, &c, "status").await;
+        // A session opened for reading refuses both, whatever the tab does.
+        let ro = cassandra::ConnectConfig {
+            read_only: true,
+            ..cfg.clone()
+        };
+        let mut r = CassandraStore::connect(&ro).await.expect("connect");
+        let spec = tool_nosql::indexes::IndexSpec {
+            fields: vec![tool_nosql::indexes::IndexField {
+                name: "status".into(),
+                descending: false,
+            }],
+            ..Default::default()
+        };
+        let made = r.create_index(&c, &spec).await.unwrap_err();
+        let dropped = r.drop_index(&c, "orders_status_idx").await.unwrap_err();
+        for e in [made, dropped] {
+            assert!(e.message.contains("read-only"), "{e}");
+        }
     });
 }

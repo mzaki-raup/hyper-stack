@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use crate::flatten;
+use crate::index_ui::{Answer, DropAsk, IndexForm};
 use crate::profile::{NoSqlFields, ProfileError};
 use crate::runner::{self, Cmd, Load, Review, Shared, Status, WriteKind};
 use crate::search::{KibanaSetup, SearchState};
@@ -336,6 +337,10 @@ enum Popup {
     DeleteMany { filter: String, typed: String },
     /// A planned write's statement, shown before it runs.
     Review(Review),
+    /// New Index's form (FEAT-0207).
+    NewIndex(IndexForm),
+    /// Drop an index: its name is typed first.
+    DropIndex(DropAsk),
     /// A console statement that writes or changes the schema, shown
     /// before it runs; `need` is the name a typed confirmation asks for.
     ConsoleAsk {
@@ -1302,6 +1307,7 @@ impl Tool for NoSqlTool {
             c("nosql.previous_page", "NoSQL: Previous Page"),
             c("nosql.cancel", "NoSQL: Cancel the Read"),
             c("nosql.cql", "NoSQL: Open the CQL Console"),
+            c("nosql.new_index", "NoSQL: New Index"),
             CommandDescriptor {
                 id: "nosql.run".into(),
                 title: "NoSQL: Run the CQL Statement".into(),
@@ -1370,6 +1376,15 @@ impl Tool for NoSqlTool {
             }
             "nosql.cql" if self.kind == Some(StoreKind::Cassandra) => {
                 self.state.tab = Tab::Console;
+                true
+            }
+            "nosql.new_index" if self.kind.is_some_and(|k| k.edits_indexes()) => {
+                if let Some(why) = self.refusal_text(cx.services) {
+                    cx.toast(ToastLevel::Error, why);
+                } else {
+                    self.state.tab = Tab::Indexes;
+                    self.new_index();
+                }
                 true
             }
             "nosql.count" => {
@@ -1624,10 +1639,8 @@ impl Tool for NoSqlTool {
             }
             if hs_ui::toolbar::tab(ui, &theme, self.state.tab == tab, icon, &s.t(key)).clicked() {
                 self.state.tab = tab;
-                if tab == Tab::Indexes
-                    && let Some(c) = self.container()
-                {
-                    self.send(Cmd::Indexes { container: c });
+                if tab == Tab::Indexes {
+                    self.read_indexes();
                 }
             }
         }
@@ -2901,8 +2914,9 @@ impl NoSqlTool {
             form::note(ui, theme, ph::TABLE, &s.t(tree_words(self.kind).pick));
             return;
         }
-        let indexes = self.shared.lock().indexes.clone();
+        let indexes = self.open_indexes();
         ui.add_space(form::PANE_GAP);
+        self.index_buttons(ui, theme, s, indexes.ready().map_or(&[][..], |v| v));
         match indexes {
             Load::Ready(list) => {
                 // The indexes as the table every other list uses (CR-0039).
@@ -2918,10 +2932,11 @@ impl NoSqlTool {
                         vec![
                             i.name,
                             i.definition,
-                            if i.unique {
-                                "✓".to_string()
-                            } else {
-                                String::new()
+                            // Nothing where the store has no such thing.
+                            match i.unique {
+                                Some(true) => s.t("nosql-index-yes"),
+                                Some(false) => s.t("nosql-index-no"),
+                                None => String::new(),
                             },
                         ]
                     })
@@ -2947,13 +2962,116 @@ impl NoSqlTool {
                 }
             }
             Load::Failed(e) => form::note(ui, theme, ph::WARNING, &load_error(s, &e)),
-            _ => {
+            Load::Loading => {
                 ui.spinner();
-                if let Some(c) = self.container() {
-                    self.send(Cmd::Indexes { container: c });
-                }
+            }
+            Load::Idle => {
+                ui.spinner();
+                self.read_indexes();
             }
         }
+    }
+
+    /// The open container's indexes; `Idle` while the list at hand is
+    /// another's.
+    fn open_indexes(&self) -> Load<Vec<crate::store::IndexInfo>> {
+        let sh = self.shared.lock();
+        if sh.indexes_of == self.container() {
+            sh.indexes.clone()
+        } else {
+            Load::Idle
+        }
+    }
+
+    /// Ask for the open container's indexes, once.
+    fn read_indexes(&mut self) {
+        let Some(c) = self.container() else { return };
+        self.indexes_table.selected = None;
+        if self.send(Cmd::Indexes {
+            container: c.clone(),
+        }) {
+            let mut sh = self.shared.lock();
+            sh.indexes = Load::Loading;
+            sh.indexes_of = Some(c);
+        }
+    }
+
+    /// New Index, Drop Index and Refresh above the table.
+    fn index_buttons(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        s: &Services,
+        list: &[crate::store::IndexInfo],
+    ) {
+        let edits = self.kind.is_some_and(|k| k.edits_indexes());
+        let picked = self
+            .indexes_table
+            .selected
+            .and_then(|i| list.get(i))
+            .and_then(|i| Some((i.name.clone(), i.handle.clone()?)));
+        let refusal = self.refusal_text(s);
+        let (mut new, mut drop, mut refresh) = (false, false, false);
+        form::centred_row_wrapped(ui, |ui| {
+            if edits {
+                let why = |r: egui::Response, tip: &str| {
+                    let text = refusal.clone().unwrap_or_else(|| s.t(tip));
+                    r.tip_disabled(text.clone()).tip(text)
+                };
+                let r = ui.add_enabled(refusal.is_none(), |ui: &mut egui::Ui| {
+                    form::button(ui, theme, ph::PLUS_SQUARE, &s.t("nosql-index-new"))
+                });
+                new = why(r, "nosql-index-new-tip").clicked();
+                let r = ui.add_enabled(
+                    refusal.is_none() && picked.is_some(),
+                    |ui: &mut egui::Ui| {
+                        form::button(ui, theme, ph::TRASH, &s.t("nosql-index-drop"))
+                    },
+                );
+                drop = why(r, "nosql-index-drop-tip").clicked();
+            }
+            refresh = form::button(ui, theme, ph::ARROWS_CLOCKWISE, &s.t("nosql-index-refresh"))
+                .clicked();
+        });
+        ui.add_space(form::PANE_GAP);
+        if new {
+            self.new_index();
+        }
+        if drop && let (Some((name, handle)), Some(c)) = (picked, self.container()) {
+            self.popup = Some(Popup::DropIndex(DropAsk::new(c, name, handle)));
+        }
+        if refresh {
+            self.read_indexes();
+        }
+    }
+
+    /// Open New Index on the open container, offering the fields of the
+    /// documents on screen.
+    fn new_index(&mut self) {
+        let (Some(kind), Some(c)) = (self.kind, self.container()) else {
+            return;
+        };
+        if !kind.edits_indexes() {
+            return;
+        }
+        let known = {
+            let sh = self.shared.lock();
+            match &sh.summary {
+                // Cassandra says a table's columns, with no row to show too.
+                Some(s) if !s.columns.is_empty() => s.columns.clone(),
+                _ => {
+                    let docs: Vec<_> = sh.docs.iter().take(50).map(|d| d.json.clone()).collect();
+                    flatten::columns(&docs)
+                }
+            }
+        };
+        {
+            // What a dialog closed before its answer left behind.
+            let mut sh = self.shared.lock();
+            sh.index_error = None;
+            sh.index_made = false;
+        }
+        self.popup = Some(Popup::NewIndex(IndexForm::new(kind, c, known)));
     }
 
     fn dialogs(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
@@ -2995,6 +3113,44 @@ impl NoSqlTool {
         };
         let mut keep = Some(popup);
         match keep.as_mut().expect("just set") {
+            Popup::NewIndex(f) => {
+                let busy = {
+                    let mut sh = self.shared.lock();
+                    if let Some(e) = sh.index_error.take() {
+                        f.error = Some(e);
+                    }
+                    if std::mem::take(&mut sh.index_made) {
+                        cx.toast(ToastLevel::Success, s.t("nosql-index-made"));
+                        return;
+                    }
+                    sh.index_busy
+                };
+                match f.show(ui.ctx(), s, &theme, busy) {
+                    Answer::Open => {}
+                    Answer::Cancel => keep = None,
+                    Answer::Create => {
+                        f.error = None;
+                        let cmd = Cmd::CreateIndex {
+                            container: f.container.clone(),
+                            spec: f.spec.clone(),
+                        };
+                        self.guarded(cx, cmd);
+                    }
+                }
+            }
+            Popup::DropIndex(ask) => match ask.show(ui.ctx(), s, &theme) {
+                Answer::Open => {}
+                Answer::Cancel => keep = None,
+                Answer::Create => {
+                    let cmd = Cmd::DropIndex {
+                        container: ask.container.clone(),
+                        name: ask.name.clone(),
+                        handle: ask.handle.clone(),
+                    };
+                    self.guarded(cx, cmd);
+                    keep = None;
+                }
+            },
             Popup::Delete { doc } => {
                 let doc = doc.clone();
                 let mut go = false;
@@ -3744,6 +3900,22 @@ mod tests {
         let q = t.query();
         assert_eq!(q.limit, 10);
         assert_eq!(q.skip, 0, "a negative skip is nonsense");
+    }
+
+    /// FEAT-0207: an index is dropped from the list on screen, so a list
+    /// read from one collection is never shown under another.
+    #[test]
+    fn the_indexes_of_another_collection_are_not_shown() {
+        let mut t = NoSqlTool::new(State::default());
+        t.pick_container("shop".into(), "orders".into());
+        {
+            let mut sh = t.shared.lock();
+            sh.indexes = Load::Ready(Vec::new());
+            sh.indexes_of = Some(ContainerRef::new("shop", "orders"));
+        }
+        assert_eq!(t.open_indexes(), Load::Ready(Vec::new()));
+        t.pick_container("shop".into(), "customers".into());
+        assert_eq!(t.open_indexes(), Load::Idle);
     }
 
     #[test]

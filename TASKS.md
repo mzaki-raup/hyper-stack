@@ -366,21 +366,33 @@ Change Request : CR-0125
 
 ---
 
-## v0.26.0 — Planned
+## v0.26.0 — In-Progress
 
 > The owner, 2026-12-26: "NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication". Second of the six batches filed that day. The spec's stale parts (two sections numbered 12, a trait listing that is not the code's) are corrected with the first item that touches them.
 
 ### FEAT-0207 · NoSQL: create and drop an index
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §8, §12
+- **State:** Completed · **Spec:** docs/tools/nosql.md §8, §12
 - **Branch:** batch/v0.26.0
 - **Scope:** on the Indexes tab, New Index and Drop. MongoDB: fields with their order, unique, sparse, TTL, a partial filter. CouchDB: a Mango index. Cassandra: a secondary index through the reviewed-write path the console already classifies. Drop asks for the index's name typed; both are refused on a protected environment until writes are unlocked. CouchDB's Unique column stops showing a hard-coded "no".
-- [ ] Spec first: the form per engine, what each engine cannot do, the guards
-- [ ] `DocStore::create_index` / `drop_index` (default: not supported), the three drivers, the runner commands, the dialog (`hs_ui::dialog::button_row`, a modal keyed by engine), the empty-table hint
-- [ ] Test: unit - the command built per engine from the form; live (`HS_MONGO`, `HS_COUCH`, `HS_CASSANDRA`) - an index created, listed, dropped; a protected tab refuses both
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — bench MongoDB, CouchDB and Cassandra: create, see it listed, drop with the typed name; the dialog through *Checking a screen*
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the form per engine, what each engine cannot do, the guards
+- [x] `DocStore::create_index` / `drop_index` (default: not supported), the three drivers, the runner commands, the dialog (`hs_ui::dialog::button_row`, a modal keyed by engine), the empty-table hint
+- [x] Test: unit - the command built per engine from the form; live (`HS_MONGO`, `HS_COUCH`, `HS_CASSANDRA`) - an index created, listed, dropped; a protected tab refuses both — 2026-12-27: 5 unit tests and 3 live ones against MongoDB 7.0, CouchDB 3.5 and Cassandra 5.0. The tab's refusal is one function, tested before; the index commands' use of it was checked in the app, and a read-only Cassandra session refuses both live
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — bench MongoDB, CouchDB and Cassandra: create, see it listed, drop with the typed name; the dialog through *Checking a screen* — 2026-12-27, debug build: created, listed and dropped with the typed name on all three; a broken partial filter, two orders on CouchDB and an index MongoDB refuses each said in the form; both buttons off on a protected environment. Not looked at: tooltips, a slow build's spinner
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0187 · NoSQL: a MongoDB error is the driver's debug text
+
+- **State:** Completed · **Spec:** docs/tools/nosql.md, the FEAT-0207 addendum
+- **Branch:** batch/v0.26.0
+- **Scope:** found by FEAT-0207 in the app: an index the server refuses read `Command failed: … labels: {}, source: None, server response: Some(RawDocumentBuf { data: …`. The conversion in `mongo.rs` took the error's `to_string()`, so every MongoDB error in the activity read that way.
+- [x] Reproduce: `mongo_makes_and_drops_an_index_with_its_options` asks what a refusal says; it failed on `RawDocumentBuf` — 2026-12-27
+- [x] Fix: the server's message for a command and a write, the kind's text for the rest
+- [x] Test: the same, and a duplicate `_id` starts with `E11000`; all 12 live tests pass
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: 2026-12-27, debug build: expiry on `_id` is refused in one sentence in New Index
+- [x] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
 
 ### FEAT-0208 · NoSQL: Explain, with the plan as a tree
 

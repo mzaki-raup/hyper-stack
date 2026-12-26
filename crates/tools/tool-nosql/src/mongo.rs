@@ -323,14 +323,50 @@ impl DocStore for MongoStore {
                 .as_ref()
                 .and_then(|o| o.name.clone())
                 .unwrap_or_default();
-            let unique = i.options.as_ref().and_then(|o| o.unique).unwrap_or(false);
+            // The server keeps `_id` unique without saying so.
+            let unique =
+                name == "_id_" || i.options.as_ref().and_then(|o| o.unique).unwrap_or(false);
             out.push(IndexInfo {
+                handle: (name != "_id_").then(|| name.clone()),
                 name,
                 definition: Bson::Document(i.keys).into_relaxed_extjson().to_string(),
-                unique,
+                unique: Some(unique),
             });
         }
         Ok(out)
+    }
+
+    async fn create_index(
+        &mut self,
+        c: &ContainerRef,
+        spec: &crate::indexes::IndexSpec,
+    ) -> Result<()> {
+        // The dialog names the problem in the app's language first.
+        let (keys, options) =
+            crate::indexes::mongo_parts(spec).map_err(|p| Error::msg(format!("{p:?}")))?;
+        let mut key = BsonDoc::new();
+        for (name, direction) in keys {
+            key.insert(name, direction);
+        }
+        let mut index = doc! { "key": key };
+        for (name, value) in options {
+            let value = Bson::try_from(value)
+                .map_err(|e| Error::msg(format!("the {name} is not valid: {e}")))?;
+            index.insert(name, value);
+        }
+        self.client
+            .database(&c.database)
+            .run_command(doc! { "createIndexes": &c.name, "indexes": [index] })
+            .await?;
+        Ok(())
+    }
+
+    async fn drop_index(&mut self, c: &ContainerRef, handle: &str) -> Result<()> {
+        self.client
+            .database(&c.database)
+            .run_command(doc! { "dropIndexes": &c.name, "index": handle })
+            .await?;
+        Ok(())
     }
 
     async fn aggregate(

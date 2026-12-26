@@ -94,6 +94,11 @@ impl StoreKind {
     pub fn reviews_writes(self) -> bool {
         matches!(self, StoreKind::Cassandra)
     }
+
+    /// New Index and Drop on the Indexes tab.
+    pub fn edits_indexes(self) -> bool {
+        !matches!(self, StoreKind::Qdrant)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -281,7 +286,12 @@ pub struct IndexInfo {
     pub name: String,
     /// "{ createdAt: -1 }" or the Mango definition.
     pub definition: String,
-    pub unique: bool,
+    /// `None` for a store whose indexes have no such thing.
+    pub unique: Option<bool>,
+    /// What [`DocStore::drop_index`] takes; `None` for one that cannot be
+    /// dropped (`_id_`, `_all_docs`, a primary key) and for a store that
+    /// drops none here.
+    pub handle: Option<String>,
 }
 
 /// Keyspace (database) → table (container) → its columns, the key first:
@@ -331,6 +341,20 @@ pub trait DocStore: Send {
 
     /// The container's indexes.
     async fn indexes(&mut self, c: &ContainerRef) -> Result<Vec<IndexInfo>>;
+
+    /// Create an index from its form ([`crate::indexes`]).
+    async fn create_index(
+        &mut self,
+        _c: &ContainerRef,
+        _spec: &crate::indexes::IndexSpec,
+    ) -> Result<()> {
+        Err(Error::msg("this store creates no index here"))
+    }
+
+    /// Drop an index by its [`IndexInfo::handle`].
+    async fn drop_index(&mut self, _c: &ContainerRef, _handle: &str) -> Result<()> {
+        Err(Error::msg("this store drops no index here"))
+    }
 
     /// An aggregation pipeline (Mongo) or a Mango explain (Couch), as JSON
     /// text. `None` when the store has no such thing.

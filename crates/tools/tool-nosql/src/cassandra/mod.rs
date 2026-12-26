@@ -868,7 +868,8 @@ impl DocStore for CassandraStore {
         let mut out = vec![IndexInfo {
             name: "PRIMARY KEY".into(),
             definition: primary_key_text(&shape.partition_key, &clustering),
-            unique: true,
+            unique: Some(true),
+            handle: None,
         }];
         let indexes = self
             .rows_of(
@@ -893,14 +894,49 @@ impl DocStore for CassandraStore {
                 None => kind.unwrap_or_default(),
             };
             secondary.push(IndexInfo {
+                handle: Some(name.clone()),
                 name,
                 definition: format!("{target} · {kind}"),
-                unique: false,
+                unique: Some(false),
             });
         }
         secondary.sort_by(|a, b| a.name.cmp(&b.name));
         out.extend(secondary);
         Ok(out)
+    }
+
+    async fn create_index(
+        &mut self,
+        c: &ContainerRef,
+        spec: &crate::indexes::IndexSpec,
+    ) -> Result<()> {
+        if self.read_only {
+            return Err(Error::msg("this connection is read-only"));
+        }
+        // The dialog names the problem in the app's language first.
+        let statement = crate::indexes::cassandra_statement(spec, c)
+            .map_err(|p| Error::msg(format!("{p:?}")))?;
+        self.session
+            .query_unpaged(statement, ())
+            .await
+            .map_err(server)?;
+        Ok(())
+    }
+
+    async fn drop_index(&mut self, c: &ContainerRef, handle: &str) -> Result<()> {
+        if self.read_only {
+            return Err(Error::msg("this connection is read-only"));
+        }
+        let statement = format!(
+            "DROP INDEX {}.{}",
+            cql::ident(&c.database),
+            cql::ident(handle)
+        );
+        self.session
+            .query_unpaged(statement, ())
+            .await
+            .map_err(server)?;
+        Ok(())
     }
 
     async fn plan_put(

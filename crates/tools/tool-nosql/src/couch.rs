@@ -139,7 +139,7 @@ fn id_and_rev(v: &serde_json::Value) -> (String, Option<String>) {
 }
 
 /// Percent-encode a document id for a URL path (`a/b` is a legal id).
-fn encode_id(id: &str) -> String {
+pub(crate) fn encode_id(id: &str) -> String {
     let mut out = String::with_capacity(id.len());
     for b in id.bytes() {
         match b {
@@ -426,11 +426,32 @@ impl DocStore for CouchStore {
                             .unwrap_or_default()
                             .to_string(),
                         definition: i.get("def").map(|d| d.to_string()).unwrap_or_default(),
-                        unique: false,
+                        unique: None,
+                        handle: crate::indexes::couch_handle(i),
                     })
                     .collect()
             })
             .unwrap_or_default())
+    }
+
+    async fn create_index(
+        &mut self,
+        c: &ContainerRef,
+        spec: &crate::indexes::IndexSpec,
+    ) -> Result<()> {
+        // The dialog names the problem in the app's language first.
+        let body = crate::indexes::couch_body(spec).map_err(|p| Error::msg(format!("{p:?}")))?;
+        self.post(&format!("/{}/_index", c.name), &body).await?;
+        Ok(())
+    }
+
+    async fn drop_index(&mut self, c: &ContainerRef, handle: &str) -> Result<()> {
+        self.send(self.request(
+            reqwest::Method::DELETE,
+            &format!("/{}/_index/{handle}", c.name),
+        ))
+        .await?;
+        Ok(())
     }
 
     async fn explain(&mut self, c: &ContainerRef, q: &Query) -> Result<serde_json::Value> {

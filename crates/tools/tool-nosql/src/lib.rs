@@ -12,6 +12,8 @@ pub mod couch;
 mod cql_ui;
 pub mod flatten;
 pub mod health;
+mod index_ui;
+pub mod indexes;
 pub mod mongo;
 pub mod profile;
 pub mod qdrant;

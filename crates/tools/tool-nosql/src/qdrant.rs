@@ -411,7 +411,8 @@ impl DocStore for QdrantStore {
                     // A payload index is not a uniqueness constraint;
                     // saying otherwise would be a claim Qdrant does not
                     // make.
-                    unique: false,
+                    unique: None,
+                    handle: None,
                 });
             }
         }

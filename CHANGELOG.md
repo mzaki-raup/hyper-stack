@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- NoSQL: **New Index** and **Drop Index** on the Indexes tab, for MongoDB (order, unique, sparse, expiry, a partial filter), CouchDB (a Mango index) and Cassandra (one column). The form shows the command before it runs; a drop asks for the index's name. Both are refused on a read-only connection and a protected environment (FEAT-0207)
+- NoSQL: the Indexes tab no longer shows the last collection's indexes after another is picked, says nothing under Unique for a store that has no such thing (CouchDB said no), and says yes for MongoDB's `_id_` (FEAT-0207)
+- NoSQL: a MongoDB error reads as the server's own sentence instead of the driver's debug text with its labels and raw reply (BUG-0187)
 
 ## 0.187.0 — 2026-12-26
 

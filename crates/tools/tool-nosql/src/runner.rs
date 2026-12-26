@@ -14,6 +14,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use tokio::sync::{mpsc, watch};
 
+use crate::indexes::IndexSpec;
 use crate::store::{
     BulkSummary, Catalog, ContainerInfo, ContainerRef, DocStore, Document, Error, FindSummary,
     IndexInfo, PutMode, Query, Scope, StoreKind,
@@ -73,6 +74,16 @@ pub enum Cmd {
     },
     Indexes {
         container: ContainerRef,
+    },
+    CreateIndex {
+        container: ContainerRef,
+        spec: IndexSpec,
+    },
+    /// `name` is for the message; `handle` is what is dropped.
+    DropIndex {
+        container: ContainerRef,
+        name: String,
+        handle: String,
     },
     Aggregate {
         container: ContainerRef,
@@ -167,6 +178,13 @@ pub struct Shared {
     /// An exact count the user asked for.
     pub count: Option<u64>,
     pub indexes: Load<Vec<IndexInfo>>,
+    /// The container `indexes` is of: a list is never shown, or dropped
+    /// from, under another one.
+    pub indexes_of: Option<ContainerRef>,
+    /// An index is being created; its dialog waits for one of the next two.
+    pub index_busy: bool,
+    pub index_made: bool,
+    pub index_error: Option<String>,
     pub explain: Option<serde_json::Value>,
     /// A bulk delete's count, waiting for the dialog.
     pub bulk: Option<BulkSummary>,
@@ -391,12 +409,49 @@ async fn serve(
             Err(e) => shared.lock().fail("delete", &e),
         },
         Cmd::Indexes { container } => {
-            shared.lock().indexes = Load::Loading;
+            {
+                let mut sh = shared.lock();
+                sh.indexes = Load::Loading;
+                sh.indexes_of = Some(container.clone());
+            }
             let load = match cancellable(cancel, store.indexes(&container)).await {
                 Ok(i) => Load::Ready(i),
                 Err(e) => Load::Failed(e.to_string()),
             };
-            shared.lock().indexes = load;
+            // Another container's list may have been asked for meanwhile.
+            let mut sh = shared.lock();
+            if sh.indexes_of.as_ref() == Some(&container) {
+                sh.indexes = load;
+            }
+        }
+        Cmd::CreateIndex { container, spec } => {
+            shared.lock().index_busy = true;
+            let r = store.create_index(&container, &spec).await;
+            let mut sh = shared.lock();
+            sh.index_busy = false;
+            match r {
+                Ok(()) => {
+                    sh.index_made = true;
+                    // Read again by the tab.
+                    sh.indexes = Load::Idle;
+                }
+                Err(e) => sh.index_error = Some(e.to_string()),
+            }
+        }
+        Cmd::DropIndex {
+            container,
+            name,
+            handle,
+        } => {
+            let r = store.drop_index(&container, &handle).await;
+            let mut sh = shared.lock();
+            match r {
+                Ok(()) => {
+                    sh.say(true, format!("{name} dropped"));
+                    sh.indexes = Load::Idle;
+                }
+                Err(e) => sh.fail("drop the index", &e),
+            }
         }
         Cmd::Aggregate {
             container,

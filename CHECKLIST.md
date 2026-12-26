@@ -831,7 +831,8 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| NoSQL: create and drop an index (FEAT-0207) | Pending | |
+| NoSQL: create and drop an index (FEAT-0207) | Completed | MongoDB, CouchDB and Cassandra; Qdrant's stay read-only |
+| NoSQL: a MongoDB error is the server's sentence (BUG-0187) | Completed | Found by FEAT-0207 |
 | NoSQL: Explain, with the plan as a tree (FEAT-0208) | Pending | |
 | NoSQL: schema inference from a sample (FEAT-0209) | Pending | |
 | NoSQL: export a collection (FEAT-0210) | Pending | |

@@ -11,19 +11,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Added: API Client - an Assertions tab beside Scripts: a table of checks on the response (status, a header, a JSON path, the body, the response time, the size; equals, contains, matches a regex, less or greater than, exists, type, length) run with no script written, their results ahead of the scripts' in the Tests tab; `{{variables}}` resolve in them, and a collection exported to Postman carries them as `pm.test` calls (FEAT-0199)
-- Added: API Client - a collection runner: Run… on a collection or folder (Ctrl+F6, *Run Collection* in the palette) opens a Runner tab that sends its requests in order with their scripts and assertions, as a Job with progress and cancel; iterations, a delay, a CSV or JSON data file whose rows become variables, stop on the first failure; results arrive in a table with the picked request's tests, console and response beside it; the report is saved under the workspace's `reports/`, past runs open again and a report exports as an HTML page. In a protected environment the requests that write are skipped unless allowed, and no vault secret is written to a report (FEAT-0200)
-- Security: API Client - History no longer keeps a vault secret that was sent in a URL. An entry's URL was written to `history.jsonl` as it was sent, so an API key passed as a query parameter (the Auth tab's API Key in the query, a Param, or `secret:` in the URL itself) was in that file in the clear. The value is now replaced by `***`, also in the form a URL escapes it to; the entry still sends again, since it keeps the request as written. Entries already in a workspace's history are not rewritten: Clear History removes them. (BUG-0184)
-- Fixed: API Client - a request that could not be sent (a refused connection, an unknown host, a timeout, a TLS failure) says why again. The response pane showed only the error icon. (BUG-0185)
-- Added: API Client - a proxy. Settings → API Client (a new page) chooses it: System (the default, and what requests did before), None, or Custom with a URL, a user, a password kept in the vault and listed under Settings → Security → Credentials, and a No Proxy list of hosts that are reached directly. A request's new Settings tab can choose No Proxy or a proxy of its own, whose URL takes `{{variables}}`. Only http and https proxies; SOCKS is not built. A proxy that cannot be used, or one whose password is in a locked vault, stops the send with the reason. Requests no longer share one HTTP client: one is kept per set of proxy settings, so changing them does not need a restart. (FEAT-0201)
-- Added: API Client - a cookie jar. A cookie a response sets, a redirect's included, is kept for the workspace and the active environment and sent with later requests it matches (host or domain, path, Secure, expiry); a request's own Cookie header is sent as typed and the jar adds nothing to it. Cookies with an expiry outlive a restart: an environment's jar is one vault entry, `<workspace>/api/cookies.json` holds only which entry is whose, and no value is in any file; a session cookie lasts until the app closes. With the vault locked the jar works for the session and is stored once it is unlocked. The sidebar's new Cookies button (or *API: Manage Cookies*) opens a Cookies tab: a table with values covered until Show Values, Remove and Clear Cookies behind confirmations. Settings → API Client → Send and Keep Cookies turns the jar off for every request, and a request's Settings tab has No Cookies for This Request. New crate: `cookie_store` (ADR-041). (FEAT-0202)
-- Added: API Client - client certificates (mutual TLS). Settings → API Client → Client Certificates names, per host and optionally port, a PEM certificate and key or a PKCS#12 file (.pfx, .p12), its passphrase (kept in the vault) and a CA file to trust for that host; a request to the host presents it. Encrypted PKCS#8 keys are read. A renewed file is used without a restart. A file that cannot be read or opened stops the send with a sentence naming it, and a server that wanted a certificate and got none says where to set one. A stored passphrase is listed under Settings → Security → Credentials. New crates: `p12-keystore`, `pkcs8` (ADR-042). (FEAT-0203)
-- Added: API Client - WebSocket requests. Choose WS in the method dropdown, or type a ws:// or wss:// URL, and press Connect: the request's headers, authentication, variables, cookies, proxy and client certificate apply to the handshake. The Message tab sends text, JSON or binary (as Base64) and keeps named messages with the request; the conversation is a table with the picked message whole beside it, capped at the newest 1,000 messages and 16 MB, and never written to disk. A protected environment asks before a socket opens. (FEAT-0204)
-- Added: API Client - Server-Sent Events. An answer of type text/event-stream is shown event by event as it arrives, with the picked event whole beside the list, and is asked for again with the last event's ID when it drops, until Stop. (FEAT-0205)
-- Added: API Client - GraphQL requests: a query with its variables, the server's schema fetched and explored beside it, and the errors a server answers shown above the response. (FEAT-0206)
-- Changed: API Client - a Postman collection's GraphQL body is imported and exported as GraphQL, not as plain JSON. (FEAT-0206)
-- Changed: API Client - a request that runs out of time says so, with the limit, instead of a general send error. (FEAT-0205)
-- Fixed: API Client - the advice shown when a server asks for a client certificate no longer goes missing now and then behind a general send error. (BUG-0186)
+- (nothing yet)
+
+## 0.187.0 — 2026-12-26
+
+### Added
+
+- GraphQL requests (0065d99f)
+- Server-Sent Events (90a3f95c)
+- WebSocket requests (57a2947b)
+- Client certificates per host (c2107125)
+- A cookie jar, kept in the vault (6befb25b)
+- A proxy, for the app and per request (31034d7d)
+- A collection runner with a data file, cancel and a report (1ae2e154)
+- An Assertions tab that checks a response without a script (869143d3)
+
+### Fixed
+
+- Keep the reason a client certificate is refused (fdee4704)
+- Say why a send failed (9409c8d6)
+
+### Security
+
+- Keep no vault secret in History's URL (87613cba)
 
 ## 0.186.1 — 2026-12-26
 

@@ -815,17 +815,17 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| API: an assertions table per request (FEAT-0199) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
-| API: the collection runner with its report (FEAT-0200) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; Ctrl+F6, since the spec's Ctrl+Shift+R was taken; the batch is not merged yet |
-| API: a proxy, for the app and per request (FEAT-0201) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; http and https proxies, SOCKS not built; the batch is not merged yet |
-| API: the cookie jar (FEAT-0202) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; cookies with an expiry are stored, in the vault only; the batch is not merged yet |
-| API: client certificates per host (FEAT-0203) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
-| API: WebSocket requests (FEAT-0204) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
-| API: Server-Sent Events requests (FEAT-0205) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
-| API: GraphQL body, introspection and schema explorer (FEAT-0206) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet. The query has no colours yet |
-| API: History keeps a sent URL with its vault secrets in the clear (BUG-0184) | Completed | 2026-12-26 on `batch/v0.25.0`: reproduced, fixed (the escaped form too), gate and app check done; the batch is not merged yet |
-| API: a send that fails shows an error icon and no reason (BUG-0185) | Completed | 2026-12-26 on `batch/v0.25.0`: reproduced, fixed, gate and app check done; the batch is not merged yet |
-| API: a refused client certificate always says so (BUG-0186) | Completed | 2026-12-26 on `batch/v0.25.0`: found and fixed; the batch is not merged yet |
+| API: an assertions table per request (FEAT-0199) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; shipped in v0.187.0 |
+| API: the collection runner with its report (FEAT-0200) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; Ctrl+F6, since the spec's Ctrl+Shift+R was taken; shipped in v0.187.0 |
+| API: a proxy, for the app and per request (FEAT-0201) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; http and https proxies, SOCKS not built; shipped in v0.187.0 |
+| API: the cookie jar (FEAT-0202) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; cookies with an expiry are stored, in the vault only; shipped in v0.187.0 |
+| API: client certificates per host (FEAT-0203) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; shipped in v0.187.0 |
+| API: WebSocket requests (FEAT-0204) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; shipped in v0.187.0 |
+| API: Server-Sent Events requests (FEAT-0205) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; shipped in v0.187.0 |
+| API: GraphQL body, introspection and schema explorer (FEAT-0206) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; shipped in v0.187.0. The query has no colours yet |
+| API: History keeps a sent URL with its vault secrets in the clear (BUG-0184) | Completed | 2026-12-26 on `batch/v0.25.0`: reproduced, fixed (the escaped form too), gate and app check done; shipped in v0.187.0 |
+| API: a send that fails shows an error icon and no reason (BUG-0185) | Completed | 2026-12-26 on `batch/v0.25.0`: reproduced, fixed, gate and app check done; shipped in v0.187.0 |
+| API: a refused client certificate always says so (BUG-0186) | Completed | 2026-12-26 on `batch/v0.25.0`: found and fixed; shipped in v0.187.0 |
 
 ### v0.26.0 — NoSQL depth (`batch/v0.26.0`)
 

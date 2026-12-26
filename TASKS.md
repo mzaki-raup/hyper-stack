@@ -485,7 +485,9 @@ Change Request : CR-0125
 
 ---
 
-## v0.25.0 — In-Progress
+## v0.25.0 — Done 2026-12-26
+
+> **Shipped in:** app v0.187.0, 2026-12-27 (CI run 941 on the branch, release run 942 on `main`)
 
 > The owner, 2026-12-26: "can you continue on these from the checklist … API: Rhai scripts, runner, WebSocket/SSE, GraphQL, cookies/proxy/certs", then "Take it as closed by ADR-020 (Boa), so A1 is assertions only." First of six batches filed that day (v0.25.0 to v0.30.0), one branch each.
 

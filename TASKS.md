@@ -594,15 +594,16 @@ Change Request : CR-0125
 
 ### BUG-0184 · API: History keeps a sent URL with its vault secrets in the clear
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §5 (History), docs/06-security.md
+- **State:** Completed · **Spec:** docs/tools/api-client.md §5 (History), docs/06-security.md
 - **Branch:** batch/v0.25.0
-- **Scope:** found by reading the code while building FEAT-0200, not yet reproduced. A history entry's `url` is the prepared URL, after `secret:` references are resolved (`ApiTool::poll`), and it is written to `<workspace>/api/history.jsonl`. A request that sends a vault secret in its URL - an API key as a query parameter, by the Auth tab's "query" choice or by hand - would leave the secret's value in that file. The rule is that a secret is redacted in logs and history. BUG-0183 is allocated in batch v0.24.9, which is not on this branch yet.
-- [ ] Reproduce: a test that sends a request whose URL holds a `secret:` reference and then greps the data folder for the value
-- [ ] Fix: the URL kept in History has its secret values replaced (`plan::secret_values` with `hs_core::secrets::redact`, as the runner's report does)
-- [ ] Test: the reproducing test passes; an entry opened from History still sends (it keeps the request as written, with its references)
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a request with a secret in its URL sent, then History's row and the file read
-- [ ] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
+- **Scope:** found by reading the code while building FEAT-0200, then reproduced. A history entry's `url` is the prepared URL, after `secret:` references are resolved (`ApiTool::poll`), and it is written to `<workspace>/api/history.jsonl`. A request that sends a vault secret in its URL - an API key as a query parameter, by the Auth tab's "query" choice or by hand - would leave the secret's value in that file. The rule is that a secret is redacted in logs and history. BUG-0183 is allocated in batch v0.24.9, which is not on this branch yet.
+- [x] Reproduce: a test that sends a request whose URL holds a `secret:` reference and then greps the data folder for the value — 2026-12-26: `a_vault_secret_sent_in_a_url_is_not_written_to_history` failed, the value in `workspaces/default/api/history.jsonl`
+- [x] Fix: the URL kept in History has its secret values replaced (`plan::secret_values` with `hs_core::secrets::redact`, as the runner's report does) — the values are read when the request is sent (`sent_secrets`), from the open request as written, its collection and the variables. A second form found on the way: a value sent as a Param is escaped in the URL, and the plain value's replacement missed it, in History and in FEAT-0200's report; `secret_values_in` now gives both forms
+- [x] Test: the reproducing test passes; an entry opened from History still sends (it keeps the request as written, with its references) — the test passes and asserts the stored entry still holds the `secret:` reference; `a_vault_secret_escaped_in_a_url_is_not_written_to_the_report` failed before the second fix and passes. Opening the entry and sending it again was not run as a test
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, with `--locked`, all exit 0 (133 test binaries)
+- [x] App: `--data-dir` on a scratch folder — a request with a secret in its URL sent, then History's row and the file read — 2026-12-26, debug build, a scratch vault: a Postman environment with a secret variable imported (the value went to the vault), a request with API Key auth added to the query from that variable, sent to a script server on the loopback address, 200. History's row reads `…/order?key=***`, the file's `url` the same, and no file of the data folder holds the key, as it is or escaped (it has `/ + =`). The entry opened as a draft with `{{api_key}}` in its Auth tab; the draft was not sent again
+- [x] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS — spec §0's History line; CHANGELOG (Security); CHECKLIST; GOTCHAS → Security and Vault
+- **Notes:** entries written before the fix are not rewritten; Clear History removes them (said in CHANGELOG). Seen and left as it is: Print of a request shows the URL as it was sent, the secret included - what the user asked to print, and not a file the app keeps; the owner may want it masked too.
 
 ## v0.24.9 — Done 2026-12-26
 

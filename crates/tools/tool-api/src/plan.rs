@@ -538,11 +538,27 @@ fn apply_script_request(req: &mut Request, v: &serde_json::Value) {
 /// The value of every vault secret `collection` or `scopes` refers to, for
 /// [`hs_core::secrets::redact`]: what a run writes down must not hold one.
 /// Empty while the vault is locked, when no reference resolves anyway.
+/// Each value is there as it is and as a URL carries it.
 pub(crate) fn secret_values(s: &Services, collection: &Collection, scopes: &Scopes) -> Vec<String> {
+    secret_values_in(
+        s,
+        vec![serde_json::to_string(collection).unwrap_or_default()],
+        scopes,
+    )
+}
+
+/// [`secret_values`] for any texts: every vault secret `texts` or `scopes`
+/// refers to. The open request is one such text - it may not be saved, or
+/// not as it stands in its collection.
+pub(crate) fn secret_values_in(
+    s: &Services,
+    mut texts: Vec<String>,
+    scopes: &Scopes,
+) -> Vec<String> {
     if s.secrets.is_locked() {
         return Vec::new();
     }
-    let mut texts: Vec<String> = [
+    let scoped: Vec<String> = [
         &scopes.globals,
         &scopes.collection,
         &scopes.environment,
@@ -551,7 +567,7 @@ pub(crate) fn secret_values(s: &Services, collection: &Collection, scopes: &Scop
     .into_iter()
     .flat_map(|m| m.values().cloned())
     .collect();
-    texts.push(serde_json::to_string(collection).unwrap_or_default());
+    texts.extend(scoped);
     let mut out: Vec<String> = Vec::new();
     for text in &texts {
         let mut rest = text.as_str();
@@ -565,8 +581,13 @@ pub(crate) fn secret_values(s: &Services, collection: &Collection, scopes: &Scop
                 .and_then(|r| s.secrets.get(&r).ok())
             {
                 let v = secrecy::ExposeSecret::expose_secret(&v).to_string();
-                if !out.contains(&v) {
-                    out.push(v);
+                // As a Param or a query key it is sent escaped: that
+                // form is the secret too.
+                let escaped = send::urlencode(&v);
+                for form in [v, escaped] {
+                    if !out.contains(&form) {
+                        out.push(form);
+                    }
                 }
             }
             rest = &after[end..];

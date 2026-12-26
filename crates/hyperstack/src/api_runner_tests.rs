@@ -379,6 +379,53 @@ fn a_protected_environment_skips_the_requests_that_write_until_allowed() {
     let _ = std::fs::remove_dir_all(&b.tmp);
 }
 
+/// A key with characters a URL has to escape is sent escaped as a Param,
+/// and the report keeps it in neither form (found with BUG-0184).
+#[test]
+fn a_vault_secret_escaped_in_a_url_is_not_written_to_the_report() {
+    use secrecy::SecretString;
+    let (base, seen) = serve();
+    let b = bench("escaped");
+    let s = &b.boot.services;
+    const KEY: &str = "aB3/x+9=Zq/not+for=disk";
+    const SENT: &str = "aB3%2Fx%2B9%3DZq%2Fnot%2Bfor%3Ddisk";
+    s.secrets
+        .initialize(&SecretString::from("master-for-a-test".to_string()))
+        .unwrap();
+    let secret = s
+        .secrets
+        .create("api key", &SecretString::from(KEY.to_string()))
+        .unwrap();
+    let c = collection(
+        &base,
+        vec![Item::Request({
+            let mut r = request("Keyed", "GET", "{{base}}/users/ada");
+            r.params.push(Kv::new("key", &secret.to_string_ref()));
+            r
+        })],
+    );
+    let report = b.run(&b.input(c, Options::default()));
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [format!("GET /users/ada?key={SENT}")]
+    );
+    let row = &report.rows[0];
+    assert!(row.url.ends_with("key=***"), "{}", row.url);
+    runner::save_report(&runner::reports_dir(&b.tmp), &report).unwrap();
+    let text = std::fs::read_to_string(
+        std::fs::read_dir(runner::reports_dir(&b.tmp))
+            .unwrap()
+            .flatten()
+            .next()
+            .unwrap()
+            .path(),
+    )
+    .unwrap();
+    assert!(!text.contains(KEY) && !text.contains(SENT), "{text}");
+    let _ = std::fs::remove_dir_all(&b.tmp);
+}
+
 #[test]
 fn a_vault_secret_sent_in_a_url_is_not_written_to_the_report() {
     use secrecy::SecretString;

@@ -57,7 +57,10 @@
   a Bruno folder never stalls the frame; only the native file dialog runs
   on the UI thread (2026-10-22).
 - **History** (`<workspace>/api/history.jsonl`, last 200), one click
-  re-opens an entry as a draft.
+  re-opens an entry as a draft. An entry's URL is the one that was sent
+  with every vault secret's value replaced by `***`, as the value is and
+  as a URL escapes it; the request under it is kept as written, with its
+  `secret:` references, so it sends again (BUG-0184, 2026-12-26).
 - **Guards**: a non-GET request against a protected environment asks
   first, naming the environment, method and URL.
 - **AI Assistant**: quick actions write a **Pre-request Script**, a

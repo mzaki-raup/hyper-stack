@@ -481,6 +481,83 @@ fn a_large_response_is_taken_in_without_holding_the_frame() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// BUG-0184: a vault secret sent in a URL is not written to History. The
+/// entry's URL was the one sent, its `secret:` references resolved, so an
+/// API key passed as a query parameter was in `history.jsonl` in the
+/// clear.
+#[test]
+fn a_vault_secret_sent_in_a_url_is_not_written_to_history() {
+    use secrecy::SecretString;
+    use std::time::{Duration, Instant};
+
+    const KEY: &str = "k-51c07e9d-not-for-disk";
+    let tmp = std::env::temp_dir().join(format!("hs-api-history-{}", hs_core::new_id()));
+    let paths = DataDir::resolve(Some(&tmp)).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+    s.secrets
+        .initialize(&SecretString::from("master-for-a-test".to_string()))
+        .unwrap();
+    let secret = s
+        .secrets
+        .create("api key", &SecretString::from(KEY.to_string()))
+        .unwrap();
+    let url = format!(
+        "{}?key={}",
+        serve(b"{}".to_vec(), "application/json"),
+        secret.to_string_ref()
+    );
+    let mut h = open_tab(s, &url);
+    send_and_wait(&mut h);
+
+    fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                files(&p, out);
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    // The entry is written off the frame: wait for it.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut stored = String::new();
+    while Instant::now() < deadline && stored.is_empty() {
+        let mut all = Vec::new();
+        files(&tmp, &mut all);
+        stored = all
+            .iter()
+            .find(|p| p.file_name().is_some_and(|n| n == "history.jsonl"))
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .unwrap_or_default();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        stored.contains("/big?key="),
+        "the request is in History: {stored:?}"
+    );
+    // The request is kept as it was written, so the entry sends again.
+    assert!(
+        stored.contains(&secret.to_string_ref()),
+        "the entry keeps the request's reference: {stored:?}"
+    );
+    let mut all = Vec::new();
+    files(&tmp, &mut all);
+    let holding: Vec<_> = all
+        .into_iter()
+        .filter(|p| {
+            std::fs::read(p).is_ok_and(|b| b.windows(KEY.len()).any(|w| w == KEY.as_bytes()))
+        })
+        .collect();
+    assert_eq!(
+        holding,
+        Vec::<std::path::PathBuf>::new(),
+        "the secret is in no file of the data folder"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// BUG-0129: each view of a 16 MB response is drawn without holding the
 /// window. Raw was one text field over the whole body and the plain
 /// Preview one label, and egui lays a text out in one piece: 13 s and

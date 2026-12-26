@@ -823,7 +823,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | API: WebSocket requests (FEAT-0204) | Pending | |
 | API: Server-Sent Events requests (FEAT-0205) | Pending | |
 | API: GraphQL body, introspection and schema explorer (FEAT-0206) | Pending | |
-| API: History keeps a sent URL with its vault secrets in the clear (BUG-0184) | Pending | Found by reading the code during FEAT-0200; not reproduced yet |
+| API: History keeps a sent URL with its vault secrets in the clear (BUG-0184) | Completed | 2026-12-26 on `batch/v0.25.0`: reproduced, fixed (the escaped form too), gate and app check done; the batch is not merged yet |
 
 ### v0.26.0 — NoSQL depth (`batch/v0.26.0`)
 

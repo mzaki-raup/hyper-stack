@@ -214,6 +214,10 @@ pub struct ApiTool {
     pub(crate) new_collection: Option<String>,
     pub(crate) show_history: bool,
     pub(crate) sent_title: String,
+    /// The value of every vault secret the request in flight refers to,
+    /// taken when it was sent: History keeps its URL without them
+    /// (BUG-0184).
+    sent_secrets: Vec<String>,
     /// Text to copy on the next frame (commands have no `egui::Context`).
     pub(crate) copy_pending: Option<String>,
     /// A toast raised by a UI helper that had no `ToolContext`.
@@ -322,6 +326,7 @@ impl ApiTool {
             new_collection: None,
             show_history: false,
             sent_title: String::new(),
+            sent_secrets: Vec::new(),
             copy_pending: None,
             copy_pending_toast: None,
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
@@ -830,6 +835,15 @@ impl ApiTool {
         let plan = self.plan(&request);
         let (post_code, libs) = plan.post_code();
         let asserts = plan.named_assertions(s, &scopes);
+        // The request as written and what stands above it, with the
+        // variables as the scripts left them.
+        let mut written = vec![serde_json::to_string(&request).unwrap_or_default()];
+        written.extend(
+            plan.collection
+                .map(|c| serde_json::to_string(c).unwrap_or_default()),
+        );
+        let sent_secrets = plan::secret_values_in(s, written, &scopes);
+        self.sent_secrets = sent_secrets;
         self.apply_changes(s, &pre_changes, cx);
         self.sent_title = format!("{} {}", prepared.method, prepared.url);
         let req_name = self.request.name.clone();
@@ -1039,10 +1053,12 @@ impl ApiTool {
                 let entry = HistoryEntry {
                     at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                     method: self.request.method.clone(),
+                    // As it was sent, less the vault's values: a key
+                    // sent as a query parameter is not kept (BUG-0184).
                     url: outcome
                         .prepared
                         .as_ref()
-                        .map(|p| p.url.clone())
+                        .map(|p| hs_core::secrets::redact(&p.url, &self.sent_secrets))
                         .unwrap_or_default(),
                     status: ex.status,
                     millis: ex.millis,

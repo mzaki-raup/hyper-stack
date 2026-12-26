@@ -336,7 +336,7 @@ impl Client {
         if !arguments.is_null() {
             msg["arguments"] = arguments;
         }
-        write_message(&self.inner, &serde_json::to_vec(&msg).unwrap_or_default());
+        send_message(&self.inner, &msg);
     }
 
     /// Fire a request whose answer nobody waits for.
@@ -511,7 +511,7 @@ impl Inner {
             .insert(seq, (command.to_string(), cb));
         let msg =
             json!({"seq": seq, "type": "request", "command": command, "arguments": arguments});
-        write_message(&self, &serde_json::to_vec(&msg).unwrap_or_default());
+        send_message(&self, &msg);
     }
 }
 
@@ -544,6 +544,74 @@ fn write_message(inner: &Inner, body: &[u8]) {
         tracing::warn!(adapter = %inner.name, "write failed: {e}");
         *guard = None;
     }
+}
+
+/// Write a message to the adapter, with its line in the traffic log.
+fn send_message(inner: &Inner, msg: &Value) {
+    tracing::debug!(adapter = %inner.name, "{}", trace_line(true, msg));
+    write_message(inner, &serde_json::to_vec(msg).unwrap_or_default());
+}
+
+/// What of a message's arguments or body the traffic log may show: ids
+/// and reasons. Never a launch's environment, an expression, a value or
+/// the program's output, which can hold a secret.
+const TRACE_KEYS: [&str; 8] = [
+    "reason",
+    "threadId",
+    "frameId",
+    "variablesReference",
+    "allThreadsStopped",
+    "allThreadsContinued",
+    "exitCode",
+    "category",
+];
+
+/// One line of the traffic log (debug level): the direction, the kind,
+/// the command or event, its sequence number and the [`TRACE_KEYS`] it
+/// carries - `-> request next seq=12 threadId=1`,
+/// `<- event stopped seq=40 reason=step threadId=1`. An output is told by
+/// its size, not its text.
+fn trace_line(sent: bool, msg: &Value) -> String {
+    use std::fmt::Write as _;
+    let text = |key: &str| msg.get(key).and_then(Value::as_str).unwrap_or("");
+    let kind = text("type");
+    let mut line = format!(
+        "{} {kind} {}",
+        if sent { "->" } else { "<-" },
+        if kind == "event" {
+            text("event")
+        } else {
+            text("command")
+        }
+    );
+    if let Some(seq) = msg.get("seq").and_then(Value::as_i64) {
+        let _ = write!(line, " seq={seq}");
+    }
+    if kind == "response" {
+        if let Some(seq) = msg.get("request_seq").and_then(Value::as_i64) {
+            let _ = write!(line, " request_seq={seq}");
+        }
+        let ok = msg.get("success").and_then(Value::as_bool).unwrap_or(false);
+        line.push_str(if ok { " ok" } else { " failed" });
+    }
+    let Some(detail) = msg.get("arguments").or_else(|| msg.get("body")) else {
+        return line;
+    };
+    for key in TRACE_KEYS {
+        match detail.get(key) {
+            Some(Value::String(s)) => {
+                let _ = write!(line, " {key}={s}");
+            }
+            Some(v @ (Value::Number(_) | Value::Bool(_))) => {
+                let _ = write!(line, " {key}={v}");
+            }
+            _ => {}
+        }
+    }
+    if let Some(output) = detail.get("output").and_then(Value::as_str) {
+        let _ = write!(line, " bytes={}", output.len());
+    }
+    line
 }
 
 fn emit(inner: &Inner, ev: Event) {
@@ -610,6 +678,7 @@ fn read_frame(reader: &mut impl BufRead) -> Option<Vec<u8>> {
 }
 
 fn handle_message(inner: &Arc<Inner>, msg: Value) {
+    tracing::debug!(adapter = %inner.name, "{}", trace_line(false, &msg));
     match msg.get("type").and_then(Value::as_str) {
         Some("response") => {
             let Some(seq) = msg.get("request_seq").and_then(Value::as_i64) else {
@@ -658,7 +727,7 @@ fn handle_message(inner: &Arc<Inner>, msg: Value) {
                 "command": command,
                 "message": "not supported by this client"
             });
-            write_message(inner, &serde_json::to_vec(&reply).unwrap_or_default());
+            send_message(inner, &reply);
             if command == "runInTerminal" {
                 emit(
                     inner,
@@ -836,6 +905,49 @@ mod tests {
                 }
             }
         });
+    }
+
+    #[test]
+    fn a_traffic_line_names_the_message_and_never_its_values() {
+        let next = json!({"seq": 12, "type": "request", "command": "next",
+            "arguments": {"threadId": 1, "granularity": "line"}});
+        assert_eq!(trace_line(true, &next), "-> request next seq=12 threadId=1");
+        let stopped = json!({"seq": 40, "type": "event", "event": "stopped",
+            "body": {"reason": "step", "threadId": 1, "allThreadsStopped": true}});
+        assert_eq!(
+            trace_line(false, &stopped),
+            "<- event stopped seq=40 reason=step threadId=1 allThreadsStopped=true"
+        );
+        let ok = json!({"seq": 41, "type": "response", "request_seq": 12,
+            "success": true, "command": "next"});
+        assert_eq!(
+            trace_line(false, &ok),
+            "<- response next seq=41 request_seq=12 ok"
+        );
+        let failed = json!({"seq": 42, "type": "response", "request_seq": 13,
+            "success": false, "command": "evaluate", "message": "no hunter2 here"});
+        assert_eq!(
+            trace_line(false, &failed),
+            "<- response evaluate seq=42 request_seq=13 failed"
+        );
+        // What may hold a secret is never written: a launch's environment,
+        // an expression, a value, the program's output.
+        let launch = json!({"seq": 2, "type": "request", "command": "launch",
+            "arguments": {"program": "a.py", "env": {"DB_PASSWORD": "hunter2"},
+                "reason": {"nested": "hunter2"}}});
+        assert_eq!(trace_line(true, &launch), "-> request launch seq=2");
+        let evaluate = json!({"seq": 3, "type": "request", "command": "evaluate",
+            "arguments": {"expression": "hunter2", "frameId": 7, "context": "repl"}});
+        assert_eq!(
+            trace_line(true, &evaluate),
+            "-> request evaluate seq=3 frameId=7"
+        );
+        let output = json!({"seq": 43, "type": "event", "event": "output",
+            "body": {"category": "stdout", "output": "hunter2\n"}});
+        assert_eq!(
+            trace_line(false, &output),
+            "<- event output seq=43 category=stdout bytes=8"
+        );
     }
 
     #[test]

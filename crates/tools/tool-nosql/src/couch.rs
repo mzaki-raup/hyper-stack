@@ -407,6 +407,59 @@ impl DocStore for CouchStore {
             .unwrap_or_default())
     }
 
+    async fn read_batch(
+        &mut self,
+        c: &ContainerRef,
+        q: &Query,
+        from: Option<serde_json::Value>,
+        size: usize,
+    ) -> Result<(Vec<Document>, Option<serde_json::Value>)> {
+        let to_docs = |list: Vec<serde_json::Value>| {
+            list.into_iter()
+                .map(|json| {
+                    let (id, rev) = id_and_rev(&json);
+                    Document::new(json, id, rev)
+                })
+                .filter(|d| !d.id.starts_with("_design/"))
+                .collect::<Vec<_>>()
+        };
+        let asks = [&q.filter, &q.sort, &q.projection];
+        if asks.iter().all(|a| a.trim().is_empty() || a.trim() == "{}") {
+            // One more than asked: its id is where the next batch starts.
+            let mut body = serde_json::json!({ "include_docs": true, "limit": size + 1 });
+            if let Some(key) = from {
+                body["start_key"] = key;
+            }
+            let mut v = self.post(&format!("/{}/_all_docs", c.name), &body).await?;
+            let mut rows = match v["rows"].take() {
+                serde_json::Value::Array(rows) => rows,
+                _ => return Err(Error::msg("the server's answer has no rows")),
+            };
+            let next = (rows.len() > size)
+                .then(|| rows.pop())
+                .flatten()
+                .map(|mut r| r["key"].take());
+            let docs = rows.iter_mut().map(|r| r["doc"].take()).collect();
+            return Ok((to_docs(docs), next));
+        }
+        let page = Query {
+            skip: 0,
+            ..q.clone()
+        };
+        let mut body = mango_body(&page, size as i64)?;
+        if let Some(bookmark) = from {
+            body["bookmark"] = bookmark;
+        }
+        let mut v = self.post(&format!("/{}/_find", c.name), &body).await?;
+        let docs = match v["docs"].take() {
+            serde_json::Value::Array(docs) => docs,
+            _ => return Err(Error::msg("the server's answer has no documents")),
+        };
+        // A page that is not full is the last one; its bookmark still is one.
+        let next = (docs.len() == size).then(|| v["bookmark"].take());
+        Ok((to_docs(docs), next))
+    }
+
     async fn create_index(
         &mut self,
         c: &ContainerRef,

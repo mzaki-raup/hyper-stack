@@ -1076,3 +1076,120 @@ fn couch_explains_a_query() {
         couch_db(&cfg, reqwest::Method::DELETE, "hstest_plans").await;
     });
 }
+
+/// Read in batches of 7: every document once, in whatever order, and the
+/// schema a sample of them gives.
+async fn batches_read_everything_once(
+    s: &mut dyn DocStore,
+    c: &ContainerRef,
+    q: &Query,
+    want: usize,
+) {
+    let (mut ids, mut from, mut calls) = (Vec::new(), None, 0);
+    loop {
+        let (docs, next) = s.read_batch(c, q, from, 7).await.expect("a batch");
+        assert!(docs.len() <= 7);
+        ids.extend(docs.into_iter().map(|d| d.id));
+        calls += 1;
+        from = next;
+        if from.is_none() {
+            break;
+        }
+    }
+    let read = ids.len();
+    ids.sort();
+    ids.dedup();
+    assert_eq!((read, ids.len()), (want, want), "in {calls} batches");
+    assert!(!ids.iter().any(|i| i.starts_with("_design/")), "{ids:?}");
+}
+
+async fn twenty_documents(s: &mut dyn DocStore, c: &ContainerRef) {
+    for i in 0..20 {
+        let id = format!("doc-{i:02}");
+        // `extra` on every other one, and one whole document out of kind.
+        let mut doc = serde_json::json!({"_id": id, "n": i, "even": i % 2 == 0});
+        if i % 2 == 0 {
+            doc["extra"] = serde_json::json!({"deep": "x"});
+        }
+        if i == 3 {
+            doc["n"] = serde_json::json!("three");
+        }
+        s.put(c, &Document::new(doc, id, None), PutMode::Insert)
+            .await
+            .expect("insert");
+    }
+}
+
+async fn a_sample_says_the_fields(s: &mut dyn DocStore, c: &ContainerRef, random: bool) {
+    let schema = tool_nosql::sample::read(s, c, 1_000, random, |_| {})
+        .await
+        .expect("a sample");
+    assert_eq!(schema.docs, 20);
+    let fields = schema.fields();
+    let field = |p: &str| {
+        let f = fields.iter().find(|f| f.path == p);
+        f.unwrap_or_else(|| panic!("no {p} in {fields:?}")).clone()
+    };
+    assert_eq!(field("n").types_text(), "integer 95% · string 5%");
+    assert_eq!(field("extra").present_text(), "50%");
+    assert_eq!(field("extra.deep").present_text(), "100%");
+    let few = tool_nosql::sample::read(s, c, 5, random, |_| {})
+        .await
+        .expect("a small sample");
+    assert_eq!(few.docs, 5);
+}
+
+#[test]
+fn mongo_reads_in_batches_and_samples() {
+    let Some(cfg) = mongo_config() else {
+        eprintln!("HS_MONGO not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let mut s = MongoStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest", "batch_docs");
+        s.delete_many(&c, "{}", false).await.expect("empty");
+        twenty_documents(&mut s, &c).await;
+        let even = Query {
+            filter: r#"{"even": true}"#.into(),
+            sort: r#"{"_id": -1}"#.into(),
+            ..Default::default()
+        };
+        batches_read_everything_once(&mut s, &c, &Query::default(), 20).await;
+        batches_read_everything_once(&mut s, &c, &even, 10).await;
+        a_sample_says_the_fields(&mut s, &c, true).await;
+        a_sample_says_the_fields(&mut s, &c, false).await;
+        s.delete_many(&c, "{}", false).await.expect("clean up");
+    });
+}
+
+#[test]
+fn couch_reads_in_batches_and_samples() {
+    let Some(cfg) = couch_config() else {
+        eprintln!("HS_COUCH not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        couch_db(&cfg, reqwest::Method::PUT, "hstest_batches").await;
+        let mut s = CouchStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest_batches", "hstest_batches");
+        twenty_documents(&mut s, &c).await;
+        // An index is a design document: it is no document of the data.
+        let spec = tool_nosql::indexes::IndexSpec {
+            fields: vec![tool_nosql::indexes::IndexField {
+                name: "even".into(),
+                descending: false,
+            }],
+            ..Default::default()
+        };
+        s.create_index(&c, &spec).await.expect("index");
+        let even = Query {
+            filter: r#"{"even": true}"#.into(),
+            ..Default::default()
+        };
+        batches_read_everything_once(&mut s, &c, &Query::default(), 20).await;
+        batches_read_everything_once(&mut s, &c, &even, 10).await;
+        a_sample_says_the_fields(&mut s, &c, false).await;
+        couch_db(&cfg, reqwest::Method::DELETE, "hstest_batches").await;
+    });
+}

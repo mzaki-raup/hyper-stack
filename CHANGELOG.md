@@ -13,6 +13,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 - NoSQL: **New Index** and **Drop Index** on the Indexes tab, for MongoDB (order, unique, sparse, expiry, a partial filter), CouchDB (a Mango index) and Cassandra (one column). The form shows the command before it runs; a drop asks for the index's name. Both are refused on a read-only connection and a protected environment (FEAT-0207)
 - NoSQL: the Indexes tab no longer shows the last collection's indexes after another is picked, says nothing under Unique for a store that has no such thing (CouchDB said no), and says yes for MongoDB's `_id_` (FEAT-0207)
+- NoSQL: **Explain** beside Run (Ctrl+Shift+Q) for MongoDB and CouchDB: which index finds the documents or that every one is read, the documents and keys examined, and the plan's steps as a tree with the server's JSON beside it (FEAT-0208)
+- NoSQL: a **Schema** tab (Ctrl+Shift+I): the fields a sample of a collection has, their types with their share, how often each is there and an example, and Export JSON Schema (FEAT-0209)
+- Database: Explain's key is Ctrl+Shift+Q; Ctrl+Shift+X never reached the app on Windows, where it is a cut (BUG-0189)
+- NoSQL: Next Page on a Qdrant collection shows the next points instead of an empty page (BUG-0188)
 - NoSQL: a MongoDB error reads as the server's own sentence instead of the driver's debug text with its labels and raw reply (BUG-0187)
 
 ## 0.187.0 — 2026-12-26

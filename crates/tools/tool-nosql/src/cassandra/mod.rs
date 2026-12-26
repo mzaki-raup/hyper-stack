@@ -696,6 +696,31 @@ impl DocStore for CassandraStore {
         Ok(out)
     }
 
+    async fn read_batch(
+        &mut self,
+        c: &ContainerRef,
+        q: &Query,
+        from: Option<serde_json::Value>,
+        size: usize,
+    ) -> Result<(Vec<Document>, Option<serde_json::Value>)> {
+        let page = match from {
+            Some(state) => {
+                Some(serde_json::from_value(state).map_err(|e| Error::msg(e.to_string()))?)
+            }
+            None => None,
+        };
+        let q = Query {
+            limit: size as i64,
+            page,
+            ..q.clone()
+        };
+        let (docs, summary) = self.find(c, &q).await?;
+        Ok((
+            docs,
+            summary.next_page.map(|state| serde_json::json!(state)),
+        ))
+    }
+
     async fn find(&mut self, c: &ContainerRef, q: &Query) -> Result<(Vec<Document>, FindSummary)> {
         let shape = self.shape(c).await?;
         let text = cql::select(&c.database, &c.name, &q.filter).map_err(Error::msg)?;

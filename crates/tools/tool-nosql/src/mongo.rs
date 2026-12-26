@@ -72,6 +72,8 @@ impl From<mongodb::error::Error> for Error {
 pub struct MongoStore {
     client: Client,
     version: String,
+    /// The cursor [`DocStore::read_batch`] goes on with.
+    reading: Option<mongodb::Cursor<BsonDoc>>,
 }
 
 impl MongoStore {
@@ -120,7 +122,11 @@ impl MongoStore {
             .get_str("version")
             .map(str::to_string)
             .unwrap_or_default();
-        Ok(MongoStore { client, version })
+        Ok(MongoStore {
+            client,
+            version,
+            reading: None,
+        })
     }
 
     fn collection(&self, c: &ContainerRef) -> Collection<BsonDoc> {
@@ -334,6 +340,42 @@ impl DocStore for MongoStore {
             });
         }
         Ok(out)
+    }
+
+    async fn read_batch(
+        &mut self,
+        c: &ContainerRef,
+        q: &Query,
+        from: Option<serde_json::Value>,
+        size: usize,
+    ) -> Result<(Vec<Document>, Option<serde_json::Value>)> {
+        if from.is_none() {
+            let coll = self.collection(c);
+            let mut find = coll.find(json_to_bson_doc(&q.filter, "filter")?);
+            let projection = json_to_bson_doc(&q.projection, "projection")?;
+            if !projection.is_empty() {
+                find = find.projection(projection);
+            }
+            let sort = json_to_bson_doc(&q.sort, "sort")?;
+            if !sort.is_empty() {
+                find = find.sort(sort);
+            }
+            self.reading = Some(find.await?);
+        }
+        let Some(cursor) = &mut self.reading else {
+            return Err(Error::msg("this read is over"));
+        };
+        let mut docs = Vec::with_capacity(size);
+        while docs.len() < size {
+            match cursor.next().await {
+                Some(d) => docs.push(to_document(d?)),
+                None => {
+                    self.reading = None;
+                    return Ok((docs, None));
+                }
+            }
+        }
+        Ok((docs, Some(serde_json::Value::Bool(true))))
     }
 
     async fn create_index(

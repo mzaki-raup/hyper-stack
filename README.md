@@ -708,6 +708,8 @@ One tab per **SMTP catcher** - the server a developer's application "sends" its 
 | **Containers** — databases and collections (MongoDB) or databases and document counts (CouchDB); a collection opens in **Find** with filter, projection and sort, the documents as a table and a JSON editor with delete/update guards; **Aggregate** and **Indexes** are beside it | **Document** - the clicked document's JSON in the right column, with Save, Delete and Cancel |
 | ![Aggregate](docs/screenshots/nosql-aggregate.png) | ![New Index](docs/screenshots/nosql-index.png) |
 | **Aggregate** - a JSON pipeline with a page limit, previewed as a table or JSON | **Indexes** - each collection's indexes, with **New Index** (MongoDB: order, unique, sparse, expiry, a partial filter; CouchDB: a Mango index; Cassandra: one column), which shows its command before it runs, and **Drop Index**, which asks for the index's name; both are off on a protected environment |
+| ![Explain](docs/screenshots/nosql-explain.png) | ![Schema](docs/screenshots/nosql-schema.png) |
+| **Explain** (Ctrl+Shift+Q; MongoDB and CouchDB) - the index that finds the documents or that every one is read, what was examined for what was returned, and the plan's steps with the server's JSON | **Schema** (Ctrl+Shift+I) - the fields a sample of the collection has, their types with their share, how often each is there and an example; **Export JSON Schema** writes it as draft 2020-12 |
 
 Click a document in Find or Aggregate and its JSON opens in a resizable
 column to the right of the results; the database column can be hidden

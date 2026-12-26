@@ -394,29 +394,55 @@ Change Request : CR-0125
 - [x] App: 2026-12-27, debug build: expiry on `_id` is refused in one sentence in New Index
 - [x] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
 
+### BUG-0188 · NoSQL: Qdrant's Next Page is always empty
+
+- **State:** In-Progress · **Spec:** docs/tools/nosql.md
+- **Branch:** batch/v0.26.0
+- **Scope:** found by reading `qdrant.rs` for FEAT-0209. `find` asked for `limit` points and then left `skip` of them out, so every page after the first was empty while Next Page stayed on offer.
+- [x] Reproduce: `the_next_page_has_the_next_points`, against a mocked scroll, gave no points from the third on — 2026-12-27
+- [x] Fix: scroll past the points before the page, without their payloads, and read from the id that gives
+- [x] Test: the same, over the first, middle, last and a page past the end
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [ ] App: `--data-dir` on a scratch folder — Next Page on a Qdrant collection
+- [x] Docs: CHANGELOG · CHECKLIST
+- **Notes:** no Qdrant server is on this machine, so the App box stays open; the mocked test pages as Qdrant's documented scroll does.
+
+### BUG-0189 · Explain's Ctrl+Shift+X never fires
+
+- **State:** In-Progress · **Spec:** docs/tools/database.md, docs/tools/nosql.md (keys)
+- **Branch:** batch/v0.26.0
+- **Scope:** found by FEAT-0208. `egui-winit` makes Ctrl with X, C or V a cut, copy or paste event whatever Shift and Alt are, so Database's Explain key never came as a key press, and NoSQL's new one would not have either. Both are Ctrl+Shift+Q (the query plan) now; a key a user set stays.
+- [x] Reproduce: `no_default_is_a_key_the_window_layer_takes` failed on both — 2026-12-27
+- [x] Fix: the two defaults
+- [x] Test: the same, over every default
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [ ] App: `--data-dir` on a scratch folder — the key in a Database and a NoSQL tab
+- [x] Docs: specs · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the App box stays open: the harness that drives the app in the background sends no Ctrl, so nobody has pressed the key yet.
 ### FEAT-0208 · NoSQL: Explain, with the plan as a tree
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §6, §14
+- **State:** Completed · **Spec:** docs/tools/nosql.md §6, §14
 - **Branch:** batch/v0.26.0
-- **Scope:** the drivers and the runner command exist (MongoDB `executionStats`, CouchDB `_explain`) and nothing calls them. An Explain button beside Find, Ctrl+Shift+X, and the answer as a tree with the figures that matter first (index used or a full scan, documents examined against returned, time), the raw JSON beside it.
-- [ ] Spec first: the tree per engine and which figures lead
-- [ ] The button, the key, the palette command, the plan view; loading, error and "this engine has no explain" states
-- [ ] Test: a recorded MongoDB plan and a recorded CouchDB plan into trees, a collection scan flagged; live - Explain on an indexed and an unindexed filter
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — bench MongoDB and CouchDB, with and without an index
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Scope:** the drivers and the runner command exist (MongoDB `executionStats`, CouchDB `_explain`) and nothing calls them. An Explain button beside Find, Ctrl+Shift+Q (Ctrl+Shift+X can never fire, BUG-0189), and the answer as a tree with the figures that matter first (index used or a full scan, documents examined against returned, time), the raw JSON beside it.
+- [x] Spec first: the tree per engine and which figures lead
+- [x] The button, the key, the palette command, the plan view; loading, error and "this engine has no explain" states
+- [x] Test: a recorded MongoDB plan and a recorded CouchDB plan into trees, a collection scan flagged; live - Explain on an indexed and an unindexed filter
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — bench MongoDB and CouchDB, with and without an index — 2026-12-27, debug build at the smallest window: MongoDB on `_id_` and as a full scan of 1,030 of 1,200, CouchDB with the index it left out, a filter that is no JSON, Cassandra's button disabled; the figures ran under the JSON column and were moved above it
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS (BUG-0189)
+- **Notes:** the key was not pressed in the app: the harness sends no Ctrl. Its binding is covered by the shortcut tests, and the button and the palette command run the same action.
 
 ### FEAT-0209 · NoSQL: schema inference from a sample
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §9, §14
+- **State:** Completed · **Spec:** docs/tools/nosql.md §9, §14
 - **Branch:** batch/v0.26.0
 - **Scope:** a Schema tab: sample N documents (1,000 by default, the first or a random sample where the engine can), then per path its types with their share, how often it is present, and an example; export as JSON Schema 2020-12. Runs as a Job; the result is cached until Refresh. Ctrl+Shift+I.
-- [ ] Spec first: the sample, the columns, nested documents and arrays, the JSON Schema that is written
-- [ ] The inference as a pure function over documents (beside `flatten.rs`), the Job, the tab as a `DataTable`, Export
-- [ ] Test: mixed types on one path counted, a path missing from some documents, arrays of documents, an empty collection's empty state, the JSON Schema validates its own sample
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a bench collection with mixed documents; Export opened in the Editor
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the sample, the columns, nested documents and arrays, the JSON Schema that is written
+- [x] The inference as a pure function over documents (beside `flatten.rs`), the Job, the tab as a `DataTable`, Export
+- [x] Test: mixed types on one path counted, a path missing from some documents, arrays of documents, an empty collection's empty state, the JSON Schema validates its own sample
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — a bench collection with mixed documents; Export opened in the Editor — 2026-12-27, debug build at the smallest window: 1,000 of 1,200 mixed invoices at random, CouchDB without its design documents, an empty Cassandra table, the exported schema in the Editor
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
 
 ### FEAT-0210 · NoSQL: export a collection
 

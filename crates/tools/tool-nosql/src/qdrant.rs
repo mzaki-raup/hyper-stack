@@ -254,6 +254,92 @@ impl DocStore for QdrantStore {
         Ok(out)
     }
 
+    async fn read_batch(
+        &mut self,
+        c: &ContainerRef,
+        q: &Query,
+        from: Option<serde_json::Value>,
+        size: usize,
+    ) -> Result<(Vec<Document>, Option<serde_json::Value>)> {
+        let mut body = serde_json::json!({
+            "limit": size,
+            "with_payload": true,
+            "with_vector": false,
+        });
+        if let Some(f) = filter_of(&q.filter)? {
+            body["filter"] = f;
+        }
+        if let Some(offset) = from {
+            body["offset"] = offset;
+        }
+        let v = self
+            .post(&format!("/collections/{}/points/scroll", c.name), body)
+            .await?;
+        let docs = v
+            .pointer("/result/points")
+            .and_then(|p| p.as_array())
+            .map(|p| p.iter().map(document_of).collect())
+            .unwrap_or_default();
+        let next = v
+            .pointer("/result/next_page_offset")
+            .filter(|n| !n.is_null())
+            .cloned();
+        Ok((docs, next))
+    }
+
+    async fn find(&mut self, c: &ContainerRef, q: &Query) -> Result<(Vec<Document>, FindSummary)> {
+        let started = Instant::now();
+        let mut body = serde_json::json!({
+            "limit": q.limit.max(1),
+            "with_payload": true,
+            // Vectors are hundreds of floats; fetching them would make
+            // the viewer unreadable and the response large. A save of a
+            // point read this way sets the payload only, so nothing is
+            // lost by leaving them out (see the module note).
+            "with_vector": false,
+        });
+        if let Some(f) = filter_of(&q.filter)? {
+            body["filter"] = f;
+        }
+        let path = format!("/collections/{}/points/scroll", c.name);
+        // Qdrant pages by `offset`, which is a point id rather than a row
+        // number: the points before the page are scrolled past, without
+        // their payloads, for the id the page starts at (BUG-0188).
+        if q.skip > 0 {
+            let mut past = body.clone();
+            past["limit"] = q.skip.into();
+            past["with_payload"] = false.into();
+            let doc = self.post(&path, past).await?;
+            match doc.pointer("/result/next_page_offset") {
+                Some(id) if !id.is_null() => body["offset"] = id.clone(),
+                _ => {
+                    let summary = FindSummary {
+                        elapsed: started.elapsed(),
+                        ..Default::default()
+                    };
+                    return Ok((Vec::new(), summary));
+                }
+            }
+        }
+        let doc = self.post(&path, body).await?;
+        let points = doc
+            .pointer("/result/points")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let docs: Vec<Document> = points.iter().map(document_of).collect();
+        let more = doc
+            .pointer("/result/next_page_offset")
+            .is_some_and(|v| !v.is_null());
+        let summary = FindSummary {
+            returned: docs.len(),
+            elapsed: started.elapsed(),
+            more,
+            ..Default::default()
+        };
+        Ok((docs, summary))
+    }
+
     async fn count(&mut self, c: &ContainerRef, filter: &str) -> Result<u64> {
         let mut body = serde_json::json!({ "exact": true });
         if let Some(f) = filter_of(filter)? {

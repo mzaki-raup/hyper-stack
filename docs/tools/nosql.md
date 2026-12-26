@@ -221,7 +221,7 @@ Test connection button, import from URI paste, Compass connection strings,
 | Delete | delete selected (confirm) |
 | Ctrl+1/2/3 | table / tree / JSON view |
 | Ctrl+Shift+Q | explain |
-| Ctrl+Shift+I | infer schema |
+| Ctrl+Shift+I | the Schema tab |
 | Alt+→ / Alt+← | next / previous page |
 
 ## 15. Tests
@@ -445,6 +445,35 @@ The server's JSON is in a resizable column on the right, with **Copy JSON**.
 
 A read in flight is cancelled like any other; a refusal is said in the pane;
 a reply of a shape HyperStack does not know is shown as JSON alone.
+
+## Addendum (2026-12-27): the Schema tab (FEAT-0209)
+
+**Schema** stands after Indexes (Ctrl+Shift+I while a NoSQL tab is in front,
+**NoSQL: Read the Schema From a Sample** in the palette). It reads a sample of
+the collection and says what its documents hold:
+
+| Column | |
+|---|---|
+| Field | the dotted path; `lines[].sku` for a field of an array's documents |
+| Types | each type with its share of the values, the commonest first; one type alone has no share. MongoDB's own types are named (`objectId`, `date`, `decimal`, `long`) |
+| Present | how many of the objects that could hold the field do: of a customer's fields, the share of customers. `>99%` and `<1%` are never rounded to all or none |
+| Example | the first value that was not null, cut at 80 characters |
+
+- **The sample** is 1,000 documents unless another number is set (at most
+  50,000): at random on MongoDB (`$sample`; off, the first ones), the first
+  ones on the other stores. CouchDB's design documents are not data and are
+  left out.
+- It runs as a **Job** on a session of its own, so the tab stays free, with
+  its progress and Cancel in the strip and in the Jobs panel. The first look
+  at a collection reads it; what was read stays until Refresh.
+- At most 2,000 fields are kept, over the whole tree. A collection whose keys
+  are data has more, and the strip says that the rest were left out.
+- **Export JSON Schema** writes draft 2020-12. A field every object had is
+  required; nothing is closed to more fields, since a sample is not
+  everything; a typed MongoDB value is an object with its `$` key required, as
+  the document's JSON has it.
+- **Not yet:** the histogram per field, lengths and ranges, a MongoDB
+  `$jsonSchema` validator, TypeScript and Rust types, and feeding completion.
 
 ## Cassandra / ScyllaDB (depth phase I, 2026-12-03)
 

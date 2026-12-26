@@ -833,8 +833,10 @@ tabs, and the Linux and macOS delivery rows (on hold).
 |---|---|---|
 | NoSQL: create and drop an index (FEAT-0207) | Completed | MongoDB, CouchDB and Cassandra; Qdrant's stay read-only |
 | NoSQL: a MongoDB error is the server's sentence (BUG-0187) | Completed | Found by FEAT-0207 |
-| NoSQL: Explain, with the plan as a tree (FEAT-0208) | Pending | |
-| NoSQL: schema inference from a sample (FEAT-0209) | Pending | |
+| NoSQL: Qdrant's Next Page is always empty (BUG-0188) | In-Progress | Fixed against a mocked scroll; no Qdrant server here to see it in the app |
+| Explain's Ctrl+Shift+X never fires (BUG-0189) | In-Progress | Database and NoSQL: Ctrl+Shift+Q |
+| NoSQL: Explain, with the plan as a tree (FEAT-0208) | Completed | MongoDB and CouchDB; Cassandra and Qdrant have no such answer |
+| NoSQL: schema inference from a sample (FEAT-0209) | Completed | Every store; at random on MongoDB |
 | NoSQL: export a collection (FEAT-0210) | Pending | |
 | NoSQL: import into a collection (FEAT-0211) | Pending | |
 | NoSQL: copy a collection to another connection (FEAT-0212) | Pending | |

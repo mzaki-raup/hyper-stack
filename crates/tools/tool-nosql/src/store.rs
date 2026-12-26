@@ -89,6 +89,11 @@ impl StoreKind {
         !matches!(self, StoreKind::Cassandra)
     }
 
+    /// The server picks a random sample by itself.
+    pub fn samples_at_random(self) -> bool {
+        matches!(self, StoreKind::Mongo)
+    }
+
     /// The server says how it would run a query.
     pub fn has_explain(self) -> bool {
         matches!(self, StoreKind::Mongo | StoreKind::Couch)
@@ -325,6 +330,19 @@ pub trait DocStore: Send {
 
     /// Run a query and return the documents it matched.
     async fn find(&mut self, c: &ContainerRef, q: &Query) -> Result<(Vec<Document>, FindSummary)>;
+
+    /// Everything `q` matches, `size` documents at a time and however many
+    /// there are: `from` is where the batch before said to go on, `None` to
+    /// start; `None` back is the end. The query's limit, skip and page are
+    /// not its own. A store that has documents about the data (CouchDB's
+    /// design documents) leaves them out.
+    async fn read_batch(
+        &mut self,
+        c: &ContainerRef,
+        q: &Query,
+        from: Option<serde_json::Value>,
+        size: usize,
+    ) -> Result<(Vec<Document>, Option<serde_json::Value>)>;
 
     /// Count what a filter matches, which can be expensive and is asked for
     /// separately.

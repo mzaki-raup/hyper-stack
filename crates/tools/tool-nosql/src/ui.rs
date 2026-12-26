@@ -22,9 +22,10 @@ use crate::flatten;
 use crate::index_ui::{Answer, DropAsk, IndexForm};
 use crate::profile::{NoSqlFields, ProfileError};
 use crate::runner::{self, Cmd, Load, Review, Shared, Status, WriteKind};
+use crate::schema_ui::{Ask, SchemaTab};
 use crate::search::{KibanaSetup, SearchState};
 use crate::search_ui::SearchTab;
-use crate::store::{ContainerRef, DocStore, Document, PutMode, Query, StoreKind};
+use crate::store::{ContainerRef, Document, PutMode, Query, StoreKind};
 use hs_core::elastic::kibana::KibanaConfig;
 
 pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
@@ -317,6 +318,8 @@ pub enum Tab {
     Find,
     Aggregate,
     Indexes,
+    /// The fields a sample has (FEAT-0209).
+    Schema,
     /// The CQL console of a Cassandra connection (FEAT-0174).
     Console,
 }
@@ -328,6 +331,12 @@ pub enum View {
     Table,
     Tree,
     Json,
+}
+
+/// What a file dialog was opened for.
+enum FileFor {
+    /// A JSON Schema to write.
+    Schema(String),
 }
 
 enum Popup {
@@ -414,6 +423,8 @@ pub struct NoSqlTool {
     show_tree: bool,
     /// Find's results area shows the plan instead of the documents.
     show_plan: bool,
+    schema: SchemaTab,
+    file_ask: hs_core::file_dialog::FileAsk<FileFor>,
     /// The Search tab, when the connection is an Elasticsearch cluster
     /// rather than a document store (docs/tools/elk.md §6).
     search: Option<SearchTab>,
@@ -484,6 +495,8 @@ impl NoSqlTool {
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
             show_tree: true,
             show_plan: false,
+            schema: SchemaTab::default(),
+            file_ask: Default::default(),
             search: None,
             health: crate::health::Board::default(),
             home: false,
@@ -909,105 +922,12 @@ impl NoSqlTool {
             );
             return;
         };
-        let lookup = {
-            let envs = s.environments.read().clone();
-            let env_id = env_id.clone();
-            move |v: &str| envs.substitute(v, env_id.as_deref(), &[])
-        };
-        let read_only_now = self.read_only();
-        let say = |e: ProfileError| match e {
-            ProfileError::VaultLocked => s.t("nosql-vault-locked"),
-            ProfileError::MissingVariables(v) => s
-                .i18n
-                .t_args("nosql-missing-vars", &[("names", &v.join(", "))]),
-            ProfileError::Secret(e) | ProfileError::Invalid(e) => e,
-            ProfileError::UnknownKind(k) => s.i18n.t_args("nosql-unknown-kind", &[("kind", &k)]),
-        };
-        // The tunnel, when the profile names one, moves the host to a local
-        // port before the driver ever sees it.
-        let tunnel_id = fields.tunnel_ssh.clone();
-        let opener: crate::store::Opening = match kind {
-            StoreKind::Mongo => {
-                let cfg = match fields.resolve_mongo(read_only_now, s.secrets.as_ref(), &lookup) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        self.waiting_for_vault = e == ProfileError::VaultLocked;
-                        self.conn_error = Some(say(e));
-                        return;
-                    }
-                };
-                let tunnel = (!tunnel_id.is_empty()).then(|| {
-                    s.tunnels
-                        .ensure_local_forward(&tunnel_id, &cfg.host, cfg.port)
-                });
-                Box::pin(async move {
-                    let mut cfg = cfg;
-                    if let Some(rx) = tunnel {
-                        let port = rx
-                            .await
-                            .map_err(|_| "the SSH tunnel stopped".to_string())?
-                            .map_err(|e| format!("SSH tunnel: {e}"))?;
-                        cfg.host = "127.0.0.1".into();
-                        cfg.port = port;
-                    }
-                    crate::mongo::MongoStore::connect(&cfg)
-                        .await
-                        .map(|s| Box::new(s) as Box<dyn DocStore>)
-                        .map_err(|e| e.to_string())
-                })
-            }
-            StoreKind::Couch => {
-                let cfg = match fields.resolve_couch(read_only_now, s.secrets.as_ref(), &lookup) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        self.waiting_for_vault = e == ProfileError::VaultLocked;
-                        self.conn_error = Some(say(e));
-                        return;
-                    }
-                };
-                Box::pin(async move {
-                    crate::couch::CouchStore::connect(&cfg)
-                        .await
-                        .map(|s| Box::new(s) as Box<dyn DocStore>)
-                        .map_err(|e| e.to_string())
-                })
-            }
-            StoreKind::Qdrant => {
-                let cfg = match fields.resolve_qdrant(read_only_now, s.secrets.as_ref(), &lookup) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        self.waiting_for_vault = e == ProfileError::VaultLocked;
-                        self.conn_error = Some(say(e));
-                        return;
-                    }
-                };
-                Box::pin(async move {
-                    crate::qdrant::QdrantStore::connect(&cfg)
-                        .await
-                        .map(|s| Box::new(s) as Box<dyn DocStore>)
-                        .map_err(|e| e.to_string())
-                })
-            }
-            // No SSH tunnel for this store (nosql.md, Cassandra): the
-            // driver reaches every node it discovers. The session, and
-            // its TLS configuration with the CA file, are built inside
-            // the future, on the runtime.
-            StoreKind::Cassandra => {
-                let cfg = match fields.resolve_cassandra(read_only_now, s.secrets.as_ref(), &lookup)
-                {
-                    Ok(c) => c,
-                    Err(e) => {
-                        self.waiting_for_vault = e == ProfileError::VaultLocked;
-                        self.conn_error = Some(say(e));
-                        return;
-                    }
-                };
-                Box::pin(async move {
-                    crate::cassandra::CassandraStore::connect(&cfg)
-                        .await
-                        .map(|s| Box::new(s) as Box<dyn DocStore>)
-                        .map_err(|e| e.to_string())
-                })
+        let opener = match crate::open::opening(s, &fields, kind, self.read_only(), env_id) {
+            Ok(o) => o,
+            Err(e) => {
+                self.waiting_for_vault = e == ProfileError::VaultLocked;
+                self.conn_error = Some(crate::open::words(s, e));
+                return;
             }
         };
         tracing::info!("nosql: connecting {} ({})", self.conn_name, fields.kind);
@@ -1333,6 +1253,10 @@ impl Tool for NoSqlTool {
                 ..c("nosql.explain", "NoSQL: Explain the Query")
             },
             CommandDescriptor {
+                shortcut_action: Some("nosql.schema".into()),
+                ..c("nosql.schema", "NoSQL: Read the Schema From a Sample")
+            },
+            CommandDescriptor {
                 id: "nosql.run".into(),
                 title: "NoSQL: Run the CQL Statement".into(),
                 shortcut_action: Some("run".into()),
@@ -1405,6 +1329,10 @@ impl Tool for NoSqlTool {
             "nosql.explain" if self.kind.is_some_and(StoreKind::has_explain) => {
                 self.state.tab = Tab::Find;
                 self.explain();
+                true
+            }
+            "nosql.schema" if self.kind.is_some() => {
+                self.state.tab = Tab::Schema;
                 true
             }
             "nosql.new_index" if self.kind.is_some_and(|k| k.edits_indexes()) => {
@@ -1660,6 +1588,7 @@ impl Tool for NoSqlTool {
             (Tab::Find, ph::MAGNIFYING_GLASS, "nosql-tab-find"),
             (Tab::Aggregate, ph::FUNNEL, "nosql-tab-aggregate"),
             (Tab::Indexes, ph::LIST_BULLETS, "nosql-tab-indexes"),
+            (Tab::Schema, ph::BLUEPRINT, "nosql-tab-schema"),
             (Tab::Console, ph::TERMINAL_WINDOW, "nosql-tab-cql"),
         ] {
             // The console is Cassandra's alone.
@@ -1921,6 +1850,7 @@ impl NoSqlTool {
             }
             Some(Status::Ready { .. }) => {}
         }
+        self.write_picked(cx);
         self.dialogs(ui, cx);
         // The database column is a resizable panel that hides from the
         // toolbar's first item (owner, 2026-11-07).
@@ -1967,6 +1897,7 @@ impl NoSqlTool {
                 Tab::Find => self.find_tab(ui, &theme, cx),
                 Tab::Aggregate => self.aggregate_tab(ui, &theme, cx),
                 Tab::Indexes => self.indexes_tab(ui, &theme, s),
+                Tab::Schema => self.schema_tab(ui, &theme, cx),
                 Tab::Console if self.kind == Some(StoreKind::Cassandra) => {
                     self.console_tab(ui, &theme, cx)
                 }
@@ -2975,6 +2906,85 @@ impl NoSqlTool {
         }
         ui.add_space(form::PANE_GAP);
         self.results(ui, theme, cx);
+    }
+
+    /// A session of its own for a Job, on this tab's profile.
+    fn second_session(&self, s: &Services) -> Result<crate::store::Opening, String> {
+        let (Some(id), Some(kind)) = (&self.state.conn_id, self.kind) else {
+            return Err(s.t("nosql-no-profile"));
+        };
+        let profile = s.connections.read().by_id(id).cloned();
+        let Some(profile) = profile else {
+            return Err(s.t("nosql-no-profile"));
+        };
+        let fields = NoSqlFields::from_table(&profile.kind, &profile.fields);
+        crate::open::opening(s, &fields, kind, self.read_only(), profile.environment)
+            .map_err(|e| crate::open::words(s, e))
+    }
+
+    fn schema_tab(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
+        let s = cx.services;
+        let (Some(c), Some(kind)) = (self.container(), self.kind) else {
+            form::note(ui, theme, ph::TABLE, &s.t(tree_words(self.kind).pick));
+            return;
+        };
+        match self.schema.show(ui, theme, s, kind, &c) {
+            Some(Ask::Read) => self.read_schema(s, &c),
+            Some(Ask::Export(sampled)) => {
+                let text = flatten::pretty(&sampled.schema.json_schema(&c.name));
+                let name = format!("{}.schema.json", c.name);
+                self.file_ask.ask(FileFor::Schema(text), || {
+                    hs_core::file_dialog::Dialog::new()
+                        .set_file_name(name)
+                        .add_filter("JSON", &["json"])
+                        .save_file()
+                });
+            }
+            None => {}
+        }
+    }
+
+    fn read_schema(&mut self, s: &Services, c: &ContainerRef) {
+        let ask = (c.clone(), self.schema.size, self.schema.random);
+        let open = self.second_session(s);
+        let slot = self.schema.slot(c);
+        match open {
+            Ok(open) => {
+                slot.job = Some(crate::sample::spawn(
+                    &s.jobs,
+                    s.i18n.t_args("nosql-schema-job", &[("name", &c.display())]),
+                    s.t("nosql-cancelled"),
+                    open,
+                    ask,
+                    slot.load.clone(),
+                ));
+            }
+            Err(e) => *slot.load.lock() = Load::Failed(e),
+        }
+    }
+
+    /// Write what a file dialog was opened for, once a place is picked.
+    fn write_picked(&mut self, cx: &mut ToolContext) {
+        let Some((ask, path)) = self.file_ask.take_one() else {
+            return;
+        };
+        let FileFor::Schema(text) = ask;
+        let shown = path.display().to_string();
+        match std::fs::write(&path, text) {
+            Ok(()) => cx.toast(
+                ToastLevel::Success,
+                cx.services
+                    .i18n
+                    .t_args("nosql-schema-saved", &[("path", &shown)]),
+            ),
+            Err(e) => cx.toast(
+                ToastLevel::Error,
+                cx.services.i18n.t_args(
+                    "nosql-schema-not-saved",
+                    &[("path", &shown), ("why", &e.to_string())],
+                ),
+            ),
+        }
     }
 
     fn indexes_tab(&mut self, ui: &mut egui::Ui, theme: &Theme, s: &Services) {

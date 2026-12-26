@@ -21,6 +21,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Added: API Client - WebSocket requests. Choose WS in the method dropdown, or type a ws:// or wss:// URL, and press Connect: the request's headers, authentication, variables, cookies, proxy and client certificate apply to the handshake. The Message tab sends text, JSON or binary (as Base64) and keeps named messages with the request; the conversation is a table with the picked message whole beside it, capped at the newest 1,000 messages and 16 MB, and never written to disk. A protected environment asks before a socket opens. (FEAT-0204)
 - Added: API Client - Server-Sent Events. An answer of type text/event-stream is shown event by event as it arrives, with the picked event whole beside the list, and is asked for again with the last event's ID when it drops, until Stop. (FEAT-0205)
 - Changed: API Client - a request that runs out of time says so, with the limit, instead of a general send error. (FEAT-0205)
+- Fixed: API Client - the advice shown when a server asks for a client certificate no longer goes missing now and then behind a general send error. (BUG-0186)
 
 ## 0.186.1 — 2026-12-26
 

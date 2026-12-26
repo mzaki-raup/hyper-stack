@@ -509,10 +509,8 @@ pub(crate) fn client_for(
     Ok(client)
 }
 
-/// Why a request was not answered. A server that wanted a client
-/// certificate and got none refuses the handshake with an alert that
-/// says only that; this adds where one is set.
-pub(crate) fn send_error(e: &reqwest::Error, i18n: &hs_core::i18n::I18n) -> String {
+/// Every cause under an error, in words.
+fn causes(e: &reqwest::Error) -> String {
     let mut chain = String::new();
     let mut source = std::error::Error::source(e);
     while let Some(cause) = source {
@@ -520,6 +518,30 @@ pub(crate) fn send_error(e: &reqwest::Error, i18n: &hs_core::i18n::I18n) -> Stri
         chain.push(' ');
         source = cause.source();
     }
+    chain
+}
+
+/// Send a request, and once more, three times at most, when it never went
+/// out: a server that refuses the client's certificate can close before
+/// the request is handed to the connection, and hyper then says only that
+/// the connection was not ready. Nothing was sent, so asking again is safe
+/// for any method, and the next refusal most likely says why.
+pub(crate) async fn go(mut req: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+    for _ in 0..3 {
+        let Some(again) = req.try_clone() else { break };
+        match req.send().await {
+            Err(e) if causes(&e).contains("connection was not ready") => req = again,
+            answer => return answer,
+        }
+    }
+    req.send().await
+}
+
+/// Why a request was not answered. A server that wanted a client
+/// certificate and got none refuses the handshake with an alert that
+/// says only that; this adds where one is set.
+pub(crate) fn send_error(e: &reqwest::Error, i18n: &hs_core::i18n::I18n) -> String {
+    let chain = causes(e);
     if chain.contains("CertificateRequired") || chain.contains("certificate required") {
         i18n.t_args("api-cert-wanted", &[("detail", e.to_string().as_str())])
     } else {
@@ -578,7 +600,7 @@ pub(crate) async fn ask(
             req.body(bytes.clone())
         }
     };
-    tokio::time::timeout(limit(p), req.send())
+    tokio::time::timeout(limit(p), go(req))
         .await
         .map_err(|_| too_late(p, i18n))?
         .map_err(|e| send_error(&e, i18n))

@@ -377,7 +377,9 @@ async fn connect(p: &Prepared, i18n: &hs_core::i18n::I18n) -> Result<(Socket, St
     }
     let wait = Duration::from_secs(p.timeout_secs.max(1));
     let shake = async {
-        let resp = req.send().await.map_err(|e| send::send_error(&e, i18n))?;
+        let resp = send::go(req)
+            .await
+            .map_err(|e| send::send_error(&e, i18n))?;
         if resp.status() != reqwest::StatusCode::SWITCHING_PROTOCOLS {
             return Err(refused(resp, i18n).await);
         }

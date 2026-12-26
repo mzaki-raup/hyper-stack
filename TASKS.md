@@ -619,6 +619,19 @@ Change Request : CR-0125
 - [x] App: `--data-dir` on a scratch folder — a send that fails, read on screen — 2026-12-26, debug build: a server that refused the handshake; the icon alone before the fix, the whole sentence after it
 - [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
 
+### BUG-0186 · API: a refused client certificate is sometimes a general send error
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md, the FEAT-0203 addendum
+- **Branch:** batch/v0.25.0
+- **Scope:** found by FEAT-0205's gate: `a_host_is_shown_its_client_certificate_and_refuses_a_request_without_one` failed once in 40 runs alone, and 8 or more in 200 with four at a time. A server that refuses the certificate can close before the request is handed to the connection; hyper then answers `connection was not ready` and drops the TLS alert, so the advice on where to set a certificate was missing.
+- [x] Reproduce: the whole error chain printed over 100 runs — 2026-12-26: 1 had no alert in its chain, `Canceled, "connection was not ready"`
+- [x] Fix: `send::go` asks again, three times at most, when that is the cause; hyper says it only for a request that was never sent, so it is safe for any method. WebSocket handshakes go through it too
+- [x] The test's server: it closed over the client's unread request, and the reset (10053) could overtake the alert, 4 runs in 400 after the fix above; it reads to the end now. The app cannot tell such a reset from any other, and does not ask again: the request may have gone out
+- [x] Test: the test above, 400 runs, four at a time — none failed. It is a race, so no test fails every time without the fix
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, with `--locked`: fmt, clippy, deny, the self-test, 2,684 tests in 133 result sets, all passed
+- [x] App: 2026-12-26, debug build, a local server that wants a certificate, a CA file set and no certificate: five sends, the last read on screen with the advice
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+
 ## v0.24.9 — Done 2026-12-26
 
 > **Shipped in:** app v0.186.1, 2026-12-26 (CI run 938 on the branch, release run 939 on `main`)

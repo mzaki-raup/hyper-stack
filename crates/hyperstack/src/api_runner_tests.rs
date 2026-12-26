@@ -1053,6 +1053,13 @@ fn mtls_server() -> (u16, Arc<Mutex<Vec<String>>>) {
                     // A client that showed no certificate fails here.
                     let mut reader = BufReader::new(&mut tls);
                     if reader.read_line(&mut first).unwrap_or(0) == 0 {
+                        // Read what it had already sent: a socket closed
+                        // over unread bytes is reset, and the reset can
+                        // overtake the alert that says why.
+                        let tcp = &mut reader.get_mut().sock;
+                        let _ = tcp.shutdown(std::net::Shutdown::Write);
+                        let _ = tcp.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                        let _ = std::io::copy(tcp, &mut std::io::sink());
                         return;
                     }
                     loop {

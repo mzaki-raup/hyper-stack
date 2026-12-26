@@ -45,6 +45,12 @@ impl<T> Load<T> {
     }
 }
 
+/// A server's plan: read into a tree where its shape is known, and as text.
+pub struct Explained {
+    pub plan: Option<crate::plan::Plan>,
+    pub json: String,
+}
+
 pub enum Cmd {
     Databases,
     Containers {
@@ -185,7 +191,10 @@ pub struct Shared {
     pub index_busy: bool,
     pub index_made: bool,
     pub index_error: Option<String>,
-    pub explain: Option<serde_json::Value>,
+    /// The plan of the last Explain, read off the UI thread, and the
+    /// container it was asked of.
+    pub explain: Load<Arc<Explained>>,
+    pub explain_of: Option<ContainerRef>,
     /// A bulk delete's count, waiting for the dialog.
     pub bulk: Option<BulkSummary>,
     /// A count is being read (it can be a full scan).
@@ -480,10 +489,26 @@ async fn serve(
                 }
             }
         }
-        Cmd::Explain { container, query } => match store.explain(&container, &query).await {
-            Ok(v) => shared.lock().explain = Some(v),
-            Err(e) => shared.lock().fail("explain", &e),
-        },
+        Cmd::Explain { container, query } => {
+            {
+                let mut sh = shared.lock();
+                sh.explain = Load::Loading;
+                sh.explain_of = Some(container.clone());
+            }
+            let load = match cancellable(cancel, store.explain(&container, &query)).await {
+                Ok(v) => Load::Ready(Arc::new(Explained {
+                    plan: crate::plan::read(store.kind(), &v),
+                    json: crate::flatten::pretty(&v),
+                })),
+                Err(e) if is_cancel(&e) => Load::Idle,
+                Err(e) => Load::Failed(e.to_string()),
+            };
+            // Another container may have been opened meanwhile.
+            let mut sh = shared.lock();
+            if sh.explain_of.as_ref() == Some(&container) {
+                sh.explain = load;
+            }
+        }
         Cmd::Plan {
             container,
             original,

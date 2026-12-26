@@ -214,34 +214,7 @@ impl DocStore for CouchStore {
                     })
                     .unwrap_or_default()
             } else {
-                let mut body = serde_json::json!({
-                    "selector": serde_json::Value::Object(selector),
-                    "limit": limit + 1,
-                    "skip": q.skip.max(0),
-                });
-                if !q.projection.trim().is_empty() {
-                    // Mango takes a list of field names, not a projection map.
-                    let fields: Vec<String> = parse_object(&q.projection, "fields")?
-                        .keys()
-                        .cloned()
-                        .collect();
-                    body["fields"] = serde_json::json!(fields);
-                }
-                if !q.sort.trim().is_empty() {
-                    let sort = parse_object(&q.sort, "sort")?;
-                    let list: Vec<serde_json::Value> = sort
-                        .into_iter()
-                        .map(|(k, v)| {
-                            let dir = if v.as_i64().unwrap_or(1) < 0 {
-                                "desc"
-                            } else {
-                                "asc"
-                            };
-                            serde_json::json!({ k: dir })
-                        })
-                        .collect();
-                    body["sort"] = serde_json::Value::Array(list);
-                }
+                let body = mango_body(q, limit + 1)?;
                 let v = self.post(&format!("/{}/_find", c.name), &body).await?;
                 v.get("docs")
                     .and_then(|d| d.as_array())
@@ -455,13 +428,42 @@ impl DocStore for CouchStore {
     }
 
     async fn explain(&mut self, c: &ContainerRef, q: &Query) -> Result<serde_json::Value> {
-        let selector = parse_object(&q.filter, "selector")?;
-        let body = serde_json::json!({
-            "selector": serde_json::Value::Object(selector),
-            "limit": q.limit.max(1),
-        });
+        let body = mango_body(q, q.limit.max(1))?;
         self.post(&format!("/{}/_explain", c.name), &body).await
     }
+}
+
+/// A Mango query, as `_find` runs it and `_explain` explains it.
+fn mango_body(q: &Query, limit: i64) -> Result<serde_json::Value> {
+    let mut body = serde_json::json!({
+        "selector": serde_json::Value::Object(parse_object(&q.filter, "selector")?),
+        "limit": limit,
+        "skip": q.skip.max(0),
+    });
+    if !q.projection.trim().is_empty() {
+        // Mango takes a list of field names, not a projection map.
+        let fields: Vec<String> = parse_object(&q.projection, "fields")?
+            .keys()
+            .cloned()
+            .collect();
+        body["fields"] = serde_json::json!(fields);
+    }
+    if !q.sort.trim().is_empty() {
+        let sort = parse_object(&q.sort, "sort")?;
+        let list: Vec<serde_json::Value> = sort
+            .into_iter()
+            .map(|(k, v)| {
+                let dir = if v.as_i64().unwrap_or(1) < 0 {
+                    "desc"
+                } else {
+                    "asc"
+                };
+                serde_json::json!({ k: dir })
+            })
+            .collect();
+        body["sort"] = serde_json::Value::Array(list);
+    }
+    Ok(body)
 }
 
 #[cfg(test)]

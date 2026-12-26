@@ -15,6 +15,8 @@ pub mod health;
 mod index_ui;
 pub mod indexes;
 pub mod mongo;
+pub mod plan;
+mod plan_ui;
 pub mod profile;
 pub mod qdrant;
 pub mod runner;

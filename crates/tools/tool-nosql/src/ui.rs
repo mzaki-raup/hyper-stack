@@ -412,6 +412,8 @@ pub struct NoSqlTool {
     assistant: hs_ui::ai_assistant::AssistantPanel,
     /// The database column is shown (the toolbar's first item).
     show_tree: bool,
+    /// Find's results area shows the plan instead of the documents.
+    show_plan: bool,
     /// The Search tab, when the connection is an Elasticsearch cluster
     /// rather than a document store (docs/tools/elk.md §6).
     search: Option<SearchTab>,
@@ -481,6 +483,7 @@ impl NoSqlTool {
             cql_keyspace: String::new(),
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
             show_tree: true,
+            show_plan: false,
             search: None,
             health: crate::health::Board::default(),
             home: false,
@@ -1053,12 +1056,29 @@ impl NoSqlTool {
         self.state.database = Some(db);
         self.state.container = Some(name);
         self.state.skip = 0;
+        // A plan is of one container's query.
+        self.show_plan = false;
+        let mut sh = self.shared.lock();
+        sh.explain = Load::Idle;
+        sh.explain_of = None;
+    }
+
+    /// Ask the server how it runs the query on screen.
+    fn explain(&mut self) {
+        if let Some(c) = self.container() {
+            self.show_plan = true;
+            self.send(Cmd::Explain {
+                container: c,
+                query: self.query(),
+            });
+        }
     }
 
     /// Read the page on screen (again).
     fn find_page(&mut self) {
         if let Some(c) = self.container() {
             self.editing = None;
+            self.show_plan = false;
             self.send(Cmd::Find {
                 container: c,
                 query: self.query(),
@@ -1309,6 +1329,10 @@ impl Tool for NoSqlTool {
             c("nosql.cql", "NoSQL: Open the CQL Console"),
             c("nosql.new_index", "NoSQL: New Index"),
             CommandDescriptor {
+                shortcut_action: Some("nosql.explain".into()),
+                ..c("nosql.explain", "NoSQL: Explain the Query")
+            },
+            CommandDescriptor {
                 id: "nosql.run".into(),
                 title: "NoSQL: Run the CQL Statement".into(),
                 shortcut_action: Some("run".into()),
@@ -1376,6 +1400,11 @@ impl Tool for NoSqlTool {
             }
             "nosql.cql" if self.kind == Some(StoreKind::Cassandra) => {
                 self.state.tab = Tab::Console;
+                true
+            }
+            "nosql.explain" if self.kind.is_some_and(StoreKind::has_explain) => {
+                self.state.tab = Tab::Find;
+                self.explain();
                 true
             }
             "nosql.new_index" if self.kind.is_some_and(|k| k.edits_indexes()) => {
@@ -2435,6 +2464,24 @@ impl NoSqlTool {
                 self.run_find();
             }
             let cql = self.kind == Some(StoreKind::Cassandra);
+            let explains = self.kind.is_none_or(StoreKind::has_explain);
+            let explain = ui.add_enabled(explains, |ui: &mut egui::Ui| {
+                hs_ui::toolbar::btn(ui, theme, ph::GRAPH, &s.t("nosql-explain"))
+            });
+            let explain = if explains {
+                let keys = s
+                    .shortcuts
+                    .read()
+                    .get_in("nosql", "nosql.explain")
+                    .map(|k| k.display())
+                    .unwrap_or_default();
+                explain.tip(s.i18n.t_args("nosql-explain-tip", &[("key", &keys)]))
+            } else {
+                explain.tip_disabled(s.t("nosql-no-explain"))
+            };
+            if explain.clicked() {
+                self.explain();
+            }
             let count_btn = hs_ui::toolbar::btn(ui, theme, ph::HASH, &s.t("nosql-count"));
             // COUNT(*) reads the whole table (nosql.md, *Cassandra*).
             let count_btn = if cql {
@@ -2559,6 +2606,11 @@ impl NoSqlTool {
                 sh.find_error.clone(),
             )
         };
+        let explain = self.shared.lock().explain.clone();
+        let explaining = matches!(explain, Load::Loading);
+        // A plan is of Find's query; Aggregate shares only the documents.
+        let has_plan = self.state.tab == Tab::Find && !matches!(explain, Load::Idle);
+        let planning = has_plan && self.show_plan;
         // Cassandra speaks of rows; the other stores of documents.
         let cql = self.kind == Some(StoreKind::Cassandra);
         if run_id != self.seen_run {
@@ -2567,7 +2619,7 @@ impl NoSqlTool {
         }
         // The open document sits in a resizable column on the right, so
         // the results keep the pane's full height (owner, 2026-11-07).
-        if self.editing.is_some() {
+        if self.editing.is_some() && !planning {
             egui::Panel::right(ui.id().with("nosql-doc-column"))
                 .resizable(true)
                 .default_size(420.0)
@@ -2580,13 +2632,19 @@ impl NoSqlTool {
                 (View::Tree, ph::TREE_STRUCTURE, "nosql-view-tree"),
                 (View::Json, ph::BRACKETS_CURLY, "nosql-view-json"),
             ] {
-                if hs_ui::toolbar::tab(ui, theme, self.state.view == view, icon, &s.t(key))
-                    .clicked()
-                {
+                let on = self.state.view == view && !planning;
+                if hs_ui::toolbar::tab(ui, theme, on, icon, &s.t(key)).clicked() {
                     self.state.view = view;
+                    self.show_plan = false;
                 }
             }
-            if finding || counting {
+            if has_plan
+                && hs_ui::toolbar::tab(ui, theme, planning, ph::GRAPH, &s.t("nosql-view-plan"))
+                    .clicked()
+            {
+                self.show_plan = true;
+            }
+            if finding || counting || explaining {
                 ui.spinner();
                 if hs_ui::toolbar::btn(ui, theme, ph::X, &s.t("cancel"))
                     .tip(s.t("nosql-cancel-tip"))
@@ -2596,7 +2654,7 @@ impl NoSqlTool {
                     c.cancel();
                 }
             }
-            if let Some(sum) = &summary {
+            if let Some(sum) = summary.as_ref().filter(|_| !planning) {
                 let text = s.i18n.t_args(
                     if cql {
                         "nosql-cql-summary"
@@ -2623,6 +2681,16 @@ impl NoSqlTool {
             }
         });
         ui.add_space(form::PANE_GAP);
+        if planning {
+            match &explain {
+                Load::Ready(e) => crate::plan_ui::show(ui, theme, s, e),
+                Load::Failed(e) => {
+                    form::note(ui, theme, ph::WARNING, &hs_core::fmt::sentence(e));
+                }
+                _ => form::hint(ui, theme, &s.t("nosql-explaining")),
+            }
+            return;
+        }
         // The error state: the store's sentence in the pane, not an empty
         // list (and for a filter that needs ALLOW FILTERING, why the pane
         // does not add it).

@@ -1,0 +1,116 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "catalogue.products",
+  "indexFilterSet": false,
+  "parsedQuery": {
+   "sku": {
+    "$eq": "A"
+   }
+  },
+  "queryHash": "152D7AB7",
+  "planCacheKey": "2806A1B6",
+  "optimizationTimeMillis": 8,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "winningPlan": {
+   "stage": "LIMIT",
+   "limitAmount": 50,
+   "inputStage": {
+    "stage": "FETCH",
+    "inputStage": {
+     "stage": "IXSCAN",
+     "keyPattern": {
+      "sku": 1
+     },
+     "indexName": "sku_1",
+     "isMultiKey": false,
+     "multiKeyPaths": {
+      "sku": []
+     },
+     "isUnique": true,
+     "isSparse": false,
+     "isPartial": false,
+     "indexVersion": 2,
+     "direction": "forward",
+     "indexBounds": {
+      "sku": [
+       "[\"A\", \"A\"]"
+      ]
+     }
+    }
+   }
+  },
+  "rejectedPlans": []
+ },
+ "executionStats": {
+  "executionSuccess": true,
+  "nReturned": 0,
+  "executionTimeMillis": 13,
+  "totalKeysExamined": 0,
+  "totalDocsExamined": 0,
+  "executionStages": {
+   "stage": "LIMIT",
+   "nReturned": 0,
+   "executionTimeMillisEstimate": 0,
+   "works": 1,
+   "advanced": 0,
+   "needTime": 0,
+   "needYield": 0,
+   "saveState": 0,
+   "restoreState": 0,
+   "isEOF": 1,
+   "limitAmount": 50,
+   "inputStage": {
+    "stage": "FETCH",
+    "nReturned": 0,
+    "executionTimeMillisEstimate": 0,
+    "works": 1,
+    "advanced": 0,
+    "needTime": 0,
+    "needYield": 0,
+    "saveState": 0,
+    "restoreState": 0,
+    "isEOF": 1,
+    "docsExamined": 0,
+    "alreadyHasObj": 0,
+    "inputStage": {
+     "stage": "IXSCAN",
+     "nReturned": 0,
+     "executionTimeMillisEstimate": 0,
+     "works": 1,
+     "advanced": 0,
+     "needTime": 0,
+     "needYield": 0,
+     "saveState": 0,
+     "restoreState": 0,
+     "isEOF": 1,
+     "keyPattern": {
+      "sku": 1
+     },
+     "indexName": "sku_1",
+     "isMultiKey": false,
+     "multiKeyPaths": {
+      "sku": []
+     },
+     "isUnique": true,
+     "isSparse": false,
+     "isPartial": false,
+     "indexVersion": 2,
+     "direction": "forward",
+     "indexBounds": {
+      "sku": [
+       "[\"A\", \"A\"]"
+      ]
+     },
+     "keysExamined": 0,
+     "seeks": 1,
+     "dupsTested": 0,
+     "dupsDropped": 0
+    }
+   }
+  }
+ },
+ "ok": 1
+}

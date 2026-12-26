@@ -395,10 +395,17 @@ impl DocStore for MongoStore {
 
     async fn explain(&mut self, c: &ContainerRef, q: &Query) -> Result<serde_json::Value> {
         let filter = json_to_bson_doc(&q.filter, "filter")?;
+        let projection = json_to_bson_doc(&q.projection, "projection")?;
         let sort = json_to_bson_doc(&q.sort, "sort")?;
         let mut find = doc! { "find": c.name.clone(), "filter": filter };
+        if !projection.is_empty() {
+            find.insert("projection", projection);
+        }
         if !sort.is_empty() {
             find.insert("sort", sort);
+        }
+        if q.skip > 0 {
+            find.insert("skip", q.skip);
         }
         if q.limit > 0 {
             find.insert("limit", q.limit);

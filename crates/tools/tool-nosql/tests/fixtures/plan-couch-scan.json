@@ -1,0 +1,92 @@
+{
+ "dbname": "orders",
+ "index": {
+  "ddoc": null,
+  "name": "_all_docs",
+  "type": "special",
+  "def": {
+   "fields": [
+    {
+     "_id": "asc"
+    }
+   ]
+  }
+ },
+ "partitioned": false,
+ "selector": {
+  "status": {
+   "$eq": "failed"
+  }
+ },
+ "opts": {
+  "use_index": [],
+  "bookmark": "nil",
+  "limit": 50,
+  "skip": 0,
+  "sort": {},
+  "fields": [],
+  "partition": "",
+  "r": 1,
+  "conflicts": false,
+  "stale": false,
+  "update": true,
+  "stable": false,
+  "execution_stats": false,
+  "allow_fallback": true
+ },
+ "limit": 50,
+ "skip": 0,
+ "fields": [],
+ "index_candidates": [
+  {
+   "index": {
+    "ddoc": "_design/16f5690368c24669b589c297d93dbcd641985648",
+    "name": "16f5690368c24669b589c297d93dbcd641985648",
+    "type": "json",
+    "partitioned": false,
+    "def": {
+     "fields": [
+      {
+       "status": "desc"
+      },
+      {
+       "total": "desc"
+      }
+     ]
+    }
+   },
+   "analysis": {
+    "usable": false,
+    "reasons": [
+     {
+      "name": "field_mismatch"
+     }
+    ],
+    "ranking": 1,
+    "covering": false
+   }
+  }
+ ],
+ "selector_hints": [
+  {
+   "type": "json",
+   "indexable_fields": [
+    "status"
+   ],
+   "unindexable_fields": []
+  }
+ ],
+ "mrargs": {
+  "include_docs": true,
+  "view_type": "map",
+  "reduce": false,
+  "partition": null,
+  "start_key": null,
+  "end_key": "<MAX>",
+  "direction": "fwd",
+  "stable": false,
+  "update": true,
+  "conflicts": "undefined"
+ },
+ "covering": false
+}

@@ -89,6 +89,11 @@ impl StoreKind {
         !matches!(self, StoreKind::Cassandra)
     }
 
+    /// The server says how it would run a query.
+    pub fn has_explain(self) -> bool {
+        matches!(self, StoreKind::Mongo | StoreKind::Couch)
+    }
+
     /// A save or delete is turned into a statement, shown in a review, and
     /// that statement is what runs.
     pub fn reviews_writes(self) -> bool {

@@ -220,7 +220,7 @@ Test connection button, import from URI paste, Compass connection strings,
 | Ctrl+N | new document |
 | Delete | delete selected (confirm) |
 | Ctrl+1/2/3 | table / tree / JSON view |
-| Ctrl+Shift+X | explain |
+| Ctrl+Shift+Q | explain |
 | Ctrl+Shift+I | infer schema |
 | Alt+→ / Alt+← | next / previous page |
 
@@ -414,6 +414,37 @@ palette commands for every store.
   protected environment until the tab unlocks writes.
 - **Not yet:** text, geo and wildcard keys, usage figures (`$indexStats`),
   storage-attached (SAI) indexes with their options.
+
+## Addendum (2026-12-27): Explain (FEAT-0208)
+
+**Explain** stands beside Run on Find (Ctrl+Shift+Q while a NoSQL tab is in
+front, **NoSQL: Explain the Query** in the palette). It asks the server how it
+runs the query on screen - the filter, projection, sort, skip and limit Run
+would send - and shows the answer as **Plan**, a fourth view after Table, Tree
+and JSON. Run, or another view, goes back to the documents; opening another
+collection forgets the plan.
+
+What leads, from the top:
+
+1. **How the documents are found**: the index by name, or a warning that
+   every document is read. One scanned part of the plan (one side of an
+   `$or`) makes it a scan, whatever index serves the rest.
+2. **The figures**, where the server counts them (MongoDB): returned,
+   documents examined, index keys examined, milliseconds.
+3. **The steps** as a tree, each in plain words with the server's own word
+   beside it, its figures, and its filter, key pattern and bounds.
+4. **Indexes left out** (CouchDB), each with the server's reason.
+
+The server's JSON is in a resizable column on the right, with **Copy JSON**.
+
+| Store | Asked | Notes |
+|---|---|---|
+| MongoDB | `explain`, `executionStats` | It runs the query. On the slot-based engine the steps come from `queryPlan`, without figures of their own; a sharded cluster has a plan a shard |
+| CouchDB | `_explain` | Nothing runs, so there are no figures. `_all_docs` is a scan unless the selector gives `_id` a range |
+| Cassandra, Qdrant | - | The button is disabled and says so |
+
+A read in flight is cancelled like any other; a refusal is said in the pane;
+a reply of a shape HyperStack does not know is shown as JSON alone.
 
 ## Cassandra / ScyllaDB (depth phase I, 2026-12-03)
 

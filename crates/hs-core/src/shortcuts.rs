@@ -296,6 +296,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // IntelliJ's keys, while an Editor tab is in front (FEAT-0181). A
     // `scope/action` row wins over a global one with the same keys there
     // and is unknown everywhere else.
+    ("nosql/nosql.explain", "Ctrl+Shift+Q"),
     ("editor/editor.definition", "Ctrl+B"),
     ("editor/editor.implementation", "Ctrl+Alt+I"),
     ("editor/editor.type_definition", "Ctrl+Shift+B"),

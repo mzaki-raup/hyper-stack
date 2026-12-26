@@ -105,6 +105,11 @@ fn open_fields<'s>(services: &'s Services, fields: ElasticFields) -> Harness<'s,
     fields.write_into(&mut profile.fields);
     let id = profile.id.clone();
     services.connections.write().upsert(profile).unwrap();
+    open_saved(services, &id)
+}
+
+/// The tab of a saved connection.
+fn open_saved<'s>(services: &'s Services, id: &str) -> Harness<'s, Tab<'s>> {
     let tool =
         tool_nosql::NoSqlFactory.create(services, Some(serde_json::json!({ "conn_id": id })));
     Harness::builder()
@@ -781,4 +786,45 @@ fn refresh_cluster_health_is_listed_only_on_the_dashboard() {
         }
         assert_eq!(listed(&*tool), home, "home: {home}");
     }
+}
+
+/// New Index is a write: a protected environment refuses it before a form
+/// opens (FEAT-0207).
+#[test]
+fn a_protected_environment_refuses_a_new_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let s = &boot.services;
+    let prod = hs_core::environments::Environment {
+        name: "Bench Prod".into(),
+        protected: true,
+        ..Default::default()
+    };
+    let mut profile = ConnectionProfile {
+        name: "Bench Couch".into(),
+        kind: "couchdb".into(),
+        environment: Some(prod.id.clone()),
+        ..Default::default()
+    };
+    s.environments.write().upsert(prod).unwrap();
+    tool_nosql::profile::NoSqlFields {
+        kind: "couchdb".into(),
+        host: "127.0.0.1".into(),
+        port: 9,
+        ..Default::default()
+    }
+    .write_into(&mut profile.fields);
+    let id = profile.id.clone();
+    s.connections.write().upsert(profile).unwrap();
+    let mut h = open_saved(s, &id);
+    h.step();
+    let toasts: Vec<String> = command(&mut h, "nosql.new_index")
+        .into_iter()
+        .filter_map(|a| match a {
+            Action::Toast { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert!(toasts[0].contains("Bench Prod is protected"), "{toasts:?}");
 }

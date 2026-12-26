@@ -14,7 +14,7 @@ use std::time::Duration;
 use tool_nosql::cassandra::{self, CassandraStore};
 use tool_nosql::couch::{self, CouchStore};
 use tool_nosql::mongo::{self, MongoStore};
-use tool_nosql::store::{ContainerRef, DocStore, Document, PutMode, Query, Scope};
+use tool_nosql::store::{ContainerRef, DocStore, Document, PutMode, Query, Scope, StoreKind};
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
@@ -985,5 +985,94 @@ fn cassandra_makes_and_drops_an_index() {
         for e in [made, dropped] {
             assert!(e.message.contains("read-only"), "{e}");
         }
+    });
+}
+
+/// Explain, on a filter no index serves and on one that an index does.
+async fn a_plan_names_its_index(s: &mut dyn DocStore, c: &ContainerRef) {
+    use tool_nosql::plan::{self, Access};
+    let query = |filter: &str| Query {
+        filter: filter.into(),
+        ..Query::with_limit(10)
+    };
+    for id in ["one", "two"] {
+        let doc = serde_json::json!({"_id": id, "status": id, "total": 1});
+        s.put(c, &Document::new(doc, id, None), PutMode::Insert)
+            .await
+            .expect("insert");
+    }
+    let spec = tool_nosql::indexes::IndexSpec {
+        fields: vec![tool_nosql::indexes::IndexField {
+            name: "status".into(),
+            descending: false,
+        }],
+        ..Default::default()
+    };
+    s.create_index(c, &spec).await.expect("index");
+    let kind = s.kind();
+    let raw = s.explain(c, &query(r#"{"total": 1}"#)).await.expect("scan");
+    let scan = plan::read(kind, &raw).expect("a plan");
+    assert_eq!(scan.access, Access::FullScan, "{raw}");
+    let raw = s
+        .explain(c, &query(r#"{"status": "one"}"#))
+        .await
+        .expect("index");
+    let by = plan::read(kind, &raw).expect("a plan");
+    assert_eq!(by.access, Access::Index(vec!["status_1".into()]), "{raw}");
+    if kind == StoreKind::Mongo {
+        assert_eq!((scan.docs, scan.returned), (Some(2), Some(2)));
+        assert_eq!((by.docs, by.keys, by.returned), (Some(1), Some(1), Some(1)));
+        // The plan is of the query Run sends: covered by the index alone.
+        let covered = Query {
+            projection: r#"{"_id": 0, "status": 1}"#.into(),
+            ..query(r#"{"status": "one"}"#)
+        };
+        let raw = s.explain(c, &covered).await.expect("covered");
+        assert_eq!(plan::read(kind, &raw).expect("a plan").docs, Some(0));
+    }
+    assert!(s.explain(c, &query("{\"$nope\": 1}")).await.is_err());
+}
+
+/// Make (or delete) a CouchDB database of a test's own: another test beside
+/// it deletes `hstest`.
+async fn couch_db(cfg: &couch::ConnectConfig, method: reqwest::Method, name: &str) {
+    let r = reqwest::Client::new()
+        .request(method, format!("{}/{name}", cfg.url))
+        .basic_auth(&cfg.user, cfg.password.clone())
+        .send()
+        .await
+        .expect("reached");
+    let there = r.status() == 412;
+    assert!(r.status().is_success() || there, "{}", r.status());
+}
+
+#[test]
+fn mongo_explains_a_query() {
+    let Some(cfg) = mongo_config() else {
+        eprintln!("HS_MONGO not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let mut s = MongoStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest", "plan_orders");
+        s.delete_many(&c, "{}", false).await.expect("empty");
+        a_plan_names_its_index(&mut s, &c).await;
+        s.drop_index(&c, "status_1").await.expect("drop");
+        s.delete_many(&c, "{}", false).await.expect("clean up");
+    });
+}
+
+#[test]
+fn couch_explains_a_query() {
+    let Some(cfg) = couch_config() else {
+        eprintln!("HS_COUCH not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        couch_db(&cfg, reqwest::Method::PUT, "hstest_plans").await;
+        let mut s = CouchStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest_plans", "hstest_plans");
+        a_plan_names_its_index(&mut s, &c).await;
+        couch_db(&cfg, reqwest::Method::DELETE, "hstest_plans").await;
     });
 }

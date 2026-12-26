@@ -11,6 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Fixed: Editor - Ctrl+click, Go to Declaration, References, Show Usages, Go to Implementation and Go to Type Declaration did nothing and said nothing while the language server was still starting; a toast now says it is still starting (BUG-0182)
 - Changed: Editor - with the Log Level at Debug, every request, response and event of a debug session is written to the log by its name, sequence number, thread and reason, never its values, so a stop nobody asked for can be told from a step that was sent (CR-0124)
 
 ## 0.184.0 — 2026-12-25

@@ -76,6 +76,9 @@ pub enum LspAction {
         enc: Encoding,
     },
     Toast(ToastLevel, String),
+    /// Something was asked of this server before it was ready
+    /// (BUG-0182): the user is told to wait.
+    Starting(String),
     /// The Java server answered a request for a debug session
     /// (FEAT-0193): where its debug server listens and what to launch,
     /// or why not, as a sentence for the user.
@@ -836,6 +839,23 @@ impl Lsp {
             .map(|s| s.client.clone())
     }
 
+    /// Tell the user that the server of `path` is still starting, when
+    /// it is: a go-to asked before then did nothing and said nothing
+    /// (BUG-0182). True when told.
+    fn tell_starting(&mut self, path: &Path) -> bool {
+        let Some(server) = self
+            .docs
+            .get(path)
+            .and_then(|d| self.servers.get(&d.server))
+            .filter(|srv| is_starting(srv))
+            .map(|srv| srv.spec.id.clone())
+        else {
+            return false;
+        };
+        self.actions.push(LspAction::Starting(server));
+        true
+    }
+
     fn position(buf: &Buffer, at: usize, enc: Encoding) -> Position {
         let (l, c) = buf.char_to_line_col(at);
         text::position_from_line_col(&BufLines(buf).line(l), l, c, enc)
@@ -1592,6 +1612,7 @@ impl Lsp {
     fn ask_definition(&mut self, path: &Path, buf: &Buffer, at: usize, click: bool) {
         self.flush(path, buf);
         let Some(client) = self.client_for(path) else {
+            self.tell_starting(path);
             return;
         };
         if !client.capabilities().definition {
@@ -1625,7 +1646,7 @@ impl Lsp {
     fn ask_references(&mut self, path: &Path, buf: &Buffer, at: usize, popup: bool) -> bool {
         self.flush(path, buf);
         let Some(client) = self.client_for(path) else {
-            return false;
+            return self.tell_starting(path);
         };
         if !client.capabilities().references {
             return false;
@@ -1650,7 +1671,7 @@ impl Lsp {
     pub fn request_target(&mut self, what: Target, path: &Path, buf: &Buffer, at: usize) -> bool {
         self.flush(path, buf);
         let Some(client) = self.client_for(path) else {
-            return false;
+            return self.tell_starting(path);
         };
         let caps = client.capabilities();
         let able = match what {
@@ -3081,6 +3102,12 @@ fn jdk_unreadable(message: &str) -> bool {
         || message.contains("Unbound classpath container: 'JRE System Library")
 }
 
+/// A server that was started, has not failed and has not said it is
+/// ready: what is asked of it now has to wait (BUG-0182).
+fn is_starting(srv: &Server) -> bool {
+    !srv.ready && srv.error.is_none()
+}
+
 fn is_subsequence(needle: &str, hay: &str) -> bool {
     let mut it = hay.chars();
     needle.chars().all(|c| it.any(|h| h == c))
@@ -3150,6 +3177,51 @@ fn markdown(ui: &mut egui::Ui, theme: &Theme, text: &str, font_size: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0182: a go-to asked while the server was starting did nothing
+    /// and said nothing. A server that is neither ready nor failed is one
+    /// to wait for; a failed one has its own message in the status bar.
+    #[test]
+    fn a_server_that_is_starting_is_one_to_wait_for() {
+        let (_server_reads, client_writes) = std::io::pipe().unwrap();
+        let (client_reads, _server_writes) = std::io::pipe().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut srv = Server {
+            client: Client::from_streams(
+                "fake",
+                client_reads,
+                client_writes,
+                None,
+                Path::new("."),
+                None,
+                tx,
+                Arc::new(|| {}),
+            ),
+            spec: Resolved {
+                language: "java".into(),
+                language_id: "java".into(),
+                id: "jdtls".into(),
+                command: "jdtls".into(),
+                args: Vec::new(),
+                install: String::new(),
+                install_command: String::new(),
+                install_url: String::new(),
+                path: None,
+            },
+            rx,
+            ready: false,
+            error: None,
+            progress: BTreeMap::new(),
+            debug_plugin: false,
+            jdk_warned: false,
+        };
+        assert!(is_starting(&srv));
+        srv.error = Some("exited".into());
+        assert!(!is_starting(&srv));
+        srv.error = None;
+        srv.ready = true;
+        assert!(!is_starting(&srv));
+    }
 
     /// BUG-0081: the status segment asked for the server on every frame,
     /// and every answer searched PATH. One search serves five seconds.

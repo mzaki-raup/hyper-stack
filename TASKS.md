@@ -150,11 +150,29 @@ Refs: BUG-0003
 ### Latest Registered Task
 
 ```
-Version : v0.24.7
+Version : v0.24.8
 Features : FEAT-0197
-Bugs : BUG-0181
+Bugs : BUG-0182
 Change Request : CR-0124
 ```
+
+---
+
+## v0.24.8 — In-Progress
+
+> The owner, 2026-12-26: "Why is in editor, ctrl+click does nothing in earlier open the apps, but its working after a few minutes?", then "Add the message".
+
+### BUG-0182 · Editor: Ctrl+click does nothing, and says nothing, while the language server is still starting
+- **State:** In-Progress · **Spec:** docs/tools/editor.md §11
+- **Branch:** batch/v0.24.8
+- **Source:** the owner, 2026-12-26: Ctrl+click did nothing for the first minutes after the app opened, and worked later
+- **Cause:** a go-to is only sent to a server that has said it is ready (`Lsp::client_for`); before that the request returned without a word. A Java server takes from half a minute to minutes to start on a real project
+- **Scope:** F12, Ctrl+click, Ctrl+Alt+click, References, Show Usages, Go to Implementation and Go to Type Declaration, asked of a file whose server was started and is neither ready nor failed (`lsp::is_starting`), show an Info toast naming the server (`editor-lsp-wait`). The three that already said "not available for this file" say this instead
+- **Assumed:** the request is not kept and sent when the server is ready - the user asks again; rename, format, hover and completion are unchanged; a server that is ready but still indexing answers as before
+- [ ] Test: `a_server_that_is_starting_is_one_to_wait_for`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App:
+- [ ] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
 
 ---
 

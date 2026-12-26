@@ -467,6 +467,12 @@ an LSP client (`hs-lsp`, ADR-023) and the user installs the servers.
   another project goes to that project's tab). F2 renames the symbol
   across the project: open files are edited in place, other files are
   rewritten on disk. Shift+Alt+F formats the document through the server.
+  **While the server is still starting** (BUG-0182) a go-to - F12,
+  Ctrl+click, Ctrl+Alt+click, References, Show Usages, Go to
+  Implementation, Go to Type Declaration - shows the toast "<server> is
+  still starting. Try again when the status bar shows it is ready." and
+  nothing else; a server that failed has its own message in the status
+  bar, and no toast.
 - **Installing a server**: when the language has a known server that is
   not on `PATH`, the status bar and Settings → Editor → Language Servers
   show an **Install** button. It opens a terminal tab and runs the

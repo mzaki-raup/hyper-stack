@@ -5496,6 +5496,12 @@ impl EditorTool {
                     }
                 }
                 lsp::LspAction::Toast(level, text) => cx.toast(level, text),
+                lsp::LspAction::Starting(server) => cx.toast(
+                    ToastLevel::Info,
+                    cx.services
+                        .i18n
+                        .t_args("editor-lsp-wait", &[("server", &server)]),
+                ),
                 lsp::LspAction::JavaDebug(result) => self
                     .debug
                     .java_session(cx.services, result.map(|l| (l.port, l.arguments))),

@@ -160,7 +160,7 @@ requests, issues and CI status) and M (ELK) are pending.
 - [x] Git: log graph, blame, file history, merge/rebase/cherry-pick/tags, conflict resolution — the Git activity, 2026-10-29/30 (revert pending)
 - [ ] SSH: port-forward manager UI, broadcast input, server monitor widget, saved commands — all but saved commands done in depth phase E (2026-10-30); forwards take a name (FEAT-0098)
 - [x] S3: object metadata/tags/versions, sync with dry run, policy/CORS viewer — depth phase F (2026-10-30)
-- [ ] Shell: cross-tool drag and drop, global search, optional installed mode (per-user data folder) for people who prefer it
+- [ ] Shell: cross-tool drag and drop, global search (task batch v0.28.0, filed 2026-12-26). Installed mode (a per-user data folder by choice) is dropped: the app stays portable, with ADR-017's fallback as it is (owner, 2026-12-26)
 - [ ] Delivery: Linux x64 release built on the Windows runner with `cargo-zigbuild`, beta channel from a `beta` branch, mirror `source` setting for managed networks
 - [ ] Devtools: network tools, process/port viewer, snippet manager, `.env` editor, scratchpad, SQL formatter, fake data — network tools, the port viewer, snippets and the `.env` editor in depth phase G (2026-10-30); the scratchpad is its own activity with folders (phase O); SQL formatter and fake data pending
 
@@ -171,7 +171,7 @@ requests, issues and CI status) and M (ELK) are pending.
 - [x] SQL: ER diagram, DDL generator, schema compare, data compare, ClickHouse/DuckDB — depth phase H (2026-10-31) and FEAT-0068 (2026-11-01)
 - [ ] NoSQL: Cassandra/ScyllaDB (CQL), Firestore/Cosmos/Neo4j evaluation
 - [ ] Git forge integration: project listing, clone and avatars done (Git activity phase 4, 2026-10-29); a tab per host with its repositories and the Files view (FEAT-0100 to FEAT-0102, 2026-11-05); PRs, issues and CI status built 2026-12-03 (depth phase J, FEAT-0162 to FEAT-0166), on-screen checks of the row menus open
-- [ ] Plugin API (WASM via `wasmtime`): devtools utilities and importers first
+- [ ] Plugin API (WASM via `wasmtime`): devtools utilities and importers first - deferred (owner, 2026-12-26); VS Code extensions in the Editor likewise
 - [ ] Detachable tabs (multiple viewports), session audit log, presentation mode
 - [x] Optional AI assistant (bring your own service) in the editor (ADR-019); review-only assistant with Insert in Terminal, SSH, SQL, S3, API client and Graphics (2026-10-15)
 - [x] Graphics tool (`tool-graphics`) and embedded Browser (`tool-browser`, WebView2 on Windows) — owner's requests, 2026-10-15

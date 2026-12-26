@@ -51,6 +51,48 @@ struct State {
     maximize_seen: bool,
 }
 
+/// FEAT-0198: while a maximized tab is snipped its row shows that tab
+/// alone, and the others again afterwards.
+#[test]
+fn a_maximized_tab_being_snipped_is_alone_in_its_row() {
+    let theme = Theme::dark();
+    let labels = labels();
+    let tabs: Vec<T> = (1..=3)
+        .map(|i| T {
+            id: i,
+            title: format!("Tab {i}"),
+            pinned: false,
+        })
+        .collect();
+    let mut harness = Harness::new_ui_state(
+        |ui, state: &mut State| {
+            ui.set_width(700.0);
+            hs_ui::tabs::set_snip_solo(ui.ctx(), state.new_tab_seen);
+            TabStrip {
+                theme: &theme,
+                min_width: 140.0,
+                gap: 4.0,
+                active: Some(2),
+                labels: &labels,
+                compact: true,
+                show_new_tab: true,
+                height: None,
+                maximize: Some(true),
+            }
+            .show(ui, &tabs);
+        },
+        State::default(),
+    );
+    harness.run();
+    assert!(harness.query_by_label("Tab 1").is_some());
+    harness.state_mut().new_tab_seen = true;
+    harness.run();
+    assert!(harness.query_by_label("Tab 2").is_some());
+    assert!(harness.query_by_label("Tab 1").is_none());
+    assert!(harness.query_by_label("Tab 3").is_none());
+    assert!(harness.query_by_label("New tab").is_none());
+}
+
 /// FEAT-0198: an inner strip offers Maximize in a tab's menu; the
 /// window's own strip, whose tabs cannot be maximized, does not.
 #[test]

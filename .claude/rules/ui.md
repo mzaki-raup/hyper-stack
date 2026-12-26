@@ -370,11 +370,16 @@ look for it in `crates/hs-ui/src/` first.
   queries, the Browser's pages, a Git host's repositories) is a
   `TabStrip` with `maximize` set: a double-click on it, or Maximize Tab
   in a tab's menu, leaves only the title bar's logo, Snip, Read Aloud
-  and Restore, the two rows of tabs and the tab's content. The tool
+  and Restore, the row of inner tabs and the tab's content; the
+  row of main tabs is left out too. The tool
   leaves its own columns, bars and foot panels out while
   `hs_ui::tabs::maximized` is true, and says it has inner tabs in
   `Tool::inner_tabs`. A main tab is never maximized, and an activity
   without inner tabs has no maximize (owner, 2026-12-26) (FEAT-0198).
+  A tab with inner tabs has Snip Work Pane in the camera menu,
+  maximized or not: the tab in front and its work, with the other open
+  inner tabs left out of the row for the picture; Snip This Tab shows
+  the row as it looks.
 - **Scope of these rules:** every rule here applies to every pane,
   component, row, table and activity, not only the one it was found in.
   When the owner states a UI rule for one place that applies broadly, it

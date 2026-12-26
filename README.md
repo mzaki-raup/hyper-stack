@@ -925,6 +925,15 @@ opens in your browser: code with its highlighting, the Markdown preview,
 a query with its result table, a console screen, an S3 listing, a request
 with its response, a picture.
 
+An **inner tab** - an Editor file, a Database query, a Browser page, a
+Git host's repository - can be **maximized to the window**: double-click
+it, choose Maximize Tab in its menu or press Ctrl+Alt+F11. Only the logo,
+Snip, Read Aloud and a Restore button stay in the title bar, over the row
+of inner tabs and the tab's content; Restore, the same double-click or
+the shortcut brings the window back. On such a tab the camera menu also
+has **Snip Work Pane** (Ctrl+Alt+Shift+S), which takes the tab in front
+and its work with the other open inner tabs left out of the picture.
+
 **Appearance** offers 29 colour schemes, each checked for readable
 contrast: HyperStack Dark and Light, Ayu, Catppuccin (Mocha, Macchiato,
 Latte), Dracula, Everforest, GitHub, Gruvbox, Kanagawa, Material

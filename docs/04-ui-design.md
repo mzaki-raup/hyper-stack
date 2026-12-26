@@ -372,10 +372,12 @@ bar, cannot, and an activity without inner tabs has no maximize.
   `view.maximize_tab`).
 - **What stays:** the window's own title bar; the HyperStack bar with
   the logo and name, **Snip**, **Read Aloud** (when it is on in Settings)
-  and a **Restore** button beside them; the row of main tabs; the row of
+  and a **Restore** button beside them; the row of
   inner tabs; the content of the inner tab in front - for a query its
   editor and its results, for a Markdown file its preview.
-- **What is left out:** the Workspace and Environment pickers, Quick
+- **What is left out:** the row of main tabs under the bar (owner,
+  2026-12-26: "when maximize sub tab, hide the main outer tab row"), so
+  another main tab is reached by restoring first; the Workspace and Environment pickers, Quick
   Open, the bell, the vault lock and Settings in the bar; the
   environment banner; the activity rail; the sidebar; the header band
   and the toolbar; the status bar; the bottom dock; and the activity's
@@ -386,9 +388,17 @@ bar, cannot, and an activity without inner tabs has no maximize.
   Window** in the menu, or the shortcut. Going to a tab that shows no
   inner tabs - an activity's home, another activity - restores the
   window by itself. Maximized is not kept across a restart.
-- **Snip** works as before: Snip Tab takes the pane, which is now the
-  inner tabs and the content alone, and Snip Window the window as it
-  looks.
+- **Snip:** on a tab that shows inner tabs, maximized or not (owner,
+  2026-12-26: "Add this to when non-maximize snip too"), the camera
+  menu has a third entry, **Snip Work Pane** (Ctrl+Alt+Shift+S, `snip.pane`): the tab in front -
+  its own tab in the row, and its work - with the other open tabs and
+  the add button left out of the row for the picture. **Snip This Tab**
+  takes the pane as it looks, the other tabs' tabs with it, and Snip the
+  Window the window (owner, 2026-12-26: "the new snip maybe can rename
+  to snip workpane. It will hide the tab of other open tab. If Snip the
+  tab, it will snip current tab's tab with workpane and with other
+  tab's tab"). `TabStrip` draws the one tab while
+  `hs_ui::tabs::snip_solo` is set.
 - Tools read `hs_ui::tabs::maximized(ctx)` and say they have inner tabs
   through `Tool::inner_tabs`; the strip is `TabStrip::maximize`.
 - **Not maximized:** the rows of view switches other activities draw
@@ -654,6 +664,7 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Ctrl+B | toggle sidebar |
 | Ctrl+J | toggle bottom dock |
 | Ctrl+Alt+F11 | maximize the inner tab in front to the window, or restore the window (§2.6) |
+| Ctrl+Alt+Shift+S | Snip Work Pane: the pane of a tab with inner tabs, without the other open inner tabs (§2.6) |
 | Ctrl+` | quick terminal in dock |
 | Ctrl+Shift+E | switch environment |
 | Ctrl+, | settings |

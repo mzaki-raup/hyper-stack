@@ -461,6 +461,7 @@ home-key-dock = Dock
 home-key-settings = Settings
 sidebar = Sidebar
 snip-tab = Snip This Tab
+snip-pane = Snip Work Pane
 snip-window = Snip the Window
 snip-tip = Snip the tab or the window as a picture, or print the tab's content from your browser.
 snip-saved = Picture saved to { $path } and copied to the clipboard.

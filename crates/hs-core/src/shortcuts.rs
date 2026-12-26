@@ -284,6 +284,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("zoom.in", "Ctrl+="),
     ("zoom.out", "Ctrl+-"),
     ("snip.tab", "Ctrl+Alt+S"),
+    ("snip.pane", "Ctrl+Alt+Shift+S"),
     ("print.tab", "Ctrl+Alt+P"),
     // Search Everywhere also opens on Shift, Shift ([`DoubleTap`]), which
     // a combo cannot say.

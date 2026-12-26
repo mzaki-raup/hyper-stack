@@ -379,7 +379,7 @@ pub struct HyperStackApp {
     dock_open: bool,
     sidebar_open: bool,
     /// An inner tab has the window (FEAT-0198): the title bar keeps the
-    /// logo, Snip, Read Aloud and Restore; the two rows of tabs and the
+    /// logo, Snip, Read Aloud and Restore; the row of inner tabs and the
     /// tab's content are drawn, and nothing else. Not kept across a
     /// restart.
     maximized: bool,
@@ -462,7 +462,7 @@ pub struct HyperStackApp {
     /// few seconds rather than every frame.
     thumb_at: Option<f64>,
     /// A screenshot was requested; crop to the tab (`false`) or keep the window.
-    snip: Option<bool>,
+    snip: Option<Snip>,
 }
 
 impl HyperStackApp {
@@ -1678,7 +1678,9 @@ impl HyperStackApp {
             "app.settings" => self.open_settings(None),
             "home.show" => self.select_group("home"),
             "tts.stop" => self.tts.stop(),
-            "snip.tab" | "snip.window" => self.request_snip(action == "snip.window"),
+            "snip.tab" => self.request_snip(Snip::Tab),
+            "snip.window" => self.request_snip(Snip::Window),
+            "snip.pane" => self.request_snip(Snip::Pane),
             "print.tab" => self.print_active(),
             "settings:connections" => self.open_settings(Some(settings_ui::Page::Connections)),
             "settings:containers" => self.open_settings(Some(settings_ui::Page::Containers)),
@@ -4680,8 +4682,8 @@ impl HyperStackApp {
     /// Snip: ask for a screenshot; `finish_snip` crops and delivers it on
     /// the next frame. Mandatory tabs have nothing worth snipping but
     /// snip fine anyway.
-    fn request_snip(&mut self, whole_window: bool) {
-        self.snip = Some(whole_window);
+    fn request_snip(&mut self, what: Snip) {
+        self.snip = Some(what);
     }
 
     fn finish_snip(&mut self, ctx: &egui::Context) {
@@ -4693,10 +4695,10 @@ impl HyperStackApp {
         });
         let got_shot = shot.is_some();
         if let Some(image) = shot
-            && let Some(whole) = self.snip.take()
+            && let Some(what) = self.snip.take()
         {
             let ppp = ctx.pixels_per_point();
-            let cropped = if whole || self.main_rect == egui::Rect::NOTHING {
+            let cropped = if what == Snip::Window || self.main_rect == egui::Rect::NOTHING {
                 (*image).clone()
             } else {
                 // Same clamping as a thumbnail: the rectangle can reach
@@ -4792,7 +4794,22 @@ impl HyperStackApp {
                 ))
                 .clicked()
             {
-                self.request_snip(false);
+                self.request_snip(Snip::Tab);
+                ui.close();
+            }
+            // A tab with inner tabs can be snipped with the other open
+            // tabs left out of its row, maximized or not (FEAT-0198).
+            if self.can_maximize()
+                && ui
+                    .button(format!(
+                        "{} {}{}",
+                        hs_ui::icons::ph::FRAME_CORNERS,
+                        s.t("snip-pane"),
+                        key("snip.pane")
+                    ))
+                    .clicked()
+            {
+                self.request_snip(Snip::Pane);
                 ui.close();
             }
             if ui
@@ -4803,7 +4820,7 @@ impl HyperStackApp {
                 ))
                 .clicked()
             {
-                self.request_snip(true);
+                self.request_snip(Snip::Window);
                 ui.close();
             }
             ui.separator();
@@ -5222,16 +5239,19 @@ impl eframe::App for HyperStackApp {
         }
         let maximized = self.maximized;
         hs_ui::tabs::set_maximized(ctx, maximized);
+        hs_ui::tabs::set_snip_solo(ctx, snip_solo(self.snip));
         egui::Panel::top("hs-top")
             .exact_size(TOP_BAR_HEIGHT)
             .resizable(false)
             .show(root, |ui| self.top_bar(ui));
-        egui::Panel::top("hs-tabs")
-            .resizable(false)
-            .show(root, |ui| {
-                ui.add_space(4.0);
-                self.tab_strip(ui);
-            });
+        if !maximized {
+            egui::Panel::top("hs-tabs")
+                .resizable(false)
+                .show(root, |ui| {
+                    ui.add_space(4.0);
+                    self.tab_strip(ui);
+                });
+        }
         // The banner is the window's, so it stays full width. The
         // toolbar belongs to the **tab**, so it is declared after the
         // rail and the sidebar and takes only what they leave - the work
@@ -6409,6 +6429,26 @@ fn shows_saved_item(shown: &str, deleted: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
+/// What a snip takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Snip {
+    /// The tab's pane as it looks.
+    Tab,
+    /// The whole window.
+    Window,
+    /// The work pane of an inner tab: the pane, with the other open
+    /// tabs left out of its row (FEAT-0198).
+    Pane,
+}
+
+/// Whether the inner tabs draw the tab in front alone this frame: Snip
+/// Work Pane is taking the picture, which is that tab and its work
+/// without the other open tabs, maximized or not (FEAT-0198). Snip This
+/// Tab and Snip the Window show the row as it looks.
+fn snip_solo(snip: Option<Snip>) -> bool {
+    snip == Some(Snip::Pane)
+}
+
 /// What Maximize Tab does (FEAT-0198): an inner tab takes the window only
 /// where the tab in front shows inner tabs, and the window is given back
 /// from anywhere. `None` when there is nothing to maximize.
@@ -6423,9 +6463,20 @@ fn toggled_maximize(maximized: bool, inner_tabs: bool) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::{
-        loading_text, logo_bytes, next_on_rail, notification_popup_should_close, rail_order,
-        shows_saved_item, toggled_maximize,
+        Snip, loading_text, logo_bytes, next_on_rail, notification_popup_should_close, rail_order,
+        shows_saved_item, snip_solo, toggled_maximize,
     };
+
+    /// FEAT-0198: Snip Work Pane hides the other tabs; Snip This Tab
+    /// and a snip of the window do not, and nothing is hidden while no
+    /// picture is being taken.
+    #[test]
+    fn only_snip_work_pane_hides_the_other_tabs() {
+        assert!(snip_solo(Some(Snip::Pane)));
+        assert!(!snip_solo(Some(Snip::Tab)));
+        assert!(!snip_solo(Some(Snip::Window)));
+        assert!(!snip_solo(None));
+    }
 
     /// FEAT-0198: only an inner tab is maximized - a main tab of an
     /// activity without inner tabs is not - and Restore always works.
@@ -6447,7 +6498,14 @@ mod tests {
             "hs_ui::tabs::set_maximized(ctx, maximized);",
             "fn top_bar(",
         );
-        for panel in ["hs-banner", "hs-rail", "hs-toolbar", "hs-status", "hs-dock"] {
+        for panel in [
+            "hs-tabs",
+            "hs-banner",
+            "hs-rail",
+            "hs-toolbar",
+            "hs-status",
+            "hs-dock",
+        ] {
             let at = frame
                 .find(&format!("(\"{panel}\")"))
                 .unwrap_or_else(|| panic!("{panel} is drawn in the frame"));

@@ -387,6 +387,20 @@ pub fn maximize_label(s: &hs_core::Services, ctx: &egui::Context) -> String {
     }
 }
 
+/// Whether an inner tab's work pane is being snipped: its row then shows
+/// the tab in front alone, so the picture is that tab and its work
+/// without the other open tabs (FEAT-0198). The shell sets it for the
+/// frames the picture is taken in.
+pub fn snip_solo(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(egui::Id::new("hs-tab-snip-solo")))
+        .unwrap_or(false)
+}
+
+/// The shell's side of [`snip_solo`].
+pub fn set_snip_solo(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("hs-tab-snip-solo"), on));
+}
+
 /// The shell's side of [`maximized`].
 pub fn set_maximized(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("hs-tab-maximized"), on));
@@ -479,6 +493,20 @@ impl TabStrip<'_> {
     }
 
     pub fn show<T: TabItem>(&self, ui: &mut egui::Ui, tabs: &[T]) -> TabStripResponse {
+        // An inner tab whose work pane is being snipped is drawn alone
+        // in its row, for the frames the picture is taken in
+        // (FEAT-0198), maximized or not.
+        if self.maximize.is_some()
+            && (tabs.len() > 1 || self.show_new_tab)
+            && snip_solo(ui.ctx())
+            && let Some(i) = tabs.iter().position(|t| Some(t.id()) == self.active)
+        {
+            return TabStrip {
+                show_new_tab: false,
+                ..*self
+            }
+            .show(ui, &tabs[i..=i]);
+        }
         let mut resp = TabStripResponse::default();
         let full_width = ui.available_width();
         let layout_width = (full_width - STRIP_RIGHT_PAD).max(1.0);

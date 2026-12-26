@@ -278,7 +278,6 @@ fn writes(method: &str) -> bool {
 pub async fn run(
     s: &Services,
     input: &Input,
-    client: &reqwest::Client,
     cancel: &CancellationToken,
     live: &Shared,
     progress: &(dyn Fn(f32) + Send + Sync),
@@ -382,7 +381,7 @@ pub async fn run(
                                 report.cancelled = true;
                                 break 'run;
                             }
-                            r = send::send(client, &prepared) => r,
+                            r = send::send_prepared(&prepared) => r,
                         };
                         match sent {
                             Err(e) => row.error = e,

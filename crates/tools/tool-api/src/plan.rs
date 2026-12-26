@@ -9,8 +9,9 @@ use std::collections::HashMap;
 use hs_core::Services;
 
 use crate::assertions;
+use crate::client::{self, ClientSpec, ProxySpec};
 use crate::model::{
-    Auth, AuthKind, BodyKind, Collection, Folder, Globals, Kv, PackageLibrary, Request,
+    Auth, AuthKind, BodyKind, Collection, Folder, Globals, Kv, PackageLibrary, ProxyChoice, Request,
 };
 use crate::script::{self, Change, Scopes, TestResult};
 use crate::send::{self, BodyData, Exchange, Prepared};
@@ -359,6 +360,7 @@ impl Plan<'_> {
                 }
             }
         };
+        let client = client_spec(s, &req, scopes, &mut missing)?;
         if !missing.is_empty() {
             missing.sort();
             missing.dedup();
@@ -366,6 +368,10 @@ impl Plan<'_> {
                 .i18n
                 .t_args("api-missing-vars", &[("names", &missing.join(", "))]));
         }
+        // A proxy that cannot be used stops the send here, with the reason.
+        client::shared()
+            .get(&client)
+            .map_err(|e| s.i18n.t_args(e.key(), &[("detail", e.detail())]))?;
         Ok((
             Prepared {
                 method: req.method.clone(),
@@ -374,10 +380,69 @@ impl Plan<'_> {
                 body,
                 timeout_secs: 60,
                 auth: dynamic,
+                client,
             },
             changes,
         ))
     }
+}
+
+/// What the client that sends `req` is built with: the request's own
+/// proxy when its Settings tab names one, else Settings → API Client's.
+/// A stored password is read from the vault here, and a locked vault is
+/// an error: the request is never sent without the password it was given.
+pub(crate) fn client_spec(
+    s: &Services,
+    req: &Request,
+    scopes: &Scopes,
+    missing: &mut Vec<String>,
+) -> Result<ClientSpec, String> {
+    use hs_core::settings::ProxyMode;
+    let proxy = match req.settings.proxy {
+        ProxyChoice::None => ProxySpec::None,
+        ProxyChoice::Custom => {
+            let url = resolve(s, scopes, req.settings.proxy_url.trim(), missing);
+            if url.is_empty() {
+                return Err(s.t("api-proxy-no-url"));
+            }
+            ProxySpec::Custom {
+                url,
+                user: String::new(),
+                password: String::new(),
+                no_proxy: String::new(),
+            }
+        }
+        ProxyChoice::Inherit => {
+            let set = s.settings.read().api.proxy.clone();
+            match set.mode {
+                ProxyMode::System => ProxySpec::System,
+                ProxyMode::None => ProxySpec::None,
+                ProxyMode::Custom => {
+                    if set.url.trim().is_empty() {
+                        return Err(s.t("api-proxy-no-url"));
+                    }
+                    let password = match hs_core::secrets::SecretRef::parse(&set.password) {
+                        None => String::new(),
+                        Some(_) if s.secrets.is_locked() => {
+                            return Err(s.t("api-proxy-vault-locked"));
+                        }
+                        Some(r) => s
+                            .secrets
+                            .get(&r)
+                            .map(|v| secrecy::ExposeSecret::expose_secret(&v).to_string())
+                            .map_err(|e| e.to_string())?,
+                    };
+                    ProxySpec::Custom {
+                        url: set.url.trim().to_string(),
+                        user: set.user.trim().to_string(),
+                        password,
+                        no_proxy: set.no_proxy,
+                    }
+                }
+            }
+        }
+    };
+    Ok(ClientSpec { proxy })
 }
 
 /// The variables a send starts from: the globals, the collection's own

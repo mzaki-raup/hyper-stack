@@ -31,6 +31,7 @@ pub struct Settings {
     pub etl: Etl,
     pub email: Email,
     pub scratchpad: Scratchpad,
+    pub api: Api,
 }
 
 /// A container registry and how to sign in to it.
@@ -140,6 +141,40 @@ impl Default for Idm {
             timeout_secs: 15,
         }
     }
+}
+
+/// Settings → API Client (docs/tools/api-client.md, the proxy addendum).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Api {
+    pub proxy: ApiProxy,
+}
+
+/// Which proxy the API Client's requests go through.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    /// The operating system's, or the `HTTP_PROXY` family of variables.
+    #[default]
+    System,
+    /// Straight to the host, whatever the system says.
+    None,
+    /// The one named here.
+    Custom,
+}
+
+/// The API Client's proxy. `password` is a `secret:<ulid>`, never the
+/// password itself.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ApiProxy {
+    pub mode: ProxyMode,
+    /// `http://host:port` or `https://host:port`.
+    pub url: String,
+    pub user: String,
+    pub password: String,
+    /// Hosts reached directly, separated by commas.
+    pub no_proxy: String,
 }
 
 /// The Scratchpad's own settings (docs/tools/scratchpad.md §3).
@@ -709,6 +744,7 @@ impl Default for Settings {
             etl: Etl::default(),
             email: Email::default(),
             scratchpad: Scratchpad::default(),
+            api: Api::default(),
         }
     }
 }

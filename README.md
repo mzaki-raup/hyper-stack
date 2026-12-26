@@ -792,6 +792,8 @@ collection keeps its own filter, and a read in flight can be cancelled
 | **Variable tooltips** - hover a `{{variable}}` in the endpoint to see its value, or that it is not set | **Open Here** - the dashboard's cards for the open tabs, each with the tab's icon and the request's method in its colour |
 | ![Assertions](docs/screenshots/api-assertions.png) | ![Collection runner](docs/screenshots/api-runner.png) |
 | **Assertions** - checks on the response without a script: the status, a header, a JSON path, the body, the time or the size, compared with an expected value; the results are in the Tests tab with the scripts' own | **Collection runner** - Run… on a collection or folder sends its requests in order, each with its scripts and assertions: iterations, a delay, a CSV or JSON data file whose rows become variables, stop on the first failure, cancel at any time. Results fill a table with the picked request's tests, console and response beside it; every run's report is kept under the workspace's `reports/`, opens again from Past Runs and exports as an HTML page |
+| ![API Client proxy settings](docs/screenshots/api-proxy.png) | |
+| **Proxy** - Settings → API Client chooses the proxy every request goes through: the system's, none, or one of your own with a user, a password kept in the vault and a list of hosts that are reached directly. A request's Settings tab can choose another proxy, or none, for itself | |
 
 Collections are JSON files in the workspace; variables resolve through the
 collection, the active environment (vault secrets only when sending) and

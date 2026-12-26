@@ -517,15 +517,16 @@ Change Request : CR-0125
 
 ### FEAT-0201 · API: a proxy, for the app and per request
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §4, §14 · docs/05-data-model-and-storage.md
+- **State:** Completed · **Spec:** docs/tools/api-client.md §4, §14 · docs/05-data-model-and-storage.md
 - **Branch:** batch/v0.25.0
 - **Scope:** Settings → API Client → Proxy: none, the system's, or a URL with an optional user and a password in the vault, and a No Proxy list; a request's Settings tab can override it. The send path stops using the one shared client and builds (and caches) a client per combination of proxy, cookie and certificate settings, which FEAT-0202 and FEAT-0203 then use.
-- [ ] Spec first: the settings, the override, what the cache keys on
-- [ ] The client cache in the send path, the settings rows (`form::field_grid`, `secret_field`), the request override
-- [ ] Test: a request through a local proxy over a real socket reaches it and carries its credentials; a host on the No Proxy list does not; the password is not in the data folder (grep); two requests with the same settings share a client
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a local proxy: on, off, per request; the Settings card through *Checking a screen*
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the settings, the override, what the cache keys on — 2026-12-26: the addendum "the proxy and the client cache" in docs/tools/api-client.md; docs/05's addendum for `[api.proxy]` and a request's `settings`
+- [x] The client cache in the send path, the settings rows (`form::field_grid`, `secret_field`), the request override — `tool_api::client` (`ClientSpec`, `Clients`, sixteen kept), `plan::client_spec`, `send::send_prepared`; `hs_core::settings::Api`; Settings → API Client (a new page) and the request's Settings tab; the password is listed and editable under Settings → Security → Credentials
+- [x] Test: a request through a local proxy over a real socket reaches it and carries its credentials; a host on the No Proxy list does not; the password is not in the data folder (grep); two requests with the same settings share a client — 4 socket tests in `crates/hyperstack/src/api_runner_tests.rs` (those, a request's own choice both ways, and a proxy that cannot be used: a locked vault, a SOCKS address, no address); 4 unit tests in `client::tests` (shared client, the cache's bound, the error and the printed spec without the password); 1 in `credentials::tests`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-26, with `--locked`, all exit 0. Clippy failed the first run on `large_enum_variant` (a request grew past the gap it allows beside a folder); `Item` has a scoped allow with its reason, and fmt and clippy ran again, exit 0. Tests, deny, the build and the self-test passed on the run before that one attribute
+- [x] App: `--data-dir` on a scratch folder — a local proxy: on, off, per request; the Settings card through *Checking a screen* — 2026-12-26, debug build, a script proxy and a script server on the loopback address: Settings → API Client set to Custom with a URL, a user and a password stored in the vault (the row then reads Stored in the Vault with Remove; `settings.toml` holds the `secret:` reference; Security → Credentials lists it as API Client · Proxy); Login sent through the proxy with credentials (the proxy's log, and the response's remote address is the proxy's); the request's Settings tab set to No Proxy went straight to the server, and the tab wears its dot; This Proxy with a SOCKS address was refused with the sentence, nothing sent; the password and its Basic form are in no file of the data folder. The card: labels in one column, controls at one x, hints under their rows. **Not checked in the app** (tests only): Proxy set to None, the No Proxy list, a locked vault, Remove, a narrow window (the window's minimum is 1720 wide)
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS — spec (the addendum, §0, §4), docs/05, README (text and `api-proxy.png`), CHANGELOG, CHECKLIST; no GOTCHAS entry
+- **Notes:** the spec's §5 and §14 put the proxy on an `api` connection profile; there are none yet, so it is a setting of the app and a choice of the request, and the addendum says so. SOCKS proxies are not built: reqwest's `socks` feature brings a crate that is not in the tree. The request's own proxy takes no password field: its URL takes `{{variables}}`, so a secret variable carries one.
 
 ### FEAT-0202 · API: the cookie jar
 

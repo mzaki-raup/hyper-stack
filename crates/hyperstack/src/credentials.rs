@@ -248,6 +248,8 @@ fn vault_only(value: &str) -> Password {
 /// The id prefix of a row that is not a connection profile.
 pub const GIT: &str = "git:";
 pub const REGISTRY: &str = "registry:";
+/// The id of the API Client's proxy password, the one row of its kind.
+pub const API_PROXY: &str = "api-proxy";
 pub const AI: &str = "ai:";
 
 fn blank(id: String, name: String, kind: &str) -> Row {
@@ -470,12 +472,25 @@ pub fn accepts(kind: &str) -> bool {
 /// Every saved credential the services know of, for Settings → Security.
 pub fn rows(s: &hs_core::Services) -> Vec<Row> {
     let settings = s.settings.read();
-    rows_from(
+    let mut out = rows_from(
         s.connections.read().all(),
         s.git_credentials.read().all(),
         &settings.containers.registries,
         &settings.ai.providers,
-    )
+    );
+    out.extend(api_proxy_row(&settings.api.proxy, &s.t("settings-api")));
+    out
+}
+
+/// The API Client's proxy, when it keeps a password (Settings → API
+/// Client); `name` is that page's.
+pub fn api_proxy_row(proxy: &hs_core::settings::ApiProxy, name: &str) -> Option<Row> {
+    hs_core::secrets::SecretRef::parse(&proxy.password)?;
+    let mut r = blank(API_PROXY.to_string(), name.to_string(), "api-proxy");
+    r.host = proxy.url.clone();
+    r.user = proxy.user.clone();
+    r.password = Password::read(&proxy.password);
+    Some(r)
 }
 
 #[cfg(test)]
@@ -489,6 +504,25 @@ mod tests {
             fields: toml::from_str(table).expect("fixture parses"),
             ..Default::default()
         }
+    }
+
+    /// The API Client's proxy password is listed while one is stored,
+    /// and only then (FEAT-0201).
+    #[test]
+    fn the_api_proxy_is_listed_only_while_it_keeps_a_password() {
+        let mut proxy = hs_core::settings::ApiProxy {
+            url: "http://proxy.example:3128".into(),
+            user: "ada".into(),
+            ..Default::default()
+        };
+        assert!(api_proxy_row(&proxy, "API Client").is_none());
+        proxy.password = "secret:01DK".into();
+        let row = api_proxy_row(&proxy, "API Client").expect("a stored password is listed");
+        assert_eq!(row.id, API_PROXY);
+        assert_eq!(row.kind, "api-proxy");
+        assert_eq!(row.host, "http://proxy.example:3128");
+        assert_eq!(row.user, "ada");
+        assert!(matches!(row.password, Password::Vault(_)));
     }
 
     /// What `apply` writes, `row` reads back, for every kind that keeps a

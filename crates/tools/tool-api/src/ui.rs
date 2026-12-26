@@ -1761,6 +1761,8 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
 
 /// The Assertions tab's number among the request editor's tabs.
 const ASSERTIONS_TAB: usize = 6;
+/// The Settings tab's.
+const SETTINGS_TAB: usize = 7;
 
 /// The request's Assertions table (§8): what to check, how, and against
 /// what, run on the response with no script written.
@@ -1912,6 +1914,7 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
         ),
         usize::from(!t.request.docs.trim().is_empty()),
         t.request.assertions.iter().filter(|a| a.enabled).count(),
+        usize::from(!t.request.settings.is_default()),
     ];
     let labels = [
         (ph::SLIDERS_HORIZONTAL, "api-tab-params"),
@@ -1921,11 +1924,12 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
         (ph::CODE, "api-tab-scripts"),
         (ph::BOOK_OPEN, "api-tab-docs"),
         (ph::LIST_CHECKS, "api-tab-assertions"),
+        (ph::GEAR, "api-tab-settings"),
     ];
     hs_ui::toolbar::sub_strip(ui, |ui| {
         // Assertions sits beside Scripts; it is last in the lists because
         // the open tab is saved by its number, and Docs keeps its own.
-        for i in [0, 1, 2, 3, 4, ASSERTIONS_TAB, 5] {
+        for i in [0, 1, 2, 3, 4, ASSERTIONS_TAB, 5, SETTINGS_TAB] {
             let (icon, key) = &labels[i];
             let text = if counts[i] > 0 && matches!(i, 0 | 1 | ASSERTIONS_TAB) {
                 format!("{} ({})", s.t(key), counts[i])
@@ -1950,6 +1954,7 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
             3 => auth_tab(t, ui, s, theme),
             4 => scripts_tab(t, ui, s, theme),
             ASSERTIONS_TAB => assertions_tab(t, ui, s, theme),
+            SETTINGS_TAB => settings_tab(t, ui, s, theme),
             _ => {
                 ui.add(
                     egui::TextEdit::multiline(&mut t.request.docs)
@@ -1959,6 +1964,39 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
                 );
             }
         });
+}
+
+/// The request's Settings tab: what this request sets for itself over
+/// Settings → API Client. So far the proxy.
+fn settings_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+    use crate::model::ProxyChoice;
+    let set = &mut t.request.settings;
+    form::field_grid(ui, "api-request-settings", |ui| {
+        form::label(ui, &s.t("api-req-proxy"));
+        egui::ComboBox::from_id_salt("api-req-proxy")
+            .width(form::FIELD_MIN_WIDTH)
+            .selected_text(s.t(set.proxy.key()))
+            .show_ui(ui, |ui| {
+                for choice in ProxyChoice::ALL {
+                    form::selectable_value(ui, &mut set.proxy, choice, s.t(choice.key()));
+                }
+            });
+        ui.end_row();
+        if set.proxy == ProxyChoice::Custom {
+            form::label(ui, &s.t("api-req-proxy-url"));
+            form::text_field(ui, &mut set.proxy_url, "http://127.0.0.1:3128");
+            ui.end_row();
+        }
+        form::row_hint(
+            ui,
+            theme,
+            &s.t(match set.proxy {
+                ProxyChoice::Inherit => "api-req-proxy-inherit-hint",
+                ProxyChoice::None => "api-req-proxy-none-hint",
+                ProxyChoice::Custom => "api-req-proxy-custom-hint",
+            }),
+        );
+    });
 }
 
 fn body_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {

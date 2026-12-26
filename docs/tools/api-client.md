@@ -106,7 +106,7 @@ checks the grant, the Basic client credentials and the cache.
 
 Not yet: the OAuth 2 authorization-code flow and digest auth, `api`
 connections (§14), WebSocket/SSE/GraphQL/gRPC,
-cookie jar, proxies and client certificates, response diff,
+cookie jar and client certificates, response diff,
 `pm.sendRequest`.
 
 ## 1. Purpose
@@ -171,6 +171,7 @@ See the file format in [05-data-model-and-storage.md](../05-data-model-and-stora
   S3 signer - done), NTLM (P2), mTLS client cert per connection.
 - **Settings** per request: follow redirects, timeout, retries, SSL verify
   (flagged), HTTP version, proxy override, send cookies.
+  Built so far: the proxy override (FEAT-0201, see the addendum).
 - **Docs**: Markdown description rendered in a tab; used by export.
 
 ## 5. Sending
@@ -371,6 +372,41 @@ Importer fixtures for each format; URL/param/variable resolution tests;
 auth signers (SigV4 known-answer tests, digest RFC vectors); script sandbox
 limits; integration against a local `httpbin`-style test server; snapshot
 tests of the response viewer.
+
+## Addendum (2026-12-26): the proxy and the client cache (FEAT-0201)
+
+Built 2026-12-26. Replaces what §5 and §14 say of a client per `api`
+connection: there are no `api` connection profiles yet, so the proxy is
+a setting of the app and a choice of the request.
+
+**Settings → API Client → Proxy** (`[api.proxy]` in `settings.toml`):
+
+| Setting | Values |
+|---|---|
+| Proxy | **System** (the default: the proxy the operating system or the `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` variables name, as before this change), **None** (every request goes straight to its host), **Custom** |
+| URL | Custom only: `http://host:port` or `https://host:port`. SOCKS is not built |
+| User | Custom only, optional |
+| Password | Custom only, optional: typed once, kept in the vault as `secret:<ulid>`, listed under Settings → Security → Stored Credentials. With a password stored and the vault locked a send fails with a sentence that says so; it is never sent without it |
+| No Proxy | Custom only: hosts that are reached directly, separated by commas - a host (`localhost`), a domain and what is under it (`.example.com`), an address or a range (`10.0.0.0/8`) |
+
+**A request's Settings tab** (the last of the request's tabs) has
+**Proxy**: *Use Settings* (the default, and not written to the request's
+file), *No Proxy*, or *This Proxy* with a URL. The URL takes
+`{{variables}}`, so a proxy that needs a password takes it from a secret
+variable (`http://user:{{proxy_password}}@host:3128`); nothing typed
+there is put in the vault. The Settings page's No Proxy list does not
+apply to a request's own proxy.
+
+**The client cache.** A send no longer shares one HTTP client. What a
+client is built with is a `ClientSpec` (`tool_api::client`): today the
+proxy as resolved (kind, URL, user, password, No Proxy); the cookie jar
+(FEAT-0202) and a host's certificates (FEAT-0203) join it. The first
+send with a spec builds its client and later sends with an equal spec
+reuse it and its connections; changed settings make a new spec. The
+cache keeps the sixteen most recent and drops the rest. Send, the runner
+and the token request of OAuth 2.0 all go through it. A proxy that
+cannot be used (a URL that is not one, a scheme other than http or
+https) fails the send with the reason, before anything is sent.
 
 ## Addendum (2026-10-17): drag to reorder, at every level
 

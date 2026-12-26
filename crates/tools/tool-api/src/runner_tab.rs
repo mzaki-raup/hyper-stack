@@ -274,7 +274,6 @@ fn start(t: &mut ApiTool, cid: &str, folder: Option<&str>, cx: &mut ToolContext)
     let live = Shared::default();
     let shared = live.clone();
     let services = s.clone();
-    let client = hs_core::ai::http_client();
     let dir = runner::reports_dir(s.workspace.read().root());
     let waker = s.runtime.waker();
     let handle = s.jobs.spawn(title, "api", move |job| async move {
@@ -286,7 +285,7 @@ fn start(t: &mut ApiTool, cid: &str, folder: Option<&str>, cx: &mut ToolContext)
                 waker.request_repaint();
             }
         };
-        let report = runner::run(&services, &input, &client, &cancel, &shared, &progress).await;
+        let report = runner::run(&services, &input, &cancel, &shared, &progress).await;
         let cancelled = report.cancelled;
         let to_save = report.clone();
         let saved = tokio::task::spawn_blocking(move || runner::save_report(&dir, &to_save))

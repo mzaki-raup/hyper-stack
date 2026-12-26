@@ -31,6 +31,8 @@ pub struct Prepared {
     pub timeout_secs: u64,
     /// Authentication resolved at send time (OAuth 2.0 token, SigV4).
     pub auth: DynamicAuth,
+    /// What the client that sends it is built with (the proxy).
+    pub client: crate::client::ClientSpec,
 }
 
 /// Authentication that is computed at send time rather than written into
@@ -416,6 +418,14 @@ fn multipart(parts: &[(String, Option<String>, String, Vec<u8>)]) -> (String, Ve
     (boundary, body)
 }
 
+/// [`send`] through the app's client for the request's settings.
+pub async fn send_prepared(p: &Prepared) -> Result<Exchange, String> {
+    let client = crate::client::shared()
+        .get(&p.client)
+        .map_err(|e| e.to_string())?;
+    send(&client, p).await
+}
+
 pub async fn send(client: &reqwest::Client, p: &Prepared) -> Result<Exchange, String> {
     let method = reqwest::Method::from_bytes(p.method.as_bytes()).map_err(|e| e.to_string())?;
     let mut req = client
@@ -671,6 +681,7 @@ mod tests {
             },
             timeout_secs: 30,
             auth: DynamicAuth::None,
+            client: Default::default(),
         };
         let c = as_curl(&p);
         assert!(c.starts_with("curl"));
@@ -736,6 +747,7 @@ mod tests {
             },
             timeout_secs: 30,
             auth: DynamicAuth::None,
+            client: Default::default(),
         };
         let h = sigv4_headers(
             &p,
@@ -854,6 +866,7 @@ mod tests {
                 password: String::new(),
                 refresh_token: String::new(),
             },
+            client: Default::default(),
         };
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()

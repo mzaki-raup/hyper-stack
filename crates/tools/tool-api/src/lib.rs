@@ -8,6 +8,7 @@
 
 pub mod assertions;
 pub mod assist;
+pub mod client;
 pub mod env_export;
 pub mod importers;
 pub mod model;
@@ -850,10 +851,9 @@ impl ApiTool {
         let pending: Pending = Arc::new(Mutex::new(None));
         let out = pending.clone();
         let waker = s.runtime.waker();
-        let client = hs_core::ai::http_client();
         let p2 = prepared.clone();
         let task = s.runtime.spawn(async move {
-            let exchange = send::send(&client, &p2).await;
+            let exchange = send::send_prepared(&p2).await;
             let mut outcome = Outcome {
                 exchange,
                 prepared: Some(p2.clone()),

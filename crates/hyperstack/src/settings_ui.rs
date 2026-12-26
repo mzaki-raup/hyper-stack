@@ -34,6 +34,7 @@ pub enum Page {
     Identity,
     Analytics,
     Etl,
+    Api,
     Email,
     Security,
     Terminal,
@@ -88,7 +89,7 @@ fn take_named_focus(ui: &egui::Ui, state: &mut SettingsState, which: FocusSectio
 }
 
 impl Page {
-    pub fn all() -> [(Page, &'static str); 22] {
+    pub fn all() -> [(Page, &'static str); 23] {
         [
             (Page::General, "settings-general"),
             (Page::Appearance, "settings-appearance"),
@@ -106,6 +107,7 @@ impl Page {
             (Page::Identity, "settings-identity"),
             (Page::Analytics, "settings-analytics"),
             (Page::Etl, "settings-etl"),
+            (Page::Api, "settings-api"),
             (Page::Editor, "settings-editor"),
             (Page::Git, "settings-git"),
             (Page::Browser, "settings-browser"),
@@ -133,6 +135,7 @@ impl Page {
             Page::Analytics => ph::CHART_BAR,
             Page::Email => ph::ENVELOPE,
             Page::Etl => ph::SHUFFLE,
+            Page::Api => ph::PAPER_PLANE_TILT,
             Page::Security => ph::LOCK_KEY,
             Page::Terminal => ph::TERMINAL_WINDOW,
             Page::Editor => ph::CODE,
@@ -252,6 +255,9 @@ pub struct SettingsState {
     /// edited, and the one whose Delete is waiting to be confirmed.
     pub etl_selected: Option<String>,
     pub etl_draft: Option<hs_core::projects::ProjectEntry>,
+    /// Settings → API Client: the proxy password as it is typed, until
+    /// Store moves it to the vault. Never written to the settings.
+    pub api_proxy_password: String,
     pub etl_confirm_remove: Option<String>,
     /// Settings -> Git -> Repositories: the entry open for editing and
     /// the copy being edited (docs/tools/git-activity.md §3).
@@ -647,6 +653,7 @@ fn page_inner(
         Page::Analytics => analytics(ui, theme, services, state, effects),
         Page::Email => email(ui, theme, services, state, effects),
         Page::Etl => etl(ui, theme, services, state, effects),
+        Page::Api => api(ui, theme, services, state, effects),
         Page::Security => security(ui, theme, services, state, effects),
         Page::Terminal => terminal(ui, theme, services, state, effects),
         Page::Editor => editor(ui, theme, services, state, effects),
@@ -6286,6 +6293,7 @@ fn credential_type(s: &Services, r: &crate::credentials::Row) -> String {
         "git" => s.t("settings-cred-type-git"),
         "registry" => s.t("settings-cred-type-registry"),
         "ai" => s.t("settings-cred-type-ai"),
+        "api-proxy" => s.t("settings-cred-type-api-proxy"),
         kind => return hs_core::connections::kind_label(kind).to_string(),
     };
     if r.detail.is_empty() {
@@ -6996,7 +7004,16 @@ fn apply_other_secret_edit(
     key_editable: bool,
     effects: &mut Vec<SettingsEffect>,
 ) -> Option<bool> {
-    use crate::credentials::{AI, GIT, REGISTRY};
+    use crate::credentials::{AI, API_PROXY, GIT, REGISTRY};
+    if id == API_PROXY {
+        let mut value = std::mem::take(password);
+        if !store_typed_secrets(s, "API Client proxy", [("password", &mut value)], effects) {
+            return Some(false);
+        }
+        s.settings.write().api.proxy.password = value;
+        effects.push(SettingsEffect::SettingsChanged);
+        return Some(true);
+    }
     if let Some(gid) = id.strip_prefix(GIT) {
         let mut g = s.git_credentials.read().by_id(gid).cloned()?;
         g.token = std::mem::take(password);
@@ -10180,6 +10197,145 @@ fn browser(ui: &mut egui::Ui, theme: &Theme, s: &Services, effects: &mut Vec<Set
         },
     );
     if changed {
+        effects.push(SettingsEffect::SettingsChanged);
+    }
+}
+
+/// Settings → API Client: the proxy every request goes through unless its
+/// own Settings tab says otherwise (docs/tools/api-client.md, the proxy
+/// addendum).
+fn api(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    state: &mut SettingsState,
+    effects: &mut Vec<SettingsEffect>,
+) {
+    use hs_core::secrets::SecretRef;
+    use hs_core::settings::ProxyMode;
+    form::page_title(
+        ui,
+        theme,
+        &s.t("settings-api"),
+        Some(&s.t("settings-api-sub")),
+    );
+    let mut proxy = s.settings.read().api.proxy.clone();
+    let before = proxy.clone();
+    let mode_key = |m: ProxyMode| match m {
+        ProxyMode::System => "settings-api-proxy-system",
+        ProxyMode::None => "settings-api-proxy-none",
+        ProxyMode::Custom => "settings-api-proxy-custom",
+    };
+    form::section(ui, theme, &s.t("settings-api-proxy"), |ui| {
+        form::field_grid(ui, "settings-api-proxy", |ui| {
+            form::label(ui, &s.t("settings-api-proxy-mode"));
+            egui::ComboBox::from_id_salt("settings-api-proxy-mode")
+                .width(form::FIELD_MIN_WIDTH)
+                .selected_text(s.t(mode_key(proxy.mode)))
+                .show_ui(ui, |ui| {
+                    for m in [ProxyMode::System, ProxyMode::None, ProxyMode::Custom] {
+                        form::selectable_value(ui, &mut proxy.mode, m, s.t(mode_key(m)));
+                    }
+                });
+            ui.end_row();
+            form::row_hint(
+                ui,
+                theme,
+                &s.t(match proxy.mode {
+                    ProxyMode::System => "settings-api-proxy-system-hint",
+                    ProxyMode::None => "settings-api-proxy-none-hint",
+                    ProxyMode::Custom => "settings-api-proxy-custom-hint",
+                }),
+            );
+            if proxy.mode != ProxyMode::Custom {
+                return;
+            }
+            form::label(ui, &s.t("settings-api-proxy-url"));
+            form::text_field(ui, &mut proxy.url, "http://127.0.0.1:3128");
+            ui.end_row();
+            form::label(ui, &s.t("settings-api-proxy-user"));
+            form::text_field(ui, &mut proxy.user, "");
+            ui.end_row();
+            form::label(ui, &s.t("settings-api-proxy-password"));
+            form::centred_row(ui, |ui| {
+                if let Some(stored) = SecretRef::parse(&proxy.password) {
+                    ui.colored_label(
+                        theme.success,
+                        format!("{} {}", hs_ui::icons::LOCK, s.t("conn-ssh-secret-stored")),
+                    );
+                    ui.add_space(form::BUTTON_GAP);
+                    if form::button(
+                        ui,
+                        theme,
+                        hs_ui::icons::ph::TRASH,
+                        &s.t("settings-api-proxy-password-remove"),
+                    )
+                    .clicked()
+                    {
+                        // The vault's entry goes with the reference, so
+                        // nothing is left that no setting points at.
+                        if s.secrets.is_locked() {
+                            effects.push(SettingsEffect::Toast(
+                                hs_core::tool::ToastLevel::Warning,
+                                s.t("settings-api-proxy-unlock"),
+                            ));
+                        } else {
+                            match s.secrets.delete(&stored) {
+                                Ok(()) => proxy.password.clear(),
+                                Err(e) => effects.push(SettingsEffect::Toast(
+                                    hs_core::tool::ToastLevel::Error,
+                                    e.to_string(),
+                                )),
+                            }
+                        }
+                    }
+                } else {
+                    let typed = form::secret_field(
+                        ui,
+                        &mut state.api_proxy_password,
+                        &s.t("settings-api-proxy-password-hint"),
+                        form::FIELD_MIN_WIDTH,
+                    );
+                    ui.add_space(form::BUTTON_GAP);
+                    let enter = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let store = ui
+                        .add_enabled(!state.api_proxy_password.is_empty(), |ui: &mut egui::Ui| {
+                            form::button(
+                                ui,
+                                theme,
+                                hs_ui::icons::ph::LOCK_KEY,
+                                &s.t("settings-api-proxy-password-store"),
+                            )
+                        })
+                        .clicked();
+                    if (store || enter) && !state.api_proxy_password.is_empty() {
+                        let mut value = state.api_proxy_password.clone();
+                        if store_typed_secrets(
+                            s,
+                            "API Client proxy",
+                            [("password", &mut value)],
+                            effects,
+                        ) && SecretRef::parse(&value).is_some()
+                        {
+                            proxy.password = value;
+                            state.api_proxy_password.clear();
+                        }
+                    }
+                }
+            });
+            ui.end_row();
+            form::label(ui, &s.t("settings-api-proxy-no-proxy"));
+            form::text_field(
+                ui,
+                &mut proxy.no_proxy,
+                "localhost, .example.com, 10.0.0.0/8",
+            );
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("settings-api-proxy-no-proxy-hint"));
+        });
+    });
+    if proxy != before {
+        s.settings.write().api.proxy = proxy;
         effects.push(SettingsEffect::SettingsChanged);
     }
 }

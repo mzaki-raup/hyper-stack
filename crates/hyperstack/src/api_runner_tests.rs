@@ -2,7 +2,8 @@
 //! real socket, with the app's own services on a throwaway data folder:
 //! the order, what one request's script hands the next, a data file's
 //! rows, stopping, cancelling, the protected environment and what a report
-//! may not hold.
+//! may not hold. The proxy (FEAT-0201) is tried the same way, since a run
+//! sends through the path Send does.
 
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -144,10 +145,9 @@ impl Bench {
         let s = &self.boot.services;
         let live = Arc::new(parking_lot::Mutex::new(Live::default()));
         let cancel = runner::CancellationToken::new();
-        let client = hs_core::ai::http_client();
         s.runtime
             .handle()
-            .block_on(runner::run(s, input, &client, &cancel, &live, &|_| {}))
+            .block_on(runner::run(s, input, &cancel, &live, &|_| {}))
     }
 }
 
@@ -311,10 +311,9 @@ fn a_cancel_stops_the_request_in_flight_and_keeps_what_ran() {
     let live = Arc::new(parking_lot::Mutex::new(Live::default()));
     let cancel = runner::CancellationToken::new();
     let (live2, cancel2, s2) = (live.clone(), cancel.clone(), s.clone());
-    let task = s.runtime.spawn(async move {
-        let client = hs_core::ai::http_client();
-        runner::run(&s2, &input, &client, &cancel2, &live2, &|_| {}).await
-    });
+    let task = s
+        .runtime
+        .spawn(async move { runner::run(&s2, &input, &cancel2, &live2, &|_| {}).await });
     // Cancel once the first result is in and the slow request is under way.
     let began = std::time::Instant::now();
     while seen.lock().unwrap().len() < 2 {
@@ -376,6 +375,256 @@ fn a_protected_environment_skips_the_requests_that_write_until_allowed() {
     ));
     assert_eq!(*seen.lock().unwrap(), ["GET /read", "POST /write"]);
     assert_eq!(report.totals().skipped, 0);
+    let _ = std::fs::remove_dir_all(&b.tmp);
+}
+
+/// What a proxy was asked: the request line's target and the
+/// `Proxy-Authorization` it came with ("" when none).
+type Proxied = Arc<Mutex<Vec<(String, String)>>>;
+
+/// A proxy for plain HTTP: it answers every request itself with
+/// `{"via":"proxy"}` and says what it was asked. Returns its URL.
+fn proxy() -> (String, Proxied) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen: Proxied = Arc::default();
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let log = log.clone();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                if reader.read_line(&mut first).unwrap_or(0) == 0 {
+                    return;
+                }
+                let mut auth = String::new();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let line = line.trim_end();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if line
+                        .to_ascii_lowercase()
+                        .starts_with("proxy-authorization:")
+                    {
+                        auth = line[20..].trim().to_string();
+                    }
+                }
+                let target = first.split_whitespace().nth(1).unwrap_or("").to_string();
+                log.lock().unwrap().push((target, auth));
+                let answer = r#"{"via":"proxy"}"#;
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    answer.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(answer.as_bytes());
+            });
+        }
+    });
+    (url, seen)
+}
+
+/// Settings → API Client → Proxy set to `url`, Custom.
+fn use_proxy(s: &hs_core::Services, url: &str) {
+    let mut settings = s.settings.write();
+    settings.api.proxy.mode = hs_core::settings::ProxyMode::Custom;
+    settings.api.proxy.url = url.to_string();
+}
+
+/// FEAT-0201: a request goes through the proxy Settings names, with the
+/// user and the vault's password, and the password is in no file.
+#[test]
+fn a_request_goes_through_the_proxy_with_its_credentials() {
+    use secrecy::SecretString;
+    const PASSWORD: &str = "pr0xy/pass+not=for-disk";
+    // `ada:<PASSWORD>` as Basic sends it.
+    const BASIC: &str = "YWRhOnByMHh5L3Bhc3Mrbm90PWZvci1kaXNr";
+    let (proxy_url, proxied) = proxy();
+    let b = bench("proxy");
+    let s = &b.boot.services;
+    s.secrets
+        .initialize(&SecretString::from("master-for-a-test".to_string()))
+        .unwrap();
+    let secret = s
+        .secrets
+        .create(
+            "API Client proxy: password",
+            &SecretString::from(PASSWORD.to_string()),
+        )
+        .unwrap();
+    use_proxy(s, &proxy_url);
+    {
+        let mut settings = s.settings.write();
+        settings.api.proxy.user = "ada".into();
+        settings.api.proxy.password = secret.to_string_ref();
+    }
+    s.save_settings().unwrap();
+
+    // A host that does not exist: only the proxy can answer for it.
+    let c = collection(
+        "http://shop.invalid",
+        vec![Item::Request(request("Me", "GET", "{{base}}/me"))],
+    );
+    let report = b.run(&b.input(c, Options::default()));
+
+    assert_eq!(report.rows[0].error, "");
+    assert_eq!(report.rows[0].status, 200);
+    assert_eq!(
+        *proxied.lock().unwrap(),
+        [(
+            "http://shop.invalid/me".to_string(),
+            format!("Basic {BASIC}")
+        )]
+    );
+    runner::save_report(&runner::reports_dir(&b.tmp), &report).unwrap();
+    fn holds(dir: &std::path::Path, needle: &[u8]) -> Vec<std::path::PathBuf> {
+        let mut hits = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                hits.extend(holds(&p, needle));
+            } else if let Ok(bytes) = std::fs::read(&p)
+                && bytes.windows(needle.len()).any(|w| w == needle)
+            {
+                hits.push(p);
+            }
+        }
+        hits
+    }
+    let settings = std::fs::read_to_string(b.tmp.join("settings.toml")).unwrap();
+    assert!(settings.contains(&secret.to_string_ref()), "{settings}");
+    for needle in [PASSWORD, BASIC] {
+        assert_eq!(
+            holds(&b.tmp, needle.as_bytes()),
+            Vec::<std::path::PathBuf>::new(),
+            "{needle} is in no file of the data folder"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&b.tmp);
+}
+
+/// A host on the No Proxy list is reached directly; another is not.
+#[test]
+fn a_host_on_the_no_proxy_list_is_reached_directly() {
+    let (base, seen) = serve();
+    let (proxy_url, proxied) = proxy();
+    let b = bench("noproxy");
+    let s = &b.boot.services;
+    use_proxy(s, &proxy_url);
+    s.settings.write().api.proxy.no_proxy = "localhost, 127.0.0.1".into();
+    let c = collection(
+        &base,
+        vec![
+            Item::Request(request("Near", "GET", "{{base}}/users/ada")),
+            Item::Request(request("Far", "GET", "http://shop.invalid/far")),
+        ],
+    );
+    let report = b.run(&b.input(c, Options::default()));
+
+    assert_eq!(report.rows[0].error, "");
+    assert_eq!(*seen.lock().unwrap(), ["GET /users/ada"]);
+    assert_eq!(
+        *proxied.lock().unwrap(),
+        [("http://shop.invalid/far".to_string(), String::new())]
+    );
+    let _ = std::fs::remove_dir_all(&b.tmp);
+}
+
+/// A request's own Settings tab wins over Settings → API Client, both
+/// ways: No Proxy under a proxy, and a proxy of its own under None.
+#[test]
+fn a_requests_own_proxy_choice_wins_over_the_settings() {
+    use tool_api::model::ProxyChoice;
+    let (base, seen) = serve();
+    let (proxy_url, proxied) = proxy();
+    let b = bench("override");
+    let s = &b.boot.services;
+
+    use_proxy(s, &proxy_url);
+    let mut direct = request("Direct", "GET", "{{base}}/users/ada");
+    direct.settings.proxy = ProxyChoice::None;
+    let report = b.run(&b.input(
+        collection(&base, vec![Item::Request(direct)]),
+        Options::default(),
+    ));
+    assert_eq!(report.rows[0].error, "");
+    assert_eq!(*seen.lock().unwrap(), ["GET /users/ada"]);
+    assert!(proxied.lock().unwrap().is_empty());
+
+    s.settings.write().api.proxy.mode = hs_core::settings::ProxyMode::None;
+    let mut through = request("Through", "GET", "http://shop.invalid/own");
+    through.settings.proxy = ProxyChoice::Custom;
+    // The address takes variables, as the URL does.
+    through.settings.proxy_url = "{{proxy}}".into();
+    let mut c = collection(&base, vec![Item::Request(through)]);
+    c.variables.push(Kv::new("proxy", &proxy_url));
+    let report = b.run(&b.input(c, Options::default()));
+    assert_eq!(report.rows[0].error, "");
+    assert_eq!(
+        *proxied.lock().unwrap(),
+        [("http://shop.invalid/own".to_string(), String::new())]
+    );
+    let _ = std::fs::remove_dir_all(&b.tmp);
+}
+
+/// A proxy that cannot be used stops the request before anything is
+/// sent, with a sentence: a locked vault that holds its password, an
+/// address that is not http or https, no address at all.
+#[test]
+fn a_proxy_that_cannot_be_used_stops_the_send_with_the_reason() {
+    use secrecy::SecretString;
+    let (proxy_url, proxied) = proxy();
+    let b = bench("badproxy");
+    let s = &b.boot.services;
+    s.secrets
+        .initialize(&SecretString::from("master-for-a-test".to_string()))
+        .unwrap();
+    let secret = s
+        .secrets
+        .create(
+            "API Client proxy: password",
+            &SecretString::from("p4ss-in-vault".to_string()),
+        )
+        .unwrap();
+    let one = || {
+        collection(
+            "http://shop.invalid",
+            vec![Item::Request(request("Me", "GET", "{{base}}/me"))],
+        )
+    };
+
+    use_proxy(s, &proxy_url);
+    {
+        let mut settings = s.settings.write();
+        settings.api.proxy.user = "ada".into();
+        settings.api.proxy.password = secret.to_string_ref();
+    }
+    s.secrets.lock();
+    let report = b.run(&b.input(one(), Options::default()));
+    assert_eq!(report.rows[0].error, s.t("api-proxy-vault-locked"));
+
+    s.settings.write().api.proxy.password.clear();
+    use_proxy(s, "socks5://127.0.0.1:1080");
+    let report = b.run(&b.input(one(), Options::default()));
+    assert!(
+        report.rows[0].error.contains("socks5://127.0.0.1:1080"),
+        "{}",
+        report.rows[0].error
+    );
+
+    use_proxy(s, "  ");
+    let report = b.run(&b.input(one(), Options::default()));
+    assert_eq!(report.rows[0].error, s.t("api-proxy-no-url"));
+
+    assert!(proxied.lock().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&b.tmp);
 }
 

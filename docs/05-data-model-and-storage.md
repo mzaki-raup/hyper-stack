@@ -448,3 +448,14 @@ profile's shape: the profile gets the picked connection's user and a new
 `secret:<ulid>` of its own, holding a copy of the secret. No profile
 points at another profile's secret. The rules are in
 `docs/06-security.md` (the addendum of the same date).
+
+## Addendum (2026-12-26): the API Client's proxy (FEAT-0201)
+
+`settings.toml` gains `[api.proxy]`: `mode` (`system`, the default,
+`none` or `custom`), `url`, `user`, `password` and `no_proxy`. `password`
+is a `secret:<ulid>` or empty, never the password; the vault's entry is
+removed when the setting's Remove is pressed. A request's file gains
+`settings` (`proxy`: `inherit`, `none` or `custom`, and `proxy_url`),
+written only when it differs from the default, so files saved before
+are unchanged. The rules are in `docs/tools/api-client.md` (the addendum
+of the same date).

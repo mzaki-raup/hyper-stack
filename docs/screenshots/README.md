@@ -52,6 +52,10 @@ with one request against a JSON file served on the loopback address.
   requests, 2 failed, 10 of 12 tests), the results table and the picked
   request's Result column with its tests and response headers. The server
   was a small script on the loopback address.
+- `api-proxy.png` - new (FEAT-0201): Settings → API Client with the
+  proxy set to Custom - the URL, the user, the password shown as stored
+  in the vault with its Remove button, and the No Proxy field with its
+  hint. The proxy was a small script on the loopback address.
 
 ## 2026-12-25: the Debug button's list and its Edit Configurations (batch v0.24.5)
 

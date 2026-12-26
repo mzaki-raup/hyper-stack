@@ -160,6 +160,52 @@ pub struct Request {
     /// The Assertions table: checks run on the response without a script.
     pub assertions: Vec<crate::assertions::Assertion>,
     pub docs: String,
+    /// The Settings tab; left out of the file while nothing is set.
+    #[serde(skip_serializing_if = "RequestSettings::is_default")]
+    pub settings: RequestSettings,
+}
+
+/// What a request sets for itself, over Settings → API Client.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct RequestSettings {
+    pub proxy: ProxyChoice,
+    /// The proxy when `proxy` is [`ProxyChoice::Custom`]; takes
+    /// `{{variables}}`.
+    pub proxy_url: String,
+}
+
+impl RequestSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Which proxy a request goes through.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyChoice {
+    /// What Settings → API Client says.
+    #[default]
+    Inherit,
+    /// Straight to the host.
+    None,
+    /// `RequestSettings::proxy_url`.
+    Custom,
+}
+
+impl ProxyChoice {
+    pub const ALL: [ProxyChoice; 3] =
+        [ProxyChoice::Inherit, ProxyChoice::None, ProxyChoice::Custom];
+
+    /// The Fluent key of its name.
+    pub fn key(self) -> &'static str {
+        match self {
+            ProxyChoice::Inherit => "api-req-proxy-inherit",
+            ProxyChoice::None => "api-req-proxy-none",
+            ProxyChoice::Custom => "api-req-proxy-custom",
+        }
+    }
 }
 
 impl Default for Request {
@@ -177,6 +223,7 @@ impl Default for Request {
             post_script: String::new(),
             assertions: Vec::new(),
             docs: String::new(),
+            settings: RequestSettings::default(),
         }
     }
 }
@@ -187,6 +234,10 @@ pub const METHODS: [&str; 8] = [
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
+// Both variants are large (a folder holds its own auth and scripts), the
+// items live in a `Vec`, and boxing the request would change every match
+// on an item for a few hundred bytes a row.
+#[allow(clippy::large_enum_variant)]
 pub enum Item {
     Request(Request),
     Folder(Folder),

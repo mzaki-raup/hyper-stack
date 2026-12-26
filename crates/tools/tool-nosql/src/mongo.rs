@@ -54,13 +54,16 @@ impl std::fmt::Debug for ConnectConfig {
 
 impl From<mongodb::error::Error> for Error {
     fn from(e: mongodb::error::Error) -> Self {
-        // The server's own label is more use than the whole chain.
-        let code = match &*e.kind {
-            mongodb::error::ErrorKind::Command(c) => Some(c.code_name.clone()),
-            _ => None,
+        use mongodb::error::{ErrorKind, WriteFailure};
+        // The server's own label and sentence. The error's own text goes on
+        // with its labels, source and raw reply, as debug output (BUG-0187).
+        let (code, message) = match &*e.kind {
+            ErrorKind::Command(c) => (Some(c.code_name.clone()), c.message.clone()),
+            ErrorKind::Write(WriteFailure::WriteError(w)) => (None, w.message.clone()),
+            other => (None, other.to_string()),
         };
         Error {
-            message: e.to_string(),
+            message,
             code: code.filter(|c| !c.is_empty()),
         }
     }

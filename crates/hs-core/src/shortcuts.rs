@@ -210,6 +210,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("palette.quick_open", "Ctrl+P"),
     ("view.sidebar", "Ctrl+B"),
     ("view.dock", "Ctrl+J"),
+    ("view.maximize_tab", "Ctrl+Alt+F11"),
     ("terminal.new", "Ctrl+Shift+`"),
     ("terminal.find", "Ctrl+Shift+F"),
     ("env.switch", "Ctrl+Shift+E"),
@@ -283,6 +284,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("zoom.in", "Ctrl+="),
     ("zoom.out", "Ctrl+-"),
     ("snip.tab", "Ctrl+Alt+S"),
+    ("snip.pane", "Ctrl+Alt+Shift+S"),
     ("print.tab", "Ctrl+Alt+P"),
     // Search Everywhere also opens on Shift, Shift ([`DoubleTap`]), which
     // a combo cannot say.

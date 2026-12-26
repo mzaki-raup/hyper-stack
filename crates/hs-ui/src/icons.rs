@@ -31,6 +31,9 @@ pub const SETTINGS: &str = ph::GEAR;
 pub const BELL: &str = ph::BELL;
 pub const SIDEBAR: &str = ph::SIDEBAR;
 pub const DOCK: &str = ph::ARROWS_IN_LINE_VERTICAL;
+/// Maximize an inner tab to the window, and back (FEAT-0198).
+pub const MAXIMIZE: &str = ph::ARROWS_OUT;
+pub const RESTORE: &str = ph::ARROWS_IN;
 pub const SEARCH: &str = ph::MAGNIFYING_GLASS;
 pub const LOCK: &str = ph::LOCK;
 pub const UNLOCK: &str = ph::LOCK_OPEN;

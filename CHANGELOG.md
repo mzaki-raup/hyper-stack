@@ -11,7 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Added: an inner tab - an Editor file, a Database query, a Browser page, a Git host's repository - can be maximized to the window by a double-click on it, Maximize Tab in its menu or Ctrl+Alt+F11: only the logo, Snip, Read Aloud and a Restore button stay in the bar, with the row of inner tabs and the tab's content; the main tabs, rail, sidebar, toolbars, columns, panels and status bar are left out until Restore, and the camera menu of a tab with inner tabs has Snip Work Pane (Ctrl+Alt+Shift+S), maximized or not, which takes the tab in front and its work without the other open tabs (FEAT-0198)
+- Fixed: Editor - Ctrl+click, Go to Declaration, References, Show Usages, Go to Implementation and Go to Type Declaration did nothing and said nothing while the language server was still starting; a toast now says it is still starting (BUG-0182)
 
 ## 0.185.0 — 2026-12-26
 

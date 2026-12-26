@@ -544,6 +544,7 @@ impl HostView {
             duplicate: String::new(),
             duplicate_blocked: String::new(),
             copy_path: String::new(),
+            maximize: hs_ui::tabs::maximize_label(s, ui.ctx()),
         };
         let (min_width, sub_h) = {
             let st = s.settings.read();
@@ -564,10 +565,16 @@ impl HostView {
                     compact: true,
                     show_new_tab: false,
                     height: Some(sub_h),
+                    maximize: Some(hs_ui::tabs::maximized(ui.ctx())),
                 }
                 .show(ui, &items)
             })
             .inner;
+        if r.maximize {
+            cx.actions.push(hs_core::tool::Action::RunCommand {
+                id: hs_ui::tabs::MAXIMIZE_COMMAND.into(),
+            });
+        }
         if let Some(uid) = r.activated
             && let Some(i) = self.tabs.iter().position(|t| t.uid == uid)
         {

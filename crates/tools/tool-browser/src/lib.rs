@@ -802,6 +802,10 @@ impl BrowserTool {
 impl Tool for BrowserTool {
     /// Draws no toolbar: the shell leaves the strip out rather than
     /// reserving an empty bar above the pane.
+    fn inner_tabs(&self) -> bool {
+        true
+    }
+
     fn draws_toolbar(&self) -> bool {
         false
     }
@@ -921,6 +925,7 @@ impl Tool for BrowserTool {
             duplicate: s.t("tab-duplicate"),
             duplicate_blocked: String::new(),
             copy_path: s.t("browser-copy-url"),
+            maximize: hs_ui::tabs::maximize_label(s, ui.ctx()),
         };
         let (min_width, sub_h) = {
             let st = s.settings.read();
@@ -941,10 +946,16 @@ impl Tool for BrowserTool {
                     compact: true,
                     show_new_tab: true,
                     height: Some(sub_h),
+                    maximize: Some(hs_ui::tabs::maximized(ui.ctx())),
                 }
                 .show(ui, &tabs)
             })
             .inner;
+        if r.maximize {
+            cx.actions.push(hs_core::tool::Action::RunCommand {
+                id: hs_ui::tabs::MAXIMIZE_COMMAND.into(),
+            });
+        }
         if let Some(id) = r.activated
             && let Some(i) = self.state.pages.iter().position(|p| p.id == id)
         {
@@ -1012,173 +1023,180 @@ impl Tool for BrowserTool {
         // Address bar.
         let page_id = self.page().id;
         let mut go: Option<String> = None;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            if ui.button(ph::ARROW_LEFT).tip(s.t("browser-back")).clicked() {
-                self.pending.push(Cmd::Back(page_id));
-            }
-            if ui
-                .button(ph::ARROW_RIGHT)
-                .tip(s.t("browser-forward"))
-                .clicked()
-            {
-                self.pending.push(Cmd::Forward(page_id));
-            }
-            let loading = self.page().loading;
-            if ui
-                .button(if loading { ph::X } else { ph::ARROW_CLOCKWISE })
-                .tip(if loading {
-                    s.t("browser-stop")
-                } else {
-                    s.t("browser-reload")
-                })
-                .clicked()
-            {
-                self.pending.push(if loading {
-                    Cmd::Stop(page_id)
-                } else {
-                    Cmd::Reload(page_id)
-                });
-            }
-            if ui.button(ph::HOUSE).tip(s.t("browser-home")).clicked() {
-                go = Some(s.settings.read().browser.home_url.clone());
-            }
-            let w = (ui.available_width() - 330.0).max(160.0);
-            let resp = ui.add(
-                hs_ui::form::line_edit(&mut self.page_mut().address)
-                    .hint_text(s.t("browser-address-hint"))
-                    .desired_width(w),
-            );
-            if self.focus_address > 0 {
-                if resp.has_focus() && self.focus_address < FOCUS_RETRY_FRAMES {
-                    // It took: stop asking, or a click elsewhere would
-                    // be undone.
-                    self.focus_address = 0;
-                } else {
-                    resp.request_focus();
-                    self.focus_address -= 1;
-                    ui.ctx().request_repaint();
+        // A maximized page has the window: no address bar, no
+        // favourites bar and no editor column (FEAT-0198).
+        let maximized = hs_ui::tabs::maximized(ui.ctx());
+        if !maximized {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if ui.button(ph::ARROW_LEFT).tip(s.t("browser-back")).clicked() {
+                    self.pending.push(Cmd::Back(page_id));
                 }
-            }
-            // The moment the field takes focus, ask the host for the
-            // keyboard back; the web view does not give it up by itself.
-            // Every frame it is focused, not only the first: the web view
-            // takes the keyboard back as soon as it is given up, so one
-            // request is not enough to keep it.
-            let focused = resp.has_focus();
-            // Every frame it is focused, and once more when it is not: a
-            // WebView2 child takes the keyboard back the moment it is
-            // allowed to, so this is a state the host has to hold, not an
-            // event it can act on once.
-            if focused || self.address_focused {
-                if focused != self.address_focused {
-                    tracing::debug!(focused, "browser tool: address bar focus");
+                if ui
+                    .button(ph::ARROW_RIGHT)
+                    .tip(s.t("browser-forward"))
+                    .clicked()
+                {
+                    self.pending.push(Cmd::Forward(page_id));
                 }
-                self.pending.push(Cmd::AddressFocus(focused));
-            }
-            self.address_focused = focused;
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                go = Some(normalise_address(&self.page().address));
-            }
-            if ui.button(ph::ARROW_RIGHT).tip(s.t("browser-go")).clicked() {
-                go = Some(normalise_address(&self.page().address));
-            }
-            ui.separator();
-            let docked = s.settings.read().browser.devtools_panel;
-            let last_inspect = self.last_inspect_at;
-            let mut toggled: Option<f64> = None;
-            let p = self.page_mut();
-            let mut js = p.javascript;
-            if hs_ui::form::selectable_label(ui, js, "JS")
-                .tip(s.t("browser-js-tip"))
-                .clicked()
-            {
-                js = !js;
-            }
-            p.javascript = js;
-            let mut ad = p.adblock;
-            if hs_ui::form::selectable_label(ui, ad, ph::SHIELD_CHECK)
-                .tip(s.t("browser-adblock-tip"))
-                .clicked()
-            {
-                ad = !ad;
-            }
-            p.adblock = ad;
-            let mut dark = p.dark;
-            if hs_ui::form::selectable_label(ui, dark, ph::MOON)
-                .tip(s.t("browser-dark-tip"))
-                .clicked()
-            {
-                dark = !dark;
-            }
-            p.dark = dark;
-            if ui
-                .button(ph::MAGNIFYING_GLASS_MINUS)
-                .tip(s.t("browser-zoom-out"))
-                .clicked()
-            {
-                p.zoom = (p.zoom / 1.1).max(0.3);
-            }
-            if ui
-                .button(ph::MAGNIFYING_GLASS_PLUS)
-                .tip(s.t("browser-zoom-in"))
-                .clicked()
-            {
-                p.zoom = (p.zoom * 1.1).min(4.0);
-            }
-            // Inspect docks the inspector under the page when the setting
-            // allows it (that needs a local debugging port); otherwise it
-            // opens WebView2's own window, which is all that API offers.
-            let open = p.devtools;
-            let clicked =
-                hs_ui::form::add_selectable(ui, egui::Button::selectable(docked && open, ph::BUG))
-                    .tip(s.t(if docked {
-                        "browser-devtools-panel"
+                let loading = self.page().loading;
+                if ui
+                    .button(if loading { ph::X } else { ph::ARROW_CLOCKWISE })
+                    .tip(if loading {
+                        s.t("browser-stop")
                     } else {
-                        "browser-devtools"
-                    }))
-                    .clicked();
-            // Opening the panel resizes the page, which makes egui lay the
-            // frame out again, and `clicked` is pointer state rather than an
-            // event: without this the second pass closes it again.
-            let now = ui.input(|i| i.time);
-            if clicked && last_inspect != Some(now) {
-                toggled = Some(now);
-                if docked {
-                    p.devtools = !open;
+                        s.t("browser-reload")
+                    })
+                    .clicked()
+                {
+                    self.pending.push(if loading {
+                        Cmd::Stop(page_id)
+                    } else {
+                        Cmd::Reload(page_id)
+                    });
                 }
-            }
-            if ui.button(ph::PRINTER).tip(s.t("browser-print")).clicked() {
-                self.pending.push(Cmd::Print(page_id));
-            }
-            if ui
-                .button(ph::STAR)
-                .tip(s.t("browser-add-favorite"))
-                .clicked()
-            {
-                self.adding_favorite = Some(side::AddFavorite::default());
-            }
-            if ui
-                .button(ph::KEY)
-                .tip(s.t("browser-fill-password"))
-                .clicked()
-            {
-                self.filling = Some(side::Filling::default());
-            }
-            if let Some(now) = toggled {
-                self.last_inspect_at = Some(now);
-                if !docked {
-                    // No panel: WebView2's own window is all there is.
-                    self.pending.push(Cmd::DevTools(page_id));
+                if ui.button(ph::HOUSE).tip(s.t("browser-home")).clicked() {
+                    go = Some(s.settings.read().browser.home_url.clone());
                 }
-            }
-        });
+                let w = (ui.available_width() - 330.0).max(160.0);
+                let resp = ui.add(
+                    hs_ui::form::line_edit(&mut self.page_mut().address)
+                        .hint_text(s.t("browser-address-hint"))
+                        .desired_width(w),
+                );
+                if self.focus_address > 0 {
+                    if resp.has_focus() && self.focus_address < FOCUS_RETRY_FRAMES {
+                        // It took: stop asking, or a click elsewhere would
+                        // be undone.
+                        self.focus_address = 0;
+                    } else {
+                        resp.request_focus();
+                        self.focus_address -= 1;
+                        ui.ctx().request_repaint();
+                    }
+                }
+                // The moment the field takes focus, ask the host for the
+                // keyboard back; the web view does not give it up by itself.
+                // Every frame it is focused, not only the first: the web view
+                // takes the keyboard back as soon as it is given up, so one
+                // request is not enough to keep it.
+                let focused = resp.has_focus();
+                // Every frame it is focused, and once more when it is not: a
+                // WebView2 child takes the keyboard back the moment it is
+                // allowed to, so this is a state the host has to hold, not an
+                // event it can act on once.
+                if focused || self.address_focused {
+                    if focused != self.address_focused {
+                        tracing::debug!(focused, "browser tool: address bar focus");
+                    }
+                    self.pending.push(Cmd::AddressFocus(focused));
+                }
+                self.address_focused = focused;
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    go = Some(normalise_address(&self.page().address));
+                }
+                if ui.button(ph::ARROW_RIGHT).tip(s.t("browser-go")).clicked() {
+                    go = Some(normalise_address(&self.page().address));
+                }
+                ui.separator();
+                let docked = s.settings.read().browser.devtools_panel;
+                let last_inspect = self.last_inspect_at;
+                let mut toggled: Option<f64> = None;
+                let p = self.page_mut();
+                let mut js = p.javascript;
+                if hs_ui::form::selectable_label(ui, js, "JS")
+                    .tip(s.t("browser-js-tip"))
+                    .clicked()
+                {
+                    js = !js;
+                }
+                p.javascript = js;
+                let mut ad = p.adblock;
+                if hs_ui::form::selectable_label(ui, ad, ph::SHIELD_CHECK)
+                    .tip(s.t("browser-adblock-tip"))
+                    .clicked()
+                {
+                    ad = !ad;
+                }
+                p.adblock = ad;
+                let mut dark = p.dark;
+                if hs_ui::form::selectable_label(ui, dark, ph::MOON)
+                    .tip(s.t("browser-dark-tip"))
+                    .clicked()
+                {
+                    dark = !dark;
+                }
+                p.dark = dark;
+                if ui
+                    .button(ph::MAGNIFYING_GLASS_MINUS)
+                    .tip(s.t("browser-zoom-out"))
+                    .clicked()
+                {
+                    p.zoom = (p.zoom / 1.1).max(0.3);
+                }
+                if ui
+                    .button(ph::MAGNIFYING_GLASS_PLUS)
+                    .tip(s.t("browser-zoom-in"))
+                    .clicked()
+                {
+                    p.zoom = (p.zoom * 1.1).min(4.0);
+                }
+                // Inspect docks the inspector under the page when the setting
+                // allows it (that needs a local debugging port); otherwise it
+                // opens WebView2's own window, which is all that API offers.
+                let open = p.devtools;
+                let clicked = hs_ui::form::add_selectable(
+                    ui,
+                    egui::Button::selectable(docked && open, ph::BUG),
+                )
+                .tip(s.t(if docked {
+                    "browser-devtools-panel"
+                } else {
+                    "browser-devtools"
+                }))
+                .clicked();
+                // Opening the panel resizes the page, which makes egui lay the
+                // frame out again, and `clicked` is pointer state rather than an
+                // event: without this the second pass closes it again.
+                let now = ui.input(|i| i.time);
+                if clicked && last_inspect != Some(now) {
+                    toggled = Some(now);
+                    if docked {
+                        p.devtools = !open;
+                    }
+                }
+                if ui.button(ph::PRINTER).tip(s.t("browser-print")).clicked() {
+                    self.pending.push(Cmd::Print(page_id));
+                }
+                if ui
+                    .button(ph::STAR)
+                    .tip(s.t("browser-add-favorite"))
+                    .clicked()
+                {
+                    self.adding_favorite = Some(side::AddFavorite::default());
+                }
+                if ui
+                    .button(ph::KEY)
+                    .tip(s.t("browser-fill-password"))
+                    .clicked()
+                {
+                    self.filling = Some(side::Filling::default());
+                }
+                if let Some(now) = toggled {
+                    self.last_inspect_at = Some(now);
+                    if !docked {
+                        // No panel: WebView2's own window is all there is.
+                        self.pending.push(Cmd::DevTools(page_id));
+                    }
+                }
+            });
+        }
         if let Some(url) = go {
             self.navigate(url);
         }
         // The favourites bar, under the address bar like Chrome's bookmarks
         // bar. Owner's requirement, 2026-10-18.
-        if s.settings.read().browser.favorites_bar {
+        if !maximized && s.settings.read().browser.favorites_bar {
             let out = favbar::show(ui, s, &theme, &self.favorites, &favicons);
             if let Some(url) = out.go {
                 self.navigate(url);
@@ -1233,7 +1251,11 @@ impl Tool for BrowserTool {
         // being drawn on top, because the native view paints above
         // anything egui draws.
         let full = ui.available_rect_before_wrap();
-        let detail_w = side::detail_width(self);
+        let detail_w = if maximized {
+            0.0
+        } else {
+            side::detail_width(self)
+        };
         let rect = if detail_w > 0.0 {
             egui::Rect::from_min_max(
                 full.min,

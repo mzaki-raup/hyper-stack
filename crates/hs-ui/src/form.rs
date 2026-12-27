@@ -819,7 +819,8 @@ pub fn header_bar<R>(
         })
         .show(ui, |ui| ui.horizontal(|ui| add_contents(ui)).inner)
         .inner;
-    let rect = ui.max_rect();
+    // Not `max_rect`: that takes in a side panel shown in the same `ui`.
+    let rect = ui.available_rect_before_wrap();
     let y = ui.cursor().min.y;
     ui.painter().hline(
         rect.left()..=rect.right(),
@@ -1922,6 +1923,32 @@ mod tests {
             last <= edge,
             "the last button ends at {last}, the row at {edge}"
         );
+    }
+
+    #[test]
+    fn a_header_bars_rule_stays_out_of_the_panel_beside_it() {
+        // The Editor's diff and merge headers ran through the commit box
+        // of the Source Control column (BUG-0192).
+        let ctx = egui::Context::default();
+        let theme = Theme::dark();
+        let mut column = 0.0;
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::Panel::left("column")
+                .exact_size(200.0)
+                .show(ui, |ui| ui.label("Commit"));
+            column = ui.available_rect_before_wrap().left();
+            header_bar(ui, &theme, |ui| ui.label("Back"));
+        });
+        let rules: Vec<f32> = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::LineSegment { points: [a, b], .. } if a.y == b.y => Some(a.x),
+                _ => None,
+            })
+            .collect();
+        assert!(column >= 200.0);
+        assert_eq!(rules, [column]);
     }
 
     #[test]

@@ -175,8 +175,7 @@ Three columns, the SourceTree arrangement:
     date, coloured by age *(addition)*.
 - **Right**: the diff viewer (`hs_git::diff`, side-by-side or inline,
   whitespace toggle, word-level highlights from `line_changes`); the
-  conflict editor (`hs_git::conflict`, Take Ours / Take Theirs / both,
-  Mark Resolved) when the repository is mid-merge or mid-rebase; the
+  three-way merge editor ([editor.md §4.7](editor.md#47-modes)) when the repository is mid-merge or mid-rebase; the
   AI Assistant column when toggled.
 
 ### 5.4 Operations

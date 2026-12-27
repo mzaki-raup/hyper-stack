@@ -265,6 +265,9 @@ pub struct EditorView {
     /// Change markers at the gutter's left edge, indexed by line (the Git
     /// changes against the last commit). Lines past the end have none.
     pub line_marks: Vec<Option<LineMark>>,
+    /// Lines with a background of their own: a conflict, a change. An empty
+    /// range is a line across the top of the line it is at.
+    pub bands: Vec<(std::ops::Range<usize>, Color32)>,
     /// Screen rectangle of the primary cursor after the last `show`, for
     /// popups anchored at the caret (completion).
     pub cursor_rect: Option<Rect>,
@@ -296,6 +299,8 @@ pub struct EditorView {
     map: Minimap,
     highlighter: Box<dyn Colours>,
     scroll_to_cursor: bool,
+    /// Where that puts the cursor's line; `None` moves as little as it can.
+    scroll_align: Option<egui::Align>,
     last_version: u64,
     dragging: bool,
     blink_start: f64,
@@ -330,6 +335,7 @@ impl EditorView {
             breakpoints: Vec::new(),
             exec_line: None,
             line_marks: Vec::new(),
+            bands: Vec::new(),
             cursor_rect: None,
             var_tips: false,
             link_hover: false,
@@ -341,6 +347,7 @@ impl EditorView {
             map: Minimap::new(id.with("minimap")),
             highlighter,
             scroll_to_cursor: false,
+            scroll_align: None,
             last_version: u64::MAX,
             dragging: false,
             blink_start: 0.0,
@@ -360,6 +367,12 @@ impl EditorView {
 
     pub fn scroll_to_cursor(&mut self) {
         self.scroll_to_cursor = true;
+    }
+
+    /// Show the cursor's line in the middle, with what is around it.
+    pub fn centre_cursor(&mut self) {
+        self.scroll_to_cursor = true;
+        self.scroll_align = Some(egui::Align::Center);
     }
 
     pub fn open_find(&mut self, replace: bool, seed: Option<String>) {
@@ -801,6 +814,25 @@ impl EditorView {
                 };
                 // The columns of such a line that are in sight.
                 let in_sight = long.then(|| columns(line_len));
+                for (lines, colour) in &self.bands {
+                    let height = if lines.contains(&line) {
+                        cell.y
+                    } else if lines.is_empty() && lines.start == line {
+                        2.0
+                    } else {
+                        continue;
+                    };
+                    let width = viewport.width().max(content_size.x);
+                    painter.rect_filled(
+                        Rect::from_min_size(Pos2::new(text_x - 2.0, y), Vec2::new(width, height)),
+                        CornerRadius::ZERO,
+                        if height < cell.y {
+                            colour.to_opaque()
+                        } else {
+                            *colour
+                        },
+                    );
+                }
                 if line == primary_line && focused {
                     painter.rect_filled(
                         Rect::from_min_size(
@@ -1153,7 +1185,7 @@ impl EditorView {
                     ),
                     Vec2::new(cell.x * 3.0, cell.y),
                 );
-                ui.scroll_to_rect(r, None);
+                ui.scroll_to_rect(r, self.scroll_align.take());
             }
         });
         ui.allocate_rect(outer, Sense::hover());

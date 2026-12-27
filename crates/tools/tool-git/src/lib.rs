@@ -9,7 +9,6 @@
 
 pub mod auth;
 mod blame;
-mod conflict;
 mod diffview;
 mod files;
 pub mod forge;
@@ -872,6 +871,14 @@ impl Tool for GitTool {
     /// Every verb as a palette command (owner's rule: every action has
     /// a palette command); the shortcut column is the user's to fill in
     /// Settings → Shortcuts.
+    fn dirty(&self) -> bool {
+        self.pane.dirty()
+            || self
+                .host
+                .as_ref()
+                .is_some_and(|h| h.tabs.iter().any(|t| t.pane.dirty()))
+    }
+
     fn commands(&self) -> Vec<hs_core::tool::CommandDescriptor> {
         if self.is_home() || self.root().is_none() {
             return Vec::new();
@@ -907,6 +914,16 @@ impl Tool for GitTool {
             title: title.into(),
             shortcut_action: None,
         })
+        .chain(self.pane.merging().into_iter().flat_map(|_| {
+            hs_editor::merge::COMMANDS
+                .into_iter()
+                .chain([("file.save", "Merge: Save File")])
+                .map(|(id, title)| hs_core::tool::CommandDescriptor {
+                    id: id.into(),
+                    title: title.into(),
+                    shortcut_action: Some(id.into()),
+                })
+        }))
         .collect()
     }
 
@@ -1373,7 +1390,6 @@ mod tests {
     #[test]
     fn no_label_only_button_or_bare_field_in_the_git_ui() {
         for src in [
-            include_str!("conflict.rs"),
             include_str!("files.rs"),
             include_str!("forge_lists.rs"),
             include_str!("forge_view.rs"),

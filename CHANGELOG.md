@@ -18,6 +18,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Editor: a **formatter command per language** (rustfmt, prettier, black, gofmt, sqlfluff and others, or your own) in Settings → Editor → Formatters, off until you switch it on. Format Document uses it before the language server, changes only the lines that differ, and shows its errors in Problems. **Format on Save**, off by default, does the same before a save (FEAT-0220)
 - Editor: Format Document on a JSON file asks its language server first, when there is one; the built-in layout is for JSON without a server (FEAT-0220)
 - Settings → Editor: the Install buttons of the language servers and debug adapters sit on their row's middle line (FEAT-0220)
+- Editor and Git: a **three-way merge editor** for a conflicted file, in the place of the block-by-block picker: ours, base and theirs over a result you can edit. Changes of one side are already in; each conflict takes Ours, Theirs, Both, Base or your own text, stepped through by key. Save keeps Git's markers for what is still open; Save and Mark Resolved stages the file (FEAT-0221)
+- Git: a conflict where one side deleted the file can be resolved: keep it or delete it. Keep Ours and Keep Theirs failed on such a file (FEAT-0221)
+- Editor: the rule under a diff's, the history's or a conflict's header no longer runs through the commit box of the Source Control column beside it (BUG-0192)
 
 ## 0.188.0 — 2026-12-27
 

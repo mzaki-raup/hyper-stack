@@ -4143,6 +4143,7 @@ impl Tool for EditorTool {
         self.projects
             .iter()
             .any(|p| p.docs.iter().any(|d| d.buf.dirty()))
+            || self.git.dirty()
     }
 
     fn project_roots(&self) -> Vec<PathBuf> {
@@ -4528,7 +4529,7 @@ impl Tool for EditorTool {
         }
         if self.git.has_main() {
             let size = self.doc().view.font_size;
-            let actions = self.git.main_ui(ui, s, &theme, size);
+            let actions = self.git.main_ui(ui, cx, &theme, size);
             self.apply_git(actions, ui, cx);
             return;
         }
@@ -4753,7 +4754,7 @@ impl Tool for EditorTool {
             title: title.into(),
             shortcut_action: sc.map(str::to_string),
         };
-        vec![
+        let mut commands = vec![
             c("file.open", "Editor: Open File", Some("file.open")),
             c("file.open_folder", "Editor: Open Folder as Project", None),
             c("file.new", "Editor: New File", Some("file.new")),
@@ -4963,10 +4964,20 @@ impl Tool for EditorTool {
             c("editor.ai_explain", "AI: Explain Selection or File", None),
             c("editor.ai_review", "AI: Review Selection or File", None),
             c("editor.ai_improve", "AI: Improve Selection or File", None),
-        ]
+        ];
+        if self.git.is_merging() {
+            let merge = hs_editor::merge::COMMANDS.map(|(id, title)| c(id, title, Some(id)));
+            commands.extend(merge);
+        }
+        commands
     }
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
+        if let Some(merging) = self.git.merging()
+            && merging.command(id, cx.services)
+        {
+            return true;
+        }
         let s = cx.services;
         match id {
             "file.open" => self.open_file_dialog(),

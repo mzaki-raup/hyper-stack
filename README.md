@@ -61,7 +61,7 @@ and theme.
 > (2026-10-29), Scratchpad notes that resolve `{{variables}}` and open
 > their links in the Browser, and the **Git activity** (2026-10-29/30,
 > v0.98 to v0.103): saved repositories, a SourceTree-style work pane
-> with History graph, blame and a conflict editor, every branch / merge /
+> with History graph, blame and a three-way merge editor, every branch / merge /
 > rebase / stash / tag / Git Flow verb, hosts (Fetch Project, Clone and
 > Save, tokens in the vault) and an AI Assistant. Then the **depth
 > programme** (2026-10-30 to 2026-11-01, [docs/10-depth-programme.md](docs/10-depth-programme.md)):
@@ -272,8 +272,8 @@ Across every activity (2026-11-06/07):
 | **Git in the editor** — the branch on the project, change letters and colours in the tree, change markers in the gutter as you type | **Source Control** (Ctrl+Shift+G) — staged, changed and untracked files; diffs inline or side by side; Up/Down steps through them |
 | ![Git history](docs/screenshots/editor-git-history.png) | |
 | **History** (Ctrl+Shift+H) — commits with branch and tag chips; each commit's message, files and diffs | **Commit, push, pull, stash, branches, tags** — stage and unstage from the list, discard with a question, commit (and push) with a Conventional Commit prefix, fetch/pull/push as jobs, stashes, branches, remotes and lightweight or annotated tags; a protected remote asks before a push and never gets a force |
-| ![Conflict editor](docs/screenshots/editor-git-conflict.png) | ![Interactive rebase](docs/screenshots/editor-git-rebase.png) |
-| **Conflict editor** — an unmerged file opens block by block: Ours and Theirs under their marker labels, then Ours / Theirs / Both / a typed result per block; **Save and Mark Resolved** writes the file without markers and stages it | **Interactive Rebase** — commits oldest first with Pick / Squash / Fixup / Drop and move arrows; merge, rebase and cherry-pick offer Continue / Skip / Abort when Git pauses |
+| ![Merge editor](docs/screenshots/editor-git-conflict.png) | ![Interactive rebase](docs/screenshots/editor-git-rebase.png) |
+| **Merge editor** — a conflicted file opens three ways: ours, base and theirs over a result you can edit. Changes of one side are already in it; each conflict takes Ours, Theirs, Both, Base or your own text, with Previous and Next between them; **Save** keeps Git's markers for what is still open, and **Save and Mark Resolved** stages the file | **Interactive Rebase** — commits oldest first with Pick / Squash / Fixup / Drop and move arrows; merge, rebase and cherry-pick offer Continue / Skip / Abort when Git pauses |
 | ![Tags](docs/screenshots/editor-git-tags.png) | ![Commit prefix](docs/screenshots/editor-git-prefix.png) |
 | **Tags** - lightweight or annotated, created from their own menu and pushed or deleted per tag | **Commit prefixes** - pick a Conventional Commit type; it is inserted once with its meaning, and Clear Prefix removes it |
 
@@ -288,8 +288,8 @@ whatever the editor has open.
 |---|---|
 | ![Git dashboard](docs/screenshots/git-dashboard.png) | ![File Status](docs/screenshots/git-repository.png) |
 | **Dashboard** - Repositories, With Changes, Ahead / Behind, Credentials and Open Tabs; Start Here (Add Repository, Clone From Host, Git Credentials, Manage Repositories); Saved Repositories with their icons; Open Here | **Repository tab** - header band (icon, name, language, toolchain version, URL, path), the toolbar (branch, Refresh, Fetch, Pull, Push, Branch, Merge, Rebase, Stash, Tag, Git Flow, Terminal, AI Assistant), the tree (File Status / History, Branches with ahead/behind, Remotes, Tags, Stashes), unstaged and staged lists with Stage / Unstage / Discard, the diff with **Stage / Discard per hunk**, the commit box with Amend and Push After Commit - here under the bar a paused merge shows, with Continue and Abort |
-| ![History](docs/screenshots/git-history.png) | ![Conflict editor](docs/screenshots/git-conflict.png) |
-| **History** - the commit graph of every branch with lanes, branch / tag / stash chips, author and date, a search over message, author, hash and ref, Load More; the selected commit's message, hash, parents and changed files, each opening its diff or its blame | **Conflict editor** - an unmerged file block by block: Ours and Theirs under their labels, Ours / Theirs / Both per block, All Ours / All Theirs, and **Save and Mark Resolved**, which writes the file and stages it |
+| ![History](docs/screenshots/git-history.png) | ![Merge editor](docs/screenshots/git-conflict.png) |
+| **History** - the commit graph of every branch with lanes, branch / tag / stash chips, author and date, a search over message, author, hash and ref, Load More; the selected commit's message, hash, parents and changed files, each opening its diff or its blame | **Merge editor** - the same three-way merge editor as in the Editor: ours, base and theirs over an editable result, a choice per conflict, All Ours / All Theirs, and **Save and Mark Resolved**; a file one side deleted is kept or deleted |
 | ![Blame](docs/screenshots/git-blame.png) | ![Git Flow](docs/screenshots/git-flow.png) |
 | **Blame** - every line with its commit, author and date in a gutter coloured by age; clicking a line finds its commit in History | **Git Flow** - Feature / Release / Hotfix, Start or Finish, built from plain git with the exact commands shown before Apply (a finish merges with `--no-ff`, tags production and merges back into develop); the names live in Settings → Git |
 | ![Branch menu](docs/screenshots/git-branch-menu.png) | ![AI Assistant](docs/screenshots/git-assistant.png) |

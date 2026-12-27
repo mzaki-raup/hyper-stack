@@ -16,6 +16,7 @@ mod fold;
 pub mod highlight;
 pub mod languages;
 pub mod markdown;
+pub mod merge;
 pub mod mermaid;
 mod minimap;
 mod snippet;

@@ -4074,6 +4074,7 @@ dependencies = [
  "egui_kittest",
  "encoding_rs",
  "hs-core",
+ "hs-git",
  "hs-ui",
  "parking_lot",
  "pulldown-cmark",

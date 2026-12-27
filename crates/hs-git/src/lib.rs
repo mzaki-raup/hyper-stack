@@ -17,6 +17,7 @@ pub mod blame;
 pub mod conflict;
 pub mod diff;
 pub mod graph;
+pub mod merge;
 pub mod write;
 
 pub use diff::{DiffLine, FileDiff, Hunk, LineKind};

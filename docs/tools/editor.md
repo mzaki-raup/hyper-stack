@@ -263,8 +263,49 @@ open at line, replace across files with preview (P1).
 - `ReadOnly` — viewers (JSON response, Redis value, log record).
 - `Diff` — two buffers, side-by-side or inline, synced scroll, change
   navigation, hunk actions (copy left/right), word-level diff via `similar`.
-- `Merge` — three-way with base/ours/theirs and a result pane (P1, used by Git).
+- `Merge` — three-way with base/ours/theirs and a result pane, below.
 - `Single line` — console/palette inputs share the key handling.
+
+**The merge editor** (FEAT-0221, `hs_editor::merge::MergePane`): the one
+view for a conflicted file, in the Editor's Source Control and in the Git
+activity (each owns the pane; a tool never depends on another).
+
+- *What it merges:* the three versions in Git's index, written as a
+  checkout would write them (line endings, filters), not the markers in the
+  file, so it needs no `merge.conflictStyle=diff3`. The merge is by lines
+  (`hs_git::merge`); a change on one side only is taken, and what both
+  changed is a conflict, trimmed of the lines both begin and end with, as
+  Git does. The result keeps our side's encoding and line endings.
+- *Layout:* above, **Ours | Base | Theirs**, read only, each under its name
+  and the label Git gave it; below, the **Result**, which can be edited. The
+  divider can be dragged. **Base** is shown from 900 points of width on, and
+  its button shows or hides it. Conflicts have a coloured background in all
+  four, the current one the strongest; what one side alone changed has a
+  grey one above.
+- *A conflict* starts with the base's text in the result and is **open**. It
+  is resolved by Take Ours, Take Theirs, Take Both (ours, then theirs), Keep
+  Base, or by typing in it. All Ours and All Theirs do it for the whole file.
+  It is a range of the text that moves with every edit; undo puts the range
+  back too, and opens a conflict again when its text is the base's again.
+- *Which one:* Previous and Next bring a conflict to the middle of all four
+  texts; a click in a conflict, above or below, makes it the current one.
+- *Save* (Ctrl+S) writes the file as it stands: an open conflict goes in with
+  Git's markers, so nothing takes it for settled. **Save and Mark Resolved**
+  writes and stages it, and waits for every conflict to be resolved.
+- *The file on disk:* one without markers was settled by hand or saved from
+  here, and its text is the result, with nothing left to decide. One that is
+  neither that nor as Git left it gets a line above that says a save
+  replaces it.
+- *Not by lines:* a file one side deleted, or that is no text, offers Keep
+  Ours, Keep Theirs or Delete the File (which asks first).
+- *Kept:* what was decided stays with the tab, also while another file is
+  shown, until the file is resolved, the merge is aborted or the tab is
+  closed; the tab wears the unsaved dot. The four texts do not scroll
+  together: Previous and Next line them up.
+- *Keys*, in the palette and rebindable, while a merge is in front: Next
+  Alt+Shift+N, Previous Alt+Shift+P, Ours Alt+Shift+O, Theirs Alt+Shift+T,
+  Both Alt+Shift+B, Base Alt+Shift+K, Save and Mark Resolved
+  Alt+Shift+Enter.
 
 ## 5. Tool (`tool-editor`)
 

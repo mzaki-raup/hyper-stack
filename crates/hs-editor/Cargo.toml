@@ -12,6 +12,8 @@ publish.workspace = true
 [dependencies]
 hs-core = { workspace = true }
 hs-ui = { workspace = true }
+# The versions of a conflicted file, for the merge editor.
+hs-git = { workspace = true }
 egui = { workspace = true }
 ropey = { workspace = true }
 syntect = { workspace = true }

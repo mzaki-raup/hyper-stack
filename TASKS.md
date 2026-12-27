@@ -359,15 +359,27 @@ Change Request : CR-0125
 
 ### FEAT-0221 · Editor: the three-way merge editor
 
-- **State:** Pending · **Spec:** docs/tools/editor.md §4.7 · docs/tools/git.md
+- **State:** Completed · **Spec:** docs/tools/editor.md §4.7 · docs/tools/git.md
 - **Branch:** batch/v0.27.0
 - **Scope:** a conflicted file opens with base, ours and theirs and an editable result: each conflict takes Ours, Theirs, Both or the user's own text; conflicts are stepped through by key; Save writes the result and Mark Resolved stages it. The three versions are read from Git's index stages, not from the markers, so it works without `merge.conflictStyle=diff3`. The Git activity's two-way picker is replaced by it; the Editor opens it for a conflicted file. docs/02-features.md says the three-way editor was done on 2026-10-18 and it was not; that line is corrected.
-- [ ] Spec first: the layout at the default and a narrow width, the result's rules, the keys, what Save and Mark Resolved do
-- [ ] `hs_git`: the three stages of a path, and a three-way merge of them into chunks (clean and conflicting); the view in a crate both `tool-git` and `tool-editor` may use
-- [ ] Test: a merge with one clean and one conflicting chunk on each side; a file added on both sides (no base); a deleted side; Both keeps order; the result written equals what `git merge-file` gives for the clean chunks
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a real conflict in a scratch repository resolved from the Git activity and from the Editor, staged, `git status` clean; the pane through *Checking a screen*
-- [ ] Docs: spec · docs/02 · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the layout at the default and a narrow width, the result's rules, the keys, what Save and Mark Resolved do
+- [x] `hs_git`: the three stages of a path, and a three-way merge of them into chunks (clean and conflicting); the view in a crate both `tool-git` and `tool-editor` may use
+- [x] Test: a merge with one clean and one conflicting chunk on each side; a file added on both sides (no base); a deleted side; Both keeps order; the result written equals what `git merge-file` gives for the clean chunks
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a real conflict in a scratch repository resolved from the Git activity and from the Editor, staged, `git status` clean; the pane through *Checking a screen*
+- [x] Docs: spec · docs/02 · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** In the app on 2026-12-27 at 1736x899, the smallest window. From the Git activity: two conflicts stepped through, one resolved and saved (the other kept Git's markers), Both with a line typed into it marked resolved and staged; Abort closed the editor; a file our side deleted was deleted after the question, and kept on another run. From the Editor: two files resolved with the keys and staged; Continue then made the merge commit and `git status` was clean. The keys were tried on other bindings, since the harness presses no Alt combinations: Alt+Shift+N, P, O, T, B, K and Enter are to be tried by hand. A binary file and a file added on both sides are covered by tests only.
+
+### BUG-0192 · A header's rule runs through the column beside it
+
+- **State:** Completed · **Spec:** .claude/rules/ui.md (*Columns never draw over each other*)
+- **Branch:** batch/v0.27.0
+- **Found:** 2026-12-27, checking FEAT-0221 in the app: in the Editor the rule under Back to Editor (a diff, the history, a conflict) went on through the commit box of Source Control. It is in the screenshots of v0.130 already.
+- **Cause:** `hs_ui::form::header_bar` drew it across `ui.max_rect()`, which takes in a side panel shown in the same `ui`. It uses what is left beside the panel now, in every activity.
+- [x] Test: a header beside a panel starts its rule at the panel's edge; it failed before the fix
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: the Editor's conflict and diff headers beside Source Control
+- [x] Docs: CHANGELOG · GOTCHAS
 
 ---
 

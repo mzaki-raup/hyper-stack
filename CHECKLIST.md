@@ -243,7 +243,7 @@ store that already exists.
 | NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication | Completed | Task batch v0.26.0 (FEAT-0207 to FEAT-0215, 2026-12-27; its section at the end of this file says what each store has). DynamoDB was checked against DynamoDB Local only; a PartiQL console is not built |
 | Redis: dashboard, slowlog, pub/sub, streams, big-key finder, bulk ops | Completed | Depth programme phase A, 2026-10-30 |
 | Logs: Docker/k8s/journalctl/Event Log sources, merge, statistics, alerts | Completed | Docker and Kubernetes sources through the Container activity (2026-10-24); journald, Event Log, merge, statistics and alerts as depth programme phase D (2026-10-30) |
-| Editor: tree-sitter, minimap, snippets, formatter, three-way merge | Pending | Filed 2026-12-26 as task batch v0.27.0 (FEAT-0216 to FEAT-0221). VS Code extensions are deferred: the Editor stays as it is (owner, 2026-12-26) |
+| Editor: tree-sitter, minimap, snippets, formatter, three-way merge | In-Progress | Filed 2026-12-26 as task batch v0.27.0 (FEAT-0216 to FEAT-0221). VS Code extensions are deferred: the Editor stays as it is (owner, 2026-12-26) |
 | Editor: AI assistant (1min.AI / OpenAI-compatible, edit blocks, Cascade; ADR-019) | Completed | 2026-10-11, owner's request ahead of the roadmap: chat with file/selection context, diffs with Apply/Reject (one undo step each), Cascade rounds, Settings → AI Assistant with several providers, Fetch Models and Test Connection; exercised in the app against a mock server speaking both the 1min.AI and the OpenAI SSE formats; API key stored in the vault and the data folder grepped clean. Not yet tried against the live 1min.AI service or a real LM Studio |
 | Editor: several project roots, each with its own editor tabs | Completed | 2026-10-12: one editor tab, a row of file tabs per project, Other Files row, close guards, Ctrl+F4 / Ctrl+Alt+PgUp/PgDn, routing from other tools via `uri_affinity`, one-file layouts migrated; tool-level test with real services, and exercised in the app (command-line folder, tree, terminal Ctrl+click, unsaved-close dialog, restart restore) |
 | Editor: one window tab per project with a multi-row strip of file tabs inside (replaces "Open Files In") | Completed | 2026-10-12, owner's request: exercised in the app (a two-project tab split into two project tabs, 13 files wrapping in the file strip, 10 project tabs wrapping in the window strip, close and the file-tab menu), editor tool test, tab strip kittest |
@@ -856,7 +856,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Editor: the minimap (FEAT-0218) | In-Progress | Built and checked 2026-12-27; dragging in it is still to be tried by hand |
 | Editor: snippets with tab stops (FEAT-0219) | Completed | 2026-12-27 |
 | Editor: an external formatter, and Format on Save (FEAT-0220) | Completed | 2026-12-27 |
-| Editor: the three-way merge editor (FEAT-0221) | Pending | |
+| Editor: the three-way merge editor (FEAT-0221) | Completed | 2026-12-27: resolved from the Git activity and the Editor in a real merge, `git status` clean |
 
 ### v0.28.0 — Shell (`batch/v0.28.0`)
 

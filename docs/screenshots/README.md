@@ -37,10 +37,14 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
-## 2026-12-27: folding, the minimap, snippets and formatters (FEAT-0217 to FEAT-0220, batch v0.27.0)
+## 2026-12-27: folding, the minimap, snippets, formatters and the merge editor (FEAT-0217 to FEAT-0221, batch v0.27.0)
 
 - `editor-formatters.png` - new: Settings → Editor → Formatters with two
   languages switched on.
+- `git-conflict.png`, `editor-git-conflict.png` - retaken: the three-way
+  merge editor on a sample repository stopped in a merge (two conflicts in
+  `src/pricing.rs`, one resolved). The fourth frame of
+  `git-walkthrough.gif` is the first of them; the others are unchanged.
 - `editor-snippets.png` - new: Settings → Editor → Snippets with one
   snippet open.
 - `editor.png` - retaken from the debug build of `batch/v0.27.0`

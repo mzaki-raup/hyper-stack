@@ -284,7 +284,7 @@ Change Request : CR-0125
 
 ---
 
-## v0.27.0 — Planned
+## v0.27.0 — In-Progress
 
 > The owner, 2026-12-26: "Editor: tree-sitter, minimap, snippets, formatter, three-way merge". Third of the six batches filed that day. Languages, the owner's answer: "Rust, Java, JavaScript/TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML/CSS and Bash." VS Code extensions are deferred ("remain what hyperstack have now, for now").
 
@@ -367,6 +367,8 @@ Change Request : CR-0125
 ---
 
 ## v0.26.0 — In-Progress
+
+> **Shipped in:** app v0.188.0, 2026-12-27 (CI run 943 on the branch, release run 944 on `main`). Open: the App boxes of BUG-0188 (no Qdrant server here) and BUG-0189 (the harness presses no Ctrl keys)
 
 > The owner, 2026-12-26: "NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication". Second of the six batches filed that day. The spec's stale parts (two sections numbered 12, a trait listing that is not the code's) are corrected with the first item that touches them.
 

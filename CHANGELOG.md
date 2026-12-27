@@ -15,6 +15,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Editor: **folding**. An arrow beside the line number, or Fold, Unfold, Fold All and Unfold All (Ctrl+Shift+[ and ], Ctrl+Alt+[ and ]), hides a function, a block, an object or a tag, and in a file without a syntax tree the deeper indented lines. A search hit or a go-to inside opens the fold, and the folds come back with the tab (FEAT-0217)
 - Editor: a **minimap** at the right edge shows the file in small, in the text's colours, with the part in sight marked; click or drag in it to scroll. On by default: Settings → Editor → Show Minimap, or Alt+Shift+M (FEAT-0218)
 - Editor: **snippets** with tab stops. A language server's snippet goes in with its places to fill in, where it was plain text before: Tab goes to the next one, Shift+Tab back, a name used in several places is typed once, Escape ends it. Your own are made in Settings → Editor → Snippets, for one language each, and are offered in completion, with a server or without (FEAT-0219)
+- Editor: a **formatter command per language** (rustfmt, prettier, black, gofmt, sqlfluff and others, or your own) in Settings → Editor → Formatters, off until you switch it on. Format Document uses it before the language server, changes only the lines that differ, and shows its errors in Problems. **Format on Save**, off by default, does the same before a save (FEAT-0220)
+- Editor: Format Document on a JSON file asks its language server first, when there is one; the built-in layout is for JSON without a server (FEAT-0220)
+- Settings → Editor: the Install buttons of the language servers and debug adapters sit on their row's middle line (FEAT-0220)
 
 ## 0.188.0 — 2026-12-27
 

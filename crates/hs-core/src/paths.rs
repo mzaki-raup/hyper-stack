@@ -280,6 +280,24 @@ pub fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process:
     cmd
 }
 
+/// End a command and everything it started. Blocks: not for the UI thread.
+///
+/// On Windows the child can be a `cmd /C …` or a `.cmd` launcher, and
+/// killing it leaves whatever it started - `wsl.exe`, `docker`, `node` -
+/// holding the write end of the pipe, so its reader stays parked.
+/// `taskkill /T` takes the tree; the direct kill is the fallback and the
+/// only route anywhere else.
+pub fn kill_tree(mut child: std::process::Child) {
+    #[cfg(windows)]
+    {
+        let _ = background_command("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .output();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// Eden Explorer's executable on this machine, if there is one: a running
 /// instance first (asked through PowerShell, so this blocks for a moment —
 /// call it off the UI thread), then `PATH`, then [`eden_candidates`].

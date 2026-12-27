@@ -855,7 +855,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Editor: folding (FEAT-0217) | In-Progress | Built and checked; Ctrl+click beside a fold is still to be tried by hand |
 | Editor: the minimap (FEAT-0218) | In-Progress | Built and checked 2026-12-27; dragging in it is still to be tried by hand |
 | Editor: snippets with tab stops (FEAT-0219) | Completed | 2026-12-27 |
-| Editor: an external formatter, and Format on Save (FEAT-0220) | Pending | |
+| Editor: an external formatter, and Format on Save (FEAT-0220) | Completed | 2026-12-27 |
 | Editor: the three-way merge editor (FEAT-0221) | Pending | |
 
 ### v0.28.0 — Shell (`batch/v0.28.0`)

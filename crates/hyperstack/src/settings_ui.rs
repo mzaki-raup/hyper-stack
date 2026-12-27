@@ -9720,8 +9720,57 @@ fn editor(
         // does that and forgets what the table decided about each command.
         form::hint(ui, theme, &s.t("settings-editor-lsp-path-hint"));
         refresh_button(ui, theme, s);
-        changed |=
-            language_server_table(ui, theme, s, &mut settings.editor.language_servers, effects);
+        let known = hs_lsp::registry::DEFAULTS.iter().map(|l| Extension {
+            language: l.language,
+            command: l.command,
+            args: l.args,
+            install: l.install,
+            install_command: l.install_command,
+            install_url: l.install_url,
+        });
+        let rows = &mut settings.editor.language_servers;
+        changed |= command_table(
+            ui,
+            theme,
+            s,
+            "settings-lsp-table",
+            true,
+            known,
+            rows,
+            effects,
+        );
+    });
+    form::section(ui, theme, &s.t("settings-section-formatters"), |ui| {
+        form::field_grid(ui, "settings-editor-format-checks", |ui| {
+            changed |= form::checkbox_row(
+                ui,
+                &mut settings.editor.format_on_save,
+                &s.t("settings-editor-format-on-save"),
+            )
+            .changed();
+            form::row_hint(ui, theme, &s.t("settings-editor-format-on-save-hint"));
+        });
+        form::hint(ui, theme, &s.t("settings-editor-formatters-hint"));
+        refresh_button(ui, theme, s);
+        let known = tool_editor::formatter::DEFAULTS.iter().map(|f| Extension {
+            language: f.language,
+            command: f.command,
+            args: f.args,
+            install: f.install_command,
+            install_command: f.install_command,
+            install_url: f.install_url,
+        });
+        let rows = &mut settings.editor.formatters;
+        changed |= command_table(
+            ui,
+            theme,
+            s,
+            "settings-formatters",
+            false,
+            known,
+            rows,
+            effects,
+        );
     });
     form::section(ui, theme, &s.t("settings-section-snippets"), |ui| {
         changed |= snippet_list(ui, theme, s, state, &mut settings.editor.snippets);
@@ -9956,7 +10005,7 @@ fn debug_adapter_table(
                             ),
                         );
                     } else {
-                        ui.horizontal(|ui| {
+                        form::centred_row(ui, |ui| {
                             ui.colored_label(
                                 theme.warning,
                                 format!(
@@ -10139,10 +10188,25 @@ fn snippet_list(
     changed
 }
 
-fn language_server_table(
+/// A command the Editor knows for a language: a language server, a
+/// formatter.
+struct Extension {
+    language: &'static str,
+    command: &'static str,
+    args: &'static [&'static str],
+    install: &'static str,
+    install_command: &'static str,
+    install_url: &'static str,
+}
+
+#[allow(clippy::too_many_arguments)] // two tables of one shape
+fn command_table(
     ui: &mut egui::Ui,
     theme: &Theme,
     s: &Services,
+    id: &str,
+    on_by_default: bool,
+    known: impl Iterator<Item = Extension>,
     rows: &mut Vec<hs_core::settings::LanguageServer>,
     effects: &mut Vec<SettingsEffect>,
 ) -> bool {
@@ -10150,7 +10214,7 @@ fn language_server_table(
     let mut changed = false;
     let mut seen: Vec<&str> = Vec::new();
     let (command_w, args_w) = extension_field_widths(ui);
-    egui::Grid::new("settings-lsp-table")
+    egui::Grid::new(id)
         .num_columns(5)
         .spacing([12.0, form::ROW_GAP])
         .striped(true)
@@ -10169,7 +10233,7 @@ fn language_server_table(
                 );
             }
             ui.end_row();
-            for spec in hs_lsp::registry::DEFAULTS {
+            for spec in known {
                 if seen.contains(&spec.language) {
                     continue;
                 }
@@ -10181,7 +10245,7 @@ fn language_server_table(
                         language: spec.language.to_string(),
                         command: String::new(),
                         args: String::new(),
-                        enabled: true,
+                        enabled: on_by_default,
                     });
                 ui.label(spec.language);
                 // A grid cell is as wide as its column was last frame, so a
@@ -10235,7 +10299,7 @@ fn language_server_table(
                             ),
                         );
                     } else {
-                        ui.horizontal(|ui| {
+                        form::centred_row(ui, |ui| {
                             ui.colored_label(
                                 theme.warning,
                                 format!(
@@ -10262,8 +10326,9 @@ fn language_server_table(
                 ui.end_row();
                 if r1.changed() || r2.changed() || r3.changed() {
                     changed = true;
-                    let is_default =
-                        row.command.trim().is_empty() && row.args.trim().is_empty() && row.enabled;
+                    let is_default = row.command.trim().is_empty()
+                        && row.args.trim().is_empty()
+                        && row.enabled == on_by_default;
                     match (idx, is_default) {
                         (Some(i), true) => {
                             rows.remove(i);

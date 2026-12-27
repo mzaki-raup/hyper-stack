@@ -27,6 +27,7 @@ notify = { workspace = true }
 parking_lot = { workspace = true }
 roxmltree = { workspace = true }
 secrecy = { workspace = true }
+similar = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]

@@ -62,7 +62,7 @@ suggestion.
 | Minimap (done, FEAT-0218), word wrap, rulers, whitespace rendering | P1 | S |
 | Markdown preview with Mermaid flowcharts and sequence diagrams rendered natively | P1 | M |
 | Tree-sitter for better highlighting (done, FEAT-0216), folding (done, FEAT-0217), structural selection | P1 | L |
-| Snippets with tab stops, the language server's and one's own (FEAT-0219); format-on-save via external formatter | P1 | M |
+| Snippets with tab stops, the language server's and one's own (FEAT-0219); an external formatter per language and Format on Save (FEAT-0220) | P1 | M |
 | Diff editor (two-way, and three-way for merges) | P1 | L |
 | LSP client: completion, hover, diagnostics with a Problems panel, go to definition, references, rename, formatting; servers installed by the user, any stdio server configurable per language (done 2026-10-15, `hs-lsp`) | P1 | L |
 | Debugger: DAP client with breakpoints, stepping, variables, call stack and console; CodeLLDB/lldb-dap/GDB, debugpy, delve, netcoredbg installed by the user; `.hyperstack/debug.json` and `.vscode/launch.json` (done 2026-10-16, `hs-dap`) | P1 | L |

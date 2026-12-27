@@ -37,8 +37,10 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
-## 2026-12-27: folding, the minimap and snippets (FEAT-0217 to FEAT-0219, batch v0.27.0)
+## 2026-12-27: folding, the minimap, snippets and formatters (FEAT-0217 to FEAT-0220, batch v0.27.0)
 
+- `editor-formatters.png` - new: Settings → Editor → Formatters with two
+  languages switched on.
 - `editor-snippets.png` - new: Settings → Editor → Snippets with one
   snippet open.
 - `editor.png` - retaken from the debug build of `batch/v0.27.0`

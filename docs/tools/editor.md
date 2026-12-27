@@ -307,9 +307,33 @@ open at line, replace across files with preview (P1).
   `activate` and `autonumber` are accepted and ignored; other diagram kinds
   (gantt, class, state, …) show their source under a "not supported" note.
   Edges are straight lines, so a long edge can cross a node.
-- **External formatter** (P1): run a configured command (`prettier`,
-  `rustfmt`, `sqlfluff`, `black`) on save or on demand; show its errors in
-  Problems.
+- **Formatting** (FEAT-0220). **Format Document** (Shift+Alt+F) asks the
+  first of these that can: the language's formatter command, if it is
+  switched on; the language server; for JSON, the built-in layout, which
+  changes white space only.
+  - *A command* is a row in Settings → Editor → Formatters: a language, a
+    command, its arguments and On, which is **off** until the user switches
+    it on (a bare command need not know the project: `rustfmt` alone takes
+    the 2015 edition, which is why its row says 2024). Empty fields keep
+    the command and arguments shown (`rustfmt`, `prettier`, `black`,
+    `gofmt`, `sqlfluff`, …); arguments are split at white space, and
+    `{file}` is the file's path. Kept in `settings.toml` as `formatters`,
+    in the shape of `language_servers`.
+  - *Running it:* the command is looked up on `PATH`, never in the project
+    or through a shell, and started in the file's folder, so it finds its
+    own configuration. The text goes in on standard input and comes back on
+    standard output. It is a Job, which can be cancelled; after 10 seconds
+    it is stopped, with everything it started.
+  - *The answer:* only the lines that differ are changed, as one undo step.
+    If the text changed meanwhile, the answer is dropped and a toast says
+    so. An error, a missing command, one that is too slow and one that
+    gives back nothing leave the text alone: a toast says why, and Problems
+    has the whole message at the line it names, until the file is formatted
+    or closed.
+  - *Format on Save*, off by default, formats and then writes a save asked
+    for by hand (Ctrl+S, the toolbar, the palette). If formatting fails the
+    file is saved as it is. A save before Run or Debug, on closing or by
+    Save As writes what is there.
 
 ## 6. Languages (v1 highlighting + comment/indent rules)
 
@@ -331,7 +355,6 @@ Makefile, Diff, Log/logfmt, CSV (coloured columns).
 | Ctrl+/ · Ctrl+Shift+/ | toggle line / block comment |
 | Ctrl+G | go to line |
 | Ctrl+Shift+\ | jump to matching bracket |
-| Ctrl+K Ctrl+F | format (external) |
 | Ctrl+Shift+M | Markdown preview (Ctrl+Shift+V is paste on Windows) |
 | Ctrl+F4 | close the active file (Ctrl+W closes the whole editor tab) |
 | Ctrl+Alt+PgDn / Ctrl+Alt+PgUp | next / previous file tab |
@@ -557,7 +580,8 @@ an LSP client (`hs-lsp`, ADR-023) and the user installs the servers.
   location; another file opens through the shell's routing, so a file of
   another project goes to that project's tab). F2 renames the symbol
   across the project: open files are edited in place, other files are
-  rewritten on disk. Shift+Alt+F formats the document through the server.
+  rewritten on disk. Shift+Alt+F formats the document through the server when no
+  formatter command is on (§5).
   **While the server is still starting** (BUG-0182) a go-to - F12,
   Ctrl+click, Ctrl+Alt+click, References, Show Usages, Go to
   Implementation, Go to Type Declaration - shows the toast "<server> is

@@ -75,6 +75,12 @@ pub enum LspAction {
         edits: Vec<TextEdit>,
         enc: Encoding,
     },
+    /// The server's answer to Format Document.
+    Formatted {
+        path: PathBuf,
+        enc: Encoding,
+        result: Result<Vec<TextEdit>, String>,
+    },
     Toast(ToastLevel, String),
     /// Something was asked of this server before it was ready
     /// (BUG-0182): the user is told to wait.
@@ -520,6 +526,9 @@ pub struct Lsp {
     /// folder's `cache/lsp`.
     state: PathBuf,
     diagnostics: HashMap<PathBuf, (Encoding, Vec<Diagnostic>)>,
+    /// What a formatter command said against a file, until it is formatted
+    /// (FEAT-0220). Kept apart: a server's list replaces the one before.
+    unformatted: HashMap<PathBuf, (Encoding, Vec<Diagnostic>)>,
     diag_gen: u64,
     replies: mpsc::Receiver<Reply>,
     reply_tx: mpsc::Sender<Reply>,
@@ -597,6 +606,7 @@ impl Lsp {
             attempted: std::collections::HashSet::new(),
             state: s.paths.cache_dir().join("lsp"),
             diagnostics: HashMap::new(),
+            unformatted: HashMap::new(),
             diag_gen: 0,
             replies,
             reply_tx,
@@ -762,6 +772,29 @@ impl Lsp {
         );
     }
 
+    /// What a formatter command said against a file, for Problems; `None`
+    /// once it has formatted it.
+    pub fn set_unformatted(&mut self, path: &Path, said: Option<(&str, String)>) {
+        let had = self.unformatted.remove(path).is_some();
+        if let Some((formatter, message)) = said {
+            let (line, col) = crate::formatter::place(&message).unwrap_or_default();
+            let at = Position::new(line, col);
+            let problem = Diagnostic {
+                range: Range { start: at, end: at },
+                severity: Some(1),
+                code: None,
+                source: Some(formatter.to_string()),
+                message,
+            };
+            // It counts characters, not UTF-16 units.
+            self.unformatted
+                .insert(path.to_path_buf(), (Encoding::Utf32, vec![problem]));
+        } else if !had {
+            return;
+        }
+        self.diag_gen += 1;
+    }
+
     pub fn close_doc(&mut self, path: &Path) {
         self.attempted.remove(path);
         if let Some(d) = self.docs.remove(path)
@@ -770,6 +803,7 @@ impl Lsp {
             srv.client.did_close(&hs_lsp::uri::from_path(path));
         }
         self.diagnostics.remove(path);
+        self.unformatted.remove(path);
         if self.completion.as_ref().is_some_and(|c| c.path == path) {
             self.completion = None;
         }
@@ -1236,23 +1270,13 @@ impl Lsp {
                     o.loaded = true;
                 }
             }
-            Reply::Formatting { path, enc, result } => match result {
-                Ok(v) => {
-                    let edits: Vec<TextEdit> = serde_json::from_value(v).unwrap_or_default();
-                    if edits.is_empty() {
-                        self.actions.push(LspAction::Toast(
-                            ToastLevel::Info,
-                            s.t("editor-format-nothing"),
-                        ));
-                    } else {
-                        self.actions
-                            .push(LspAction::ApplyEdits { path, edits, enc });
-                    }
-                }
-                Err(e) => self
-                    .actions
-                    .push(LspAction::Toast(ToastLevel::Warning, e.message)),
-            },
+            Reply::Formatting { path, enc, result } => {
+                let result = result
+                    .map(|v| serde_json::from_value(v).unwrap_or_default())
+                    .map_err(|e| e.message);
+                self.actions
+                    .push(LspAction::Formatted { path, enc, result });
+            }
             Reply::Rename { enc, result } => match result {
                 Ok(v) => {
                     let per_file = hs_lsp::types::workspace_edits(&v);
@@ -1378,24 +1402,25 @@ impl Lsp {
         let out: Vec<Squiggle> = self
             .diagnostics
             .get(path)
-            .map(|(enc, list)| {
-                list.iter()
-                    .map(|diag| {
-                        let (start, end) = text::range_to_chars(&lines, diag.range, *enc);
-                        Squiggle {
-                            start,
-                            end: end.max(start + 1),
-                            level: match diag.severity() {
-                                Severity::Error => SquiggleLevel::Error,
-                                Severity::Warning => SquiggleLevel::Warning,
-                                Severity::Information => SquiggleLevel::Info,
-                                Severity::Hint => SquiggleLevel::Hint,
-                            },
-                        }
-                    })
-                    .collect()
+            .into_iter()
+            .chain(self.unformatted.get(path))
+            .flat_map(|(enc, list)| {
+                let lines = &lines;
+                list.iter().map(move |diag| {
+                    let (start, end) = text::range_to_chars(lines, diag.range, *enc);
+                    Squiggle {
+                        start,
+                        end: end.max(start + 1),
+                        level: match diag.severity() {
+                            Severity::Error => SquiggleLevel::Error,
+                            Severity::Warning => SquiggleLevel::Warning,
+                            Severity::Information => SquiggleLevel::Info,
+                            Severity::Hint => SquiggleLevel::Hint,
+                        },
+                    }
+                })
             })
-            .unwrap_or_default();
+            .collect();
         d.squiggles = (self.diag_gen, buf.version(), out.clone());
         out
     }
@@ -1404,7 +1429,7 @@ impl Lsp {
     pub fn counts(&self) -> (usize, usize) {
         let mut e = 0;
         let mut w = 0;
-        for (_, list) in self.diagnostics.values() {
+        for (_, list) in self.diagnostics.values().chain(self.unformatted.values()) {
             for d in list {
                 match d.severity() {
                     Severity::Error => e += 1,
@@ -1418,15 +1443,17 @@ impl Lsp {
 
     /// The diagnostic messages under a char of a file (for the tooltip).
     fn messages_at(&self, path: &Path, buf: &Buffer, at: usize) -> Vec<String> {
-        let Some((enc, list)) = self.diagnostics.get(path) else {
-            return Vec::new();
-        };
         let lines = BufLines(buf);
-        list.iter()
-            .filter(|d| {
+        self.diagnostics
+            .get(path)
+            .into_iter()
+            .chain(self.unformatted.get(path))
+            .flat_map(|(enc, list)| list.iter().map(move |d| (*enc, d)))
+            .filter(|(enc, d)| {
                 let (s, e) = text::range_to_chars(&lines, d.range, *enc);
                 at >= s && at < e.max(s + 1)
             })
+            .map(|(_, d)| d)
             .map(|d| match (&d.source, d.code_text()) {
                 (Some(src), Some(code)) => format!("{} [{src} {code}]", d.message),
                 (Some(src), None) => format!("{} [{src}]", d.message),
@@ -2878,6 +2905,7 @@ impl Lsp {
                     let mut rows: Vec<(&PathBuf, Encoding, &Diagnostic)> = self
                         .diagnostics
                         .iter()
+                        .chain(&self.unformatted)
                         .flat_map(|(p, (enc, list))| list.iter().map(move |d| (p, *enc, d)))
                         .collect();
                     rows.sort_by(|a, b| a.0.cmp(b.0).then(a.2.range.start.cmp(&b.2.range.start)));

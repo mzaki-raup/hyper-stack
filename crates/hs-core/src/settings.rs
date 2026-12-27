@@ -897,6 +897,10 @@ pub struct Editor {
     pub lsp_enabled: bool,
     /// Open the completion list while typing (Ctrl+Space always works).
     pub completion_on_type: bool,
+    /// Format Document before a save asked for by hand.
+    pub format_on_save: bool,
+    /// A formatter command per language. Only one that is switched on is used.
+    pub formatters: Vec<LanguageServer>,
     /// The user's own snippets, offered in completion.
     pub snippets: Vec<Snippet>,
     /// Per-language changes to the built-in server table.
@@ -1083,6 +1087,8 @@ impl Default for Editor {
             format_minified_on_open: true,
             lsp_enabled: true,
             completion_on_type: true,
+            format_on_save: false,
+            formatters: Vec::new(),
             snippets: Vec::new(),
             language_servers: Vec::new(),
             debug_adapters: Vec::new(),

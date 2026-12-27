@@ -346,15 +346,16 @@ Change Request : CR-0125
 
 ### FEAT-0220 · Editor: an external formatter, and Format on Save
 
-- **State:** Pending · **Spec:** docs/tools/editor.md §5, §7, §8
+- **State:** Completed · **Spec:** docs/tools/editor.md §5, §7, §8
 - **Branch:** batch/v0.27.0
 - **Scope:** a formatter command per language in Settings (rustfmt, prettier, black, sqlfluff, gofmt, …), run through `hs_core::paths::background_command` with the buffer on stdin and a timeout, as a Job that can be cancelled. Format Document uses it first, then the language server, then the built-in JSON formatter. Format on Save is a setting, off by default. A failure is a toast and a Problems entry, and the buffer is left alone. §7's Ctrl+K Ctrl+F is corrected to the keys the code binds.
-- [ ] Spec first: the setting's shape, the order of formatters, the timeout, what a failure does, Format on Save
-- [ ] The runner (stdin to stdout, the file's folder as the working directory, never a shell string), the Settings rows with a "not installed" hint, the save path
-- [ ] Test: a formatter that rewrites stdin is applied as one undo step; a non-zero exit leaves the buffer and reports stderr; a timeout cancels the process; the order (external, then LSP, then built-in)
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — rustfmt on a Rust file by key and on save; a command that does not exist; the Settings rows through *Checking a screen*
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the setting's shape, the order of formatters, the timeout, what a failure does, Format on Save
+- [x] The runner (stdin to stdout, the file's folder as the working directory, never a shell string), the Settings rows with a "not installed" hint, the save path
+- [x] Test: a formatter that rewrites stdin is applied as one undo step; a non-zero exit leaves the buffer and reports stderr; a timeout cancels the process; the order (external, then LSP, then built-in)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — rustfmt on a Rust file by key and on save; a command that does not exist; the Settings rows through *Checking a screen*
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** checked 2026-12-27 in the app: rustfmt by key and on save (the file on disk is what `rustfmt --check` accepts), a syntax error (toast, Problems, the file saved as it is), a command that does not exist, the Settings rows. The other formatters are not installed here: their arguments are from their documentation and were not run. After the gate the Install button of all three command tables was put on its row's middle line; clippy and the tests of `hyperstack` were run again for that.
 
 ### FEAT-0221 · Editor: the three-way merge editor
 

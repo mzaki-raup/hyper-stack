@@ -528,7 +528,7 @@ impl Drop for Runner {
 /// app, so the kill is made before `drop` returns.
 fn end_child(child: std::process::Child, wait: bool) {
     if wait {
-        kill_tree(child);
+        hs_core::paths::kill_tree(child);
         return;
     }
     // The child is handed over through a slot, so it is still here to be
@@ -539,32 +539,14 @@ fn end_child(child: std::process::Child, wait: bool) {
         .name("hs-logs-end".into())
         .spawn(move || {
             if let Some(c) = theirs.lock().take() {
-                kill_tree(c);
+                hs_core::paths::kill_tree(c);
             }
         });
     if started.is_err()
         && let Some(c) = handed.lock().take()
     {
-        kill_tree(c);
+        hs_core::paths::kill_tree(c);
     }
-}
-
-/// End a followed command and everything it started.
-///
-/// On Windows the child is a `cmd /C …`, and killing it leaves whatever
-/// it launched - `wsl.exe`, `docker` - holding the write end of the
-/// pipe, so the follower stays parked exactly as before. `taskkill /T`
-/// takes the tree; the direct kill is the fallback and the only route
-/// anywhere else.
-fn kill_tree(mut child: std::process::Child) {
-    #[cfg(windows)]
-    {
-        let _ = hs_core::paths::background_command("taskkill")
-            .args(["/T", "/F", "/PID", &child.id().to_string()])
-            .output();
-    }
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 fn feed(shared: &Mutex<Shared>, format: Format, lines: &[String], bytes: u64) {
@@ -1028,7 +1010,7 @@ fn run_local_command(
         shared.lock().stderr.extend(errs);
     }
     if let Some(c) = child_slot.lock().take() {
-        kill_tree(c);
+        hs_core::paths::kill_tree(c);
     }
     if !stop.load(Ordering::Relaxed) {
         set_status(shared, Status::Done);
@@ -2278,7 +2260,7 @@ mod tests {
         // A follower still running is ended, so a failure leaves no
         // PowerShell behind.
         if let Some(c) = slot.lock().take() {
-            kill_tree(c);
+            hs_core::paths::kill_tree(c);
         }
         assert!(ended, "the follower kept following a log it cannot read");
         let sh = shared.lock();

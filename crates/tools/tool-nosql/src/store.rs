@@ -94,6 +94,11 @@ impl StoreKind {
         matches!(self, StoreKind::Mongo)
     }
 
+    /// Whether a file can be imported into this store's containers.
+    pub fn has_import(self) -> bool {
+        matches!(self, StoreKind::Mongo | StoreKind::Couch)
+    }
+
     /// The server says how it would run a query.
     pub fn has_explain(self) -> bool {
         matches!(self, StoreKind::Mongo | StoreKind::Couch)
@@ -229,6 +234,51 @@ impl Document {
     }
 }
 
+/// What an import does with a document that is already there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteMode {
+    /// The server refuses it, and it is a bad row.
+    Insert,
+    /// It takes the place of the one with the same value in `key`.
+    Upsert { key: String },
+}
+
+impl WriteMode {
+    /// Why this document cannot be written this way, before it is sent.
+    pub fn check(&self, doc: &serde_json::Value) -> std::result::Result<(), String> {
+        match self {
+            WriteMode::Upsert { key } if value_at(doc, key).is_none_or(|v| v.is_null()) => {
+                Err(format!("it has no {key} to match on"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The value at a dotted path.
+pub fn value_at<'a>(doc: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
+    path.split('.').try_fold(doc, |v, key| v.get(key))
+}
+
+/// Whether a server takes this as a new container's name.
+pub fn container_name_ok(kind: StoreKind, name: &str) -> bool {
+    match kind {
+        StoreKind::Couch => {
+            name.starts_with(|c: char| c.is_ascii_lowercase())
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_$()+-".contains(c))
+        }
+        _ => {
+            !name.is_empty()
+                && !name.starts_with("system.")
+                && !name.starts_with('.')
+                && !name.ends_with('.')
+                && !name.contains(['$', '\0'])
+        }
+    }
+}
+
 /// The query a `Find` runs, as the user typed it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Query {
@@ -343,6 +393,23 @@ pub trait DocStore: Send {
         from: Option<serde_json::Value>,
         size: usize,
     ) -> Result<(Vec<Document>, Option<serde_json::Value>)>;
+
+    /// Write a batch of documents, and say which were refused: each one's
+    /// place in the batch, and why. An error is the whole batch's.
+    async fn write_batch(
+        &mut self,
+        _c: &ContainerRef,
+        _docs: Vec<serde_json::Value>,
+        _mode: &WriteMode,
+    ) -> Result<Vec<(usize, String)>> {
+        Err(Error::msg("this store takes no import"))
+    }
+
+    /// Make the container a batch is about to go to, where the first write
+    /// does not make it. One that is there already is left as it is.
+    async fn make_container(&mut self, _c: &ContainerRef) -> Result<()> {
+        Ok(())
+    }
 
     /// Count what a filter matches, which can be expensive and is asked for
     /// separately.

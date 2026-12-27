@@ -207,6 +207,9 @@ pub struct Shared {
     /// and says which write it was ([`Shared::last_write`]).
     pub written: u64,
     pub last_write: Option<WriteKind>,
+    /// An import has ended with something written; true when into a
+    /// container the tree may not have yet.
+    pub imported: Option<bool>,
     /// A save whose edit changed nothing: a note, not a failure.
     pub nothing_changed: bool,
     pub console: Console,

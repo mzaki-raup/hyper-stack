@@ -12,7 +12,7 @@ use mongodb::{Client, Collection};
 
 use crate::store::{
     BulkSummary, ContainerInfo, ContainerKind, ContainerRef, DocStore, Document, Error,
-    FindSummary, IndexInfo, PutMode, Query, Result, Scope, StoreKind,
+    FindSummary, IndexInfo, PutMode, Query, Result, Scope, StoreKind, WriteMode,
 };
 
 /// Everything needed to open a session, with secrets already resolved and any
@@ -340,6 +340,60 @@ impl DocStore for MongoStore {
             });
         }
         Ok(out)
+    }
+
+    async fn write_batch(
+        &mut self,
+        c: &ContainerRef,
+        docs: Vec<serde_json::Value>,
+        mode: &WriteMode,
+    ) -> Result<Vec<(usize, String)>> {
+        use mongodb::error::ErrorKind;
+        let coll = self.collection(c);
+        let mut refused = Vec::new();
+        let mut list = Vec::with_capacity(docs.len());
+        for (i, d) in docs.iter().enumerate() {
+            match value_to_bson_doc(d) {
+                Ok(b) => list.push((i, b)),
+                Err(e) => refused.push((i, e.message)),
+            }
+        }
+        match mode {
+            WriteMode::Insert if !list.is_empty() => {
+                let (places, list): (Vec<usize>, Vec<BsonDoc>) = list.into_iter().unzip();
+                if let Err(e) = coll.insert_many(&list).ordered(false).await {
+                    match &*e.kind {
+                        ErrorKind::InsertMany(m)
+                            if m.write_concern_error.is_none() && m.write_errors.is_some() =>
+                        {
+                            let errors = m.write_errors.iter().flatten();
+                            refused.extend(errors.map(|w| (places[w.index], w.message.clone())));
+                        }
+                        _ => return Err(e.into()),
+                    }
+                }
+            }
+            WriteMode::Insert => {}
+            WriteMode::Upsert { key } => {
+                for (i, b) in list {
+                    let value = value_to_bson_doc(&serde_json::json!({
+                        "v": crate::store::value_at(&docs[i], key),
+                    }))?
+                    .remove("v");
+                    // `$eq`, so a document as the key is never read as an
+                    // operator.
+                    let filter = doc! { key.as_str(): { "$eq": value } };
+                    if let Err(e) = coll.replace_one(filter, &b).upsert(true).await {
+                        match &*e.kind {
+                            ErrorKind::Write(_) => refused.push((i, Error::from(e).message)),
+                            _ => return Err(e.into()),
+                        }
+                    }
+                }
+            }
+        }
+        refused.sort_by_key(|(i, _)| *i);
+        Ok(refused)
     }
 
     async fn read_batch(

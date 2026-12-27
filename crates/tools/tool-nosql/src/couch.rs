@@ -10,7 +10,7 @@ use base64::Engine as _;
 
 use crate::store::{
     BulkSummary, ContainerInfo, ContainerKind, ContainerRef, DocStore, Document, Error,
-    FindSummary, IndexInfo, PutMode, Query, Result, Scope, StoreKind, parse_object,
+    FindSummary, IndexInfo, PutMode, Query, Result, Scope, StoreKind, WriteMode, parse_object,
 };
 
 #[derive(Clone, Default)]
@@ -407,6 +407,68 @@ impl DocStore for CouchStore {
             .unwrap_or_default())
     }
 
+    async fn write_batch(
+        &mut self,
+        c: &ContainerRef,
+        docs: Vec<serde_json::Value>,
+        mode: &WriteMode,
+    ) -> Result<Vec<(usize, String)>> {
+        let mut refused = Vec::new();
+        let (mut places, mut list) = (Vec::new(), Vec::new());
+        for (i, mut d) in docs.into_iter().enumerate() {
+            // One such document makes the server refuse the whole batch.
+            if let Err(why) = importable(&d) {
+                refused.push((i, why));
+                continue;
+            }
+            // Its revision was another database's, or an older one.
+            if let Some(o) = d.as_object_mut() {
+                o.remove("_rev");
+            }
+            places.push(i);
+            list.push(d);
+        }
+        if list.is_empty() {
+            return Ok(refused);
+        }
+        if matches!(mode, WriteMode::Upsert { .. }) {
+            let keys: Vec<_> = list.iter().map(|d| d["_id"].clone()).collect();
+            let body = serde_json::json!({ "keys": keys });
+            let there = self.post(&format!("/{}/_all_docs", c.name), &body).await?;
+            let rows = there["rows"].as_array().map_or(&[][..], |r| r);
+            for (d, row) in list.iter_mut().zip(rows) {
+                let gone = row["value"]["deleted"] == true;
+                if let Some(rev) = row["value"]["rev"].as_str().filter(|_| !gone) {
+                    d["_rev"] = rev.into();
+                }
+            }
+        }
+        let body = serde_json::json!({ "docs": list });
+        let reply = self.post(&format!("/{}/_bulk_docs", c.name), &body).await?;
+        let rows = reply
+            .as_array()
+            .filter(|r| r.len() == places.len())
+            .ok_or_else(|| Error::msg("the server did not say what became of each document"))?;
+        for (i, r) in places.into_iter().zip(rows) {
+            if let Some(e) = r["error"].as_str() {
+                let why = r["reason"].as_str().unwrap_or(e);
+                refused.push((i, format!("{}: {why}", r["id"].as_str().unwrap_or(""))));
+            }
+        }
+        refused.sort_by_key(|(i, _)| *i);
+        Ok(refused)
+    }
+
+    async fn make_container(&mut self, c: &ContainerRef) -> Result<()> {
+        match self
+            .send(self.request(reqwest::Method::PUT, &format!("/{}", c.name)))
+            .await
+        {
+            Err(e) if e.code.as_deref() == Some("file_exists") => Ok(()),
+            r => r.map(|_| ()),
+        }
+    }
+
     async fn read_batch(
         &mut self,
         c: &ContainerRef,
@@ -483,6 +545,33 @@ impl DocStore for CouchStore {
     async fn explain(&mut self, c: &ContainerRef, q: &Query) -> Result<serde_json::Value> {
         let body = mango_body(q, q.limit.max(1))?;
         self.post(&format!("/{}/_explain", c.name), &body).await
+    }
+}
+
+/// Why CouchDB would not take this document in a batch.
+fn importable(d: &serde_json::Value) -> std::result::Result<(), String> {
+    let Some(o) = d.as_object() else {
+        return Err("not a document".into());
+    };
+    if o.get("_id").is_some_and(|id| !id.is_string()) {
+        return Err("its _id is not text, which CouchDB needs".into());
+    }
+    if o.get("_deleted").is_some_and(|v| v == true) {
+        return Err("it is a deletion, not a document".into());
+    }
+    let stub = |a: &serde_json::Value| a["stub"] == true;
+    if let Some(a) = o.get("_attachments").and_then(|a| a.as_object())
+        && a.values().any(stub)
+    {
+        return Err("its attachments are not in the file".into());
+    }
+    let known = ["_id", "_rev", "_attachments", "_deleted"];
+    match o
+        .keys()
+        .find(|k| k.starts_with('_') && !known.contains(&k.as_str()))
+    {
+        Some(k) => Err(format!("CouchDB keeps names like {k} for itself")),
+        None => Ok(()),
     }
 }
 

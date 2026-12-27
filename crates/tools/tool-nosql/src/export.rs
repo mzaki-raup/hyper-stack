@@ -54,9 +54,9 @@ fn unwrapped(key: &str, v: &Value) -> Option<Value> {
         // A date outside the years ISO text covers is its milliseconds.
         ("$date", Value::Object(ms)) => plain(&Value::Object(ms.clone())),
         ("$date", v) => v.clone(),
-        ("$numberLong" | "$numberInt", Value::String(s)) => s
-            .parse::<i64>()
-            .map_or_else(|_| v.clone(), Value::from),
+        ("$numberLong" | "$numberInt", Value::String(s)) => {
+            s.parse::<i64>().map_or_else(|_| v.clone(), Value::from)
+        }
         // Infinity and NaN have no JSON number: they stay text.
         ("$numberDouble", Value::String(s)) => s
             .parse::<f64>()
@@ -184,7 +184,7 @@ impl Writer {
     }
 }
 
-fn beside(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn beside(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".");
     name.push(suffix);

@@ -470,16 +470,17 @@ Change Request : CR-0125
 
 ### FEAT-0211 · NoSQL: import into a collection
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §10
+- **State:** Completed · **Spec:** docs/tools/nosql.md §10
 - **Branch:** batch/v0.26.0
 - **Depends on:** FEAT-0210
 - **Scope:** Import from a JSON array, JSON lines or CSV: a preview of the first rows, a type per CSV column, insert or upsert on a chosen key, a batch size, skip or stop on a bad row, and a dry run that writes nothing. A Job with progress and cancel; refused on a protected environment until writes are unlocked.
-- [ ] Spec first: the dialog, the mapping, upsert per engine, what a dry run reports
-- [ ] The readers, the Job over the drivers' bulk writes, the dialog with its preview
-- [ ] Test: each format into documents; an upsert replaces and does not duplicate; a bad row skipped and counted, or stops; a dry run writes nothing; a protected tab refuses
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — FEAT-0210's exports imported into a new collection on bench MongoDB and CouchDB; the dialog through *Checking a screen*
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the dialog, the mapping, upsert per engine, what a dry run reports
+- [x] The readers, the Job over the drivers' bulk writes, the dialog with its preview
+- [x] Test: each format into documents; an upsert replaces and does not duplicate; a bad row skipped and counted, or stops; a dry run writes nothing; a protected tab refuses
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — FEAT-0210's Extended JSON imported into a new collection on bench MongoDB and compared with its source; a file with bad rows into bench CouchDB; the CSV's preview and types; the dialog through *Checking a screen* — 2026-12-27
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Replace What Matches is covered by the live tests, not pressed in the app.
 
 ### FEAT-0212 · NoSQL: copy a collection to another connection
 

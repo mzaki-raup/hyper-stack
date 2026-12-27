@@ -788,10 +788,10 @@ fn refresh_cluster_health_is_listed_only_on_the_dashboard() {
     }
 }
 
-/// New Index is a write: a protected environment refuses it before a form
-/// opens (FEAT-0207).
+/// New Index and Import are writes: a protected environment refuses each
+/// before a form or a file dialog opens (FEAT-0207, FEAT-0211).
 #[test]
-fn a_protected_environment_refuses_a_new_index() {
+fn a_protected_environment_refuses_a_new_index_and_an_import() {
     let dir = tempfile::tempdir().unwrap();
     let boot = boot(dir.path());
     let s = &boot.services;
@@ -818,13 +818,15 @@ fn a_protected_environment_refuses_a_new_index() {
     s.connections.write().upsert(profile).unwrap();
     let mut h = open_saved(s, &id);
     h.step();
-    let toasts: Vec<String> = command(&mut h, "nosql.new_index")
-        .into_iter()
-        .filter_map(|a| match a {
-            Action::Toast { text, .. } => Some(text),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(toasts.len(), 1, "{toasts:?}");
-    assert!(toasts[0].contains("Bench Prod is protected"), "{toasts:?}");
+    for id in ["nosql.new_index", "nosql.import"] {
+        let toasts: Vec<String> = command(&mut h, id)
+            .into_iter()
+            .filter_map(|a| match a {
+                Action::Toast { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(toasts.len(), 1, "{id}: {toasts:?}");
+        assert!(toasts[0].contains("Bench Prod is protected"), "{toasts:?}");
+    }
 }

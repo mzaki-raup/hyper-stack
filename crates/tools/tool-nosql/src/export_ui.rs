@@ -65,11 +65,14 @@ impl ExportForm {
             ui.add_enabled_ui(filter.is_some(), |ui| {
                 ui.radio_value(&mut self.filtered, true, s.t("nosql-export-filtered"));
             });
-            form::hint(
-                ui,
-                theme,
-                &filter.unwrap_or_else(|| s.t("nosql-export-no-filter")),
-            );
+            ui.horizontal(|ui| {
+                ui.add_space(form::SUB_INDENT);
+                form::hint(
+                    ui,
+                    theme,
+                    &filter.unwrap_or_else(|| s.t("nosql-export-no-filter")),
+                );
+            });
             ui.add_space(form::ROW_GAP);
             form::field_grid(ui, "nosql-export-format", |ui| {
                 form::label(ui, &s.t("nosql-export-format"));

@@ -13,8 +13,12 @@ use std::time::Duration;
 
 use tool_nosql::cassandra::{self, CassandraStore};
 use tool_nosql::couch::{self, CouchStore};
+use tool_nosql::export::Format;
 use tool_nosql::mongo::{self, MongoStore};
-use tool_nosql::store::{ContainerRef, DocStore, Document, PutMode, Query, Scope, StoreKind};
+use tool_nosql::store::{
+    ContainerRef, DocStore, Document, PutMode, Query, Scope, StoreKind, WriteMode,
+};
+use tool_nosql::transfer::{self, Import};
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
@@ -1036,14 +1040,23 @@ async fn a_plan_names_its_index(s: &mut dyn DocStore, c: &ContainerRef) {
 /// Make (or delete) a CouchDB database of a test's own: another test beside
 /// it deletes `hstest`.
 async fn couch_db(cfg: &couch::ConnectConfig, method: reqwest::Method, name: &str) {
+    // Made already, or gone already, is as asked.
+    let already = if method == reqwest::Method::PUT {
+        412
+    } else {
+        404
+    };
     let r = reqwest::Client::new()
         .request(method, format!("{}/{name}", cfg.url))
         .basic_auth(&cfg.user, cfg.password.clone())
         .send()
         .await
         .expect("reached");
-    let there = r.status() == 412;
-    assert!(r.status().is_success() || there, "{}", r.status());
+    assert!(
+        r.status().is_success() || r.status() == already,
+        "{}",
+        r.status()
+    );
 }
 
 #[test]
@@ -1191,5 +1204,170 @@ fn couch_reads_in_batches_and_samples() {
         batches_read_everything_once(&mut s, &c, &even, 10).await;
         a_sample_says_the_fields(&mut s, &c, false).await;
         couch_db(&cfg, reqwest::Method::DELETE, "hstest_batches").await;
+    });
+}
+
+/// Run `work` as a Job, as the tab does, and give what it came to.
+fn in_job<T, F, Fut>(work: F) -> T
+where
+    T: Send + 'static,
+    F: FnOnce(hs_core::jobs::JobHandle) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = T> + Send,
+{
+    let rt = hs_core::runtime::AppRuntime::new(std::sync::Arc::new(hs_core::runtime::NoopWaker))
+        .expect("runtime");
+    let (tx, rx) = std::sync::mpsc::channel();
+    hs_core::jobs::Jobs::new(rt.clone()).spawn("test", "nosql", move |h| async move {
+        let _ = tx.send(work(h).await);
+        Ok(())
+    });
+    rx.recv_timeout(Duration::from_secs(120)).expect("the job")
+}
+
+fn import_of(path: &std::path::Path, mode: WriteMode) -> Import {
+    Import {
+        path: path.to_path_buf(),
+        columns: tool_nosql::import::csv_columns(path, true).unwrap_or_default(),
+        mode,
+        batch: 7,
+        skip_bad: true,
+        dry_run: false,
+    }
+}
+
+/// Each format out and in again gives the same documents, dates and ids
+/// with their types where the format has them.
+#[test]
+fn mongo_exports_come_back_as_they_were() {
+    let Some(cfg) = mongo_config() else {
+        eprintln!("HS_MONGO not set; skipping");
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a folder");
+    let dir = dir.path().to_path_buf();
+    in_job(move |h| async move {
+        let mut s = MongoStore::connect(&cfg).await.expect("connect");
+        let from = ContainerRef::new("hstest", "transfer_from");
+        let to = ContainerRef::new("hstest", "transfer_to");
+        let all = Query::default();
+        s.delete_many(&from, "{}", false).await.expect("empty");
+        for i in 0..20 {
+            let doc = serde_json::json!({
+                "_id": {"$oid": format!("{i:024x}")},
+                "n": i,
+                "at": {"$date": "2026-12-27T10:00:00Z"},
+                "who": {"name": format!("Ada, \"{i}\"")},
+                "tags": ["a", {"b": 1}],
+            });
+            s.put(&from, &Document::new(doc, "", None), PutMode::Insert)
+                .await
+                .expect("insert");
+        }
+        let (want, _) = s.read_batch(&from, &all, None, 100).await.expect("read");
+        for (format, name) in [
+            (Format::Extended, "a.json"),
+            (Format::Csv, "a.csv"),
+            (Format::Json, "b.json"),
+            (Format::JsonLines, "a.jsonl"),
+        ] {
+            let path = dir.join(name);
+            let out = transfer::export(&mut s, &from, &all, (&path, format), Some(20), &h)
+                .await
+                .expect("export");
+            assert_eq!((out.done, out.stopped), (20, false));
+            s.delete_many(&to, "{}", false).await.expect("empty");
+            let ask = import_of(&path, WriteMode::Insert);
+            let dry = Import {
+                dry_run: true,
+                ..ask.clone()
+            };
+            let out = transfer::import(&mut s, &to, &dry, &h).await.expect("dry");
+            assert_eq!(
+                (out.done, s.count(&to, "{}").await.expect("count")),
+                (20, 0)
+            );
+            let out = transfer::import(&mut s, &to, &ask, &h).await.expect("in");
+            assert_eq!((out.done, out.failed), (20, 0), "{name}: {:?}", out.bad);
+            let (got, _) = s.read_batch(&to, &all, None, 100).await.expect("read");
+            if matches!(format, Format::Extended | Format::Csv) {
+                assert_eq!(got, want, "{name}");
+            } else {
+                assert_eq!(got[3].json["who"], want[3].json["who"], "{name}");
+            }
+            // A second time each one is there already.
+            let again = transfer::import(&mut s, &to, &ask, &h)
+                .await
+                .expect("again");
+            assert_eq!((again.done, again.failed), (0, 20), "{name}");
+            assert!(again.bad[0].why.starts_with("E11000"), "{:?}", again.bad[0]);
+            let stop = Import {
+                skip_bad: false,
+                ..ask.clone()
+            };
+            let out = transfer::import(&mut s, &to, &stop, &h)
+                .await
+                .expect("stop");
+            assert_eq!(out.failed, 7, "one batch, and no other");
+            let mode = WriteMode::Upsert { key: "n".into() };
+            let out = transfer::import(&mut s, &to, &import_of(&path, mode), &h).await;
+            let out = out.expect("upsert");
+            assert_eq!((out.done, out.failed), (20, 0), "{name}: {:?}", out.bad);
+            assert_eq!(s.count(&to, "{}").await.expect("count"), 20);
+        }
+        // A cancel keeps what was read, as a whole file.
+        let path = dir.join("cut.json");
+        h.cancel_token().cancel();
+        let to_file = (path.as_path(), Format::Json);
+        let out = transfer::export(&mut s, &from, &all, to_file, None, &h).await;
+        assert!(out.expect("cut").stopped);
+        let text = std::fs::read_to_string(&path).expect("the file");
+        serde_json::from_str::<Vec<serde_json::Value>>(&text).expect("a whole array");
+        for c in [&from, &to] {
+            s.delete_many(c, "{}", false).await.expect("clean up");
+        }
+    });
+}
+
+/// CouchDB: into a database that is made for it, over what is there, and
+/// past the rows it would refuse the whole batch for.
+#[test]
+fn couch_takes_an_import() {
+    let Some(cfg) = couch_config() else {
+        eprintln!("HS_COUCH not set; skipping");
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("a.jsonl");
+    let mut text: String = (0..10)
+        .map(|i| format!("{{\"_id\":\"d{i}\",\"_rev\":\"9-old\",\"n\":{i}}}\n"))
+        .collect();
+    text += "{\"_id\":{\"$oid\":\"6adc7e75aba757934f000001\"}}\n";
+    text += "{\"_id\":\"x\",\"_mine\":1}\n{\"_id\":\"y\",\n{\"_id\":\"d10\",\"n\":10}\n";
+    std::fs::write(&path, text).expect("the file");
+    in_job(move |h| async move {
+        let mut s = CouchStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest_import", "hstest_import");
+        couch_db(&cfg, reqwest::Method::DELETE, "hstest_import").await;
+        s.make_container(&c).await.expect("made");
+        s.make_container(&c).await.expect("there already");
+        let ask = import_of(&path, WriteMode::Insert);
+        let out = transfer::import(&mut s, &c, &ask, &h).await.expect("in");
+        let rows: Vec<u64> = out.bad.iter().map(|b| b.row).collect();
+        assert_eq!((out.done, rows), (11, vec![11, 12, 13]), "{:?}", out.bad);
+        let out = transfer::import(&mut s, &c, &ask, &h).await.expect("again");
+        assert_eq!((out.done, out.failed), (0, 14));
+        let mode = WriteMode::Upsert { key: "_id".into() };
+        let ask = import_of(&path, mode);
+        let out = transfer::import(&mut s, &c, &ask, &h)
+            .await
+            .expect("upsert");
+        assert_eq!((out.done, out.failed), (11, 3), "{:?}", out.bad);
+        let (docs, _) = s
+            .read_batch(&c, &Query::default(), None, 50)
+            .await
+            .expect("read");
+        assert_eq!(docs.len(), 11);
+        assert!(docs[0].rev.as_ref().expect("a rev").starts_with("2-"));
+        couch_db(&cfg, reqwest::Method::DELETE, "hstest_import").await;
     });
 }

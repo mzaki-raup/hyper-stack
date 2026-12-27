@@ -20,6 +20,7 @@ use tokio::sync::mpsc;
 
 use crate::export_ui::ExportForm;
 use crate::flatten;
+use crate::import_ui::ImportForm;
 use crate::index_ui::{Answer, DropAsk, IndexForm};
 use crate::profile::{NoSqlFields, ProfileError};
 use crate::runner::{self, Cmd, Load, Review, Shared, Status, WriteKind};
@@ -340,6 +341,8 @@ enum FileFor {
     Schema(String),
     /// A collection to write.
     Export(ExportForm),
+    /// A file to read into this container.
+    Import(StoreKind, ContainerRef),
 }
 
 enum Popup {
@@ -353,6 +356,8 @@ enum Popup {
     NewIndex(IndexForm),
     /// What to export, and as what (FEAT-0210).
     Export(ExportForm),
+    /// What to do with a file's documents (FEAT-0211).
+    Import(ImportForm),
     /// Drop an index: its name is typed first.
     DropIndex(DropAsk),
     /// A console statement that writes or changes the schema, shown
@@ -411,6 +416,8 @@ pub struct NoSqlTool {
     /// The runner's write count last seen, to read the page again after a
     /// reviewed write.
     seen_written: u64,
+    /// Import… was pressed; asked for once the tab has been drawn.
+    wants_import: bool,
     /// The CQL console, made when its sub-tab is first drawn.
     console: Option<crate::cql_ui::CqlConsole>,
     /// The console's read: the statement and where each walked page
@@ -492,6 +499,7 @@ impl NoSqlTool {
             page_no: 1,
             walk: (String::new(), DEFAULT_LIMIT),
             seen_written: 0,
+            wants_import: false,
             console: None,
             console_walk: String::new(),
             console_pages: vec![None],
@@ -1262,6 +1270,10 @@ impl Tool for NoSqlTool {
                 ..c("nosql.export", "NoSQL: Export the Collection")
             },
             CommandDescriptor {
+                shortcut_action: Some("nosql.import".into()),
+                ..c("nosql.import", "NoSQL: Import Into the Collection")
+            },
+            CommandDescriptor {
                 shortcut_action: Some("nosql.schema".into()),
                 ..c("nosql.schema", "NoSQL: Read the Schema From a Sample")
             },
@@ -1342,6 +1354,10 @@ impl Tool for NoSqlTool {
             }
             "nosql.export" if self.container().is_some() => {
                 self.ask_export();
+                true
+            }
+            "nosql.import" if self.kind.is_some_and(StoreKind::has_import) => {
+                self.ask_import(cx);
                 true
             }
             "nosql.schema" if self.kind.is_some() => {
@@ -1864,6 +1880,10 @@ impl NoSqlTool {
             Some(Status::Ready { .. }) => {}
         }
         self.write_picked(cx);
+        self.take_imported();
+        if std::mem::take(&mut self.wants_import) {
+            self.ask_import(cx);
+        }
         self.dialogs(ui, cx);
         // The database column is a resizable panel that hides from the
         // toolbar's first item (owner, 2026-11-07).
@@ -2512,6 +2532,18 @@ impl NoSqlTool {
             {
                 self.ask_export();
             }
+            let takes = self.kind.is_none_or(StoreKind::has_import);
+            let import = ui.add_enabled(takes, |ui: &mut egui::Ui| {
+                hs_ui::toolbar::btn(ui, theme, ph::DOWNLOAD_SIMPLE, &s.t("nosql-import"))
+            });
+            let import = if takes {
+                import.tip(s.t("nosql-import-tip"))
+            } else {
+                import.tip_disabled(s.t("nosql-no-import"))
+            };
+            if import.clicked() {
+                self.wants_import = true;
+            }
             // Not offered for Cassandra, and drawn disabled with the reason
             // (nosql.md, *Cassandra*).
             let bulk = self.kind.is_none_or(StoreKind::has_delete_matching);
@@ -3036,6 +3068,93 @@ impl NoSqlTool {
         });
     }
 
+    /// Import…: a file first, then what to do with it. Refused before
+    /// anything is picked where a write would be.
+    fn ask_import(&mut self, cx: &mut ToolContext) {
+        if let Some(why) = self.refusal_text(cx.services) {
+            return cx.toast(ToastLevel::Error, why);
+        }
+        let (Some(c), Some(kind)) = (self.container(), self.kind) else {
+            return;
+        };
+        let words = cx.services.t("nosql-import-files");
+        self.file_ask.ask(FileFor::Import(kind, c), || {
+            hs_core::file_dialog::Dialog::new()
+                .add_filter(words, &["json", "jsonl", "ndjson", "csv", "tsv"])
+                .pick_file()
+        });
+    }
+
+    fn import(&mut self, cx: &mut ToolContext, form: &ImportForm) {
+        let s = cx.services;
+        // The environment may have been locked again since the file was
+        // picked; a dry run writes nothing.
+        let Some(ask) = form.import() else { return };
+        if !ask.dry_run
+            && let Some(why) = self.refusal_text(s)
+        {
+            return cx.toast(ToastLevel::Error, why);
+        }
+        let open = match self.second_session(s) {
+            Ok(open) => open,
+            Err(e) => return cx.toast(ToastLevel::Error, e),
+        };
+        let (c, new) = (form.target(), form.is_new_target());
+        let (i18n, shared) = (s.i18n.clone(), self.shared.clone());
+        let title = s.i18n.t_args("nosql-import-job", &[("name", &c.display())]);
+        s.jobs.spawn(title, "nosql", move |h| async move {
+            let run = async {
+                let mut store = open.await?;
+                if new && !ask.dry_run {
+                    let made = store.make_container(&c).await;
+                    made.map_err(|e| e.to_string())?;
+                }
+                crate::transfer::import(store.as_mut(), &c, &ask, &h).await
+            };
+            let r = run.await;
+            let mut sh = shared.lock();
+            // A failure may have come after whole batches were written.
+            sh.imported = (!ask.dry_run).then_some(new);
+            let (ok, text) = match r {
+                Ok(o) => {
+                    for bad in &o.bad {
+                        h.log(format!("{}: {}", bad.row, bad.why));
+                    }
+                    let key = match (ask.dry_run, o.stopped) {
+                        (true, _) => "nosql-import-checked",
+                        (_, true) => "nosql-import-stopped",
+                        _ => "nosql-import-done",
+                    };
+                    let (n, name) = (o.done.to_string(), c.display());
+                    let mut text = i18n.t_args(key, &[("n", &n), ("name", &name)]);
+                    if let Some(first) = o.bad.first() {
+                        let (n, row) = (o.failed.to_string(), first.row.to_string());
+                        let args = [("n", n.as_str()), ("row", &row), ("why", &first.why)];
+                        text = format!("{text} {}", i18n.t_args("nosql-import-left", &args));
+                    }
+                    (o.failed == 0 && !o.stopped, text)
+                }
+                Err(e) => (false, i18n.t_args("nosql-import-failed", &[("why", &e)])),
+            };
+            sh.messages.push((ok, text.clone()));
+            if ok { Ok(()) } else { Err(text) }
+        });
+    }
+
+    /// After an import: the tree's counts and the page on screen again.
+    fn take_imported(&mut self) {
+        let Some(new) = self.shared.lock().imported.take() else {
+            return;
+        };
+        if new {
+            self.send(Cmd::Databases);
+        }
+        for database in self.open_dbs.iter().cloned().collect::<Vec<_>>() {
+            self.send(Cmd::Containers { database });
+        }
+        self.find_page();
+    }
+
     /// Write what a file dialog was opened for, once a place is picked.
     fn write_picked(&mut self, cx: &mut ToolContext) {
         let Some((ask, path)) = self.file_ask.take_one() else {
@@ -3044,6 +3163,10 @@ impl NoSqlTool {
         let text = match ask {
             FileFor::Schema(text) => text,
             FileFor::Export(form) => return self.export(cx, form, path),
+            FileFor::Import(kind, c) => {
+                self.popup = Some(Popup::Import(ImportForm::new(kind, c, path)));
+                return;
+            }
         };
         let shown = path.display().to_string();
         match std::fs::write(&path, text) {
@@ -3267,6 +3390,15 @@ impl NoSqlTool {
         };
         let mut keep = Some(popup);
         match keep.as_mut().expect("just set") {
+            Popup::Import(f) => match f.show(ui.ctx(), s, &theme) {
+                Answer::Open => {}
+                Answer::Cancel => keep = None,
+                Answer::Create => {
+                    if let Some(Popup::Import(f)) = keep.take() {
+                        self.import(cx, &f);
+                    }
+                }
+            },
             Popup::Export(f) => match f.show(ui.ctx(), s, &theme) {
                 Answer::Open => {}
                 Answer::Cancel => keep = None,

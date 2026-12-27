@@ -293,11 +293,13 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("editor.implementation", "Ctrl+Alt+F12"),
     ("editor.usages_popup", "Ctrl+Alt+F7"),
     ("editor.type_definition", "Ctrl+Shift+F12"),
+    // A NoSQL tab's own keys (docs/tools/nosql.md §14).
+    ("nosql/nosql.explain", "Ctrl+Shift+Q"),
+    ("nosql/nosql.schema", "Ctrl+Shift+I"),
+    ("nosql/nosql.export", "Ctrl+Alt+E"),
     // IntelliJ's keys, while an Editor tab is in front (FEAT-0181). A
     // `scope/action` row wins over a global one with the same keys there
     // and is unknown everywhere else.
-    ("nosql/nosql.explain", "Ctrl+Shift+Q"),
-    ("nosql/nosql.schema", "Ctrl+Shift+I"),
     ("editor/editor.definition", "Ctrl+B"),
     ("editor/editor.implementation", "Ctrl+Alt+I"),
     ("editor/editor.type_definition", "Ctrl+Shift+B"),

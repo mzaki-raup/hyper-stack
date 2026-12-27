@@ -162,6 +162,9 @@ and table columns.
 
 ## 10. Import, export, copy (P1)
 
+Built for MongoDB and CouchDB (export for every store): see the addendum
+*Export, Import and Copy To* (2026-12-27) for what is there and what is not.
+
 - Export container or query result: JSON array, JSON lines, Extended JSON,
   CSV (flattened with a chosen column set), ndjson for Elasticsearch `_bulk`.
   Streams all documents as a Job.
@@ -222,6 +225,9 @@ Test connection button, import from URI paste, Compass connection strings,
 | Ctrl+1/2/3 | table / tree / JSON view |
 | Ctrl+Shift+Q | explain |
 | Ctrl+Shift+I | the Schema tab |
+| Ctrl+Alt+E | Export |
+| Ctrl+Alt+I | Import |
+| Ctrl+Alt+O | Copy To |
 | Alt+→ / Alt+← | next / previous page |
 
 ## 15. Tests
@@ -474,6 +480,82 @@ the collection and says what its documents hold:
   the document's JSON has it.
 - **Not yet:** the histogram per field, lengths and ranges, a MongoDB
   `$jsonSchema` validator, TypeScript and Rust types, and feeding completion.
+
+## Addendum (2026-12-27): Export, Import and Copy To (FEAT-0210, FEAT-0211, FEAT-0212)
+
+Three buttons in Find's row, each with a dialog, a palette command and a key
+(§14). Each runs as a **Job** on a session of its own, 500 documents at a
+time, with progress and Cancel in the Jobs panel, so neither the tab nor the
+collection is held.
+
+### Export (every store)
+
+**Everything**, or **What the Filter Matches** (with its projection and
+sort; off when Find has no filter).
+
+| Format | A type JSON lacks | |
+|---|---|---|
+| JSON Array | its text: a date as ISO 8601, an ObjectId as its hex, a decimal as its digits | one array |
+| JSON Lines | the same | one document a line |
+| MongoDB Extended JSON | kept (`$oid`, `$date`, `$numberDecimal`, `$numberLong`) | one a line, what `mongoimport` reads; offered on MongoDB only |
+| CSV | its text | a row per document, nested documents as dotted columns, an array as its JSON; the columns are every field of every document, `_id` first |
+
+- The file is written beside its name as `<name>.part` and takes its name when
+  it is whole, so an export that fails never replaces what was there. One that
+  is cancelled leaves a whole file with what was read, and says how many.
+- In a CSV a null and a field that is not there are both an empty cell.
+
+### Import (MongoDB, CouchDB)
+
+From a JSON array, JSON Lines, documents laid out one after another, or CSV
+(comma, semicolon or tab). The dialog shows the first documents as they would
+be written, a row that cannot be read in its place.
+
+- **Into Collection**: a name that is not there makes a new one.
+- **A CSV column's type** is guessed from its first rows and can be changed:
+  Text, Number, True or False, JSON, Date and ObjectId (MongoDB), or Not
+  Imported. A dotted column becomes a nested document; an empty cell writes no
+  field.
+- **Write As**: New Documents, or Replace What Matches - the whole document
+  with the same value in the field **Match On** (MongoDB) or the same `_id`
+  (CouchDB, whose current revision is looked up); one that matches nothing is
+  added.
+- **On a Bad Row**: Leave It Out, or Stop. A bad row is one that cannot be
+  read or that the server refuses; the message counts them and says the
+  first's row and reason, and the job's log holds the first 20. Documents go
+  to the server a batch at a time (1 to 10,000), so Stop stops after the
+  batch the row is in.
+- **Dry Run** reads and checks the whole file and writes nothing. It does not
+  ask the server, so an `_id` that is there already is not seen.
+- Refused before the file is asked for, and again when it is about to run, on
+  a read-only connection and a protected environment until Allow Writes.
+- CouchDB: `_id` has to be text, `_rev` in the file is ignored, and a document
+  whose attachments are only stubs is left out.
+
+### Copy To (MongoDB and CouchDB, either way)
+
+The whole collection, to a saved connection, a database and a name.
+
+- **Changed Fields**: Masked (text becomes `***`, a number 0, true false; an
+  object or an array keeps its shape; a typed value becomes `***`), Left Out,
+  or Renamed. A field is a dotted path, also inside an array (`lines.price`).
+  `_id` cannot be changed. A rename never writes over another field: that
+  document is left out.
+- **The target's environment decides**, not the one the tab is in: a
+  protected one asks for its name to be typed, for this one copy. A read-only
+  connection refuses. The collection itself is refused as its own target, also
+  through another saved connection to the same server.
+- Read in `_id` order, over `_id`s of every type. A copy that stops -
+  cancelled, or an error - keeps what it wrote, and Copy To offers **Go On
+  Where It Stopped** while the target is the same, with the same changed
+  fields. The tab remembers that point until it is closed.
+- MongoDB to CouchDB writes the types JSON lacks as their text. CouchDB
+  documents get a new revision, and design documents are not copied; nor are a
+  MongoDB collection's indexes and options.
+
+**Not yet:** an Elasticsearch `_bulk` file, choosing a CSV's columns (a
+projection does it for a filtered export), import into Cassandra and Qdrant,
+and copying what a filter matches.
 
 ## Cassandra / ScyllaDB (depth phase I, 2026-12-03)
 

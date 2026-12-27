@@ -458,15 +458,15 @@ Change Request : CR-0125
 
 ### FEAT-0210 · NoSQL: export a collection
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §10
+- **State:** Completed · **Spec:** docs/tools/nosql.md §10
 - **Branch:** batch/v0.26.0
 - **Scope:** Export on a collection or on the current filter's result: a JSON array, JSON lines, MongoDB Extended JSON, or CSV with nested paths flattened as the table shows them. Streamed page by page to the file as a Job with progress and cancel; a cancelled export says how far it got.
-- [ ] Spec first: the formats, what a type that JSON lacks becomes in each, the CSV's columns
-- [ ] The writers in `tool-nosql` (a tool may not use `tool-db`'s), the Job, the dialog
-- [ ] Test: each format round-trips a document with a date, an ObjectId, a nested document and an array; a cancel leaves a valid file; 100,000 documents without holding them in memory
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — each format from bench MongoDB and CouchDB, opened in the Editor
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the formats, what a type that JSON lacks becomes in each, the CSV's columns
+- [x] The writers in `tool-nosql` (a tool may not use `tool-db`'s), the Job, the dialog
+- [x] Test: each format round-trips a document with a date, an ObjectId, a nested document and an array; a cancel leaves a valid file; 100,000 documents without holding them in memory
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — bench MongoDB as JSON Lines (what a filter matches: 58, the count the server gives), Extended JSON (1,200) and CSV, bench CouchDB as a JSON array; each opened in the Editor — 2026-12-27
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ### FEAT-0211 · NoSQL: import into a collection
 

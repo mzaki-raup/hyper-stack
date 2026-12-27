@@ -18,6 +18,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
+use crate::export_ui::ExportForm;
 use crate::flatten;
 use crate::index_ui::{Answer, DropAsk, IndexForm};
 use crate::profile::{NoSqlFields, ProfileError};
@@ -337,6 +338,8 @@ pub enum View {
 enum FileFor {
     /// A JSON Schema to write.
     Schema(String),
+    /// A collection to write.
+    Export(ExportForm),
 }
 
 enum Popup {
@@ -348,6 +351,8 @@ enum Popup {
     Review(Review),
     /// New Index's form (FEAT-0207).
     NewIndex(IndexForm),
+    /// What to export, and as what (FEAT-0210).
+    Export(ExportForm),
     /// Drop an index: its name is typed first.
     DropIndex(DropAsk),
     /// A console statement that writes or changes the schema, shown
@@ -1253,6 +1258,10 @@ impl Tool for NoSqlTool {
                 ..c("nosql.explain", "NoSQL: Explain the Query")
             },
             CommandDescriptor {
+                shortcut_action: Some("nosql.export".into()),
+                ..c("nosql.export", "NoSQL: Export the Collection")
+            },
+            CommandDescriptor {
                 shortcut_action: Some("nosql.schema".into()),
                 ..c("nosql.schema", "NoSQL: Read the Schema From a Sample")
             },
@@ -1329,6 +1338,10 @@ impl Tool for NoSqlTool {
             "nosql.explain" if self.kind.is_some_and(StoreKind::has_explain) => {
                 self.state.tab = Tab::Find;
                 self.explain();
+                true
+            }
+            "nosql.export" if self.container().is_some() => {
+                self.ask_export();
                 true
             }
             "nosql.schema" if self.kind.is_some() => {
@@ -2493,6 +2506,12 @@ impl NoSqlTool {
                 ));
                 self.inserting = true;
             }
+            if hs_ui::toolbar::btn(ui, theme, ph::EXPORT, &s.t("nosql-export"))
+                .tip(s.t("nosql-export-tip"))
+                .clicked()
+            {
+                self.ask_export();
+            }
             // Not offered for Cassandra, and drawn disabled with the reason
             // (nosql.md, *Cassandra*).
             let bulk = self.kind.is_none_or(StoreKind::has_delete_matching);
@@ -2963,12 +2982,69 @@ impl NoSqlTool {
         }
     }
 
+    /// How many documents the tree says a container has.
+    fn known_count(&self, c: &ContainerRef) -> Option<u64> {
+        let sh = self.shared.lock();
+        let list = sh.containers.get(&c.database)?.ready()?;
+        list.iter().find(|i| i.name == c.name)?.count
+    }
+
+    /// Export…: the container on screen, or what its filter matches.
+    fn ask_export(&mut self) {
+        if let (Some(c), Some(kind)) = (self.container(), self.kind) {
+            self.popup = Some(Popup::Export(ExportForm::new(kind, c, self.query())));
+        }
+    }
+
+    fn export(&mut self, cx: &mut ToolContext, form: ExportForm, path: std::path::PathBuf) {
+        let s = cx.services;
+        let open = match self.second_session(s) {
+            Ok(open) => open,
+            Err(e) => return cx.toast(ToastLevel::Error, e),
+        };
+        let c = form.container.clone();
+        // The tree's count is what a bar can be drawn against.
+        let total = form.is_whole().then(|| self.known_count(&c)).flatten();
+        let (i18n, shared) = (s.i18n.clone(), self.shared.clone());
+        let title = s.i18n.t_args("nosql-export-job", &[("name", &c.display())]);
+        s.jobs.spawn(title, "nosql", move |h| async move {
+            let mut store = open.await?;
+            let to = (path.as_path(), form.format);
+            let r = crate::transfer::export(store.as_mut(), &c, &form.query(), to, total, &h).await;
+            let shown = path.display().to_string();
+            let (ok, text, end) = match r {
+                Ok(o) => {
+                    let key = if o.stopped {
+                        "nosql-export-stopped"
+                    } else {
+                        "nosql-export-done"
+                    };
+                    let args = [("n", o.done.to_string()), ("path", shown)];
+                    let args: Vec<(&str, &str)> =
+                        args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                    let text = i18n.t_args(key, &args);
+                    let end = if o.stopped { Err(text.clone()) } else { Ok(()) };
+                    (true, text, end)
+                }
+                Err(e) => {
+                    let text = i18n.t_args("nosql-export-failed", &[("why", &e)]);
+                    (false, text.clone(), Err(text))
+                }
+            };
+            shared.lock().messages.push((ok, text));
+            end
+        });
+    }
+
     /// Write what a file dialog was opened for, once a place is picked.
     fn write_picked(&mut self, cx: &mut ToolContext) {
         let Some((ask, path)) = self.file_ask.take_one() else {
             return;
         };
-        let FileFor::Schema(text) = ask;
+        let text = match ask {
+            FileFor::Schema(text) => text,
+            FileFor::Export(form) => return self.export(cx, form, path),
+        };
         let shown = path.display().to_string();
         match std::fs::write(&path, text) {
             Ok(()) => cx.toast(
@@ -3191,6 +3267,22 @@ impl NoSqlTool {
         };
         let mut keep = Some(popup);
         match keep.as_mut().expect("just set") {
+            Popup::Export(f) => match f.show(ui.ctx(), s, &theme) {
+                Answer::Open => {}
+                Answer::Cancel => keep = None,
+                Answer::Create => {
+                    let name = format!("{}.{}", f.container.name, f.format.extension());
+                    let ends = f.format.extension();
+                    if let Some(Popup::Export(f)) = keep.take() {
+                        self.file_ask.ask(FileFor::Export(f), || {
+                            hs_core::file_dialog::Dialog::new()
+                                .set_file_name(name)
+                                .add_filter(ends.to_uppercase(), &[ends])
+                                .save_file()
+                        });
+                    }
+                }
+            },
             Popup::NewIndex(f) => {
                 let busy = {
                     let mut sh = self.shared.lock();

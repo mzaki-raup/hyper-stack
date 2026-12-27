@@ -10,6 +10,8 @@
 pub mod cassandra;
 pub mod couch;
 mod cql_ui;
+pub mod export;
+mod export_ui;
 pub mod flatten;
 pub mod health;
 mod index_ui;
@@ -27,6 +29,7 @@ mod schema_ui;
 pub mod search;
 mod search_ui;
 pub mod store;
+pub mod transfer;
 pub mod ui;
 
 pub use ui::{DESCRIPTOR, NoSqlFactory, NoSqlTool, State};

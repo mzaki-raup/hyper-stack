@@ -53,7 +53,7 @@ suggestion.
 | Feature | Priority | Effort |
 |---|---|---|
 | Rope-based buffer, multi-cursor, undo/redo, large-file safe | P0 | L |
-| Syntax highlighting (syntect) for ~40 languages incl. SQL, YAML, TOML, Dockerfile, HCL, shell, Rust, TS/JS, Python, Go, Java, C# | P0 | M |
+| Syntax highlighting (tree-sitter for thirteen languages, syntect for the rest) for ~40 languages incl. SQL, YAML, TOML, Dockerfile, HCL, shell, Rust, TS/JS, Python, Go, Java, C# | P0 | M |
 | Find / replace with regex, in file and in project | P0 | M |
 | Project tree (local folder) with file watch | P0 | M |
 | Open/save over SFTP and S3 transparently | P0 | M |
@@ -61,7 +61,7 @@ suggestion.
 | Encoding and line-ending detection and conversion | P0 | S |
 | Minimap, word wrap, rulers, whitespace rendering | P1 | S |
 | Markdown preview with Mermaid flowcharts and sequence diagrams rendered natively | P1 | M |
-| Tree-sitter for folding, structural selection, better highlighting | P1 | L |
+| Tree-sitter for better highlighting (done, FEAT-0216), folding, structural selection | P1 | L |
 | Snippets, format-on-save via external formatter | P1 | M |
 | Diff editor (two-way, and three-way for merges) | P1 | L |
 | LSP client: completion, hover, diagnostics with a Problems panel, go to definition, references, rename, formatting; servers installed by the user, any stdio server configurable per language (done 2026-10-15, `hs-lsp`) | P1 | L |

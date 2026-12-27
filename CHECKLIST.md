@@ -851,7 +851,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Editor: tree-sitter highlighting for twelve languages (FEAT-0216) | Pending | |
+| Editor: tree-sitter highlighting for thirteen languages (FEAT-0216) | In-Progress | Built and checked on Windows; the other languages keep `syntect`. Not compiled on Linux or macOS |
 | Editor: folding (FEAT-0217) | Pending | |
 | Editor: the minimap (FEAT-0218) | Pending | |
 | Editor: snippets with tab stops (FEAT-0219) | Pending | |

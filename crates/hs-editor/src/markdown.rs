@@ -8,7 +8,7 @@ use egui::{Color32, RichText};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::buffer::Buffer;
-use crate::highlight::LineHighlighter;
+use crate::highlight::{Colours, LineHighlighter};
 use crate::languages;
 
 pub struct MarkdownStyle {

@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Editor: Rust, Java, JavaScript, TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML, CSS and Bash are coloured from a syntax tree (tree-sitter): calls, types, fields and keys are told apart, `.tsx` has a grammar of its own, and scripts and styles in HTML have their own colours; a large file is parsed beside the frames. The app is about 20 MB larger (FEAT-0216)
 
 ## 0.188.0 — 2026-12-27
 

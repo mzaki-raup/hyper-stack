@@ -149,8 +149,28 @@ UUID/timestamp (from devtools), snippets with tab stops (P1).
   (`syntax.*` tokens) with a few bundled dark/light syntect themes.
 - Incremental: parse state cached per line; an edit re-parses from the edited
   line until the state converges. Only visible lines are laid out.
-- Tree-sitter in Phase 2 for folding, structural selection and better
-  accuracy; the highlighter is a trait so both can coexist.
+- **Tree-sitter** (FEAT-0216) highlights Rust, Java, JavaScript, TypeScript
+  (`.tsx` by its own grammar), Python, Go, SQL, JSON, YAML, TOML, HTML, CSS
+  and Bash; every other language, SCSS and Markdown included, stays with
+  `syntect`. The highlighter is a trait, and the language picks which of the
+  two a view gets.
+  - *Colours:* a capture (`keyword`, `string`, `comment`, …) is looked up as
+    a scope in the same bundled theme `syntect` uses, so a language that
+    changes highlighter keeps the look, in both themes. There is one table
+    from capture to scope for all grammars.
+  - *Edits:* the text of the last parse is kept (a rope clone, which shares
+    its text) and compared with the new text to tell the tree what changed;
+    the parse reuses the rest. Only the lines in sight are asked for colours.
+  - *Never a stopped window:* a parse has a few milliseconds of the frame.
+    One that needs longer goes on in a thread, and until it ends the view
+    draws with the tree it has, moved by the edit, or without colours when
+    the file has just been opened.
+  - *A language inside another:* `<script>` and `<style>` in HTML are
+    coloured as JavaScript and CSS. No other embedding is done.
+  - *Limits:* a line over 4,000 characters is drawn without colours, as with
+    `syntect`. A file over 16 MB stays with `syntect`: a tree takes many
+    times the text's size. Printing, and a code block in the Markdown
+    preview, keep `syntect`.
 
 ### 4.5 Rendering
 

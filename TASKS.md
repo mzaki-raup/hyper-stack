@@ -290,17 +290,18 @@ Change Request : CR-0125
 
 ### FEAT-0216 · Editor: tree-sitter highlighting
 
-- **State:** Pending · **Spec:** docs/tools/editor.md §4.4 · docs/08-decisions.md (ADR-005, and a new ADR)
+- **State:** In-Progress · **Spec:** docs/tools/editor.md §4.4 · docs/08-decisions.md (ADR-005, and a new ADR)
 - **Branch:** batch/v0.27.0
 - **Source:** the owner, 2026-12-26: "tree-sitter (D1) … bring a new crate family. Carry on."
 - **Scope:** the highlighter becomes a trait (the spec has said so since ADR-005; the code has one concrete `LineHighlighter`). Tree-sitter highlights Rust, Java, JavaScript, TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML, CSS and Bash; every other language keeps `syntect`. The tree is re-parsed incrementally on an edit and never on the UI thread for a large file; a line over 4,000 characters keeps today's limit.
-- [ ] Spec first, and the ADR: the crates and each grammar's licence against `deny.toml`, what the exe grows by, the trait, the fallback, how captures map to the theme's colours
-- [ ] `cargo deny check` with the grammars in; the build static on MSVC, and compiling on Linux and macOS
-- [ ] The trait in `hs-editor`, `syntect` behind it unchanged; the tree-sitter highlighter with its queries, edits applied to the tree
-- [ ] Test: each of the thirteen grammars colours a keyword, a string and a comment; an edit in the middle of a file re-colours only what changed; a 50,000-line file stays within the frame budget; a language without a grammar still highlights through `syntect`
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a file of each language looked at in a light and a dark theme, typing in a large file
-- [ ] Docs: spec · ADR · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first, and the ADR: the crates and each grammar's licence against `deny.toml`, what the exe grows by, the trait, the fallback, how captures map to the theme's colours
+- [ ] `cargo deny check` with the grammars in; the build static on MSVC, and compiling on Linux and macOS — `deny` and the static MSVC build, 2026-12-27; Linux and macOS not compiled (Notes)
+- [x] The trait in `hs-editor`, `syntect` behind it unchanged; the tree-sitter highlighter with its queries, edits applied to the tree
+- [x] Test: each of the thirteen grammars colours a keyword, a string and a comment; an edit in the middle of a file re-colours only what changed; a 50,000-line file stays within the frame budget; a language without a grammar still highlights through `syntect`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — a file of each language looked at in a light and a dark theme, typing in a large file — 2026-12-27: all thirteen in both themes; a comment opened and closed in a 36,000-line Rust file
+- [x] Docs: spec · ADR · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the second box stays open: this machine has no Linux or macOS toolchain, and those releases are on hold (owner, 2026-12-26). The grammars are C, built by `cc`. SQL is the largest of them, 13.5 MB as a library of the 20 MB the exe grew by. After an unclosed `/*` the rest of the file has no colours until it is closed.
 
 ### FEAT-0217 · Editor: folding
 

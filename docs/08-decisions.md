@@ -1766,3 +1766,49 @@ requires a certificate.
 **Consequences.** New in the lock file: `p12-keystore`, `pkcs12`, `cms`,
 `x509-cert` 0.3, `der_derive` 0.8, `rc2`. The two release candidates are
 to be moved to their releases when those come.
+
+## ADR-043 · Tree-sitter in the editor: the grammars' own crates, our own walk of the tree
+
+**Date** 2026-12-27 · **Status** accepted · **Ledger** FEAT-0216 ·
+**Spec** `docs/tools/editor.md` §4.4. Carries out what ADR-005 left for
+later.
+
+**Context.** `syntect` colours a line at a time by regular expressions.
+Folding, and colours that tell a call from a field, need the text's
+structure. The owner picked thirteen languages (2026-12-26): Rust, Java,
+JavaScript, TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML, CSS and
+Bash.
+
+**Options.**
+
+| Option | For | Against |
+|---|---|---|
+| **`tree-sitter` 0.27 with each grammar's crate, asking the tree for the lines in sight** | an edit re-parses only its surroundings (0.6 ms in a 6,000-line Rust file, 2 ms in 36,000 lines, optimised build here); the same tree serves folding | C code, built by the `cc` the build already uses; a larger exe |
+| `tree-sitter-highlight` on top | embedded languages and local names done for us | it works through the whole file on every edit |
+| Grammars as WASM files | nothing in the exe until used | a WASM runtime in the exe, and files beside a portable app |
+| `syntect` alone | nothing new | no structure, so no folding by syntax |
+
+**Decision.**
+
+- `hs-editor` alone depends on them. `highlight::Colours` is the trait;
+  `highlight::colours(language)` gives the tree's highlighter where there
+  is a grammar and `syntect`'s, unchanged, everywhere else.
+- The queries are the ones the crates ship. Where one names two things
+  for the same text the later rule wins. A few rules are added after them
+  in `syntax.rs`, where a crate's general rule comes last and would win
+  (Go and Python method calls, Rust constants) or a thing had no name of
+  its own (the keys of JSON, YAML and TOML, the quotes in HTML).
+- One table maps a capture to a scope of the bundled themes; a test fails
+  when a grammar uses a name that is not in it.
+- A grammar and its query are made on first use, in the parse's thread.
+
+**Checked.** Licences: all MIT; `cargo deny check` ok (2026-12-27). Size,
+the debug build here: +20 MB on 218 MB. SQL is 13.5 MB of it, TypeScript
+with TSX 3.2 MB, the other eleven and the library 7 MB together before
+linking. The owner asked for SQL by name, so it stays; leaving it to
+`syntect` is the one change that would win most of the size back.
+
+**Consequences.** New in the lock file: `tree-sitter`,
+`tree-sitter-language`, `streaming-iterator` and the thirteen grammars. A
+grammar's update can rename its nodes or captures: the tests open every
+query and look at the colours of a keyword, a string and a comment.

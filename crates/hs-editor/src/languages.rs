@@ -67,7 +67,8 @@ pub fn by_extension(ext: &str) -> Language {
     let c = Some(("/*", "*/"));
     match ext {
         "rs" => lang!("Rust", "rs", Some("//"), c, 4, false),
-        "ts" | "tsx" | "mts" | "cts" => lang!("TypeScript", "ts", Some("//"), c, 2, false),
+        "tsx" => lang!("TypeScript", "tsx", Some("//"), c, 2, false),
+        "ts" | "mts" | "cts" => lang!("TypeScript", "ts", Some("//"), c, 2, false),
         "js" | "jsx" | "mjs" | "cjs" => lang!("JavaScript", "js", Some("//"), c, 2, false),
         // `.map` is a source map: JSON on one line.
         "json" | "jsonc" | "json5" | "har" | "map" => {

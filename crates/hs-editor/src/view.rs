@@ -8,7 +8,7 @@ use hs_ui::tip::TipExt;
 
 use crate::buffer::{Buffer, Edit, EditKind};
 use crate::cursor::{Cursor, Cursors, Move, char_to_byte};
-use crate::highlight::LineHighlighter;
+use crate::highlight::{self, Colours};
 use crate::languages::Language;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -282,7 +282,7 @@ pub struct EditorView {
     pub impl_marks: Vec<usize>,
     /// The arrow's tooltip.
     pub impl_mark_tip: String,
-    highlighter: LineHighlighter,
+    highlighter: Box<dyn Colours>,
     scroll_to_cursor: bool,
     last_version: u64,
     dragging: bool,
@@ -295,7 +295,7 @@ const IMPL_SLOT_CELLS: f32 = 2.0;
 
 impl EditorView {
     pub fn new(id: egui::Id, language: Language, dark: bool, font_size: f32) -> Self {
-        let highlighter = LineHighlighter::new(&language, dark);
+        let highlighter = highlight::colours(&language, dark);
         Self {
             id,
             font_size,
@@ -330,7 +330,8 @@ impl EditorView {
 
     pub fn set_language(&mut self, lang: Language) {
         self.tab_inserts_spaces = !lang.use_tabs;
-        self.highlighter.set_language(&lang);
+        // `show` sets the theme before a line is drawn.
+        self.highlighter = highlight::colours(&lang, true);
         self.language = lang;
     }
 
@@ -378,6 +379,7 @@ impl EditorView {
             self.last_version = buf.version();
         }
         self.highlighter.set_dark(theme.dark);
+        self.highlighter.wake(ui.ctx());
 
         // Bars above the text.
         self.find_bar(ui, buf, cursors, theme, &mut resp);
@@ -2028,6 +2030,39 @@ mod tests {
 
     fn view() -> EditorView {
         EditorView::new(egui::Id::new("t"), languages::detect("a.rs"), true, 13.0)
+    }
+
+    /// Nothing else would wake an idle window when its file is parsed.
+    #[test]
+    fn a_file_is_drawn_again_once_it_is_parsed() {
+        let mut v = view();
+        let mut cursors = Cursors::default();
+        let ctx = egui::Context::default();
+        hs_ui::icons::install_fonts(&ctx);
+        let mut frame = |v: &mut EditorView, buf: &mut Buffer| {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                v.show(ui, buf, &mut cursors, &EditorTheme::dark());
+            });
+        };
+        let (send, asked) = std::sync::mpsc::channel();
+        ctx.set_request_repaint_callback(move |_| {
+            let _ = send.send(());
+        });
+        let mut buf = Buffer::from_text(&"fn f() {}\n".repeat(200_000));
+        // The fonts and the scroll area ask for a few frames of their own.
+        loop {
+            frame(&mut v, &mut buf);
+            if asked.try_iter().count() == 0 {
+                break;
+            }
+        }
+        assert!(
+            v.highlighter.spans(&buf, 0).is_empty(),
+            "still being parsed"
+        );
+        let limit = std::time::Duration::from_secs(60);
+        asked.recv_timeout(limit).expect("no repaint was asked for");
+        assert!(!v.highlighter.spans(&buf, 0).is_empty());
     }
 
     #[test]

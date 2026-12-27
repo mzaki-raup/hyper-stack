@@ -798,7 +798,7 @@ impl Doc {
                 // Language.
                 let lang_name = self.view.language.name.to_string();
                 ui.menu_button(small(lang_name), |ui| {
-                    for (name, ext) in LANGUAGE_MENU {
+                    for (name, ext) in languages::MENU {
                         if hs_ui::form::selectable_label(
                             ui,
                             self.view.language.name == *name,
@@ -5222,41 +5222,6 @@ fn normalize_path(path: PathBuf) -> PathBuf {
     }
     path
 }
-
-const LANGUAGE_MENU: &[(&str, &str)] = &[
-    ("Plain Text", "txt"),
-    ("Rust", "rs"),
-    ("TypeScript", "ts"),
-    ("JavaScript", "js"),
-    ("JSON", "json"),
-    ("YAML", "yaml"),
-    ("TOML", "toml"),
-    ("INI", "ini"),
-    ("Markdown", "md"),
-    ("HTML", "html"),
-    ("XML", "xml"),
-    ("CSS", "css"),
-    ("SQL", "sql"),
-    ("Shell", "sh"),
-    ("PowerShell", "ps1"),
-    ("Batch", "bat"),
-    ("Python", "py"),
-    ("Go", "go"),
-    ("Java", "java"),
-    ("Kotlin", "kt"),
-    ("C#", "cs"),
-    ("C", "c"),
-    ("C++", "cpp"),
-    ("PHP", "php"),
-    ("Ruby", "rb"),
-    ("Lua", "lua"),
-    ("HCL", "hcl"),
-    ("GraphQL", "graphql"),
-    ("Protobuf", "proto"),
-    ("Diff", "diff"),
-    ("Log", "log"),
-    ("CSV", "csv"),
-];
 
 fn is_writable(meta: &std::fs::Metadata) -> bool {
     !meta.permissions().readonly()

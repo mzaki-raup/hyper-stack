@@ -113,7 +113,7 @@ pub const COMPLETION_KINDS: [&str; 25] = [
     "type parameter",
 ];
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompletionItem {
     pub label: String,

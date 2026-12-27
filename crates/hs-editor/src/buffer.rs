@@ -8,6 +8,7 @@ use ropey::Rope;
 use serde::{Deserialize, Serialize};
 
 use crate::fold::Folds;
+use crate::snippet::{Change, Visit};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Encoding {
@@ -101,6 +102,8 @@ pub struct Buffer {
     saved_version: u64,
     max_line_chars: Option<usize>,
     folds: Folds,
+    /// The snippet being filled in: its places move with the text.
+    pub(crate) snippet: Option<Visit>,
 }
 
 const GROUP_WINDOW: Duration = Duration::from_millis(700);
@@ -133,6 +136,7 @@ impl Buffer {
             saved_version: 0,
             max_line_chars: None,
             folds: Folds::default(),
+            snippet: None,
         }
     }
 
@@ -326,9 +330,22 @@ impl Buffer {
         }
     }
 
+    /// Move the snippet's places; a change outside it ends the visit.
+    fn follow(&mut self, pos: usize, removed: &str, inserted: &str) {
+        let change = Change {
+            pos,
+            removed: removed.chars().count(),
+            inserted: inserted.chars().count(),
+        };
+        if self.snippet.as_mut().is_some_and(|v| !v.follow(change)) {
+            self.snippet = None;
+        }
+    }
+
     fn apply_raw(&mut self, e: &Edit) {
         let pos = e.pos.min(self.rope.len_chars());
         self.folds.edit(pos, e.removed.chars().count(), &e.inserted);
+        self.follow(pos, &e.removed, &e.inserted);
         if !e.removed.is_empty() {
             let end = (pos + e.removed.chars().count()).min(self.rope.len_chars());
             self.rope.remove(pos..end);
@@ -341,6 +358,7 @@ impl Buffer {
     fn revert_raw(&mut self, e: &Edit) {
         let pos = e.pos.min(self.rope.len_chars());
         self.folds.edit(pos, e.inserted.chars().count(), &e.removed);
+        self.follow(pos, &e.inserted, &e.removed);
         if !e.inserted.is_empty() {
             let end = (pos + e.inserted.chars().count()).min(self.rope.len_chars());
             self.rope.remove(pos..end);
@@ -356,6 +374,7 @@ impl Buffer {
         for e in g.edits.iter().rev() {
             self.revert_raw(e);
         }
+        self.snippet = self.snippet.take().filter(|v| !v.is_gone());
         self.folds.refresh(&self.rope);
         self.version += 1;
         self.max_line_chars = None;

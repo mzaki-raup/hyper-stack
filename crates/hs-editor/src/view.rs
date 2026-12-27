@@ -14,6 +14,7 @@ use crate::fold;
 use crate::highlight::{self, Colours};
 use crate::languages::Language;
 use crate::minimap::{self, Minimap, Sight};
+use crate::snippet::Snippet;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditorTheme {
@@ -714,7 +715,8 @@ impl EditorView {
                             tab: true,
                             horizontal_arrows: true,
                             vertical_arrows: true,
-                            escape: false,
+                            // It only leaves the snippet.
+                            escape: buf.snippet.is_some(),
                         },
                     )
                 });
@@ -1464,6 +1466,76 @@ impl EditorView {
         self.scroll_to_cursor = true;
     }
 
+    /// Put a snippet in the place of `at`, with other edits that come with
+    /// it, and go to its first stop (editor.md §4.3).
+    pub fn insert_snippet(
+        &mut self,
+        buf: &mut Buffer,
+        cursors: &mut Cursors,
+        mut edits: Vec<(usize, usize, String)>,
+        at: (usize, usize),
+        body: &str,
+    ) {
+        if self.read_only {
+            return;
+        }
+        let indent = buf.indent_of(buf.char_to_line_col(at.0).0);
+        let snippet = Snippet::parse(body, &indent, &self.indent_unit());
+        let mut start = at.0;
+        for (s, e, text) in &edits {
+            if *e <= at.0 {
+                start = start + text.chars().count() - (e - s);
+            }
+        }
+        edits.push((at.0, at.1, snippet.text.clone()));
+        edits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+        let (from, to) = snippet.first();
+        self.apply_edits(buf, cursors, &edits, Some(start + to));
+        if let Some(c) = cursors.list.first_mut() {
+            c.anchor = start + from;
+        }
+        // Without stops of its own it is text for the one it is put in.
+        if let Some(visit) = snippet.visit(start) {
+            buf.snippet = Some(visit);
+            self.select_stop(buf, cursors);
+        }
+    }
+
+    /// Every place of the snippet's stop in turn gets a cursor.
+    fn select_stop(&mut self, buf: &mut Buffer, cursors: &mut Cursors) {
+        let Some(visit) = &buf.snippet else {
+            return;
+        };
+        let mut places = visit.places();
+        places.sort_unstable();
+        cursors.list = places
+            .into_iter()
+            .map(|(start, end)| Cursor {
+                head: end,
+                anchor: start,
+                goal_col: None,
+            })
+            .collect();
+        // The last one is where the snippet ends: Tab is Tab again.
+        if visit.is_over() {
+            buf.snippet = None;
+        }
+        self.scroll_to_cursor = true;
+    }
+
+    /// Tab and Shift+Tab in a snippet; whether the cursor was in one.
+    fn step_snippet(&mut self, buf: &mut Buffer, cursors: &mut Cursors, forward: bool) -> bool {
+        let heads = || cursors.list.iter().map(|c| c.head);
+        let Some(visit) = buf.snippet.as_mut().filter(|v| v.holds(heads())) else {
+            buf.snippet = None;
+            return false;
+        };
+        visit.step(forward);
+        buf.break_undo_group();
+        self.select_stop(buf, cursors);
+        true
+    }
+
     fn lines_of_selection(buf: &Buffer, c: &Cursor) -> (usize, usize) {
         let (s, e) = c.range();
         let (ls, _) = buf.char_to_line_col(s);
@@ -1715,7 +1787,9 @@ impl EditorView {
                             changed = true;
                         }
                         K::Tab => {
-                            if shift {
+                            if self.step_snippet(buf, cursors, !shift) {
+                                // The cursor moved; the text did not change.
+                            } else if shift {
                                 let unit = self.indent_unit();
                                 self.transform_lines(buf, cursors, |l| {
                                     l.strip_prefix(unit.as_str())
@@ -1753,6 +1827,7 @@ impl EditorView {
                                 self.find.open = false;
                                 self.goto_open = false;
                             } else {
+                                buf.snippet = None;
                                 cursors.collapse_to_primary();
                             }
                         }
@@ -2300,6 +2375,79 @@ mod tests {
         let limit = std::time::Duration::from_secs(60);
         asked.recv_timeout(limit).expect("no repaint was asked for");
         assert!(!v.highlighter.spans(&buf, 0).is_empty());
+    }
+
+    #[test]
+    fn a_snippet_is_filled_in_stop_by_stop() {
+        let mut v = view();
+        let mut buf = Buffer::from_text("use a;\n    fo");
+        let mut cursors = Cursors::single(13);
+        // With an edit that comes with it, above.
+        let edits = vec![(6, 6, "\nuse b;".to_string())];
+        let body = "for ${1:i} in $2 {\n\tf($1);\n}$0";
+        v.insert_snippet(&mut buf, &mut cursors, edits, (11, 13), body);
+        let text = "use a;\nuse b;\n    for i in  {\n        f(i);\n    }";
+        assert_eq!(buf.text(), text);
+        assert_eq!(cursors.snapshot(), vec![(23, 22), (41, 40)]);
+        v.insert_at_cursors(&mut buf, &mut cursors, "row", EditKind::Typing);
+        assert!(v.step_snippet(&mut buf, &mut cursors, true));
+        assert_eq!(cursors.snapshot(), vec![(29, 29)]);
+        v.insert_at_cursors(&mut buf, &mut cursors, "rows", EditKind::Typing);
+        // Back to the first, and on to the end from there.
+        assert!(v.step_snippet(&mut buf, &mut cursors, false));
+        assert_eq!(cursors.snapshot(), vec![(25, 22), (49, 46)]);
+        assert!(v.step_snippet(&mut buf, &mut cursors, true));
+        assert!(v.step_snippet(&mut buf, &mut cursors, true));
+        let end = buf.len_chars();
+        assert_eq!(cursors.snapshot(), vec![(end, end)]);
+        assert_eq!(
+            buf.text(),
+            "use a;\nuse b;\n    for row in rows {\n        f(row);\n    }"
+        );
+        assert!(!v.step_snippet(&mut buf, &mut cursors, true), "it is over");
+    }
+
+    #[test]
+    fn a_snippet_ends_with_an_edit_or_a_tab_outside_it() {
+        let start = |v: &mut EditorView, buf: &mut Buffer, cursors: &mut Cursors| {
+            v.insert_snippet(buf, cursors, Vec::new(), (3, 3), "f($1, $2)");
+            assert!(buf.snippet.is_some());
+        };
+        let mut v = view();
+        let mut buf = Buffer::from_text("a\n\n\nb");
+        let mut cursors = Cursors::single(3);
+        start(&mut v, &mut buf, &mut cursors);
+        cursors.set_single(Cursor::at(0));
+        assert!(!v.step_snippet(&mut buf, &mut cursors, true));
+        assert!(buf.snippet.is_none());
+
+        let mut buf = Buffer::from_text("a\n\n\nb");
+        let mut cursors = Cursors::single(3);
+        start(&mut v, &mut buf, &mut cursors);
+        cursors.set_single(Cursor::at(0));
+        v.insert_at_cursors(&mut buf, &mut cursors, "x", EditKind::Typing);
+        assert!(buf.snippet.is_none());
+
+        // Undone, there is nothing to go through.
+        let mut buf = Buffer::from_text("a\n\n\nb");
+        let mut cursors = Cursors::single(3);
+        start(&mut v, &mut buf, &mut cursors);
+        buf.undo();
+        assert_eq!(buf.text(), "a\n\n\nb");
+        assert!(buf.snippet.is_none());
+    }
+
+    /// `println!("{}", ${1:x})`, and `len()$0` chosen for its x.
+    #[test]
+    fn a_snippet_without_stops_leaves_the_one_it_is_put_in() {
+        let mut v = view();
+        let mut buf = Buffer::from_text("");
+        let mut cursors = Cursors::single(0);
+        v.insert_snippet(&mut buf, &mut cursors, Vec::new(), (0, 0), "p(${1:x}, $2)");
+        v.insert_snippet(&mut buf, &mut cursors, Vec::new(), (2, 3), "len()$0");
+        assert_eq!(buf.text(), "p(len(), )");
+        assert!(v.step_snippet(&mut buf, &mut cursors, true));
+        assert_eq!(cursors.snapshot(), vec![(9, 9)]);
     }
 
     #[test]

@@ -14,6 +14,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Editor: Rust, Java, JavaScript, TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML, CSS and Bash are coloured from a syntax tree (tree-sitter): calls, types, fields and keys are told apart, `.tsx` has a grammar of its own, and scripts and styles in HTML have their own colours; a large file is parsed beside the frames. The app is about 20 MB larger (FEAT-0216)
 - Editor: **folding**. An arrow beside the line number, or Fold, Unfold, Fold All and Unfold All (Ctrl+Shift+[ and ], Ctrl+Alt+[ and ]), hides a function, a block, an object or a tag, and in a file without a syntax tree the deeper indented lines. A search hit or a go-to inside opens the fold, and the folds come back with the tab (FEAT-0217)
 - Editor: a **minimap** at the right edge shows the file in small, in the text's colours, with the part in sight marked; click or drag in it to scroll. On by default: Settings → Editor → Show Minimap, or Alt+Shift+M (FEAT-0218)
+- Editor: **snippets** with tab stops. A language server's snippet goes in with its places to fill in, where it was plain text before: Tab goes to the next one, Shift+Tab back, a name used in several places is typed once, Escape ends it. Your own are made in Settings → Editor → Snippets, for one language each, and are offered in completion, with a server or without (FEAT-0219)
 
 ## 0.188.0 — 2026-12-27
 

@@ -854,7 +854,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Editor: tree-sitter highlighting for thirteen languages (FEAT-0216) | In-Progress | Built and checked on Windows; the other languages keep `syntect`. Not compiled on Linux or macOS |
 | Editor: folding (FEAT-0217) | In-Progress | Built and checked; Ctrl+click beside a fold is still to be tried by hand |
 | Editor: the minimap (FEAT-0218) | In-Progress | Built and checked 2026-12-27; dragging in it is still to be tried by hand |
-| Editor: snippets with tab stops (FEAT-0219) | Pending | |
+| Editor: snippets with tab stops (FEAT-0219) | Completed | 2026-12-27 |
 | Editor: an external formatter, and Format on Save (FEAT-0220) | Pending | |
 | Editor: the three-way merge editor (FEAT-0221) | Pending | |
 

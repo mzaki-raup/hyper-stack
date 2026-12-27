@@ -140,7 +140,28 @@ Auto-indent (keep indent; language rules for `{`, `:`, `then`), bracket and
 quote auto-close with overtype, comment toggle line/block per language, move
 line up/down, duplicate line, delete line, join lines, sort lines, trim
 trailing whitespace, upper/lower/title case, indent/outdent, transpose, insert
-UUID/timestamp (from devtools), snippets with tab stops (P1).
+UUID/timestamp (from devtools), snippets with tab stops.
+
+**Snippets** (FEAT-0219).
+
+- *What a body holds:* the language server protocol's grammar: `$1` and
+  `${1:text}` (a stop, with what it holds at first), `${1|a,b|}` (the first
+  of the choices), `$0` (where the cursor ends; without one, the snippet's
+  end), one stop inside another, `\$`, `\}` and `\\` for the characters
+  themselves. A variable (`$TM_FILENAME`) leaves its default or nothing, and
+  a transform (`${1/a/b/}`) is not carried out. Lines after the first take
+  the indentation of the line it is put in, and a tab becomes the file's.
+- *Filling it in:* the first stop is selected. **Tab** goes to the next one
+  and **Shift+Tab** back. A number used in several places has a cursor in
+  each, so it is typed once. It ends at `$0`, with Escape, with an edit
+  outside it, and when Tab is pressed with the cursor elsewhere; Tab is then
+  Tab again. While the completion list is open, Tab is the list's.
+- *Whose:* those of the language server, which came in as plain text
+  before, and the user's own in Settings → Editor → Snippets: a language,
+  the word typed for it, a description and the body, kept in the settings
+  file. They are offered in files of that language, with a server or
+  without one, and come first among the entries that fit what is typed
+  equally well.
 
 ### 4.4 Highlighting
 
@@ -520,8 +541,8 @@ an LSP client (`hs-lsp`, ADR-023) and the user installs the servers.
   Page Up/Down move, Enter or Tab accept, Escape closes, typing filters
   (prefix, then substring, then subsequence; `sortText` orders). Accepting
   applies the item's `textEdit` or inserts its text, plus
-  `additionalTextEdits` (auto-imports), as one undo step; snippets are
-  reduced to plain text with the cursor at `$0`. While the list is open the
+  `additionalTextEdits` (auto-imports), as one undo step; a snippet
+  goes in with its tab stops (§4.3). While the list is open the
   view hands those keys to it (`EditorView::popup_open`).
 - **Hover**: rest the mouse on a symbol for 550 ms, or Ctrl+Shift+Space
   at the cursor (stays until Escape, a key or a click). Markdown is

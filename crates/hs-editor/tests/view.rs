@@ -123,6 +123,56 @@ fn typing_select_all_right_click_copy_and_undo() {
 }
 
 /// A click at `pos` with `modifiers` held, as the mouse sends it.
+/// Tab, Shift+Tab and Escape as they are pressed.
+#[test]
+fn tab_goes_through_a_snippet_and_indents_after_it() {
+    let mut harness = harness();
+    harness.run();
+    let body = "f(${1:a}, ${2:b})$0";
+    let put_in = |st: &mut State| {
+        st.buf = Buffer::from_text("");
+        let State {
+            view, buf, cursors, ..
+        } = st;
+        view.insert_snippet(buf, cursors, Vec::new(), (0, 0), body);
+    };
+    let centre = harness.ctx.content_rect().center();
+    click_with(&mut harness, centre, egui::Modifiers::NONE);
+    put_in(harness.state_mut());
+    harness.run();
+    let at = |h: &Harness<'_, State>| h.state().cursors.snapshot();
+    assert_eq!(at(&harness), [(3, 2)]);
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    assert_eq!(at(&harness), [(6, 5)]);
+    harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+    harness.run();
+    assert_eq!(at(&harness), [(3, 2)]);
+    for _ in 0..2 {
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+    }
+    assert_eq!(at(&harness), [(7, 7)]);
+    assert_eq!(harness.state().buf.text(), "f(a, b)");
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    assert_eq!(
+        harness.state().buf.text(),
+        "f(a, b) ",
+        "to the next stop of 4"
+    );
+
+    // Escape leaves the snippet and not the editor.
+    put_in(harness.state_mut());
+    harness.run();
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    assert!(harness.state().last.focused);
+    assert_eq!(harness.state().buf.text(), "f(a , b)");
+}
+
 fn click_with(harness: &mut Harness<'_, State>, pos: egui::Pos2, modifiers: egui::Modifiers) {
     harness.event(egui::Event::PointerMoved(pos));
     for pressed in [true, false] {

@@ -333,15 +333,16 @@ Change Request : CR-0125
 
 ### FEAT-0219 · Editor: snippets with tab stops
 
-- **State:** Pending · **Spec:** docs/tools/editor.md §4.3
+- **State:** Completed · **Spec:** docs/tools/editor.md §4.3
 - **Branch:** batch/v0.27.0
 - **Scope:** a snippet is inserted with its tab stops and placeholders (`$1`, `${1:name}`, `$0`, the same stop in several places); Tab and Shift+Tab move between them. Completions the language server marks as snippets expand this way (today they are flattened to text). The user's own snippets, per language, are edited in Settings and offered in completion.
-- [ ] Spec first: the snippet grammar that is supported, the keys, where the user's snippets are stored, how they rank beside the server's
-- [ ] The parser and the tab-stop session in `hs-editor`; LSP snippet completions through it; the Settings page and the store
-- [ ] Test: the grammar (nested placeholder, escaped `$`, a repeated stop edited once changes all); Tab order; an edit outside the snippet ends the session; a user snippet offered for its language only
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a snippet completion from rust-analyzer, a user snippet made in Settings and used; the page through *Checking a screen*
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the snippet grammar that is supported, the keys, where the user's snippets are stored, how they rank beside the server's
+- [x] The parser and the tab-stop session in `hs-editor`; LSP snippet completions through it; the Settings page and the store
+- [x] Test: the grammar (nested placeholder, escaped `$`, a repeated stop edited once changes all); Tab order; an edit outside the snippet ends the session; a user snippet offered for its language only
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a snippet completion from rust-analyzer, a user snippet made in Settings and used; the page through *Checking a screen*
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** checked 2026-12-27 in the app: a snippet made in Settings and filled in (one name in two places), rust-analyzer's `detect(name)`, Escape and then Tab, the snippet after a restart, the language list, Delete and its question. After the gate the page's delete buttons were put in one column and an unnamed snippet got its name in the question; clippy and the tests of `hyperstack` were run again for that.
 
 ### FEAT-0220 · Editor: an external formatter, and Format on Save
 

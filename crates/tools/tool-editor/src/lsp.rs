@@ -410,6 +410,9 @@ struct Completion {
     /// The file's own words, offered when the server has nothing
     /// (FEAT-0195).
     words: Vec<CompletionItem>,
+    /// The user's own for the file's language, offered beside the others
+    /// (FEAT-0219).
+    snippets: Vec<CompletionItem>,
 }
 
 struct HoverPopup {
@@ -506,6 +509,7 @@ struct RenamePrompt {
 pub struct Lsp {
     enabled: bool,
     complete_on_type: bool,
+    snippets: Vec<hs_core::settings::Snippet>,
     overrides: Vec<Override>,
     servers: HashMap<String, Server>,
     docs: HashMap<PathBuf, DocSync>,
@@ -586,6 +590,7 @@ impl Lsp {
         let mut me = Self {
             enabled: true,
             complete_on_type: true,
+            snippets: Vec::new(),
             overrides: Vec::new(),
             servers: HashMap::new(),
             docs: HashMap::new(),
@@ -632,6 +637,7 @@ impl Lsp {
         let changed = overrides != self.overrides || st.editor.lsp_enabled != self.enabled;
         self.enabled = st.editor.lsp_enabled;
         self.complete_on_type = st.editor.completion_on_type;
+        self.snippets.clone_from(&st.editor.snippets);
         self.overrides = overrides;
         changed
     }
@@ -1001,6 +1007,7 @@ impl Lsp {
                         if items.is_empty() {
                             items = std::mem::take(&mut c.words);
                         }
+                        items.append(&mut c.snippets);
                         c.items = items;
                         c.is_incomplete = incomplete;
                         c.selected = 0;
@@ -1011,6 +1018,7 @@ impl Lsp {
                         let c = self.completion.as_mut().expect("checked above");
                         c.loading = false;
                         c.items = std::mem::take(&mut c.words);
+                        c.items.append(&mut c.snippets);
                     }
                 }
             }
@@ -1450,9 +1458,12 @@ impl Lsp {
         // The file's own words: all there is without a server, and what
         // is offered when the server answers with nothing. Not after a
         // trigger character - a word of the file is not a member.
-        let words = match trigger {
-            Some(_) => Vec::new(),
-            None => word_items(buf, anchor, head),
+        let (mut words, mut snippets) = match trigger {
+            Some(_) => (Vec::new(), Vec::new()),
+            None => (
+                word_items(buf, anchor, head),
+                snippet_items(&self.snippets, path),
+            ),
         };
         self.seq += 1;
         let seq = self.seq;
@@ -1460,6 +1471,7 @@ impl Lsp {
             .client_for(path)
             .filter(|c| c.capabilities().completion)
         else {
+            words.append(&mut snippets);
             self.completion = (!words.is_empty()).then(|| Completion {
                 path: path.to_path_buf(),
                 anchor,
@@ -1472,6 +1484,7 @@ impl Lsp {
                 scroll: 0,
                 enc: Encoding::Utf16,
                 words: Vec::new(),
+                snippets,
             });
             return;
         };
@@ -1505,6 +1518,7 @@ impl Lsp {
             scroll: 0,
             enc,
             words,
+            snippets,
         });
     }
 
@@ -2383,31 +2397,8 @@ impl Lsp {
         };
         let head = cursors.primary().head;
         let prefix = buf.slice(c.anchor, head).to_lowercase();
-        let mut scored: Vec<(u8, &str, usize)> = c
-            .items
-            .iter()
-            .enumerate()
-            .filter_map(|(i, item)| {
-                let key = item.filter_key().to_lowercase();
-                let tier = if prefix.is_empty() {
-                    u8::from(item.preselect != Some(true))
-                } else if key.starts_with(&prefix) {
-                    0
-                } else if key.contains(&prefix) {
-                    1
-                } else if is_subsequence(&prefix, &key) {
-                    2
-                } else {
-                    return None;
-                };
-                Some((tier, item.sort_text.as_deref().unwrap_or(&item.label), i))
-            })
-            .collect();
-        scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-        scored.truncate(MAX_ITEMS);
         let before = c.filtered.get(c.selected).copied();
-        let filtered: Vec<usize> = scored.into_iter().map(|(_, _, i)| i).collect();
-        c.filtered = filtered;
+        c.filtered = ranked(&c.items, &prefix);
         c.selected = before
             .and_then(|b| c.filtered.iter().position(|&i| i == b))
             .unwrap_or(0);
@@ -2436,11 +2427,6 @@ impl Lsp {
             Some(te) => te.new_text.clone(),
             None => item.insert_text().to_string(),
         };
-        let (text, cursor_off) = if item.is_snippet() {
-            text::strip_snippet(&raw)
-        } else {
-            (raw, None)
-        };
         let start = match &edit {
             Some(te) => text::range_to_chars(&lines, te.range, c.enc).0.min(head),
             None => c.anchor.min(head),
@@ -2453,13 +2439,17 @@ impl Lsp {
                 (s, en, e.new_text.clone())
             })
             .collect();
-        let mut cursor = start + cursor_off.unwrap_or_else(|| text.chars().count());
+        if item.is_snippet() {
+            view.insert_snippet(buf, cursors, edits, (start, head), &raw);
+            return;
+        }
+        let mut cursor = start + raw.chars().count();
         for (s, e, t) in &edits {
             if *e <= start {
                 cursor = cursor + t.chars().count() - (e - s);
             }
         }
-        edits.push((start, head, text));
+        edits.push((start, head, raw));
         edits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
         view.apply_edits(buf, cursors, &edits, Some(cursor));
     }
@@ -3046,6 +3036,53 @@ fn word_start(buf: &Buffer, at: usize) -> usize {
     }
 }
 
+/// What fits `prefix` (in lower case), the best first: what starts with
+/// it, what holds it, what has its letters in order; within these as the
+/// server sorts them.
+fn ranked(items: &[CompletionItem], prefix: &str) -> Vec<usize> {
+    let mut scored: Vec<(u8, &str, usize)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| {
+            let key = item.filter_key().to_lowercase();
+            let tier = if prefix.is_empty() {
+                u8::from(item.preselect != Some(true))
+            } else if key.starts_with(prefix) {
+                0
+            } else if key.contains(prefix) {
+                1
+            } else if is_subsequence(prefix, &key) {
+                2
+            } else {
+                return None;
+            };
+            Some((tier, item.sort_text.as_deref().unwrap_or(&item.label), i))
+        })
+        .collect();
+    scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    scored.truncate(MAX_ITEMS);
+    scored.into_iter().map(|(_, _, i)| i).collect()
+}
+
+/// The user's snippets for a file's language. They come first among those
+/// that fit what is typed as well: the user made them for this.
+fn snippet_items(snippets: &[hs_core::settings::Snippet], path: &Path) -> Vec<CompletionItem> {
+    let language = hs_editor::languages::detect(&path.to_string_lossy()).name;
+    snippets
+        .iter()
+        .filter(|s| s.language == language && !s.prefix.trim().is_empty())
+        .map(|s| CompletionItem {
+            label: s.prefix.trim().to_string(),
+            kind: Some(15),
+            detail: (!s.description.is_empty()).then(|| s.description.clone()),
+            sort_text: Some(String::new()),
+            insert_text: Some(s.body.clone()),
+            insert_text_format: Some(2),
+            ..Default::default()
+        })
+        .collect()
+}
+
 /// The most words of a file the completion list is given.
 const MAX_WORDS: usize = 400;
 /// How far from the cursor a file's words are read, each way.
@@ -3436,6 +3473,32 @@ mod tests {
 
     /// FEAT-0195: a file without a language server, or a server with
     /// nothing to say, still completes from the file's own words.
+    #[test]
+    fn a_snippet_is_offered_first_and_in_its_language_only() {
+        let own = |language: &str, prefix: &str| hs_core::settings::Snippet {
+            language: language.into(),
+            prefix: prefix.into(),
+            body: "test $0".into(),
+            ..Default::default()
+        };
+        let list = [own("Rust", "test"), own("Python", "test"), own("Rust", " ")];
+        let mine = snippet_items(&list, Path::new("src/a.rs"));
+        assert_eq!(mine.len(), 1, "of its language, and with a word to type");
+        assert!(mine[0].is_snippet());
+        assert!(snippet_items(&list, Path::new("a.go")).is_empty());
+
+        let word = |label: &str| CompletionItem {
+            label: label.into(),
+            sort_text: Some("0000".into()),
+            ..Default::default()
+        };
+        let mut items = vec![word("test_a"), word("my_test")];
+        items.extend(mine);
+        let order = ranked(&items, "te");
+        assert_eq!(order, [2, 0, 1], "a word that only holds it comes last");
+        assert_eq!(ranked(&items, "my"), [1]);
+    }
+
     #[test]
     fn a_files_own_words_are_offered_nearest_first_and_once() {
         let buf = Buffer::from_text("let total = price_of(sku);\nlet tax = total * to\n");

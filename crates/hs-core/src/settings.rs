@@ -897,6 +897,8 @@ pub struct Editor {
     pub lsp_enabled: bool,
     /// Open the completion list while typing (Ctrl+Space always works).
     pub completion_on_type: bool,
+    /// The user's own snippets, offered in completion.
+    pub snippets: Vec<Snippet>,
     /// Per-language changes to the built-in server table.
     pub language_servers: Vec<LanguageServer>,
     /// Per-adapter changes to the built-in debug adapter table.
@@ -915,6 +917,19 @@ pub struct Editor {
     /// installed, else the Terminal tool's default, else the first shell
     /// detected. Owner's requirement, 2026-10-17.
     pub terminal_profile: String,
+}
+
+/// A snippet of the user's (Settings → Editor → Snippets).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct Snippet {
+    /// `hs_editor::languages::Language::name`.
+    pub language: String,
+    /// What is typed for it.
+    pub prefix: String,
+    pub description: String,
+    /// `$1`, `${1:name}` and `$0` are its tab stops.
+    pub body: String,
 }
 
 /// One debug adapter as the user set it (Settings → Editor → Debug
@@ -1068,6 +1083,7 @@ impl Default for Editor {
             format_minified_on_open: true,
             lsp_enabled: true,
             completion_on_type: true,
+            snippets: Vec::new(),
             language_servers: Vec::new(),
             debug_adapters: Vec::new(),
             terminal_profile: String::new(),

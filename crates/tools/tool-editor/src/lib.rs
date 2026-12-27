@@ -142,6 +142,35 @@ struct FileState {
     cursor: usize,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     preview: bool,
+    #[serde(default, skip_serializing_if = "Folded::is_none")]
+    folded: Folded,
+}
+
+/// The folded ranges of a file's tab, and the length of the text they are
+/// of: a text of another length opens with none.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+struct Folded {
+    chars: usize,
+    lines: Vec<(usize, usize)>,
+}
+
+impl Folded {
+    fn of(buf: &Buffer) -> Self {
+        Self {
+            chars: buf.len_chars(),
+            lines: buf.folded(),
+        }
+    }
+
+    fn is_none(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    fn restore(&self, buf: &mut Buffer) {
+        if self.chars == buf.len_chars() {
+            buf.fold(&self.lines);
+        }
+    }
 }
 
 impl State {
@@ -154,6 +183,7 @@ impl State {
             path,
             cursor: self.cursor,
             preview: self.preview,
+            folded: Folded::default(),
         });
         let mut out = Vec::new();
         let mut loose = None;
@@ -267,6 +297,7 @@ struct Loading {
     cursor: Option<usize>,
     line: Option<u32>,
     preview: Option<bool>,
+    folded: Folded,
     /// For a reload of a document that already has its text: whether it
     /// was read-only and why, to put back if the read fails. `None` for a
     /// document that has nothing yet - a failed read closes it.
@@ -362,6 +393,7 @@ impl Doc {
         view.right_click_copy_paste = st.editor.right_click_copy_paste;
         drop(st);
         view.labels = find_labels(s);
+        view.folding = true;
         Self {
             path: None,
             buf: Buffer::default(),
@@ -416,6 +448,7 @@ impl Doc {
             cursor: None,
             line: None,
             preview: None,
+            folded: Folded::default(),
             reload,
         });
         Ok(())
@@ -1303,6 +1336,10 @@ impl EditorTool {
                 }
                 match Doc::open(&f.path, services) {
                     Ok(mut d) => {
+                        match &mut d.loading {
+                            Some(l) => l.folded = f.folded.clone(),
+                            None => f.folded.restore(&mut d.buf),
+                        }
                         d.place(Some(f.cursor), None, Some(f.preview));
                         let target = t.project_for(&f.path).unwrap_or(pi);
                         t.projects[target].docs.push(d);
@@ -1488,6 +1525,7 @@ impl EditorTool {
                     match (done, was.reload) {
                         (Ok(loaded), _) => {
                             d.apply_loaded(&path, loaded, s);
+                            was.folded.restore(&mut d.buf);
                             d.place(was.cursor, was.line, was.preview);
                         }
                         (Err(e), Some((read_only, reason))) => {
@@ -4545,6 +4583,18 @@ impl Tool for EditorTool {
             c("editor.find", "Editor: Find", None),
             c("editor.replace", "Editor: Replace", None),
             c("editor.goto", "Editor: Go to Line", None),
+            c("editor.fold", "Editor: Fold", Some("editor.fold")),
+            c("editor.unfold", "Editor: Unfold", Some("editor.unfold")),
+            c(
+                "editor.fold_all",
+                "Editor: Fold All",
+                Some("editor.fold_all"),
+            ),
+            c(
+                "editor.unfold_all",
+                "Editor: Unfold All",
+                Some("editor.unfold_all"),
+            ),
             c(
                 "editor.preview",
                 "Editor: Toggle Markdown Preview",
@@ -4742,6 +4792,22 @@ impl Tool for EditorTool {
                 let d = self.doc_mut();
                 d.view.goto_open = true;
                 d.view.goto_text.clear();
+            }
+            "editor.fold" => {
+                let d = self.doc_mut();
+                d.view.fold_at_cursor(&mut d.buf, &mut d.cursors);
+            }
+            "editor.unfold" => {
+                let d = self.doc_mut();
+                d.view.unfold_at_cursor(&mut d.buf, &d.cursors);
+            }
+            "editor.fold_all" => {
+                let d = self.doc_mut();
+                d.view.fold_all(&mut d.buf, &mut d.cursors);
+            }
+            "editor.unfold_all" => {
+                let d = self.doc_mut();
+                d.view.unfold_all(&mut d.buf);
             }
             "editor.preview" => {
                 let d = self.doc_mut();
@@ -5030,6 +5096,8 @@ impl Tool for EditorTool {
                                 .and_then(|l| l.cursor)
                                 .unwrap_or_else(|| d.cursors.primary().head),
                             preview: waiting.and_then(|l| l.preview).unwrap_or(d.preview),
+                            folded: waiting
+                                .map_or_else(|| Folded::of(&d.buf), |l| l.folded.clone()),
                         });
                     }
                 }

@@ -2,6 +2,7 @@
 //! `CHECKPOINT_EVERY` lines so an edit only re-highlights from the nearest
 //! checkpoint before it, and only the visible lines are ever computed.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use egui::Color32;
@@ -40,6 +41,15 @@ pub trait Colours: Send {
     /// Drop everything from `line` on (an edit happened there).
     fn invalidate_from(&mut self, line: usize);
     fn invalidate_all(&mut self);
+    /// What the syntax lets fold among what touches `lines`: first and last
+    /// line of each. `None` when there is no syntax tree, or none yet.
+    fn folds(&mut self, _buf: &Buffer, _lines: &Range<usize>) -> Option<Vec<(usize, usize)>> {
+        None
+    }
+    #[cfg(test)]
+    fn parsing(&self) -> bool {
+        false
+    }
     /// The window to draw again when colours that were not ready are.
     fn wake(&mut self, _ctx: &egui::Context) {}
 }

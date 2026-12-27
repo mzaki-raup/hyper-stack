@@ -467,3 +467,74 @@ fn a_click_on_an_implementations_arrow_is_not_a_breakpoint_click() {
         assert_eq!(click(&mut harness, x, 0.0).0, None);
     }
 }
+
+/// FEAT-0217: the arrow beside the text folds and opens, the box after a
+/// folded line's text opens, and neither is a breakpoint click. What is
+/// folded is not drawn, and a search hit inside opens it.
+#[test]
+fn a_click_folds_and_a_search_hit_opens() {
+    let mut harness = harness();
+    harness.run();
+    let st = harness.state_mut();
+    st.buf = Buffer::from_text("fn one() {\n    inside();\n}\nfn two() {}\n");
+    st.view.folding = true;
+    harness.run();
+    let rect = harness.get_by_label("editor").rect();
+    let row = |n: f32| rect.top() + 8.0 + n * 20.0;
+    let click = |harness: &mut Harness<'_, State>, x: f32, y: f32| {
+        harness.state_mut().gutter_clicked = None;
+        click_with(harness, egui::pos2(x, y), egui::Modifiers::NONE);
+        (
+            harness.state().buf.folded(),
+            harness.state().gutter_clicked.is_some(),
+        )
+    };
+    let texts = |harness: &Harness<'_, State>| -> String {
+        all_painted(harness)
+            .iter()
+            .map(|t| t.text.as_str())
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    let folded = vec![(0, 1)];
+    // From the left edge: breakpoint clicks, then the arrow.
+    let mut arrow = rect.left() + 1.0;
+    loop {
+        let (folds, breakpoint) = click(&mut harness, arrow, row(0.0));
+        assert!(folds.is_empty() || !breakpoint, "one click, two answers");
+        if !folds.is_empty() {
+            break;
+        }
+        arrow += 2.0;
+        assert!(arrow < rect.left() + 200.0, "no arrow to click");
+    }
+    harness.run();
+    let shown = texts(&harness);
+    assert!(
+        !shown.contains("inside") && shown.contains("two"),
+        "{shown}"
+    );
+    // The same place on a line that cannot fold is the gutter's.
+    let last = harness.state().buf.row_of(3) as f32;
+    assert_eq!(
+        click(&mut harness, arrow, row(last)),
+        (folded.clone(), true)
+    );
+    // The arrow again, and the box: somewhere right of the text.
+    assert_eq!(click(&mut harness, arrow, row(0.0)), (vec![], false));
+    assert_eq!(
+        click(&mut harness, arrow, row(0.0)),
+        (folded.clone(), false)
+    );
+    let mut x = arrow + 60.0;
+    while !click(&mut harness, x, row(0.0)).0.is_empty() {
+        x += 4.0;
+        assert!(x < rect.right(), "no box to click");
+    }
+    harness.state_mut().buf.fold(&folded);
+    let at = harness.state().buf.text().find("inside").unwrap();
+    harness.state_mut().cursors = Cursors::single(at);
+    harness.run();
+    assert!(harness.state().buf.folded().is_empty());
+    assert!(texts(&harness).contains("inside"));
+}

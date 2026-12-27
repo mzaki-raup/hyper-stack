@@ -305,16 +305,17 @@ Change Request : CR-0125
 
 ### FEAT-0217 · Editor: folding
 
-- **State:** Pending · **Spec:** docs/tools/editor.md §4.5
+- **State:** In-Progress · **Spec:** docs/tools/editor.md §4.5
 - **Branch:** batch/v0.27.0
 - **Depends on:** FEAT-0216
 - **Scope:** fold markers in the gutter; ranges from the syntax tree where there is a grammar and from indentation where there is none; Fold, Unfold, Fold All and Unfold All as commands with keys; a folded range shows a marker at its end and opens when the cursor, a search hit or a go-to lands inside it. Folded ranges are kept with the tab. BUG-0064 was closed by removing the promise from the docs; this builds it.
-- [ ] Spec first: where ranges come from, what a folded line looks like, what unfolds one, what is saved
-- [ ] The view's line mapping (document line to drawn row) with folds; every user of it (cursor moves, selection, find, the gutter's breakpoints and blame, scrolling) goes through it
-- [ ] Test: a fold hides its lines and the lines after it keep their numbers; cursor down steps over a fold; a find hit inside a fold opens it; an edit above a fold moves it; multi-cursor edits with a fold between them
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — fold and unfold in Rust, JSON and a plain text file; Fold All in a large file; breakpoints and Ctrl+click beside a fold
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: where ranges come from, what a folded line looks like, what unfolds one, what is saved
+- [x] The view's line mapping (document line to drawn row) with folds; every user of it (cursor moves, selection, find, the gutter's breakpoints and blame, scrolling) goes through it
+- [x] Test: a fold hides its lines and the lines after it keep their numbers; cursor down steps over a fold; a find hit inside a fold opens it; an edit above a fold moves it; multi-cursor edits with a fold between them
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [ ] App: `--data-dir` on a scratch folder — fold and unfold in Rust, JSON and a plain text file; Fold All in a large file; breakpoints and Ctrl+click beside a fold — 2026-12-27: all but Ctrl+click (Notes)
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the App box stays open for Ctrl+click beside a fold: the harness here sends no key held down. The four commands were run by keys rebound to F-keys in the scratch profile, for the same reason. The README screenshot is retaken with FEAT-0218, which changes the same picture.
 
 ### FEAT-0218 · Editor: the minimap
 

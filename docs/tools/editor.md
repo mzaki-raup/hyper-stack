@@ -175,11 +175,40 @@ UUID/timestamp (from devtools), snippets with tab stops (P1).
 ### 4.5 Rendering
 
 Virtualised: only visible lines create galleys; galleys cached until the line
-changes or the font/theme changes. Gutter with line numbers, folding markers
-(P1), git signs (added/modified/deleted via `tool-git` events), diagnostics
+changes or the font/theme changes. Gutter with line numbers, folding
+markers, git signs (added/modified/deleted via `tool-git` events), diagnostics
 (API test failures, SQL errors, JSON validation). Current line highlight,
 rulers, whitespace rendering, word wrap (soft, with indent-aware wrap),
 minimap (P1), scrollbar annotations (search matches, diagnostics).
+
+**Folding** (FEAT-0217), in the Editor's files; a query, a request body or a
+viewer has none.
+
+- *What folds:* with a grammar, whatever takes more than one line in the
+  tree: a function, a block, an object, a tag, a comment, a statement. Of
+  several that begin on one line the longest counts, and an `if` or `try`
+  ends before its `else` or `catch`, which folds by itself. Without a
+  grammar, a line and the deeper indented ones after it. A run of `//`
+  lines is not one comment.
+- *What is seen:* the first line stays, with a `…` box after its text, and
+  so does a last line that only closes (`}`, `</div>`, `done`). Line
+  numbers are the file's own, so they jump. Each line that can fold has an
+  arrow between its number and the text: down when open, right when folded.
+- *Fold and open:* a click on the arrow or the `…`; **Fold** (Ctrl+Shift+[)
+  folds the innermost open range around the cursor, again the one around
+  that; **Unfold** (Ctrl+Shift+]) opens the one on the cursor's line;
+  **Fold All** and **Unfold All** (Ctrl+Alt+[ and Ctrl+Alt+]). A cursor
+  inside goes to the end of the first line.
+- *What opens one by itself:* a cursor that lands inside, by a search hit,
+  a go-to, an undo or the Right key. Up, Down, Page Up, Page Down and a
+  cursor added above or below step over it.
+- *Edits:* the buffer keeps a fold as positions in the text, moved by every
+  edit, undo and redo, so one between two cursors stays where it is. An
+  edit that takes away its first line's end, or its last line's, opens it.
+  Text selected across a fold includes what is hidden.
+- *Kept with the tab:* the folded ranges and the text's length. A file of
+  another length when it is opened again comes back with all open, and so
+  does one read again from disk.
 
 ### 4.6 Find and replace
 
@@ -274,6 +303,8 @@ Makefile, Diff, Log/logfmt, CSV (coloured columns).
 | F2 · Shift+Alt+F · Ctrl+Shift+J | rename symbol · format document · Problems panel |
 | Ctrl+F5 · F9 · Ctrl+Shift+D | start or continue debugging · toggle breakpoint · debug panel (§12) |
 | F5 (paused) · F10 · F11 · Shift+F11 · Shift+F5 | continue · step over · step into · step out · stop |
+| Ctrl+Shift+[ · Ctrl+Shift+] | fold · unfold (§4.5) |
+| Ctrl+Alt+[ · Ctrl+Alt+] | fold all · unfold all |
 | Alt+Z | toggle word wrap |
 | Ctrl+` | the editor's terminal (§13) |
 | Ctrl+Shift+B | build the project (§14) |

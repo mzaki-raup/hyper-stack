@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
 
+use crate::fold::Folds;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Encoding {
     Utf8,
@@ -98,6 +100,7 @@ pub struct Buffer {
     version: u64,
     saved_version: u64,
     max_line_chars: Option<usize>,
+    folds: Folds,
 }
 
 const GROUP_WINDOW: Duration = Duration::from_millis(700);
@@ -129,6 +132,7 @@ impl Buffer {
             version: 0,
             saved_version: 0,
             max_line_chars: None,
+            folds: Folds::default(),
         }
     }
 
@@ -292,6 +296,7 @@ impl Buffer {
         for e in &edits {
             self.apply_raw(e);
         }
+        self.folds.refresh(&self.rope);
         self.version += 1;
         self.redo.clear();
         self.max_line_chars = None;
@@ -323,6 +328,7 @@ impl Buffer {
 
     fn apply_raw(&mut self, e: &Edit) {
         let pos = e.pos.min(self.rope.len_chars());
+        self.folds.edit(pos, e.removed.chars().count(), &e.inserted);
         if !e.removed.is_empty() {
             let end = (pos + e.removed.chars().count()).min(self.rope.len_chars());
             self.rope.remove(pos..end);
@@ -334,6 +340,7 @@ impl Buffer {
 
     fn revert_raw(&mut self, e: &Edit) {
         let pos = e.pos.min(self.rope.len_chars());
+        self.folds.edit(pos, e.inserted.chars().count(), &e.removed);
         if !e.inserted.is_empty() {
             let end = (pos + e.inserted.chars().count()).min(self.rope.len_chars());
             self.rope.remove(pos..end);
@@ -349,6 +356,7 @@ impl Buffer {
         for e in g.edits.iter().rev() {
             self.revert_raw(e);
         }
+        self.folds.refresh(&self.rope);
         self.version += 1;
         self.max_line_chars = None;
         let cursors = g.cursors_before.clone();
@@ -361,6 +369,7 @@ impl Buffer {
         for e in &g.edits {
             self.apply_raw(e);
         }
+        self.folds.refresh(&self.rope);
         self.version += 1;
         self.max_line_chars = None;
         let cursors = g.cursors_after.clone();
@@ -373,6 +382,62 @@ impl Buffer {
         if let Some(g) = self.undo.last_mut() {
             g.at = Instant::now() - GROUP_WINDOW * 2;
         }
+    }
+
+    // ---- folding ----------------------------------------------------------
+
+    /// Fold these ranges, each a line that stays and the last one hidden.
+    pub fn fold(&mut self, ranges: &[(usize, usize)]) {
+        for &(first, last) in ranges {
+            self.folds.add(&self.rope, first, last);
+        }
+        self.folds.refresh(&self.rope);
+    }
+
+    /// Open the folds that begin on `line`; whether there was one.
+    pub fn unfold(&mut self, line: usize) -> bool {
+        let any = self.folds.remove(|first, _| first != line, &self.rope);
+        self.folds.refresh(&self.rope);
+        any
+    }
+
+    pub fn unfold_all(&mut self) {
+        self.folds = Folds::default();
+    }
+
+    /// Open every fold that hides `line`; whether one did.
+    pub fn reveal(&mut self, line: usize) -> bool {
+        if !self.folds.is_hidden(line) {
+            return false;
+        }
+        self.folds
+            .remove(|first, last| line <= first || line > last, &self.rope);
+        self.folds.refresh(&self.rope);
+        true
+    }
+
+    /// The folded ranges: the line that stays and the last one hidden.
+    pub fn folded(&self) -> Vec<(usize, usize)> {
+        self.folds.lines(&self.rope)
+    }
+
+    pub fn is_hidden(&self, line: usize) -> bool {
+        self.folds.is_hidden(line)
+    }
+
+    /// How many rows the text is drawn on.
+    pub fn rows(&self) -> usize {
+        self.len_lines() - self.folds.hidden_lines()
+    }
+
+    /// The row a line is drawn on; for a hidden one, its fold's.
+    pub fn row_of(&self, line: usize) -> usize {
+        self.folds.row_of(line)
+    }
+
+    /// The line drawn on a row, the last one for a row past the end.
+    pub fn line_at(&self, row: usize) -> usize {
+        self.folds.line_at(row.min(self.rows().saturating_sub(1)))
     }
 
     // ---- navigation helpers ----------------------------------------------

@@ -18,6 +18,7 @@ use tree_sitter::{
 use tree_sitter_language::LanguageFn;
 
 use crate::buffer::Buffer;
+use crate::fold;
 use crate::highlight::{self, Colours, LineHighlighter, MAX_HIGHLIGHT_LINE, Span};
 use crate::languages::Language;
 
@@ -475,6 +476,27 @@ impl Colours for TreeHighlighter {
 
     fn invalidate_all(&mut self) {
         self.large.invalidate_all();
+    }
+
+    fn folds(&mut self, buf: &Buffer, lines: &Range<usize>) -> Option<Vec<(usize, usize)>> {
+        if buf.rope().len_bytes() > MAX_TREE_BYTES {
+            return None;
+        }
+        self.sync(buf);
+        if self.layers.is_empty() {
+            return None;
+        }
+        let all = self
+            .layers
+            .iter()
+            .flat_map(|l| fold::tree_ranges(l.tree.root_node(), &self.text, lines))
+            .collect();
+        Some(fold::longest(all))
+    }
+
+    #[cfg(test)]
+    fn parsing(&self) -> bool {
+        self.job.is_some()
     }
 
     fn wake(&mut self, ctx: &egui::Context) {

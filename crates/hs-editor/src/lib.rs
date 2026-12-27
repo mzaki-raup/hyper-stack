@@ -12,6 +12,7 @@
 
 pub mod buffer;
 pub mod cursor;
+mod fold;
 pub mod highlight;
 pub mod languages;
 pub mod markdown;

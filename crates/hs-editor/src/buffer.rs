@@ -402,7 +402,7 @@ impl Buffer {
     }
 
     pub fn unfold_all(&mut self) {
-        self.folds = Folds::default();
+        self.folds.clear();
     }
 
     /// Open every fold that hides `line`; whether one did.
@@ -419,6 +419,11 @@ impl Buffer {
     /// The folded ranges: the line that stays and the last one hidden.
     pub fn folded(&self) -> Vec<(usize, usize)> {
         self.folds.lines(&self.rope)
+    }
+
+    /// Another number whenever what is hidden may have changed.
+    pub(crate) fn folds_stamp(&self) -> u64 {
+        self.folds.stamp()
     }
 
     pub fn is_hidden(&self, line: usize) -> bool {

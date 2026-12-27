@@ -538,3 +538,25 @@ fn a_click_folds_and_a_search_hit_opens() {
     assert!(harness.state().buf.folded().is_empty());
     assert!(texts(&harness).contains("inside"));
 }
+
+/// Below a fold a row is not a line: a Ctrl+click asks about the line that
+/// is drawn there.
+#[test]
+fn a_ctrl_click_below_a_fold_is_on_the_line_it_shows() {
+    let mut harness = harness();
+    harness.run();
+    let st = harness.state_mut();
+    st.buf = Buffer::from_text("fn one() {\n    inside();\n}\nalpha beta gamma\n");
+    st.view.folding = true;
+    st.buf.fold(&[(0, 1)]);
+    harness.run();
+    let rect = harness.get_by_label("editor").rect();
+    let row = harness.state().buf.row_of(3) as f32;
+    let at = egui::pos2(rect.left() + 100.0, rect.top() + 8.0 + row * 20.0);
+    click_with(&mut harness, at, egui::Modifiers::COMMAND);
+    let state = harness.state();
+    assert!(state.ctrl_clicked);
+    let head = state.cursors.primary().head;
+    assert_eq!(state.buf.char_to_line_col(head).0, 3);
+    assert_eq!(state.buf.folded(), [(0, 1)]);
+}

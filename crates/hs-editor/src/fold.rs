@@ -34,6 +34,8 @@ impl Hidden {
 pub(crate) struct Folds {
     list: Vec<Fold>,
     hidden: Vec<Hidden>,
+    /// Counts the times the hidden lines were worked out again.
+    stamp: u64,
 }
 
 impl Folds {
@@ -60,6 +62,10 @@ impl Folds {
 
     /// Work the hidden lines out again, after edits or a change of folds.
     pub(crate) fn refresh(&mut self, text: &Rope) {
+        if self.list.is_empty() && self.hidden.is_empty() {
+            return;
+        }
+        self.stamp += 1;
         self.hidden.clear();
         self.list.retain(|f| f.end <= text.len_chars());
         let mut before = 0;
@@ -122,6 +128,16 @@ impl Folds {
             .iter()
             .map(|f| (text.char_to_line(f.head), text.char_to_line(f.end)))
             .collect()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.list.clear();
+        self.hidden.clear();
+        self.stamp += 1;
+    }
+
+    pub(crate) fn stamp(&self) -> u64 {
+        self.stamp
     }
 
     pub(crate) fn hidden_lines(&self) -> usize {

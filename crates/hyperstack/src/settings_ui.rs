@@ -9579,6 +9579,13 @@ fn editor(
                 &s.t("settings-terminal-right-click-hint"),
             )
             .changed();
+            changed |= form::checkbox_row_with_description(
+                ui,
+                &mut settings.editor.minimap,
+                &s.t("settings-editor-minimap"),
+                &s.t("settings-editor-minimap-hint"),
+            )
+            .changed();
             changed |= form::checkbox_row(
                 ui,
                 &mut settings.editor.auto_reload,

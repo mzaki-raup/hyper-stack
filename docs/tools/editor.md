@@ -1,6 +1,6 @@
 # Tool spec — Code editor
 
-**Crates:** `hs-editor` (engine + widget) and `tool-editor` (tab, project tree, VFS) · **Priority:** P0 · **Status:** v1 implemented in M1 (local files, Markdown preview with native Mermaid flowcharts and sequence diagrams; no VFS/diff/minimap yet)
+**Crates:** `hs-editor` (engine + widget) and `tool-editor` (tab, project tree, VFS) · **Priority:** P0 · **Status:** v1 implemented in M1 (local files, Markdown preview with native Mermaid flowcharts and sequence diagrams; no VFS/diff yet)
 
 ## 0a. Download (2026-10-15)
 
@@ -179,7 +179,7 @@ changes or the font/theme changes. Gutter with line numbers, folding
 markers, git signs (added/modified/deleted via `tool-git` events), diagnostics
 (API test failures, SQL errors, JSON validation). Current line highlight,
 rulers, whitespace rendering, word wrap (soft, with indent-aware wrap),
-minimap (P1), scrollbar annotations (search matches, diagnostics).
+minimap, scrollbar annotations (search matches, diagnostics).
 
 **Folding** (FEAT-0217), in the Editor's files; a query, a request body or a
 viewer has none.
@@ -209,6 +209,24 @@ viewer has none.
 - *Kept with the tab:* the folded ranges and the text's length. A file of
   another length when it is opened again comes back with all open, and so
   does one read again from disk.
+
+**Minimap** (FEAT-0218), in the Editor's files: the file in small at the
+right edge of the text, 100 points wide, on by default.
+
+- *What is drawn:* a character is a point wide and two high, a row three,
+  in the colours of the text; what is past column 100 is left out. Folded
+  lines are left out, as in the text.
+- *Where it scrolls:* the rows in sight are marked. A file with more rows
+  than fit goes along with the text and reaches its end together with it.
+  A click brings the row under it to the middle; dragging the mark scrolls.
+- *The picture* is of the rows that fit, not of the file, so a long file
+  costs what a short one does. It is made again when the text, the folds,
+  the colours, the theme or its first row change, and not for a frame. The
+  lines' colours have a few milliseconds of a frame; the others come with
+  the next ones.
+- *Left out* where the editor is narrower than 520 points. It belongs to
+  the text, so a maximized tab keeps it. Settings → Editor → Show Minimap,
+  or **Show or Hide Minimap** (Alt+Shift+M).
 
 ### 4.6 Find and replace
 
@@ -303,6 +321,7 @@ Makefile, Diff, Log/logfmt, CSV (coloured columns).
 | F2 · Shift+Alt+F · Ctrl+Shift+J | rename symbol · format document · Problems panel |
 | Ctrl+F5 · F9 · Ctrl+Shift+D | start or continue debugging · toggle breakpoint · debug panel (§12) |
 | F5 (paused) · F10 · F11 · Shift+F11 · Shift+F5 | continue · step over · step into · step out · stop |
+| Alt+Shift+M | show or hide the minimap (§4.5) |
 | Ctrl+Shift+[ · Ctrl+Shift+] | fold · unfold (§4.5) |
 | Ctrl+Alt+[ · Ctrl+Alt+] | fold all · unfold all |
 | Alt+Z | toggle word wrap |

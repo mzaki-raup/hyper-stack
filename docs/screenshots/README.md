@@ -37,6 +37,13 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-27: folding and the minimap (FEAT-0217, FEAT-0218, batch v0.27.0)
+
+- `editor.png` - retaken from the debug build of `batch/v0.27.0`
+  (1736x900, `magick -colors 256 -depth 8`): a small Rust project with
+  one constant folded, the arrows beside the line numbers and the
+  minimap at the right edge.
+
 ## 2026-12-26: the API Client's Assertions tab (FEAT-0199, batch v0.25.0)
 
 Taken from the debug build of `batch/v0.25.0` the same way (scratch

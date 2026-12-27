@@ -391,6 +391,7 @@ impl Doc {
             st.editor.font_size,
         );
         view.right_click_copy_paste = st.editor.right_click_copy_paste;
+        view.minimap = st.editor.minimap;
         drop(st);
         view.labels = find_labels(s);
         view.folding = true;
@@ -677,6 +678,7 @@ impl Doc {
         let st = s.settings.read();
         self.view.font_size = st.editor.font_size;
         self.view.right_click_copy_paste = st.editor.right_click_copy_paste;
+        self.view.minimap = st.editor.minimap;
         drop(st);
         self.view.labels = find_labels(s);
     }
@@ -4596,6 +4598,11 @@ impl Tool for EditorTool {
                 Some("editor.unfold_all"),
             ),
             c(
+                "editor.minimap",
+                "Editor: Show or Hide Minimap",
+                Some("editor.minimap"),
+            ),
+            c(
                 "editor.preview",
                 "Editor: Toggle Markdown Preview",
                 Some("editor.preview"),
@@ -4808,6 +4815,15 @@ impl Tool for EditorTool {
             "editor.unfold_all" => {
                 let d = self.doc_mut();
                 d.view.unfold_all(&mut d.buf);
+            }
+            "editor.minimap" => {
+                {
+                    let mut st = s.settings.write();
+                    st.editor.minimap = !st.editor.minimap;
+                }
+                if let Err(e) = s.save_settings() {
+                    cx.toast(ToastLevel::Error, e.to_string());
+                }
             }
             "editor.preview" => {
                 let d = self.doc_mut();

@@ -884,6 +884,8 @@ pub struct Editor {
     pub font_family: String,
     /// Right-click copies the selection or pastes the clipboard (PuTTY style).
     pub right_click_copy_paste: bool,
+    /// The file in small at the right edge of an editor.
+    pub minimap: bool,
     pub trim_trailing_whitespace: bool,
     pub insert_final_newline: bool,
     /// Reload an unmodified buffer silently when the file changes on disk.
@@ -1059,6 +1061,7 @@ impl Default for Editor {
             font_size: 13.0,
             font_family: "jetbrains-mono-nf".into(),
             right_click_copy_paste: true,
+            minimap: true,
             trim_trailing_whitespace: false,
             insert_final_newline: false,
             auto_reload: true,

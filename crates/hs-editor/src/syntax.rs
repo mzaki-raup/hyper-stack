@@ -263,6 +263,8 @@ pub(crate) struct TreeHighlighter {
     /// A parse that did not end within a frame.
     job: Option<Receiver<Option<Parsed>>>,
     cache: Vec<Option<Vec<Span>>>,
+    /// Counts the parses that ended.
+    parses: u64,
     /// What to draw again when that parse is done.
     window: Option<(egui::Context, egui::ViewportId)>,
     /// For a text too large for a tree.
@@ -281,6 +283,7 @@ impl TreeHighlighter {
             version: None,
             job: None,
             cache: Vec::new(),
+            parses: 0,
             window: None,
             large: LineHighlighter::new(lang, dark),
         })
@@ -304,6 +307,7 @@ impl TreeHighlighter {
                 Err(TryRecvError::Empty) => return,
                 Ok(Some(done)) => {
                     self.job = None;
+                    self.parses += 1;
                     self.layers = done.layers;
                     self.cache.clear();
                     self.stale = false;
@@ -378,6 +382,7 @@ impl TreeHighlighter {
             _ => self.cache.clear(),
         }
         self.layers = layers;
+        self.parses += 1;
     }
 
     /// Forget the edited lines' colours and move those after them.
@@ -497,6 +502,10 @@ impl Colours for TreeHighlighter {
     #[cfg(test)]
     fn parsing(&self) -> bool {
         self.job.is_some()
+    }
+
+    fn stamp(&self) -> u64 {
+        self.parses
     }
 
     fn wake(&mut self, ctx: &egui::Context) {

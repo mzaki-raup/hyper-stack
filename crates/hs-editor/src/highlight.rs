@@ -50,6 +50,11 @@ pub trait Colours: Send {
     fn parsing(&self) -> bool {
         false
     }
+    /// Another number whenever the colours of an unchanged text may have
+    /// changed.
+    fn stamp(&self) -> u64 {
+        0
+    }
     /// The window to draw again when colours that were not ready are.
     fn wake(&mut self, _ctx: &egui::Context) {}
 }

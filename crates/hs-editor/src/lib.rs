@@ -17,6 +17,7 @@ pub mod highlight;
 pub mod languages;
 pub mod markdown;
 pub mod mermaid;
+mod minimap;
 mod syntax;
 pub mod view;
 

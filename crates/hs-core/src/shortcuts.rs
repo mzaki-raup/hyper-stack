@@ -245,6 +245,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("editor.unfold", "Ctrl+Shift+]"),
     ("editor.fold_all", "Ctrl+Alt+["),
     ("editor.unfold_all", "Ctrl+Alt+]"),
+    ("editor.minimap", "Alt+Shift+M"),
     ("debug.start", "Ctrl+F5"),
     ("debug.stop", "Shift+F5"),
     ("debug.step_over", "F10"),

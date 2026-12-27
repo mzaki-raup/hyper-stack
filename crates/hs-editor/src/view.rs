@@ -13,6 +13,7 @@ use crate::cursor::{Cursor, Cursors, Move, char_to_byte};
 use crate::fold;
 use crate::highlight::{self, Colours};
 use crate::languages::Language;
+use crate::minimap::{self, Minimap, Sight};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditorTheme {
@@ -288,6 +289,10 @@ pub struct EditorView {
     /// Ranges of lines can be folded (editor.md §4.5): an arrow beside
     /// each, in a slot left of the text. Off by default.
     pub folding: bool,
+    /// The file in small at the right edge, where there is room. Off by
+    /// default.
+    pub minimap: bool,
+    map: Minimap,
     highlighter: Box<dyn Colours>,
     scroll_to_cursor: bool,
     last_version: u64,
@@ -331,6 +336,8 @@ impl EditorView {
             impl_marks: Vec::new(),
             impl_mark_tip: String::new(),
             folding: false,
+            minimap: false,
+            map: Minimap::new(id.with("minimap")),
             highlighter,
             scroll_to_cursor: false,
             last_version: u64::MAX,
@@ -430,11 +437,16 @@ impl EditorView {
         ui.painter()
             .rect_filled(outer, CornerRadius::ZERO, theme.background);
 
+        let map_rect = (self.minimap && outer.width() >= minimap::MIN_EDITOR_WIDTH)
+            .then(|| outer.with_min_x(outer.right() - minimap::WIDTH));
+        let text_rect = map_rect.map_or(outer, |m| outer.with_max_x(m.left()));
+        let mut text_ui = ui.new_child(egui::UiBuilder::new().max_rect(text_rect));
+
         let scroll = egui::ScrollArea::both()
             .id_salt(self.id.with("scroll"))
             .auto_shrink([false, false]);
         let id = self.id;
-        let scroll_out = scroll.show_viewport(ui, |ui, viewport| {
+        let mut scroll_out = scroll.show_viewport(&mut text_ui, |ui, viewport| {
             ui.set_min_size(content_size);
             let origin = ui.min_rect().min;
             let text_x = origin.x + gutter_w;
@@ -1142,7 +1154,21 @@ impl EditorView {
                 ui.scroll_to_rect(r, None);
             }
         });
-        let _ = scroll_out;
+        ui.allocate_rect(outer, Sense::hover());
+        if let Some(rect) = map_rect {
+            let sight = Sight {
+                rows: buf.rows() as f32,
+                first: scroll_out.state.offset.y / cell.y,
+                shown: scroll_out.inner_rect.height() / cell.y,
+                fit: (rect.height() / 3.0).floor(),
+            };
+            let colours = self.highlighter.as_mut();
+            if let Some(row) = self.map.show(ui, rect, sight, buf, colours, theme) {
+                scroll_out.state.offset.y = row * cell.y;
+                scroll_out.state.store(ui.ctx(), scroll_out.id);
+                ui.ctx().request_repaint();
+            }
+        }
         resp
     }
 
@@ -1218,6 +1244,16 @@ impl EditorView {
         let ranges = self.fold_ranges(buf, &(0..buf.len_lines()));
         self.fold_lines(buf, cursors, &ranges);
         self.scroll_to_cursor = true;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn minimap_made(&self) -> usize {
+        self.map.made
+    }
+
+    #[cfg(test)]
+    pub(crate) fn minimap_first(&self) -> f32 {
+        self.map.first
     }
 
     pub fn unfold_all(&mut self, buf: &mut Buffer) {

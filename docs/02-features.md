@@ -59,7 +59,7 @@ suggestion.
 | Open/save over SFTP and S3 transparently | P0 | M |
 | Auto-indent, bracket matching, comment toggle, line ops, column selection | P0 | M |
 | Encoding and line-ending detection and conversion | P0 | S |
-| Minimap, word wrap, rulers, whitespace rendering | P1 | S |
+| Minimap (done, FEAT-0218), word wrap, rulers, whitespace rendering | P1 | S |
 | Markdown preview with Mermaid flowcharts and sequence diagrams rendered natively | P1 | M |
 | Tree-sitter for better highlighting (done, FEAT-0216), folding (done, FEAT-0217), structural selection | P1 | L |
 | Snippets, format-on-save via external formatter | P1 | M |

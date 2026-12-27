@@ -319,16 +319,17 @@ Change Request : CR-0125
 
 ### FEAT-0218 · Editor: the minimap
 
-- **State:** Pending · **Spec:** docs/tools/editor.md §4.5, §8
+- **State:** In-Progress · **Spec:** docs/tools/editor.md §4.5, §8
 - **Branch:** batch/v0.27.0
 - **Depends on:** FEAT-0216
 - **Scope:** a scaled picture of the file at the editor's right edge with the visible part marked; a click or a drag scrolls; drawn from the highlighter's spans and cached per buffer version, never rebuilt per frame; Settings → Editor → Show Minimap, and a toolbar-free toggle command. Left out while an inner tab is maximized only if it is a column of the pane; the spec decides.
-- [ ] Spec first: width, what a line is drawn as, the cache, the setting, large files
-- [ ] The minimap in `hs-editor`'s view; the setting and the command
-- [ ] Test: the cache is rebuilt on an edit and not on a frame; a click at the middle scrolls to the middle; a 100,000-line file draws within the frame budget
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Spec first: width, what a line is drawn as, the cache, the setting, large files
+- [x] The minimap in `hs-editor`'s view; the setting and the command
+- [x] Test: the cache is rebuilt on an edit and not on a frame; a click at the middle scrolls to the middle; a 100,000-line file draws within the frame budget
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — on and off, click, drag, a long file, a narrow window, both themes
-- [ ] Docs: spec · README (screenshot retaken) · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README (screenshot retaken) · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the gate ran on 2026-12-27; the drag test was added after it, and `cargo test -p hs-editor`, clippy and fmt were run again. In the app, the same day: on and off with a key, a click, a 36,000-line file, a small one, beside the assistant, folded and not, light and dark, the setting. **App** stays open for one thing: the harness cannot drag (it does not move the pane's divider either), so dragging the mark is covered only by `a_drag_of_the_frame_scrolls_the_text`, which sends the view a press, moves and a release; it is still to be tried by hand, as is Alt+Shift+M (pressed here as F3).
 
 ### FEAT-0219 · Editor: snippets with tab stops
 

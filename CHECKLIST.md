@@ -837,6 +837,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Explain's Ctrl+Shift+X never fires (BUG-0189) | In-Progress | Database and NoSQL: Ctrl+Shift+Q |
 | NoSQL: Explain, with the plan as a tree (FEAT-0208) | Completed | MongoDB and CouchDB; Cassandra and Qdrant have no such answer |
 | NoSQL: schema inference from a sample (FEAT-0209) | Completed | Every store; at random on MongoDB |
+| A dropdown in a dialog opens behind it (BUG-0190) | Completed | Found by FEAT-0210; fixed once for every dropdown |
 | NoSQL: export a collection (FEAT-0210) | Pending | |
 | NoSQL: import into a collection (FEAT-0211) | Pending | |
 | NoSQL: copy a collection to another connection (FEAT-0212) | Pending | |

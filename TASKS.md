@@ -419,6 +419,18 @@ Change Request : CR-0125
 - [ ] App: `--data-dir` on a scratch folder — the key in a Database and a NoSQL tab
 - [x] Docs: specs · CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** the App box stays open: the harness that drives the app in the background sends no Ctrl, so nobody has pressed the key yet.
+### BUG-0190 · A dropdown in a dialog opens behind it
+
+- **State:** Completed · **Spec:** docs/04-ui-design.md
+- **Branch:** batch/v0.26.0
+- **Scope:** found by FEAT-0210: Export's Format list opened above the dialog the first time, and behind it once the dialog had been closed and opened again, with only its last row in sight. Every plain dropdown in every dialog is the same egui popup.
+- [x] Reproduce: `a_dropdown_in_a_dialog_opens_above_it` failed - the dialog was drawn over the list's rows — 2026-12-27
+- [x] Fix: a dropdown's rows keep their list's layer above the open dialog, in the one helper that draws them (`form::add_selectable`)
+- [x] Test: the same; BUG-0141's stays
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — Export reopened, its Format list above the dialog and CSV picked from it; Import's and Copy To's lists — 2026-12-27
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+
 ### FEAT-0208 · NoSQL: Explain, with the plan as a tree
 
 - **State:** Completed · **Spec:** docs/tools/nosql.md §6, §14

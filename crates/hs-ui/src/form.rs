@@ -1546,9 +1546,25 @@ pub fn toggle_value<'a>(
     r
 }
 
+/// Keeps the list `ui` is in drawn above the dialog it was opened from. The
+/// press on a dropdown in a dialog lifts both, and egui then leaves them as
+/// they were: with the list behind, once the dialog has been clicked
+/// (BUG-0190). Every dropdown's rows are drawn through here, so no dialog
+/// has to ask for it.
+fn keep_above_dialog(ui: &egui::Ui) {
+    let list = ui.layer_id();
+    if let Some(dialog) = ui.ctx().memory(|m| m.top_modal_layer())
+        && dialog != list
+        && dialog.order == list.order
+    {
+        ui.ctx().set_sublayer(dialog, list);
+    }
+}
+
 /// `ui.add(button)` for an `egui::Button::selectable(..)` with extra
 /// styling, with the same fixed size as [`selectable_label`].
 pub fn add_selectable(ui: &mut egui::Ui, button: egui::Button<'_>) -> egui::Response {
+    keep_above_dialog(ui);
     let saved = ui.visuals().widgets.inactive.bg_stroke;
     ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
     let r = ui.add(button);
@@ -2183,6 +2199,39 @@ mod tests {
         let top = h.ctx.layer_id_at(row);
         assert!(top.is_some(), "something is drawn at the list's row");
         assert_ne!(top, Some(dialog), "the dialog is drawn over its list");
+    }
+
+    /// BUG-0190: the same for a dropdown. The first opening was above the
+    /// dialog; after a click in the dialog the next one was behind it.
+    #[test]
+    fn a_dropdown_in_a_dialog_opens_above_it() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .build_ui_state(
+                |ui, st: &mut (usize, Option<egui::LayerId>)| {
+                    let modal = egui::Modal::new(egui::Id::new("bug-0190")).show(ui.ctx(), |ui| {
+                        ui.set_width(360.0);
+                        egui::ComboBox::from_id_salt("bug-0190-format")
+                            .selected_text("Picked")
+                            .show_ui(ui, |ui| {
+                                for (i, name) in ["JSON", "CSV"].into_iter().enumerate() {
+                                    selectable_value(ui, &mut st.0, i, name);
+                                }
+                            });
+                        ui.layer_id()
+                    });
+                    ui.ctx().move_to_top(modal.inner);
+                    st.1 = Some(modal.inner);
+                },
+                (0, None),
+            );
+        h.run_steps(3);
+        h.get_by_role(egui::accesskit::Role::ComboBox).click();
+        h.run_steps(4);
+        let row = h.get_by_label("CSV").rect().center();
+        let dialog = h.state().1.expect("the dialog was drawn");
+        assert_ne!(h.ctx.layer_id_at(row), Some(dialog), "over its list");
     }
 
     /// BUG-0170: a dropdown opened with five rows and opened again with

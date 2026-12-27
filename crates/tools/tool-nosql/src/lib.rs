@@ -13,6 +13,7 @@ mod copy_ui;
 pub mod couch;
 pub mod couch_run;
 mod cql_ui;
+pub mod dynamo;
 pub mod export;
 mod export_ui;
 pub mod flatten;

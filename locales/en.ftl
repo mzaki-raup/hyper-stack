@@ -4098,6 +4098,37 @@ nosql-cql-reload = Reload Keyspaces
 nosql-cql-reload-tip = Reload the keyspaces
 nosql-cql-column-tip = Show or hide the keyspace and table column.
 nosql-cql-pick = Pick a table in the tree to read its rows.
+nosql-dynamo-tables = Tables
+nosql-dynamo-reload = Reload Tables
+nosql-dynamo-reload-tip = Reload the tables
+nosql-dynamo-column-tip = Show or hide the table column.
+nosql-dynamo-pick = Pick a table in the tree to read its items.
+nosql-dynamo-new-item = New Item
+nosql-dynamo-no-items = No items match.
+nosql-dynamo-summary = { $n ->
+    [one] 1 item
+   *[other] { $n } items
+} · { $ms } ms
+nosql-dynamo-query = Query on the table · { $units } capacity units
+nosql-dynamo-query-on = Query on { $index } · { $units } capacity units
+nosql-dynamo-scan = Scan · { $units } capacity units
+nosql-dynamo-units-tip = A Query looks the key up; a Scan reads the table from its start. Both are billed for what they read, not for what matches.
+nosql-dynamo-count-tip = Counts by reading: a Query when the filter gives a key, else the whole table.
+nosql-dynamo-no-delete-matching = Not offered for DynamoDB: it deletes one item at a time, and finding them can read the whole table.
+nosql-dynamo-scan-title = Scan the Whole Table?
+nosql-dynamo-scan-body = The filter gives no partition key, of the table or of an index that can answer it. This may read all of { $table }: { $mb } MB, about { $units } read capacity units.
+nosql-dynamo-scan-go = Scan
+nosql-dynamo-export-hint = This reads everything that matches, which is billed as a Query or a Scan is.
+conn-dynamo-aws = AWS Profile
+conn-dynamo-aws-pick = Import From AWS Profile
+conn-dynamo-aws-hint = Fills this form from a profile in ~/.aws/credentials and ~/.aws/config. The keys go into the vault when it is saved.
+conn-dynamo-region = Region
+conn-dynamo-endpoint = Endpoint
+conn-dynamo-endpoint-hint = Empty for AWS. DynamoDB Local has an address, and takes any region and keys.
+conn-dynamo-access-key = Access Key
+conn-dynamo-secret-key = Secret Key
+conn-dynamo-session-token = Session Token
+conn-dynamo-session-token-hint = Only for temporary keys. The secret key and the token go into the vault.
 nosql-cql-table-key = Partition key: { $partition }
 nosql-cql-table-keys = Partition key: { $partition } · Clustering columns: { $clustering }
 nosql-cql-new-row = New Row

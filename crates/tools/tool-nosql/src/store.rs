@@ -22,6 +22,9 @@ pub enum StoreKind {
     /// same native protocol through the `scylla` driver (ADR-040). A
     /// keyspace is a database, a table a container, a row a document.
     Cassandra,
+    /// Amazon DynamoDB, and DynamoDB Local: a region is the one database, a
+    /// table a container, an item a document.
+    Dynamo,
 }
 
 impl StoreKind {
@@ -32,6 +35,7 @@ impl StoreKind {
             StoreKind::Couch => "couchdb",
             StoreKind::Qdrant => "qdrant",
             StoreKind::Cassandra => "cassandra",
+            StoreKind::Dynamo => "dynamodb",
         }
     }
 
@@ -41,6 +45,7 @@ impl StoreKind {
             StoreKind::Couch => "CouchDB",
             StoreKind::Qdrant => "Qdrant",
             StoreKind::Cassandra => "Cassandra",
+            StoreKind::Dynamo => "DynamoDB",
         }
     }
 
@@ -54,6 +59,7 @@ impl StoreKind {
             StoreKind::Qdrant => "filter",
             // What follows `WHERE` in a CQL `SELECT` (nosql.md, Cassandra).
             StoreKind::Cassandra => "where",
+            StoreKind::Dynamo => "filter",
         }
     }
 
@@ -66,6 +72,7 @@ impl StoreKind {
             StoreKind::Couch => r#"{"status": {"$eq": "failed"}}"#,
             StoreKind::Qdrant => r#"{"must": [{"key": "author", "match": {"value": "ada"}}]}"#,
             StoreKind::Cassandra => "customer_id = 42 AND day >= '2026-12-01'",
+            StoreKind::Dynamo => r#"{"customer": "c-1", "total": {"$gte": 10}}"#,
         }
     }
 
@@ -79,14 +86,15 @@ impl StoreKind {
 
     /// CQL has no skip: it pages forwards by the page state the last page
     /// returned (nosql.md, *Cassandra*: "There is no skip").
+    /// DynamoDB goes on from the key the last page ended at.
     pub fn pages_by_state(self) -> bool {
-        matches!(self, StoreKind::Cassandra)
+        matches!(self, StoreKind::Cassandra | StoreKind::Dynamo)
     }
 
     /// Delete Matching counts first; for Cassandra that count is itself a
     /// full scan, so it is not offered.
     pub fn has_delete_matching(self) -> bool {
-        !matches!(self, StoreKind::Cassandra)
+        !matches!(self, StoreKind::Cassandra | StoreKind::Dynamo)
     }
 
     /// The server picks a random sample by itself.
@@ -112,7 +120,7 @@ impl StoreKind {
 
     /// New Index and Drop on the Indexes tab.
     pub fn edits_indexes(self) -> bool {
-        !matches!(self, StoreKind::Qdrant)
+        !matches!(self, StoreKind::Qdrant | StoreKind::Dynamo)
     }
 }
 
@@ -161,7 +169,7 @@ pub enum ContainerKind {
     Table,
 }
 
-/// A Cassandra table's key, for the tree's tooltip.
+/// A Cassandra or DynamoDB table's key, for the tree's tooltip.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeyColumns {
     pub partition: Vec<String>,
@@ -220,7 +228,8 @@ pub struct Document {
     pub json: serde_json::Value,
     /// `_id` rendered for display and for addressing the document again.
     pub id: String,
-    /// CouchDB's `_rev`; `None` elsewhere.
+    /// CouchDB's `_rev`; the item as it was read for DynamoDB, which has no
+    /// revision to compare; `None` elsewhere.
     pub rev: Option<String>,
 }
 
@@ -319,6 +328,17 @@ pub struct FindSummary {
     pub columns: Vec<String>,
     /// The primary key's columns, which the view marks.
     pub keys: Vec<String>,
+    /// How the store read it, where that is what it is paid by (DynamoDB).
+    pub how: Option<How>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct How {
+    /// The table was read from its start; else a key was looked up.
+    pub scan: bool,
+    pub index: Option<String>,
+    /// Read capacity units.
+    pub units: f64,
 }
 
 /// How a write is applied.
@@ -505,6 +525,14 @@ pub trait DocStore: Send {
         _page: Option<Vec<u8>>,
     ) -> Result<(Vec<Document>, FindSummary)> {
         Err(Error::msg("this store has no console"))
+    }
+
+    /// Let [`crate::dynamo::LARGE_SCAN`] through for this table from here on.
+    fn agree_to_scan(&mut self, _c: &ContainerRef) {}
+
+    /// What a scan of the table reads.
+    fn scan_bytes(&self, _c: &ContainerRef) -> u64 {
+        0
     }
 
     /// The CouchDB session behind this, for what only CouchDB is asked

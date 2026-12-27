@@ -844,7 +844,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | NoSQL: copy a collection to another connection (FEAT-0212) | Completed | MongoDB and CouchDB, either way; whole collections |
 | NoSQL: CouchDB design documents and views (FEAT-0213) | Completed | Queried, made, edited and deleted; `group_level` and list functions not yet |
 | NoSQL: CouchDB replication (FEAT-0214) | Completed | Between saved connections, once or continuously; filters not yet |
-| NoSQL: DynamoDB (FEAT-0215) | Pending | |
+| NoSQL: DynamoDB (FEAT-0215) | In-Progress | Built, and checked against DynamoDB Local, never AWS; its bench container is CR-0126 |
 | Bench: the servers and data of the new kinds (CR-0126) | Pending | After DynamoDB |
 
 ### v0.27.0 — Editor depth (`batch/v0.27.0`)

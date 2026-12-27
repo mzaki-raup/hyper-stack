@@ -116,6 +116,12 @@ pub fn row(profile: &ConnectionProfile) -> Option<Row> {
             r.user = v.user;
             r.password = Password::read(&v.password);
         }
+        "dynamodb" => {
+            let v = tool_nosql::profile::NoSqlFields::from_table(&profile.kind, f);
+            r.host = v.place();
+            r.user = v.user;
+            r.password = Password::read(&v.password);
+        }
         "mongodb" | "couchdb" | "qdrant" | "cassandra" => {
             let v = tool_nosql::profile::NoSqlFields::from_table(&profile.kind, f);
             // A URI wins over host and port in the driver, so it is what
@@ -377,7 +383,7 @@ pub fn apply(profile: &mut ConnectionProfile, auth: &str, user: &str, secret: &s
             v.password = secret.to_string();
             v.write_into(f);
         }
-        "mongodb" | "couchdb" | "qdrant" | "cassandra" => {
+        "mongodb" | "couchdb" | "qdrant" | "cassandra" | "dynamodb" => {
             let mut v = tool_nosql::profile::NoSqlFields::from_table(&profile.kind, f);
             v.user = user.to_string();
             v.password = secret.to_string();
@@ -582,6 +588,7 @@ mod tests {
             "db",
             "redis",
             "mongodb",
+            "dynamodb",
             "elasticsearch",
             "jenkins",
             "redmine",

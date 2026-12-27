@@ -79,6 +79,9 @@ impl ExportForm {
                 self.formats(ui, s);
                 ui.end_row();
                 form::row_hint(ui, theme, &s.t(about(self.format)));
+                if self.kind == StoreKind::Dynamo {
+                    form::row_hint(ui, theme, &s.t("nosql-dynamo-export-hint"));
+                }
             });
             ui.add_space(form::ROW_GAP);
             hs_ui::dialog::button_row(ui, |ui| {

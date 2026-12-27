@@ -534,18 +534,18 @@ Change Request : CR-0125
 
 ### FEAT-0215 · NoSQL: DynamoDB
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §2, §6, §11, §12 · ADR-008b, ADR-011
+- **State:** In-Progress · **Spec:** docs/tools/nosql.md §2, §6, §11, §12 · ADR-008b, ADR-011
 - **Branch:** batch/v0.26.0
 - **Depends on:** FEAT-0209, FEAT-0210
 - **Scope:** a DynamoDB connection (region, an endpoint for DynamoDB Local, access key and secret in the vault, or a profile imported as S3 does) through `hs_core::objstore::sigv4` and `reqwest`, not the AWS SDK. Tables, items by Query when the key is given and by Scan otherwise with a cost warning before a Scan of a large table, put and delete behind the guards, indexes (GSIs and LSIs) listed read-only, DeleteTable not offered. The `hs-db-driver` skill is the procedure.
-- [ ] Spec first: the profile, Query and Scan, the type mapping to and from DynamoDB's attribute values, what is not offered
+- [x] Spec first: the profile, Query and Scan, the type mapping to and from DynamoDB's attribute values, what is not offered
 - [ ] A DynamoDB Local container on the bench and `HS_DYNAMO` in bench/README.md
-- [ ] `StoreKind::Dynamo`, the profile fields and form, the driver, the kind in both `KINDS` lists and the launcher, its mark
-- [ ] Test: unit - the signed request against a known vector, attribute values both ways, Query chosen over Scan when the key is in the filter; live (`HS_DYNAMO`) - a table's items read, put, deleted, paged; a test that writes the secret greps the data folder
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — bench DynamoDB Local: connect, browse, Query, Scan with its warning, put, delete, Schema and Export; the form through *Checking a screen*
+- [x] `StoreKind::Dynamo`, the profile fields and form, the driver, the kind in both `KINDS` lists and the launcher, its mark
+- [x] Test: unit - the signed request against a known vector, attribute values both ways, Query chosen over Scan when the key is in the filter; live (`HS_DYNAMO`) - a table's items read, put, deleted, paged; a test that writes the secret greps the data folder — 2026-12-27: 3 live tests on DynamoDB Local (the third exports a table of several 1 MB pages); `a_saved_dynamodb_key_is_in_the_vault_and_nowhere_else`. The signer is S3's and keeps its tests
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — bench DynamoDB Local: connect, browse, Query, Scan with its warning, put, delete, Schema and Export; the form through *Checking a screen* — 2026-12-27, debug build, DynamoDB Local only: connect, a profile imported from a made-up `~/.aws`, browse, Query on the table and on an index, sort, the Scan question, Count, New Item, Save, a save refused over another's change, Delete, Indexes, Schema. Export was looked at up to its file dialog, which the harness cannot drive; the live test writes the file
 - [ ] Docs: spec · bench/README · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** AWS itself is not on this machine; the live check is DynamoDB Local only, and the item's App box will say so.
+- **Notes:** the bench container and bench/README are CR-0126's, by the owner's order of 2026-12-27; their two boxes are ticked with it. Two faults were found in the app and fixed before the commit: Sort and Project were dropped for a store that pages by state, and opening a table of large items read all of it. AWS itself is not on this machine; the live check is DynamoDB Local only, and the item's App box will say so.
 
 ### CR-0126 · Bench: the servers and data of this batch's new kinds
 

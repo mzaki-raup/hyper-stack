@@ -52,6 +52,10 @@ pub struct Explained {
 }
 
 pub enum Cmd {
+    /// The user agreed to a scan; the read it held up is sent again after.
+    AgreeToScan {
+        container: ContainerRef,
+    },
     /// What only a CouchDB session is asked.
     Couch(crate::couch_run::CouchCmd),
     Databases,
@@ -155,6 +159,13 @@ pub enum WriteKind {
     Delete,
 }
 
+/// A read that would scan a large table, waiting for the user's word.
+pub struct ScanAsk {
+    pub container: ContainerRef,
+    pub bytes: u64,
+    pub again: Cmd,
+}
+
 /// A statement waiting for the user's look before it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Review {
@@ -203,6 +214,7 @@ pub struct Shared {
     pub counting: bool,
     /// Why the last Find failed, for the pane's error state.
     pub find_error: Option<String>,
+    pub scan_ask: Option<ScanAsk>,
     /// A planned write, waiting for its review.
     pub review: Option<Review>,
     /// Bumped after a reviewed write ran, so the tab reads its page again
@@ -325,7 +337,9 @@ async fn serve(
     shared: &Arc<Mutex<Shared>>,
     cancel: &mut watch::Receiver<u64>,
 ) {
+    let large = |e: &Error| e.code.as_deref() == Some(crate::dynamo::LARGE_SCAN);
     match cmd {
+        Cmd::AgreeToScan { container } => store.agree_to_scan(&container),
         Cmd::Databases => load_databases(store, shared).await,
         Cmd::Couch(cmd) => {
             if let Some(couch) = store.as_couch() {
@@ -362,6 +376,16 @@ async fn serve(
                 }
                 // A cancelled read leaves the page that was there.
                 Err(e) if is_cancel(&e) => {}
+                Err(e) if large(&e) => {
+                    sh.scan_ask = Some(ScanAsk {
+                        bytes: store.scan_bytes(&container),
+                        again: Cmd::Find {
+                            container: container.clone(),
+                            query,
+                        },
+                        container,
+                    });
+                }
                 // Said in the pane, as its error state, not as a toast.
                 Err(e) => {
                     sh.docs.clear();
@@ -378,6 +402,16 @@ async fn serve(
             match r {
                 Ok(n) => sh.count = Some(n),
                 Err(e) if is_cancel(&e) => {}
+                Err(e) if large(&e) => {
+                    sh.scan_ask = Some(ScanAsk {
+                        bytes: store.scan_bytes(&container),
+                        again: Cmd::Count {
+                            container: container.clone(),
+                            filter,
+                        },
+                        container,
+                    });
+                }
                 Err(e) => sh.fail("count", &e),
             }
         }

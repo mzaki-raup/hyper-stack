@@ -752,6 +752,7 @@ impl DocStore for CassandraStore {
             next_page,
             columns: names,
             keys: shape.keys().cloned().collect(),
+            how: None,
         };
         Ok((docs, summary))
     }
@@ -796,6 +797,7 @@ impl DocStore for CassandraStore {
             next_page,
             columns: names,
             keys: Vec::new(),
+            how: None,
         };
         Ok((docs, summary))
     }

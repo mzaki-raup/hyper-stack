@@ -1,6 +1,7 @@
 //! Driver tests against real servers, skipped unless the environment names
 //! them: `HS_MONGO=127.0.0.1:27017`,
-//! `HS_COUCH=http://admin:password@127.0.0.1:5984` and
+//! `HS_COUCH=http://admin:password@127.0.0.1:5984`,
+//! `HS_DYNAMO=http://access:secret@127.0.0.1:8000` and
 //! `HS_CASSANDRA=127.0.0.1:9042:dev:password:shop` (bench/README.md). What
 //! they write - the documents, and the indexes of FEAT-0207 - is inside a
 //! database or keyspace called `hstest`, and they clean up after themselves.
@@ -14,6 +15,7 @@ use std::time::Duration;
 use tool_nosql::cassandra::{self, CassandraStore};
 use tool_nosql::copy::{self, Change, CopyAsk, FieldChange};
 use tool_nosql::couch::{self, CouchStore};
+use tool_nosql::dynamo::{self, DynamoStore};
 use tool_nosql::export::Format;
 use tool_nosql::mongo::{self, MongoStore};
 use tool_nosql::store::{
@@ -1758,5 +1760,323 @@ fn couch_takes_a_copy() {
         for c in [&from, &to] {
             couch_db(&cfg, reqwest::Method::DELETE, &c.name).await;
         }
+    });
+}
+
+/// `HS_DYNAMO=http://access:secret@127.0.0.1:8000`, DynamoDB Local.
+fn dynamo_config() -> Option<dynamo::ConnectConfig> {
+    let url = std::env::var("HS_DYNAMO").ok()?;
+    let (scheme, rest) = url.split_once("://")?;
+    let (keys, place) = rest.rsplit_once('@')?;
+    let (access, secret) = keys.split_once(':')?;
+    Some(dynamo::ConnectConfig {
+        region: "us-east-1".into(),
+        endpoint: format!("{scheme}://{place}"),
+        credentials: hs_core::objstore::sigv4::Credentials {
+            access_key: access.into(),
+            secret_key: secret.into(),
+            session_token: None,
+        },
+        read_only: false,
+        connect_timeout: Duration::from_secs(5),
+    })
+}
+
+/// Make the table anew: `customer` and `day` its key, `by_total` a local
+/// index, `by_status` a global one that holds the keys alone.
+async fn dynamo_table(s: &dynamo::DynamoStore, name: &str) {
+    let _ = s
+        .call("DeleteTable", serde_json::json!({ "TableName": name }))
+        .await;
+    let key = |h: &str, r: Option<&str>| {
+        let mut k = vec![serde_json::json!({"AttributeName": h, "KeyType": "HASH"})];
+        k.extend(r.map(|r| serde_json::json!({"AttributeName": r, "KeyType": "RANGE"})));
+        k
+    };
+    let body = serde_json::json!({
+        "TableName": name, "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+            {"AttributeName": "customer", "AttributeType": "S"},
+            {"AttributeName": "day", "AttributeType": "S"},
+            {"AttributeName": "total", "AttributeType": "N"},
+            {"AttributeName": "status", "AttributeType": "S"}],
+        "KeySchema": key("customer", Some("day")),
+        "LocalSecondaryIndexes": [{"IndexName": "by_total",
+            "KeySchema": key("customer", Some("total")),
+            "Projection": {"ProjectionType": "KEYS_ONLY"}}],
+        "GlobalSecondaryIndexes": [{"IndexName": "by_status",
+            "KeySchema": key("status", Some("total")),
+            "Projection": {"ProjectionType": "KEYS_ONLY"}}],
+    });
+    s.call("CreateTable", body).await.expect("a table");
+}
+
+#[test]
+fn dynamo_reads_by_key_index_and_scan_and_writes_one_item() {
+    let Some(cfg) = dynamo_config() else {
+        eprintln!("HS_DYNAMO not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let name = "hstest-orders";
+        let mut s = DynamoStore::connect(&cfg).await.expect("connect");
+        dynamo_table(&s, name).await;
+        let items: Vec<serde_json::Value> = (0..250)
+            .map(|i| {
+                serde_json::json!({
+                    "customer": {"S": format!("c{}", i % 5)},
+                    "day": {"S": format!("2026-{:03}", i)},
+                    "total": {"N": i.to_string()},
+                    "status": {"S": if i % 2 == 0 { "open" } else { "paid" }},
+                    "note": {"S": format!("n{i}")},
+                    "tags": {"SS": ["a", "b"]},
+                })
+            })
+            .collect();
+        for part in items.chunks(25) {
+            let puts: Vec<_> = part
+                .iter()
+                .map(|i| serde_json::json!({"PutRequest": {"Item": i}}))
+                .collect();
+            s.call(
+                "BatchWriteItem",
+                serde_json::json!({"RequestItems": {name: puts}}),
+            )
+            .await
+            .expect("seeded");
+        }
+        assert_eq!(s.databases().await.expect("region"), ["us-east-1"]);
+        let scope = Scope {
+            database: "us-east-1".into(),
+        };
+        let all = s.containers(&scope).await.expect("tables");
+        let t = all.iter().find(|t| t.name == name).expect("listed");
+        assert_eq!(t.count, Some(250));
+        assert_eq!(t.keys.as_ref().expect("a key").clustering, ["day"]);
+        let c = ContainerRef::new("us-east-1", name);
+
+        // Every item once, page by page, whatever way it is read.
+        for (filter, projection, limit, want, index, scan) in [
+            ("", "", 60, 250, None, true),
+            (r#"{"note": {"$begins": "n1"}}"#, "", 7, 111, None, true),
+            (r#"{"customer": "c1"}"#, "", 20, 50, None, false),
+            (
+                r#"{"customer": "c1", "total": {"$gte": 101}}"#,
+                "",
+                20,
+                30,
+                Some("by_total"),
+                false,
+            ),
+            (
+                r#"{"status": "open"}"#,
+                "",
+                40,
+                125,
+                Some("by_status"),
+                false,
+            ),
+            // What is asked for lacks the index's own key.
+            (
+                r#"{"status": "open", "day": {"$gte": "2026-100"}}"#,
+                r#"{"note": 1}"#,
+                7,
+                75,
+                Some("by_status"),
+                false,
+            ),
+            // `note` is not in the index, so it is no answer.
+            (
+                r#"{"status": "open", "note": {"$begins": "n1"}}"#,
+                "",
+                40,
+                55,
+                None,
+                true,
+            ),
+        ] {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut q = Query {
+                filter: filter.into(),
+                projection: projection.into(),
+                ..Query::with_limit(limit)
+            };
+            loop {
+                let (docs, sum) = s.find(&c, &q).await.expect(filter);
+                assert!(docs.len() <= limit as usize);
+                let how = sum.how.expect("how it was read");
+                assert_eq!((how.index.as_deref(), how.scan), (index, scan), "{filter}");
+                assert!(how.units > 0.0 || docs.is_empty());
+                for d in docs {
+                    assert!(d.json["note"].is_string(), "a whole item: {}", d.json);
+                    assert!(seen.insert(d.id), "read twice: {filter}");
+                }
+                q.page = sum.next_page;
+                if q.page.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(seen.len(), want, "{filter}");
+            let n = s.count(&c, filter).await.expect("count");
+            assert_eq!(n as usize, want, "{filter}");
+        }
+        let newest = Query {
+            filter: r#"{"customer": "c1"}"#.into(),
+            sort: r#"{"day": -1}"#.into(),
+            ..Query::with_limit(1)
+        };
+        let (docs, _) = s.find(&c, &newest).await.expect("sorted");
+        assert_eq!(docs[0].json["day"], "2026-246");
+        assert_eq!(docs[0].json["tags"], serde_json::json!({"$ss": ["a", "b"]}));
+
+        // A batch goes on where the last one ended.
+        let (first, next) = s
+            .read_batch(&c, &Query::default(), None, 200)
+            .await
+            .expect("batch");
+        let (rest, end) = s
+            .read_batch(&c, &Query::default(), next, 200)
+            .await
+            .expect("batch");
+        assert_eq!((first.len(), rest.len(), end), (200, 50, None));
+
+        // A save sends what changed, and is refused over another's change.
+        let read = docs[0].clone();
+        let mut mine = read.clone();
+        mine.json["status"] = "sent".into();
+        mine.json["exact"] = serde_json::json!({"$n": "0.12345678901234567890123456789"});
+        let replace = |d: &Document| PutMode::Replace { rev: d.rev.clone() };
+        let saved = s.put(&c, &mine, replace(&read)).await.expect("saved");
+        let (docs, _) = s.find(&c, &newest).await.expect("read again");
+        assert_eq!(docs[0].json, saved.json);
+        let mut late = read.clone();
+        late.json["status"] = "lost".into();
+        let e = s.put(&c, &late, replace(&read)).await.expect_err("stale");
+        assert!(e.message.contains("changed"), "{e}");
+        late.json = saved.json.clone();
+        late.json["day"] = "2027-001".into();
+        let e = s.put(&c, &late, replace(&saved)).await.expect_err("a key");
+        assert!(e.message.contains("part of the key"), "{e}");
+        let e = s.put(&c, &saved, PutMode::Insert).await.expect_err("there");
+        assert!(e.message.contains("already"), "{e}");
+        late.rev = None;
+        s.put(&c, &late, PutMode::Insert).await.expect("a new one");
+        s.delete(&c, &saved).await.expect("deleted");
+        let e = s.delete(&c, &saved).await.expect_err("gone");
+        assert!(e.message.contains("gone"), "{e}");
+
+        let names: Vec<String> = s
+            .indexes(&c)
+            .await
+            .expect("indexes")
+            .into_iter()
+            .map(|i| i.name)
+            .collect();
+        assert_eq!(names, ["primary key", "by_total", "by_status"]);
+
+        let mut look = DynamoStore::connect(&dynamo::ConnectConfig {
+            read_only: true,
+            ..cfg.clone()
+        })
+        .await
+        .expect("connect");
+        assert!(look.delete(&c, &read).await.is_err(), "read-only");
+        s.call("DeleteTable", serde_json::json!({ "TableName": name }))
+            .await
+            .expect("clean up");
+    });
+}
+
+/// Every item, though the server ends a page at 1 MB; a number and a set as
+/// they are, and only what a filter matches.
+#[test]
+fn dynamo_exports_every_page_of_a_table() {
+    let Some(cfg) = dynamo_config() else {
+        eprintln!("HS_DYNAMO not set; skipping");
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("items.jsonl");
+    in_job(move |h| async move {
+        let name = "hstest-export";
+        let mut s = DynamoStore::connect(&cfg).await.expect("connect");
+        dynamo_table(&s, name).await;
+        let text = "x".repeat(390 * 1024);
+        for i in 0..8 {
+            let item = serde_json::json!({"customer": {"S": format!("c{}", i % 2)},
+                "day": {"S": i.to_string()}, "total": {"N": "10.50"},
+                "tags": {"SS": ["a"]}, "text": {"S": text}});
+            let body = serde_json::json!({"TableName": name, "Item": item});
+            s.call("PutItem", body).await.expect("seeded");
+        }
+        let c = ContainerRef::new("us-east-1", name);
+        for (filter, want) in [("", 8), (r#"{"customer": "c1"}"#, 4)] {
+            let q = Query {
+                filter: filter.into(),
+                ..Default::default()
+            };
+            let to = (path.as_path(), Format::JsonLines);
+            let out = transfer::export(&mut s, &c, &q, to, None, &h).await;
+            assert_eq!(out.expect("export").done, want);
+            let text = std::fs::read_to_string(&path).expect("the file");
+            let rows: Vec<serde_json::Value> = text
+                .lines()
+                .map(|l| serde_json::from_str(l).expect("a row"))
+                .collect();
+            assert_eq!(rows.len() as u64, want);
+            let mut days: Vec<&str> = rows.iter().filter_map(|r| r["day"].as_str()).collect();
+            days.sort_unstable();
+            days.dedup();
+            assert_eq!(days.len() as u64, want, "each item once");
+        }
+        s.call("DeleteTable", serde_json::json!({ "TableName": name }))
+            .await
+            .expect("clean up");
+    });
+}
+
+#[test]
+fn dynamo_asks_before_it_scans_a_large_table() {
+    let Some(cfg) = dynamo_config() else {
+        eprintln!("HS_DYNAMO not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let name = "hstest-large";
+        let mut s = DynamoStore::connect(&cfg).await.expect("connect");
+        dynamo_table(&s, name).await;
+        let text = "x".repeat(390 * 1024);
+        for i in 0..30 {
+            let item = serde_json::json!({"customer": {"S": "c"},
+                "day": {"S": format!("{i:02}")}, "text": {"S": text}});
+            s.call(
+                "PutItem",
+                serde_json::json!({"TableName": name, "Item": item}),
+            )
+            .await
+            .expect("seeded");
+        }
+        let c = ContainerRef::new("us-east-1", name);
+        let q = |filter: &str| Query {
+            filter: filter.into(),
+            ..Query::with_limit(5)
+        };
+        // A page of everything is bounded, and a key is no scan.
+        let (docs, sum) = s.find(&c, &Query::with_limit(50)).await.expect("a page");
+        assert!(docs.len() < 5 && sum.more, "{} items", docs.len());
+        assert!(sum.how.expect("read").units < 200.0);
+        s.find(&c, &q(r#"{"customer": "c"}"#)).await.expect("a key");
+        let missing = q(r#"{"note": "none"}"#);
+        let e = s.find(&c, &missing).await.expect_err("asked first");
+        assert_eq!(e.code.as_deref(), Some(dynamo::LARGE_SCAN));
+        let e = s.count(&c, "").await.expect_err("asked first");
+        assert_eq!(e.code.as_deref(), Some(dynamo::LARGE_SCAN));
+        assert!(s.scan_bytes(&c) > 10 * 1024 * 1024);
+        s.agree_to_scan(&c);
+        assert!(s.find(&c, &missing).await.expect("agreed").0.is_empty());
+        assert_eq!(s.count(&c, "").await.expect("agreed"), 30);
+        s.call("DeleteTable", serde_json::json!({ "TableName": name }))
+            .await
+            .expect("clean up");
     });
 }

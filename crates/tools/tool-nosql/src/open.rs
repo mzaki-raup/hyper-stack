@@ -76,6 +76,15 @@ pub fn opening(
                     .map_err(|e| e.to_string())
             })
         }
+        StoreKind::Dynamo => {
+            let cfg = fields.resolve_dynamo(read_only, s.secrets.as_ref(), &lookup)?;
+            Box::pin(async move {
+                crate::dynamo::DynamoStore::connect(&cfg)
+                    .await
+                    .map(|s| Box::new(s) as Box<dyn DocStore>)
+                    .map_err(|e| e.to_string())
+            })
+        }
     };
     Ok(opening)
 }

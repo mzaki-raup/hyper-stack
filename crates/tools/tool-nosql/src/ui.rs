@@ -50,7 +50,14 @@ pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
 /// of indices is not a database of containers, so it has no `StoreKind`.
 /// Cassandra (and ScyllaDB, the same kind) joined on 2026-12-04
 /// (FEAT-0172): a keyspace is a database and a table a container.
-pub const KINDS: &[&str] = &["mongodb", "couchdb", "qdrant", "cassandra", SEARCH_KIND];
+pub const KINDS: &[&str] = &[
+    "mongodb",
+    "couchdb",
+    "qdrant",
+    "cassandra",
+    "dynamodb",
+    SEARCH_KIND,
+];
 
 /// The kind that opens the Search tab instead of a document store.
 pub const SEARCH_KIND: &str = "elasticsearch";
@@ -148,6 +155,14 @@ fn tree_words(kind: Option<StoreKind>) -> TreeWords {
             column: "nosql-cql-keyspaces",
             column_tip: "nosql-cql-column-tip",
             pick: "nosql-cql-pick",
+        },
+        Some(StoreKind::Dynamo) => TreeWords {
+            heading: "nosql-dynamo-tables",
+            reload: "nosql-dynamo-reload",
+            reload_tip: "nosql-dynamo-reload-tip",
+            column: "nosql-dynamo-tables",
+            column_tip: "nosql-dynamo-column-tip",
+            pick: "nosql-dynamo-pick",
         },
         _ => TreeWords {
             heading: "nosql-containers",
@@ -396,6 +411,8 @@ enum Popup {
         filter: String,
         typed: String,
     },
+    /// A read that scans a large table (FEAT-0215).
+    Scan(crate::runner::ScanAsk),
     /// A planned write's statement, shown before it runs.
     Review(Review),
     /// New Index's form (FEAT-0207).
@@ -463,10 +480,10 @@ pub struct NoSqlTool {
     pages: Vec<Option<Vec<u8>>>,
     /// The number of the page on screen, from 1.
     page_no: usize,
-    /// The filter and page size the walk started with: a page state
+    /// The query the walk started with: a page state
     /// belongs to its query, so Next and Previous keep reading that one
     /// even after the boxes are edited (Run starts a new walk).
-    walk: (String, i64),
+    walk: Query,
     /// The runner's write count last seen, to read the page again after a
     /// reviewed write.
     seen_written: u64,
@@ -553,7 +570,7 @@ impl NoSqlTool {
             cancel: None,
             pages: vec![None],
             page_no: 1,
-            walk: (String::new(), DEFAULT_LIMIT),
+            walk: Query::with_limit(DEFAULT_LIMIT),
             seen_written: 0,
             wants_import: false,
             console: None,
@@ -746,10 +763,8 @@ impl NoSqlTool {
     fn query(&self) -> Query {
         if self.pages_by_state() {
             return Query {
-                filter: self.walk.0.clone(),
-                limit: self.walk.1,
                 page: self.pages.last().cloned().flatten(),
-                ..Default::default()
+                ..self.walk.clone()
             };
         }
         Query {
@@ -971,8 +986,14 @@ impl NoSqlTool {
         );
         self.conn_name = name;
         self.cql_keyspace = fields.database.trim().to_string();
-        self.session_user = fields.user.clone();
-        self.session_label = if fields.user.is_empty() {
+        // An access key is no user's name: the place alone.
+        let dynamo = fields.store_kind() == Some(StoreKind::Dynamo);
+        self.session_user = if dynamo {
+            String::new()
+        } else {
+            fields.user.clone()
+        };
+        self.session_label = if self.session_user.is_empty() {
             fields.place()
         } else {
             format!("{}@{}", fields.user, fields.place())
@@ -1021,7 +1042,12 @@ impl NoSqlTool {
     fn run_find(&mut self) {
         self.pages = vec![None];
         self.page_no = 1;
-        self.walk = (self.state.filter.clone(), self.page_limit());
+        self.walk = Query {
+            filter: self.state.filter.clone(),
+            projection: self.state.projection.clone(),
+            sort: self.state.sort.clone(),
+            ..Query::with_limit(self.page_limit())
+        };
         self.find_page();
     }
 
@@ -2603,6 +2629,8 @@ impl NoSqlTool {
             // COUNT(*) reads the whole table (nosql.md, *Cassandra*).
             let count_btn = if cql {
                 count_btn.tip(s.t("nosql-cql-count-tip"))
+            } else if self.kind == Some(StoreKind::Dynamo) {
+                count_btn.tip(s.t("nosql-dynamo-count-tip"))
             } else {
                 count_btn
             };
@@ -2669,6 +2697,8 @@ impl NoSqlTool {
             }
             let new_label = if cql {
                 s.t("nosql-cql-new-row")
+            } else if self.kind == Some(StoreKind::Dynamo) {
+                s.t("nosql-dynamo-new-item")
             } else {
                 s.t("nosql-new-document")
             };
@@ -2717,7 +2747,11 @@ impl NoSqlTool {
             let delete_matching = if bulk {
                 delete_matching
             } else {
-                delete_matching.tip_disabled(s.t("nosql-cql-no-delete-matching"))
+                delete_matching.tip_disabled(s.t(if self.kind == Some(StoreKind::Dynamo) {
+                    "nosql-dynamo-no-delete-matching"
+                } else {
+                    "nosql-cql-no-delete-matching"
+                }))
             };
             if delete_matching.clicked() {
                 self.popup = Some(Popup::DeleteMany {
@@ -2759,6 +2793,7 @@ impl NoSqlTool {
         let planning = has_plan && self.show_plan;
         // Cassandra speaks of rows; the other stores of documents.
         let cql = self.kind == Some(StoreKind::Cassandra);
+        let dynamo = self.kind == Some(StoreKind::Dynamo);
         if run_id != self.seen_run {
             self.seen_run = run_id;
             self.table = TableState::default();
@@ -2804,6 +2839,8 @@ impl NoSqlTool {
                 let text = s.i18n.t_args(
                     if cql {
                         "nosql-cql-summary"
+                    } else if dynamo {
+                        "nosql-dynamo-summary"
                     } else {
                         "nosql-summary"
                     },
@@ -2815,6 +2852,27 @@ impl NoSqlTool {
                 // The result strip is a header, so its words are body
                 // size rather than small print (owner's report, CR-0028).
                 ui.label(egui::RichText::new(text).color(theme.text_muted));
+                if let Some(how) = &sum.how {
+                    let key = match (how.scan, &how.index) {
+                        (true, _) => "nosql-dynamo-scan",
+                        (false, Some(_)) => "nosql-dynamo-query-on",
+                        (false, None) => "nosql-dynamo-query",
+                    };
+                    let text = s.i18n.t_args(
+                        key,
+                        &[
+                            ("index", how.index.as_deref().unwrap_or_default()),
+                            ("units", &how.units.to_string()),
+                        ],
+                    );
+                    let colour = if how.scan {
+                        theme.warning
+                    } else {
+                        theme.text_muted
+                    };
+                    ui.label(egui::RichText::new(text).color(colour))
+                        .tip(s.t("nosql-dynamo-units-tip"));
+                }
                 if sum.more {
                     ui.label(egui::RichText::new(s.t("nosql-more")).color(theme.warning));
                 }
@@ -2855,6 +2913,8 @@ impl NoSqlTool {
                 theme,
                 &s.t(if cql {
                     "nosql-cql-no-rows"
+                } else if dynamo {
+                    "nosql-dynamo-no-items"
                 } else {
                     "nosql-no-documents"
                 }),
@@ -2976,6 +3036,8 @@ impl NoSqlTool {
             let title = if self.inserting {
                 if self.kind == Some(StoreKind::Cassandra) {
                     s.t("nosql-cql-new-row")
+                } else if self.kind == Some(StoreKind::Dynamo) {
+                    s.t("nosql-dynamo-new-item")
                 } else {
                     s.t("nosql-new-document")
                 }
@@ -2983,7 +3045,12 @@ impl NoSqlTool {
                 doc.id.clone()
             };
             ui.label(egui::RichText::new(title).strong());
-            if let Some(rev) = &doc.rev {
+            // DynamoDB's is the whole item as it was read.
+            if let Some(rev) = doc
+                .rev
+                .as_ref()
+                .filter(|_| self.kind != Some(StoreKind::Dynamo))
+            {
                 ui.label(egui::RichText::new(rev).small().color(theme.text_muted));
             }
         });
@@ -3774,6 +3841,9 @@ impl NoSqlTool {
         if let Some(r) = review {
             self.popup = Some(Popup::Review(r));
         }
+        if let Some(ask) = self.shared.lock().scan_ask.take() {
+            self.popup = Some(Popup::Scan(ask));
+        }
         if unchanged {
             cx.toast(ToastLevel::Info, s.t("nosql-cql-nothing-changed"));
         }
@@ -3811,6 +3881,41 @@ impl NoSqlTool {
         };
         let mut keep = Some(popup);
         match keep.as_mut().expect("just set") {
+            Popup::Scan(ask) => {
+                let (mut go, mut close) = (false, false);
+                egui::Modal::new(egui::Id::new("nosql-scan")).show(ui.ctx(), |ui| {
+                    ui.set_width(460.0);
+                    ui.heading(s.t("nosql-dynamo-scan-title"));
+                    ui.add_space(form::ROW_GAP);
+                    // An eventually consistent read is half a unit for 4 KB.
+                    ui.label(s.i18n.t_args(
+                        "nosql-dynamo-scan-body",
+                        &[
+                            ("table", &ask.container.name),
+                            ("mb", &(ask.bytes / (1024 * 1024)).to_string()),
+                            ("units", &ask.bytes.div_ceil(8192).to_string()),
+                        ],
+                    ));
+                    ui.add_space(form::ROW_GAP);
+                    hs_ui::dialog::button_row(ui, |ui| {
+                        go = form::primary_button(
+                            ui,
+                            &theme,
+                            &format!("{} {}", ph::PLAY, s.t("nosql-dynamo-scan-go")),
+                        )
+                        .clicked();
+                        close = form::button(ui, &theme, ph::X, &s.t("cancel")).clicked();
+                    });
+                });
+                if go && let Some(Popup::Scan(ask)) = keep.take() {
+                    self.send(Cmd::AgreeToScan {
+                        container: ask.container,
+                    });
+                    self.send(ask.again);
+                } else if close {
+                    keep = None;
+                }
+            }
             Popup::Import(f) => match f.show(ui.ctx(), s, &theme) {
                 Answer::Open => {}
                 Answer::Cancel => keep = None,
@@ -4354,7 +4459,14 @@ mod tests {
     fn every_kind_the_tool_lists_is_one_it_can_open() {
         assert_eq!(
             KINDS,
-            &["mongodb", "couchdb", "qdrant", "cassandra", "elasticsearch"]
+            &[
+                "mongodb",
+                "couchdb",
+                "qdrant",
+                "cassandra",
+                "dynamodb",
+                "elasticsearch"
+            ]
         );
         assert_eq!(DESCRIPTOR.id, "nosql");
         // Elasticsearch is no document store: `connect` opens it in the
@@ -4423,13 +4535,14 @@ mod tests {
             StoreKind::Couch,
             StoreKind::Qdrant,
             StoreKind::Cassandra,
+            StoreKind::Dynamo,
         ]
         .iter()
         .map(|k| k.filter_example())
         .collect();
         seen.sort_unstable();
         seen.dedup();
-        assert_eq!(seen.len(), 4, "no two stores share an example");
+        assert_eq!(seen.len(), 5, "no two stores share an example");
         assert!(StoreKind::Qdrant.filter_example().contains("must"));
         // Qdrant has neither a projection nor a sort.
         assert!(!StoreKind::Qdrant.has_projection_and_sort());
@@ -4526,6 +4639,21 @@ mod tests {
         assert_eq!(t.write_refusal(), None);
         t.read_only_profile = true;
         assert_eq!(t.write_refusal(), Some("nosql-refused-read-only"));
+    }
+
+    /// DynamoDB pages by state and has a projection and a sort: every page is
+    /// asked with them.
+    #[test]
+    fn a_walk_keeps_its_projection_and_its_sort() {
+        let mut t = NoSqlTool::new(State::default());
+        t.kind = Some(StoreKind::Dynamo);
+        t.state.projection = r#"{"total": 1}"#.into();
+        t.state.sort = r#"{"day": -1}"#.into();
+        t.run_find();
+        t.state.sort.clear();
+        let q = t.query();
+        assert_eq!(q.projection, r#"{"total": 1}"#);
+        assert_eq!(q.sort, r#"{"day": -1}"#);
     }
 
     /// Cassandra pages by state: Next follows the state the page returned,

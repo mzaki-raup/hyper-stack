@@ -113,7 +113,7 @@ impl IndexSpec {
             }
             StoreKind::Couch => Ok(format!("POST /{}/_index\n{}", c.name, couch_body(self)?)),
             StoreKind::Cassandra => cassandra_statement(self, c),
-            StoreKind::Qdrant => Err(Problem::NoField),
+            StoreKind::Qdrant | StoreKind::Dynamo => Err(Problem::NoField),
         }
     }
 }

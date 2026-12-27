@@ -780,6 +780,23 @@ named in Test Connection, but has not been tried against a server here.
 |---|---|
 | ![Address Translation](docs/screenshots/nosql-cassandra-translation.png) | **Address Translation** - a node in a container or behind NAT advertises an address this machine may not reach. Under Server, rows of **Advertised Address** (an IP, as the node reports it) and **Reachable Address** (a host or IP, resolved when the session opens; `{{variables}}` allowed; a port left out is the Port above) send that node elsewhere; a node not in the list is reached as it advertises. A row that does not parse is said under the table and Save waits for it. When a node does not answer, the error names it (and where a translation sent it), and Test Connection and the tab offer **Add a Translation**, a row from that address to the first contact point, for you to check and save |
 
+| | |
+|---|---|
+| ![DynamoDB items](docs/screenshots/nosql-dynamodb.png) | **DynamoDB** (AWS and DynamoDB Local) - a region's tables in the browse column and their items a page at a time, the key columns first. The filter is JSON: when it gives a partition key, of the table or of an index that can answer it, it becomes a Query, and else a Scan; the status line says which, on what index, and the capacity units it took |
+
+A `dynamodb` connection is set up in Settings → Connections: **Region**,
+an **Endpoint** for DynamoDB Local (empty for AWS), **Access Key**,
+**Secret Key** and, for temporary keys, **Session Token**, typed or filled
+by **Import From AWS Profile**; the secrets are kept in the vault. A
+filtered Scan or a Count of a table over 10 MB asks first, with the
+table's size and about what it costs. A click opens an item as JSON, with
+sets, binary and long numbers marked by their type; **Save**, **New Item**
+and **Delete** write one item at a time, and a save is refused when the
+item has changed since it was read. **Indexes** lists the global and local
+ones, **Schema** and **Export** read as they do for the other stores;
+Import, Copy To, Delete Matching, and making or deleting a table are not
+offered. It has not been tried against AWS itself.
+
 For every store, a failed Find is said in the pane, each table or
 collection keeps its own filter, and a read in flight can be cancelled
 (**Cancel** beside the spinner, or **NoSQL: Cancel the Read**).
@@ -1024,7 +1041,7 @@ Full reasoning in [docs/08-decisions.md](docs/08-decisions.md).
 | Code editor | [tools/editor.md](docs/tools/editor.md) | Yes |
 | Database client | [tools/database.md](docs/tools/database.md) | Yes |
 | Redis cache viewer | [tools/redis.md](docs/tools/redis.md) | Yes |
-| NoSQL / document DB client (MongoDB, CouchDB, Elasticsearch, DynamoDB, …) | [tools/nosql.md](docs/tools/nosql.md), [tools/elk.md](docs/tools/elk.md) | Yes (MongoDB, CouchDB, Qdrant, Cassandra / ScyllaDB, Elasticsearch / OpenSearch) |
+| NoSQL / document DB client (MongoDB, CouchDB, Elasticsearch, DynamoDB, …) | [tools/nosql.md](docs/tools/nosql.md), [tools/elk.md](docs/tools/elk.md) | Yes (MongoDB, CouchDB, Qdrant, Cassandra / ScyllaDB, DynamoDB, Elasticsearch / OpenSearch) |
 | Log tail viewer | [tools/logs.md](docs/tools/logs.md) | Yes (local + SSH sources) |
 | API client (REST / WebSocket / GraphQL / gRPC) | [tools/api-client.md](docs/tools/api-client.md) | Yes (REST) |
 | SSH + SFTP | [tools/ssh-sftp.md](docs/tools/ssh-sftp.md) | Yes |

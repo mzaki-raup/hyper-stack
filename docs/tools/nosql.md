@@ -184,7 +184,7 @@ Profile kinds `mongodb`, `couchdb`, `elasticsearch`, `dynamodb`, `cassandra`:
 | mongodb | URI (`mongodb://`, `mongodb+srv://`) with SecretRef placeholders or host list + options; auth mechanism (SCRAM, X.509, AWS IAM, LDAP), auth source, TLS (CA, client cert), read preference, default database, SSH tunnel, read-only flag |
 | couchdb | base URL, auth (basic, cookie session, JWT), TLS, default database, SSH tunnel |
 | elasticsearch | node URLs, auth (basic, API key, bearer), TLS/CA, cloud id, default index pattern, SSH tunnel |
-| dynamodb | region, endpoint (for Local), credentials profile (shares the AWS credential import with S3), SecretRefs |
+| dynamodb | region, endpoint (for Local), access key, secret key, session token, or an AWS CLI profile to fill them from (read as S3's import does) |
 | cassandra | contact points, port, keyspace, credentials, TLS, datacenter |
 
 Test connection button, import from URI paste, Compass connection strings,
@@ -286,8 +286,7 @@ HS_COUCH=http://admin:…@127.0.0.1:5984 cargo test -p tool-nosql --test live`):
   appended. MongoDB only.
 - **Indexes**: name, definition and whether it is unique.
 
-Not written yet, and left in the spec above: Elasticsearch and DynamoDB,
-attachments, change streams, and the explain plan rendered as a tree rather than JSON.
+Not written yet, and left in the spec above: attachments, change streams, and the explain plan rendered as a tree rather than JSON.
 A document's fields are shown in the order the store keeps them in, and
 saved, exported and copied in it: the workspace builds `serde_json` with
 `preserve_order` (BUG-0191; until then they were sorted by name).
@@ -642,6 +641,71 @@ the revision just read. What was copied stays. On one that has ended it is
 
 **Not yet:** a filter, a selector or a list of documents, proxies, and
 replications another server runs.
+
+## Addendum (2026-12-27): DynamoDB (FEAT-0215)
+
+A connection kind of its own, `dynamodb`, over HTTP signed with SigV4 by the
+signer S3 uses (ADR-008b), not the AWS SDK.
+
+**Connection**
+
+| Field | |
+|---|---|
+| Region | `us-east-1` unless changed; signed with, and names the tree's one top row |
+| Endpoint | empty for AWS (`https://dynamodb.<region>.amazonaws.com`); an address for DynamoDB Local |
+| Access Key, Secret Key, Session Token | the last two in the vault; Import From AWS Profile fills all of them as S3's form does |
+
+**The tree**: the region, its tables under it, each with its key in the
+tooltip and the item count AWS keeps, which it renews about every six hours.
+
+**Find.** The filter is a JSON object, `{"customer": "c-1", "total": {"$gte": 10}}`:
+a value is equality; `$ne`, `$lt`, `$lte`, `$gt`, `$gte`, `$between`, `$begins`,
+`$contains`, `$exists` and `$in` are the operators. Names and values travel as
+placeholders, so a reserved word needs nothing special.
+
+- **Query or Scan** is decided from the filter, never asked: the table's
+  partition key with equality is a Query on the table; else an index's is a
+  Query on that index; else it is a Scan. An index whose sort key is in the
+  filter too comes before the table. The sort key joins the key condition; a
+  Query takes one condition on it, so a range is `$between`.
+- **An index answers only a filter it covers.** One that holds a part of each
+  item (`KEYS_ONLY`, `INCLUDE`) reads the rest as missing, and would leave
+  items out unsaid, so it is passed over when the filter names an attribute it
+  does not hold. A global index that does cover it is completed by reading the
+  whole items by their keys. An item without an index's sort key is not in
+  that index, as DynamoDB keeps it; the line over the results names the index.
+- `a.b` is `b` inside `a`. The line over the results says Query or Scan, the
+  index, and the read capacity units it took.
+- **A Scan is billed for what it reads, not for what it returns.** A
+  filtered one, and Count, of a table over 10 MB ask first, once per table
+  and session, with the table's size and the units a whole read takes. A
+  page of an unfiltered one ends with the server's first answer, 1 MB at
+  most, so it may be shorter than the limit with a page after it.
+- Sort is `1` or `-1` on the sort key of what is queried; anything else is
+  refused with the reason. A projection is
+  `{"name": 1}`; the key comes along, and the key of the index that is read.
+- Pages go forward by the key the last one ended on, as Cassandra's do.
+
+**Items** are shown as plain JSON. What JSON cannot say keeps a mark, both
+ways: `{"$ss": […]}`, `{"$ns": […]}`, `{"$bs": […]}` for the sets,
+`{"$b": "<base64>"}` for binary, `{"$n": "…"}` for a number that a JSON
+number would round (DynamoDB keeps 38 digits), and `{"$m": {…}}` around a map
+that would read as one of these.
+
+**Writing.** New is refused when the key is taken, Save when the item is gone;
+changing a key attribute is refused, since that is another item. Both and
+Delete follow the write guard. DynamoDB has no revision: Save sends the
+attributes that changed and no others, on condition that they still are as they
+were read. So one changed by someone else since is refused rather than
+overwritten, and an item shown through a projection keeps the rest.
+
+**Also:** Indexes lists the global and local ones with their keys and
+projection, read only; Schema reads its sample from the start of the table and
+no further; Export reads all that matches, and its dialog says that this is
+billed. **Not offered:** DeleteTable, creating a table or an
+index, Import, Copy To and Delete Matching. **Not yet:** a PartiQL console,
+transactions, TTL and streams. Checked against DynamoDB Local only, never
+against AWS.
 
 ## Cassandra / ScyllaDB (depth phase I, 2026-12-03)
 

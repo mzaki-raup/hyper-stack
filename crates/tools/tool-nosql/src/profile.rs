@@ -37,15 +37,17 @@ impl std::fmt::Display for ProfileError {
 /// struct keeps the connection form and the resolution in one place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoSqlFields {
-    /// mongodb | couchdb | qdrant | cassandra
+    /// mongodb | couchdb | qdrant | cassandra | dynamodb
     pub kind: String,
-    /// A full connection URI; when set it wins over host and port.
+    /// A full connection URI; when set it wins over host and port. DynamoDB:
+    /// the endpoint, empty for AWS.
     pub uri: String,
     /// The server. For Cassandra, the **contact points**: one or several
     /// `host` or `host:port`, separated by commas (`port` is for the
     /// ones that name none).
     pub host: String,
     pub port: u16,
+    /// DynamoDB: the access key, and `password` its secret key.
     pub user: String,
     /// `secret:<id>`, `{{var}}`, or typed text until the form saves it.
     pub password: String,
@@ -72,6 +74,10 @@ pub struct NoSqlFields {
     /// reaches it at (a host or IP, `[:port]`), as typed; `{{variables}}`
     /// allowed. Empty changes nothing.
     pub translations: Vec<Translation>,
+    /// DynamoDB.
+    pub region: String,
+    /// DynamoDB, for keys that expire; stored as `password` is.
+    pub session_token: String,
 }
 
 /// One row of Address Translation, as typed.
@@ -111,6 +117,8 @@ impl Default for NoSqlFields {
             tls_verify: true,
             ca_file: String::new(),
             translations: Vec::new(),
+            region: "us-east-1".into(),
+            session_token: String::new(),
         }
     }
 }
@@ -122,6 +130,7 @@ impl NoSqlFields {
             "couchdb" => Some(StoreKind::Couch),
             "qdrant" => Some(StoreKind::Qdrant),
             "cassandra" => Some(StoreKind::Cassandra),
+            "dynamodb" => Some(StoreKind::Dynamo),
             _ => None,
         }
     }
@@ -146,6 +155,16 @@ impl NoSqlFields {
                 .map(|p| p.join(", "))
                 .unwrap_or_else(|_| self.host.clone());
         }
+        if self.kind == "dynamodb" {
+            // The host alone: a typed address may hold a sign-in.
+            return match reqwest::Url::parse(&self.uri) {
+                Ok(u) => match (u.host_str(), u.port()) {
+                    (Some(h), Some(p)) => format!("{h}:{p}"),
+                    (h, _) => h.unwrap_or(&self.region).to_string(),
+                },
+                Err(_) => self.region.clone(),
+            };
+        }
         format!("{}:{}", self.host, self.port)
     }
 
@@ -157,6 +176,19 @@ impl NoSqlFields {
             .unwrap_or_default();
         let s = |k: &str| t.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
         let d = Self::default();
+        if kind == "dynamodb" {
+            return Self {
+                kind: kind.to_string(),
+                region: Some(s("region"))
+                    .filter(|x| !x.is_empty())
+                    .unwrap_or(d.region),
+                uri: s("endpoint"),
+                user: s("access_key"),
+                password: s("secret_key"),
+                session_token: s("session_token"),
+                ..Self::default()
+            };
+        }
         Self {
             kind: kind.to_string(),
             uri: s("uri"),
@@ -206,11 +238,26 @@ impl NoSqlFields {
                         .collect()
                 })
                 .unwrap_or_default(),
+            region: d.region,
+            session_token: d.session_token,
         }
     }
 
     pub fn write_into(&self, fields: &mut toml::Table) {
         let mut t = toml::Table::new();
+        if self.kind == "dynamodb" {
+            for (k, v) in [
+                ("region", &self.region),
+                ("endpoint", &self.uri),
+                ("access_key", &self.user),
+                ("secret_key", &self.password),
+                ("session_token", &self.session_token),
+            ] {
+                t.insert(k.into(), toml::Value::String(v.clone()));
+            }
+            fields.insert(self.kind.clone(), toml::Value::Table(t));
+            return;
+        }
         for (k, v) in [
             ("uri", &self.uri),
             ("host", &self.host),
@@ -272,7 +319,7 @@ impl NoSqlFields {
             .store_kind()
             .map(|k| k.label())
             .unwrap_or(self.kind.as_str());
-        if !self.uri.is_empty() {
+        if !self.uri.is_empty() && self.kind != "dynamodb" {
             // Never show a URI: it may carry a password.
             return format!("{name} · {}", self.database);
         }
@@ -303,6 +350,8 @@ impl NoSqlFields {
         let auth_source = sub(&self.auth_source);
         let password_raw = sub(&self.password);
         let api_key_raw = sub(&self.api_key);
+        let session_token_raw = sub(&self.session_token);
+        let region = sub(&self.region);
         if !missing.is_empty() {
             missing.sort();
             missing.dedup();
@@ -330,6 +379,7 @@ impl NoSqlFields {
         };
         let password = reveal(password_raw)?;
         let api_key = reveal(api_key_raw)?;
+        let session_token = reveal(session_token_raw)?;
         Ok(Resolved {
             uri,
             host,
@@ -338,6 +388,8 @@ impl NoSqlFields {
             auth_source,
             password,
             api_key,
+            region,
+            session_token,
         })
     }
 
@@ -414,6 +466,34 @@ impl NoSqlFields {
         })
     }
 
+    /// Resolve into the DynamoDB driver's config.
+    pub fn resolve_dynamo(
+        &self,
+        read_only: bool,
+        secrets: &dyn SecretStore,
+        lookup: &dyn Fn(&str) -> Result<String, Vec<String>>,
+    ) -> Result<crate::dynamo::ConnectConfig, ProfileError> {
+        let r = self.resolve_common(secrets, lookup)?;
+        let access_key = r.user.trim().to_string();
+        let secret_key = r.password.unwrap_or_default();
+        if access_key.is_empty() || secret_key.is_empty() {
+            return Err(ProfileError::Invalid(
+                "the access key and the secret key are both needed".into(),
+            ));
+        }
+        Ok(crate::dynamo::ConnectConfig {
+            region: r.region.trim().to_string(),
+            endpoint: r.uri.trim().to_string(),
+            credentials: hs_core::objstore::sigv4::Credentials {
+                access_key,
+                secret_key,
+                session_token: r.session_token,
+            },
+            read_only,
+            connect_timeout: Duration::from_secs(10),
+        })
+    }
+
     /// Resolve into the Cassandra driver's config: the contact points
     /// parsed with the profile's port for the ones that name none. The
     /// CA file is only named here; it is read where the session is
@@ -483,6 +563,8 @@ struct Resolved {
     auth_source: String,
     password: Option<String>,
     api_key: Option<String>,
+    region: String,
+    session_token: Option<String>,
 }
 
 /// Read a `mongodb://`, `mongodb+srv://`, `http://` or `https://` URI into
@@ -836,13 +918,34 @@ mod tests {
     }
 
     #[test]
+    fn a_dynamodb_profile_keeps_its_own_fields_and_no_others() {
+        let f = NoSqlFields {
+            kind: "dynamodb".into(),
+            region: "eu-west-1".into(),
+            uri: "http://me:hidden@127.0.0.1:8000".into(),
+            user: "AKIA".into(),
+            password: "secret:01ABC".into(),
+            session_token: "secret:01ABD".into(),
+            ..Default::default()
+        };
+        let mut t = toml::Table::new();
+        f.write_into(&mut t);
+        assert_eq!(NoSqlFields::from_table("dynamodb", &t), f);
+        assert!(t["dynamodb"].get("host").is_none());
+        assert_eq!(f.label(), "DynamoDB · 127.0.0.1:8000");
+        let aws = NoSqlFields::from_table("dynamodb", &toml::Table::new());
+        assert_eq!(aws.place(), "us-east-1");
+        let none = aws.resolve_dynamo(true, &NoSecrets, &|v: &str| Ok(v.to_string()));
+        assert!(matches!(none, Err(ProfileError::Invalid(_))));
+    }
+
+    #[test]
     fn each_kind_has_its_own_default_port() {
         assert_eq!(NoSqlFields::default_port("mongodb"), 27017);
         assert_eq!(NoSqlFields::default_port("couchdb"), 5984);
         assert_eq!(NoSqlFields::default_port("cassandra"), 9042);
         assert_eq!(NoSqlFields::default().store_kind(), Some(StoreKind::Mongo));
-        // Cassandra is a store since FEAT-0172; DynamoDB is still a kind
-        // with no store behind it.
+        // Cassandra is a store since FEAT-0172, DynamoDB since FEAT-0215.
         assert_eq!(
             NoSqlFields {
                 kind: "cassandra".into(),
@@ -857,7 +960,7 @@ mod tests {
                 ..Default::default()
             }
             .store_kind(),
-            None
+            Some(StoreKind::Dynamo)
         );
         // A Cassandra table written without a port takes 9042.
         let mut table = toml::Table::new();

@@ -284,9 +284,9 @@ HS_COUCH=http://admin:…@127.0.0.1:5984 cargo test -p tool-nosql --test live`):
 Not written yet, and left in the spec above: Elasticsearch and DynamoDB,
 CouchDB views and attachments, schema inference, import and export,
 change streams, and the explain plan rendered as a tree rather than JSON.
-A document's fields are shown in name order: `serde_json::Value` is a
-sorted map, so the order the store keeps them in is gone before the view
-sees it.
+A document's fields are shown in the order the store keeps them in, and
+saved, exported and copied in it: the workspace builds `serde_json` with
+`preserve_order` (BUG-0191; until then they were sorted by name).
 
 ## Addendum (2026-10-17): the AI assistant
 
@@ -735,7 +735,7 @@ tables and views.
   number crate; `NaN` and `±Infinity` are strings; a `vector` is an
   array and read-only. The table view puts the columns in the server's
   order (the key first) and marks the key columns with a key glyph; the
-  JSON editor stays in name order (*What is implemented*, above).
+  JSON editor has them in the same order (*What is implemented*, above).
 - **Writes are statements, reviewed.** Save asks the session for the
   statement and shows it in **Review the Statement** - an `UPDATE … SET`
   of only the columns that changed, on the whole primary key, or for

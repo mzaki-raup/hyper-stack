@@ -278,14 +278,14 @@ mod tests {
         let header = text.split("\r\n").next().unwrap();
         assert_eq!(
             header,
-            "_id,a,at,big,customer.name,customer.vip,lines,note,late"
+            "_id,a,at,customer.name,customer.vip,big,lines,note,late"
         );
         let rows: Vec<&str> = text.trim_end().split("\r\n").skip(1).collect();
         assert_eq!(rows[0], "x,1,,,,,,,");
         assert_eq!(
             rows[1],
-            "68e8a1b2c3d4e5f601020304,,2026-12-27T01:02:03Z,9007199254740993,\
-             \"Ada, \"\"the first\"\"\",true,\"[{\"\"sku\"\":\"\"A\"\"},{\"\"sku\"\":\"\"B\"\"}]\",,"
+            "68e8a1b2c3d4e5f601020304,,2026-12-27T01:02:03Z,\
+             \"Ada, \"\"the first\"\"\",true,9007199254740993,\"[{\"\"sku\"\":\"\"A\"\"},{\"\"sku\"\":\"\"B\"\"}]\",,"
         );
         assert_eq!(rows[2], ",,,,,,,,\"multi\nline\"");
     }

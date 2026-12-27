@@ -105,7 +105,8 @@ parking_lot = "0.12"
 
 # Serialisation, storage
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# A document keeps its fields in their own order (BUG-0191).
+serde_json = { version = "1", features = ["preserve_order"] }
 toml = "0.8"
 rusqlite = { version = "0.41", features = ["bundled"] }
 # SQL Server, DuckDB, and Oracle / Db2 through ODBC (ADR-030).

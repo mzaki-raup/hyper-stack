@@ -763,17 +763,11 @@ impl ClientsView {
         // Everything the page does not edit, read-only and masked (§6.5).
         let mut more = c.raw.clone();
         crate::mask::mask(&mut more);
-        let rest: Vec<(String, String)> = more
-            .as_object()
-            .map(|m| {
-                m.iter()
-                    .filter(|(k, _)| {
-                        !EDITED.contains(&k.as_str()) && *k != "id" && *k != "clientId"
-                    })
-                    .map(|(k, v)| (k.clone(), short(v)))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let rest: Vec<(String, String)> = hs_core::fmt::by_name(Some(&more))
+            .into_iter()
+            .filter(|(k, _)| !EDITED.contains(&k.as_str()) && *k != "id" && *k != "clientId")
+            .map(|(k, v)| (k.clone(), short(v)))
+            .collect();
         ui.add_space(form::ROW_GAP);
         egui::CollapsingHeader::new(cx.t("idm-more-settings"))
             .id_salt("idm-client-more")

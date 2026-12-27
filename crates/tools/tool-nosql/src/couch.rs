@@ -268,7 +268,7 @@ impl DocStore for CouchStore {
         let reply = match mode {
             PutMode::Insert => {
                 // Let CouchDB assign the id unless the document names one.
-                obj.remove("_rev");
+                obj.shift_remove("_rev");
                 self.post(&format!("/{}", c.name), &json).await?
             }
             PutMode::Replace { rev } => {
@@ -423,7 +423,7 @@ impl DocStore for CouchStore {
             }
             // Its revision was another database's, or an older one.
             if let Some(o) = d.as_object_mut() {
-                o.remove("_rev");
+                o.shift_remove("_rev");
             }
             places.push(i);
             list.push(d);

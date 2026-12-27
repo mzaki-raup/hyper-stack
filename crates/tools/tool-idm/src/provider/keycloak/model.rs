@@ -337,11 +337,8 @@ pub fn role_mappings(v: &Value) -> RoleMappings {
             })
             .collect()
     };
-    let clients = v
-        .get("clientMappings")
-        .and_then(Value::as_object)
+    let clients = hs_core::fmt::by_name(v.get("clientMappings"))
         .into_iter()
-        .flatten()
         .map(|(client, m)| ClientRoles {
             id: m
                 .get("id")

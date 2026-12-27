@@ -838,6 +838,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | NoSQL: Explain, with the plan as a tree (FEAT-0208) | Completed | MongoDB and CouchDB; Cassandra and Qdrant have no such answer |
 | NoSQL: schema inference from a sample (FEAT-0209) | Completed | Every store; at random on MongoDB |
 | A dropdown in a dialog opens behind it (BUG-0190) | Completed | Found by FEAT-0210; fixed once for every dropdown |
+| NoSQL: saving a document sorts its fields (BUG-0191) | Completed | Found by FEAT-0212 |
 | NoSQL: export a collection (FEAT-0210) | Completed | Every store; four formats |
 | NoSQL: import into a collection (FEAT-0211) | Completed | MongoDB and CouchDB |
 | NoSQL: copy a collection to another connection (FEAT-0212) | Pending | |

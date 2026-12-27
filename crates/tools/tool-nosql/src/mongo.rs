@@ -519,6 +519,21 @@ impl DocStore for MongoStore {
 mod tests {
     use super::*;
 
+    /// BUG-0191: a document read and saved had its fields in alphabetical
+    /// order. A nested document is another value to MongoDB then, and an
+    /// `_id` made of fields another `_id`.
+    #[test]
+    fn fields_keep_their_order_on_the_way_out_and_back() {
+        let text = r#"{"_id":{"z":1,"a":2},"number":"INV-1","at":{"$date":"2026-12-27T10:00:00Z"},"customer":{"name":"Ada","email":null}}"#;
+        let sent = json_to_bson_doc(text, "document").unwrap();
+        let shown = crate::flatten::pretty(&bson_doc_to_json(sent.clone()));
+        let back = json_to_bson_doc(&shown, "document").unwrap();
+        let names = |d: &BsonDoc| d.keys().cloned().collect::<Vec<_>>();
+        assert_eq!(names(&back), ["_id", "number", "at", "customer"]);
+        assert_eq!(names(back.get_document("_id").unwrap()), ["z", "a"]);
+        assert_eq!(back, sent);
+    }
+
     #[test]
     fn a_config_never_prints_its_password_or_uri() {
         let cfg = ConnectConfig {

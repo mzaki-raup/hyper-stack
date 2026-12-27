@@ -310,8 +310,8 @@ fn names_of(v: &serde_json::Value) -> Vec<String> {
 /// Labels: Docker gives `"a=1,b=2"`, Podman gives an object.
 fn labels_of(v: &serde_json::Value) -> Vec<(String, String)> {
     match v.get("Labels") {
-        Some(serde_json::Value::Object(map)) => map
-            .iter()
+        labels @ Some(serde_json::Value::Object(_)) => hs_core::fmt::by_name(labels)
+            .into_iter()
             .map(|(k, val)| {
                 (
                     k.clone(),

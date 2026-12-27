@@ -431,6 +431,19 @@ Change Request : CR-0125
 - [x] App: `--data-dir` on a scratch folder — Export reopened, its Format list above the dialog and CSV picked from it; Import's and Copy To's lists — 2026-12-27
 - [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
 
+### BUG-0191 · NoSQL: saving a document puts its fields in alphabetical order
+
+- **State:** Completed · **Spec:** docs/tools/nosql.md
+- **Branch:** batch/v0.26.0
+- **Scope:** found by comparing FEAT-0212's copy with its source. `serde_json` sorts an object's keys unless told not to, so a MongoDB document read, edited and saved came back with its fields in alphabetical order, nested ones too. MongoDB compares a nested document field by field in order, so an exact match on one stopped finding it, and an `_id` made of fields was another `_id`. Import, Export and Copy To had it from the same map. The workspace builds `serde_json` with `preserve_order` now.
+- [x] Reproduce: `fields_keep_their_order_on_the_way_out_and_back` failed with `_id, at, customer, number` — 2026-12-27
+- [x] Fix: `preserve_order`, and what is removed from a document leaves the rest in place (`shift_remove`); lists a server sends as an object's keys (index lifecycles and mappings, client roles and settings, message properties, container labels) sort by name themselves (`fmt::by_name`)
+- [x] Test: the same; live: exports of each format come back with their field order — 2026-12-27
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — a MongoDB document saved and a collection of 1,200 copied, in their own order — 2026-12-27
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** four older tests expected the sorted order (the document view, the Elasticsearch hits table and results tree, a log line without a message field). They expect the stored order now, by the owner's decision of 2026-12-27.
+
 ### FEAT-0208 · NoSQL: Explain, with the plan as a tree
 
 - **State:** Completed · **Spec:** docs/tools/nosql.md §6, §14

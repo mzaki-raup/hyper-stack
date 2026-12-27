@@ -121,7 +121,11 @@ impl CouchStore {
         self.send(self.request(reqwest::Method::GET, path)).await
     }
 
-    async fn post(&self, path: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
+    pub(crate) async fn post(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
         self.send(self.request(reqwest::Method::POST, path).json(body))
             .await
     }

@@ -229,7 +229,8 @@ impl CopyForm {
         let kind = profile.as_ref().and_then(kind_of);
         form::field_grid(ui, "nosql-copy-form", |ui| {
             form::label(ui, &s.t("nosql-copy-connection"));
-            self.connections(ui, s, theme, profile.as_ref());
+            let fits = |p: &ConnectionProfile| kind_of(p).is_some();
+            connection_combo(ui, s, theme, "nosql-copy-to", &mut self.to, &fits);
             ui.end_row();
             if kind != Some(StoreKind::Couch) {
                 form::label(ui, &s.t("nosql-copy-database"));
@@ -293,40 +294,6 @@ impl CopyForm {
         }
     }
 
-    fn connections(
-        &mut self,
-        ui: &mut egui::Ui,
-        s: &Services,
-        theme: &Theme,
-        picked: Option<&ConnectionProfile>,
-    ) {
-        let mark =
-            |p: &ConnectionProfile| form::Mark::conn(hs_ui::icons::conn_icon(&p.kind, ""), theme);
-        let combo =
-            form::growing_combo(ui, egui::Id::new("nosql-copy-to")).width(form::FIELD_MIN_WIDTH);
-        let (shown, name) = match picked {
-            Some(p) => (mark(p), p.name.clone()),
-            None => (
-                form::Mark::glyph(ph::PLUGS, None),
-                s.t("nosql-copy-pick-one"),
-            ),
-        };
-        let mut all: Vec<ConnectionProfile> = s
-            .connections
-            .read()
-            .all()
-            .iter()
-            .filter(|p| kind_of(p).is_some())
-            .cloned()
-            .collect();
-        all.sort_by(|a, b| (a.order, &a.name).cmp(&(b.order, &b.name)));
-        form::mark_combo(ui, combo, shown, name, |ui| {
-            for p in &all {
-                form::mark_selectable_value(ui, &mut self.to, p.id.clone(), mark(p), &p.name);
-            }
-        });
-    }
-
     fn field_table(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
         let names = [
             s.t("nosql-schema-field"),
@@ -384,9 +351,44 @@ impl CopyForm {
 
 /// The protected environment of the connection copied to, until its name
 /// is `typed`.
-fn lock(envs: &Environments, p: &ConnectionProfile, typed: &str) -> Option<String> {
+pub(crate) fn lock(envs: &Environments, p: &ConnectionProfile, typed: &str) -> Option<String> {
     envs.write_lock(p.environment.as_deref(), Some(typed.trim()))
         .map(str::to_string)
+}
+
+/// A saved connection to choose, of those that fit.
+pub(crate) fn connection_combo(
+    ui: &mut egui::Ui,
+    s: &Services,
+    theme: &Theme,
+    id: &str,
+    picked: &mut String,
+    fits: &dyn Fn(&ConnectionProfile) -> bool,
+) {
+    let mark =
+        |p: &ConnectionProfile| form::Mark::conn(hs_ui::icons::conn_icon(&p.kind, ""), theme);
+    let combo = form::growing_combo(ui, egui::Id::new(id)).width(form::FIELD_MIN_WIDTH);
+    let mut all: Vec<ConnectionProfile> = s
+        .connections
+        .read()
+        .all()
+        .iter()
+        .filter(|p| fits(p))
+        .cloned()
+        .collect();
+    all.sort_by(|a, b| (a.order, &a.name).cmp(&(b.order, &b.name)));
+    let (shown, name) = match all.iter().find(|p| p.id == *picked) {
+        Some(p) => (mark(p), p.name.clone()),
+        None => (
+            form::Mark::glyph(ph::PLUGS, None),
+            s.t("nosql-copy-pick-one"),
+        ),
+    };
+    form::mark_combo(ui, combo, shown, name, |ui| {
+        for p in &all {
+            form::mark_selectable_value(ui, picked, p.id.clone(), mark(p), &p.name);
+        }
+    });
 }
 
 /// The store of a saved connection that can be copied to.

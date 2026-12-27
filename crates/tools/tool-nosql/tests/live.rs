@@ -1083,6 +1083,83 @@ fn couch_views_are_made_asked_edited_and_deleted() {
     });
 }
 
+/// FEAT-0214: a one-shot replication completes with every document there,
+/// its password is not in what the list shows, and its record is removed.
+/// The server reaches itself at the port it listens on, 5984.
+#[test]
+fn couch_replicates_one_database_into_another() {
+    use tool_nosql::replication::{Side, State, document};
+    let Some(cfg) = couch_config() else {
+        eprintln!("HS_COUCH not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let http = reqwest::Client::new();
+        let (from, to) = ("hstest_repl_from", "hstest_repl_to");
+        let ask = |m, db: &str| {
+            http.request(m, format!("{}/{db}", cfg.url))
+                .basic_auth(&cfg.user, cfg.password.clone())
+        };
+        for db in [from, to] {
+            let _ = ask(reqwest::Method::DELETE, db).send().await;
+        }
+        let r = ask(reqwest::Method::PUT, from)
+            .send()
+            .await
+            .expect("create");
+        assert!(r.status().is_success(), "{}", r.status());
+        let mut s = CouchStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new(from, from);
+        for id in ["a", "b", "c"] {
+            let doc = serde_json::json!({"_id": id, "total": 1});
+            s.put(&c, &Document::new(doc, id, None), PutMode::Insert)
+                .await
+                .expect("insert");
+        }
+        let side = |db: &str| Side {
+            address: "http://127.0.0.1:5984".into(),
+            database: db.into(),
+            user: cfg.user.clone(),
+            password: cfg.password.clone().unwrap_or_default(),
+        };
+        let doc = document(&side(from), &side(to), false, true).unwrap();
+        s.replicate(&doc).await.expect("start");
+        let mut mine = None;
+        for _ in 0..60 {
+            let list = s.replications().await.expect("list");
+            mine = list.into_iter().find(|r| r.target.contains(to));
+            if mine.as_ref().is_some_and(|r| r.state == State::Completed) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let mine = mine.expect("in the list");
+        assert_eq!(
+            (mine.state, mine.written, mine.refused),
+            (State::Completed, Some(3), 0)
+        );
+        let password = cfg.password.clone().expect("a password");
+        assert!(
+            !format!("{mine:?}").contains(&password),
+            "the list shows a password"
+        );
+        let n = s
+            .count(&ContainerRef::new(to, to), "")
+            .await
+            .expect("count");
+        assert_eq!(n, 3);
+        s.stop_replication(&mine.doc_id).await.expect("remove");
+        let left = s.replications().await.expect("list");
+        assert!(left.iter().all(|r| r.doc_id != mine.doc_id));
+        for db in [from, to] {
+            ask(reqwest::Method::DELETE, db)
+                .send()
+                .await
+                .expect("clean up");
+        }
+    });
+}
+
 #[test]
 fn cassandra_makes_and_drops_an_index() {
     let Some(cfg) = cassandra_config() else {

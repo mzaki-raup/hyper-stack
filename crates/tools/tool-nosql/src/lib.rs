@@ -27,6 +27,8 @@ pub mod plan;
 mod plan_ui;
 pub mod profile;
 pub mod qdrant;
+pub mod replication;
+mod replication_ui;
 pub mod runner;
 pub mod sample;
 pub mod schema;

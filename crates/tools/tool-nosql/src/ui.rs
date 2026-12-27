@@ -25,6 +25,7 @@ use crate::flatten;
 use crate::import_ui::ImportForm;
 use crate::index_ui::{Answer, DropAsk, IndexForm};
 use crate::profile::{NoSqlFields, ProfileError};
+use crate::replication_ui::{self, ReplicationForm, ReplicationStop, ReplicationTab};
 use crate::runner::{self, Cmd, Load, Review, Shared, Status, WriteKind};
 use crate::schema_ui::{Ask, SchemaTab};
 use crate::search::{KibanaSetup, SearchState};
@@ -360,6 +361,8 @@ pub enum Tab {
     Schema,
     /// A CouchDB database's views (FEAT-0213).
     Views,
+    /// A CouchDB server's replications (FEAT-0214).
+    Replication,
     /// The CQL console of a Cassandra connection (FEAT-0174).
     Console,
 }
@@ -408,6 +411,9 @@ enum Popup {
     /// New View's and Edit View's form (FEAT-0213).
     View(Box<ViewForm>),
     DropView(ViewDrop),
+    /// New Replication (FEAT-0214).
+    Replicate(Box<ReplicationForm>),
+    StopReplication(ReplicationStop),
     /// A console statement that writes or changes the schema, shown
     /// before it runs; `need` is the name a typed confirmation asks for.
     ConsoleAsk {
@@ -485,6 +491,7 @@ pub struct NoSqlTool {
     show_plan: bool,
     schema: SchemaTab,
     views: ViewsTab,
+    replications: ReplicationTab,
     file_ask: hs_core::file_dialog::FileAsk<FileFor>,
     /// The Search tab, when the connection is an Elasticsearch cluster
     /// rather than a document store (docs/tools/elk.md §6).
@@ -559,6 +566,7 @@ impl NoSqlTool {
             show_plan: false,
             schema: SchemaTab::default(),
             views: ViewsTab::default(),
+            replications: ReplicationTab::default(),
             file_ask: Default::default(),
             search: None,
             health: crate::health::Board::default(),
@@ -924,6 +932,7 @@ impl NoSqlTool {
         self.editing = None;
         self.open_dbs.clear();
         self.views = ViewsTab::default();
+        self.replications = ReplicationTab::default();
         // Dropping the Search tab stops its session: what it still has on
         // its way is dropped with it.
         self.search = None;
@@ -1325,6 +1334,14 @@ impl Tool for NoSqlTool {
                 ..c("nosql.new_view", "NoSQL: New CouchDB View")
             },
             CommandDescriptor {
+                shortcut_action: Some("nosql.replication".into()),
+                ..c("nosql.replication", "NoSQL: Open the CouchDB Replications")
+            },
+            CommandDescriptor {
+                shortcut_action: Some("nosql.new_replication".into()),
+                ..c("nosql.new_replication", "NoSQL: New CouchDB Replication")
+            },
+            CommandDescriptor {
                 shortcut_action: Some("nosql.explain".into()),
                 ..c("nosql.explain", "NoSQL: Explain the Query")
             },
@@ -1437,6 +1454,19 @@ impl Tool for NoSqlTool {
             }
             "nosql.views" if self.kind == Some(StoreKind::Couch) => {
                 self.state.tab = Tab::Views;
+                true
+            }
+            "nosql.replication" if self.kind == Some(StoreKind::Couch) => {
+                self.state.tab = Tab::Replication;
+                true
+            }
+            "nosql.new_replication" if self.kind == Some(StoreKind::Couch) => {
+                if let Some(why) = self.refusal_text(cx.services) {
+                    cx.toast(ToastLevel::Error, why);
+                } else {
+                    self.state.tab = Tab::Replication;
+                    self.new_replication(cx.services);
+                }
                 true
             }
             "nosql.new_view" if self.kind == Some(StoreKind::Couch) => {
@@ -1703,11 +1733,18 @@ impl Tool for NoSqlTool {
             (Tab::Indexes, ph::LIST_BULLETS, "nosql-tab-indexes"),
             (Tab::Schema, ph::BLUEPRINT, "nosql-tab-schema"),
             (Tab::Views, ph::EYE, "nosql-tab-views"),
+            (
+                Tab::Replication,
+                ph::ARROWS_LEFT_RIGHT,
+                "nosql-tab-replication",
+            ),
             (Tab::Console, ph::TERMINAL_WINDOW, "nosql-tab-cql"),
         ] {
-            // The console is Cassandra's alone, and views CouchDB's.
+            // The console is Cassandra's alone, views and replication
+            // CouchDB's.
             if tab == Tab::Console && !cql
-                || tab == Tab::Views && self.kind != Some(StoreKind::Couch)
+                || matches!(tab, Tab::Views | Tab::Replication)
+                    && self.kind != Some(StoreKind::Couch)
             {
                 continue;
             }
@@ -2022,7 +2059,10 @@ impl NoSqlTool {
                 Tab::Console if self.kind == Some(StoreKind::Cassandra) => {
                     self.console_tab(ui, &theme, cx)
                 }
-                Tab::Views | Tab::Console => self.find_tab(ui, &theme, cx),
+                Tab::Replication if self.kind == Some(StoreKind::Couch) => {
+                    self.replication_tab(ui, &theme, s)
+                }
+                Tab::Views | Tab::Replication | Tab::Console => self.find_tab(ui, &theme, cx),
             }
         });
     }
@@ -2032,6 +2072,10 @@ impl NoSqlTool {
     /// the session uses (nothing when it uses none). With its item kind
     /// and glyph.
     fn breadcrumb(&self) -> Option<(String, &'static str, &'static str)> {
+        // Replications are the server's, not the open database's.
+        if self.state.tab == Tab::Replication && self.kind == Some(StoreKind::Couch) {
+            return None;
+        }
         if self.state.tab == Tab::Console && self.kind == Some(StoreKind::Cassandra) {
             return (!self.cql_keyspace.is_empty())
                 .then(|| (self.cql_keyspace.clone(), "database", ph::DATABASE));
@@ -3173,6 +3217,8 @@ impl NoSqlTool {
                 sh.couch.designs.insert(db, Load::Loading);
             }
             CouchCmd::SaveDesign { .. } => sh.couch.saving = true,
+            CouchCmd::Replicate(_) => sh.couch.starting = true,
+            CouchCmd::Replications | CouchCmd::StopReplication { .. } => {}
         }
     }
 
@@ -3208,6 +3254,40 @@ impl NoSqlTool {
             }
             None => {}
         }
+    }
+
+    fn replication_tab(&mut self, ui: &mut egui::Ui, theme: &Theme, s: &Services) {
+        let refusal = self.refusal_text(s);
+        let shared = self.shared.clone();
+        let ask = {
+            let sh = shared.lock();
+            self.replications
+                .show(ui, theme, s, &sh.couch, refusal.as_deref())
+        };
+        match ask {
+            Some(replication_ui::Ask::Send(cmd)) => self.ask_couch(cmd),
+            Some(replication_ui::Ask::New) => self.new_replication(s),
+            Some(replication_ui::Ask::Stop(r)) => {
+                self.popup = Some(Popup::StopReplication(ReplicationStop(r)));
+            }
+            None => {}
+        }
+    }
+
+    fn new_replication(&mut self, s: &Services) {
+        let Some(id) = self.state.conn_id.clone() else {
+            return;
+        };
+        let databases = {
+            let mut sh = self.shared.lock();
+            // What a dialog closed before its answer left behind.
+            sh.couch.started = false;
+            sh.couch.start_error = None;
+            sh.databases.ready().cloned().unwrap_or_default()
+        };
+        let open = self.state.database.clone();
+        let form = ReplicationForm::new(s, id, databases, open);
+        self.popup = Some(Popup::Replicate(Box::new(form)));
     }
 
     /// New View on the open database, in the design document being looked at.
@@ -3711,6 +3791,12 @@ impl NoSqlTool {
             }
             self.find_page();
         }
+        if let Some(r) = self.shared.lock().couch.stopped.take() {
+            match r {
+                Ok(()) => cx.toast(ToastLevel::Success, s.t("nosql-repl-stopped")),
+                Err(e) => cx.toast(ToastLevel::Error, hs_core::fmt::sentence(&e)),
+            }
+        }
         if !matches!(self.popup, Some(Popup::View(_))) {
             let mut sh = self.shared.lock();
             if std::mem::take(&mut sh.couch.saved) {
@@ -3825,6 +3911,43 @@ impl NoSqlTool {
                             Ok(cmd) => self.ask_couch(cmd),
                             Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
                         }
+                    }
+                    keep = None;
+                }
+            },
+            Popup::Replicate(f) => {
+                let busy = {
+                    let mut sh = self.shared.lock();
+                    if let Some(e) = sh.couch.start_error.take() {
+                        f.failed(e);
+                    }
+                    if std::mem::take(&mut sh.couch.started) {
+                        cx.toast(ToastLevel::Success, s.t("nosql-repl-started"));
+                        return;
+                    }
+                    sh.couch.starting
+                };
+                match f.show(ui.ctx(), s, &theme, busy) {
+                    Answer::Open => {}
+                    Answer::Cancel => keep = None,
+                    Answer::Create => {
+                        if let Some(why) = self.refusal_text(s) {
+                            f.failed(why);
+                        } else if let Some(cmd) = f.command(s) {
+                            self.ask_couch(cmd);
+                        }
+                    }
+                }
+            }
+            Popup::StopReplication(r) => match r.show(ui.ctx(), s, &theme) {
+                Answer::Open => {}
+                Answer::Cancel => keep = None,
+                Answer::Create => {
+                    if let Some(why) = self.refusal_text(s) {
+                        cx.toast(ToastLevel::Error, why);
+                    } else {
+                        let doc_id = r.0.doc_id.clone();
+                        self.ask_couch(CouchCmd::StopReplication { doc_id });
                     }
                     keep = None;
                 }

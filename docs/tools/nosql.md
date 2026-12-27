@@ -231,6 +231,8 @@ Test connection button, import from URI paste, Compass connection strings,
 | Ctrl+Alt+Shift+N | New Index |
 | Ctrl+Alt+W | the Views tab (CouchDB) |
 | Ctrl+Alt+Shift+W | New View (CouchDB) |
+| Ctrl+Alt+Y | the Replication tab (CouchDB) |
+| Ctrl+Alt+Shift+Y | New Replication (CouchDB) |
 | Alt+→ / Alt+← | next / previous page |
 
 ## 15. Tests
@@ -598,6 +600,48 @@ map and its reduce (a function, or `_sum`, `_count`, `_stats`,
 
 **Not yet:** `group_level`, `keys`, `stale`/`update` options, list, show and
 update functions, and renaming a design document.
+
+## Addendum (2026-12-27): CouchDB replication (FEAT-0214)
+
+**Replication**, a tab only CouchDB has, is what the server's
+`_scheduler/docs` says of every document in `_replicator`: State, Source,
+Target, Kind (Once or Continuous), Documents (written, and refused when any
+were), Last Change, and the server's reason when it has one. It is read when
+the tab opens and on Refresh, and every five seconds while one is starting or
+running and the tab is in front. The state wears its colour: failed and
+crashing (shown as Retrying) as errors, pending (Waiting) as a warning. A click
+on one shows it whole above the table with the server's reason, and stays on
+that replication when the list is read again in another order. Documents counts
+deletions too, which CouchDB copies as documents.
+
+**New Replication**
+
+| Field | |
+|---|---|
+| Source, Target | this connection, or another saved CouchDB connection |
+| Address | where **the server** finds that side, not this computer: filled from the connection, to be changed when the server sits in a container or behind a tunnel. CouchDB 3 takes no bare database name, not even its own |
+| Database | chosen or typed |
+| Kind | Once, or Continuous (goes on as the source changes, also after a restart of the server) |
+| Create the Target Database | on unless the target is there |
+
+- **Passwords.** Each side logs in as its saved connection does, with the
+  password from the vault, so none is typed here and none is kept by the form;
+  an address with a user or a password in it is refused, naming a saved
+  connection as the place for it. CouchDB itself keeps the password **in plain
+  text** in the `_replicator` document, where that server's administrators can
+  read it. The dialog says so above Start.
+- The target's environment decides, as in Copy To: a protected one asks for
+  its name to be typed, and a read-only connection is refused as a target. The
+  server that runs the replication is written to as well (`_replicator`), so
+  the tab's own write guard holds too.
+- The same database on both sides is refused.
+
+**Cancel Replication** asks first, then deletes the `_replicator` document with
+the revision just read. What was copied stays. On one that has ended it is
+**Remove**, and takes the record away.
+
+**Not yet:** a filter, a selector or a list of documents, proxies, and
+replications another server runs.
 
 ## Cassandra / ScyllaDB (depth phase I, 2026-12-03)
 

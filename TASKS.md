@@ -522,15 +522,15 @@ Change Request : CR-0125
 
 ### FEAT-0214 · NoSQL: CouchDB replication
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §8
+- **State:** Completed · **Spec:** docs/tools/nosql.md §8
 - **Branch:** batch/v0.26.0
 - **Scope:** a Replication tab on a CouchDB connection: the `_replicator` documents with their state from `_scheduler/docs` (or `_active_tasks`), New Replication (source, target, one-shot or continuous, create target), and Cancel behind a confirmation. A password in a source or target URL goes to the vault, never into the saved form.
-- [ ] Spec first: the table, the form, the states, where a credential is kept
-- [ ] The calls in `couch.rs`, the tab, the dialog
-- [ ] Test: recorded answers into rows and states; live - a one-shot replication between two bench databases completes and the counts match; a test that writes a password greps the data folder afterwards
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — bench CouchDB: one-shot and continuous, cancel
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the table, the form, the states, where a credential is kept
+- [x] The calls in `couch.rs`, the tab, the dialog
+- [x] Test: recorded answers into rows and states; live - a one-shot replication between two bench databases completes and the counts match; a test that writes a password greps the data folder afterwards — 2026-12-27: 8 live tests against CouchDB 3.5. The test writes no data folder; the scratch app's was searched for the password after its replications, and no file held it
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — bench CouchDB: one-shot and continuous, cancel — 2026-12-27, debug build: also a target that cannot be reached, Remove, and the selection staying on its replication when the list is reordered. Not looked at: a protected target's typed name (Copy To's own check, looked at there), two servers, pressing the shortcuts
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ### FEAT-0215 · NoSQL: DynamoDB
 

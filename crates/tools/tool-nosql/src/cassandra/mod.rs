@@ -696,6 +696,31 @@ impl DocStore for CassandraStore {
         Ok(out)
     }
 
+    async fn read_batch(
+        &mut self,
+        c: &ContainerRef,
+        q: &Query,
+        from: Option<serde_json::Value>,
+        size: usize,
+    ) -> Result<(Vec<Document>, Option<serde_json::Value>)> {
+        let page = match from {
+            Some(state) => {
+                Some(serde_json::from_value(state).map_err(|e| Error::msg(e.to_string()))?)
+            }
+            None => None,
+        };
+        let q = Query {
+            limit: size as i64,
+            page,
+            ..q.clone()
+        };
+        let (docs, summary) = self.find(c, &q).await?;
+        Ok((
+            docs,
+            summary.next_page.map(|state| serde_json::json!(state)),
+        ))
+    }
+
     async fn find(&mut self, c: &ContainerRef, q: &Query) -> Result<(Vec<Document>, FindSummary)> {
         let shape = self.shape(c).await?;
         let text = cql::select(&c.database, &c.name, &q.filter).map_err(Error::msg)?;
@@ -727,6 +752,7 @@ impl DocStore for CassandraStore {
             next_page,
             columns: names,
             keys: shape.keys().cloned().collect(),
+            how: None,
         };
         Ok((docs, summary))
     }
@@ -771,6 +797,7 @@ impl DocStore for CassandraStore {
             next_page,
             columns: names,
             keys: Vec::new(),
+            how: None,
         };
         Ok((docs, summary))
     }
@@ -868,7 +895,8 @@ impl DocStore for CassandraStore {
         let mut out = vec![IndexInfo {
             name: "PRIMARY KEY".into(),
             definition: primary_key_text(&shape.partition_key, &clustering),
-            unique: true,
+            unique: Some(true),
+            handle: None,
         }];
         let indexes = self
             .rows_of(
@@ -893,14 +921,49 @@ impl DocStore for CassandraStore {
                 None => kind.unwrap_or_default(),
             };
             secondary.push(IndexInfo {
+                handle: Some(name.clone()),
                 name,
                 definition: format!("{target} · {kind}"),
-                unique: false,
+                unique: Some(false),
             });
         }
         secondary.sort_by(|a, b| a.name.cmp(&b.name));
         out.extend(secondary);
         Ok(out)
+    }
+
+    async fn create_index(
+        &mut self,
+        c: &ContainerRef,
+        spec: &crate::indexes::IndexSpec,
+    ) -> Result<()> {
+        if self.read_only {
+            return Err(Error::msg("this connection is read-only"));
+        }
+        // The dialog names the problem in the app's language first.
+        let statement = crate::indexes::cassandra_statement(spec, c)
+            .map_err(|p| Error::msg(format!("{p:?}")))?;
+        self.session
+            .query_unpaged(statement, ())
+            .await
+            .map_err(server)?;
+        Ok(())
+    }
+
+    async fn drop_index(&mut self, c: &ContainerRef, handle: &str) -> Result<()> {
+        if self.read_only {
+            return Err(Error::msg("this connection is read-only"));
+        }
+        let statement = format!(
+            "DROP INDEX {}.{}",
+            cql::ident(&c.database),
+            cql::ident(handle)
+        );
+        self.session
+            .query_unpaged(statement, ())
+            .await
+            .map_err(server)?;
+        Ok(())
     }
 
     async fn plan_put(

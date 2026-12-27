@@ -5378,7 +5378,7 @@ fn save_draft(
     let is_redis = draft.kind == "redis";
     let is_nosql = matches!(
         draft.kind.as_str(),
-        "mongodb" | "couchdb" | "qdrant" | "cassandra"
+        "mongodb" | "couchdb" | "qdrant" | "cassandra" | "dynamodb"
     );
     let is_queue = hs_core::connections::is_queue_kind(&draft.kind);
     let is_automation = hs_core::connections::is_automation_kind(&draft.kind);
@@ -5549,7 +5549,11 @@ fn save_draft(
                 secrets_ok = store_typed_secrets(
                     s,
                     &draft.name,
-                    [("password", &mut f.password), ("API key", &mut f.api_key)],
+                    [
+                        ("password", &mut f.password),
+                        ("API key", &mut f.api_key),
+                        ("session token", &mut f.session_token),
+                    ],
                     effects,
                 );
                 f.write_into(&mut table);
@@ -5851,6 +5855,8 @@ fn conn_detail(
             .map(|t| t.server_lists())
             .unwrap_or_default();
         nosql_form(ui, theme, s, &lists, draft, fields_text);
+    } else if draft.kind == "dynamodb" {
+        dynamo_form(ui, theme, s, draft, fields_text);
     } else if hs_core::connections::is_container_kind(&draft.kind) {
         container_form(ui, theme, s, draft, fields_text);
     } else if hs_core::connections::is_queue_kind(&draft.kind) {
@@ -6954,7 +6960,7 @@ fn apply_secret_edit(
             f.write_into(&mut table);
             ok
         }
-        "mongodb" | "couchdb" | "qdrant" | "cassandra" => {
+        "mongodb" | "couchdb" | "qdrant" | "cassandra" | "dynamodb" => {
             let mut f = tool_nosql::profile::NoSqlFields::from_table(&profile.kind, &table);
             if profile.kind == "qdrant" {
                 f.api_key = std::mem::take(password);
@@ -6964,7 +6970,11 @@ fn apply_secret_edit(
             let ok = store_typed_secrets(
                 s,
                 &profile.name,
-                [("password", &mut f.password), ("API key", &mut f.api_key)],
+                [
+                    ("password", &mut f.password),
+                    ("API key", &mut f.api_key),
+                    ("session token", &mut f.session_token),
+                ],
                 effects,
             );
             f.write_into(&mut table);
@@ -12024,6 +12034,94 @@ fn nosql_form(
     }
 }
 
+/// The `kind = "dynamodb"` form: a region and keys, or a profile of the AWS
+/// CLI's files, and an endpoint for DynamoDB Local.
+fn dynamo_form(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    draft: &mut ConnectionProfile,
+    scratch: &mut String,
+) {
+    use hs_core::objstore::profile::{AwsProfile, load_aws_profiles};
+    let mut f = tool_nosql::profile::NoSqlFields::from_table(&draft.kind, &draft.fields);
+    let mut changed = false;
+    form::section(ui, theme, &s.t("conn-nosql-section-server"), |ui| {
+        form::field_grid(ui, "dynamo-server", |ui| {
+            form::label(ui, &s.t("conn-dynamo-aws"));
+            // The files are read when the menu opens, and forgotten after.
+            let id = egui::Id::new(("dynamo-aws", draft.id.clone()));
+            let button = form::button(
+                ui,
+                theme,
+                hs_ui::icons::ph::DOWNLOAD_SIMPLE,
+                &s.t("conn-dynamo-aws-pick"),
+            );
+            let menu = egui::Popup::menu(&button).show(|ui| {
+                let list: std::sync::Arc<Vec<AwsProfile>> = ui
+                    .data(|d| d.get_temp(id))
+                    .unwrap_or_else(|| load_aws_profiles().into());
+                ui.data_mut(|d| d.insert_temp(id, list.clone()));
+                ui.spacing_mut().item_spacing.y = form::MENU_ROW_GAP;
+                if list.is_empty() {
+                    form::hint(ui, theme, &s.t("s3-import-none"));
+                }
+                for p in list.iter() {
+                    let label = format!("{} {}", hs_ui::icons::ph::KEY, p.name);
+                    if ui.button(label).clicked() {
+                        if !p.region.is_empty() {
+                            f.region = p.region.clone();
+                        }
+                        f.uri = p.endpoint.clone();
+                        f.user = p.access_key.clone();
+                        f.password = p.secret_key.clone();
+                        f.session_token = p.session_token.clone();
+                        changed = true;
+                        ui.close();
+                    }
+                }
+            });
+            if menu.is_none() {
+                ui.data_mut(|d| d.remove::<std::sync::Arc<Vec<AwsProfile>>>(id));
+            }
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("conn-dynamo-aws-hint"));
+            form::label(ui, &s.t("conn-dynamo-region"));
+            changed |= form::text_field(ui, &mut f.region, "us-east-1").changed();
+            ui.end_row();
+            form::label(ui, &s.t("conn-dynamo-endpoint"));
+            changed |= form::text_field(ui, &mut f.uri, "http://127.0.0.1:8000").changed();
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("conn-dynamo-endpoint-hint"));
+        });
+    });
+    form::section(ui, theme, &s.t("conn-ssh-section-auth"), |ui| {
+        form::field_grid(ui, "dynamo-auth", |ui| {
+            form::label(ui, &s.t("conn-dynamo-access-key"));
+            changed |= form::text_field(ui, &mut f.user, "").changed();
+            ui.end_row();
+            form::label(ui, &s.t("conn-dynamo-secret-key"));
+            changed |= secret_field(ui, theme, s, "dynamo-key", &mut f.password, scratch, 0);
+            ui.end_row();
+            form::label(ui, &s.t("conn-dynamo-session-token"));
+            changed |= secret_field(
+                ui,
+                theme,
+                s,
+                "dynamo-token",
+                &mut f.session_token,
+                scratch,
+                1,
+            );
+            ui.end_row();
+            form::row_hint(ui, theme, &s.t("conn-dynamo-session-token-hint"));
+        });
+    });
+    if changed {
+        f.write_into(&mut draft.fields);
+    }
+}
+
 /// The profile Test Connection tries: what is on the form, not what was
 /// last saved. A kind with a form of its own keeps its fields in the
 /// draft (the NoSQL kinds among them - Address Translation's Add a
@@ -12033,7 +12131,15 @@ pub(crate) fn test_profile(draft: &ConnectionProfile, fields_text: &str) -> Conn
     let mut probe = draft.clone();
     if !matches!(
         probe.kind.as_str(),
-        "ssh" | "s3" | "db" | "elasticsearch" | "mongodb" | "couchdb" | "qdrant" | "cassandra"
+        "ssh"
+            | "s3"
+            | "db"
+            | "elasticsearch"
+            | "mongodb"
+            | "couchdb"
+            | "qdrant"
+            | "cassandra"
+            | "dynamodb"
     ) && !hs_core::connections::is_queue_kind(&probe.kind)
         && !hs_core::connections::is_automation_kind(&probe.kind)
         && !hs_core::connections::is_tracker_kind(&probe.kind)

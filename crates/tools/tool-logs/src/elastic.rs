@@ -1131,7 +1131,7 @@ mod tests {
         );
         assert_eq!(
             text(json!({ "status": 500, "path": "/pay" })),
-            r#"{"path":"/pay","status":500}"#
+            r#"{"status":500,"path":"/pay"}"#
         );
     }
 

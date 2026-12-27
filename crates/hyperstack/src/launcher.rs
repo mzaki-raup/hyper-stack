@@ -34,7 +34,9 @@ pub fn tool_for_kind(kind: &str) -> Option<&'static str> {
         // (FEAT-0169, docs/tools/elk.md §6). The arm follows
         // `tool_nosql::ui::KINDS`: a kind listed here that the activity
         // cannot open sends Connect to a tab with nothing to show.
-        "mongodb" | "couchdb" | "qdrant" | "cassandra" | "elasticsearch" => Some("nosql"),
+        "mongodb" | "couchdb" | "qdrant" | "cassandra" | "dynamodb" | "elasticsearch" => {
+            Some("nosql")
+        }
         // Every container kind opens in the Container activity, so a
         // host pinned to Home or saved from Settings has somewhere to
         // go and its rail entry is un-hidden on save (ADR-026).
@@ -396,6 +398,8 @@ fn kind_colour(theme: &Theme, kind: &str) -> egui::Color32 {
         "qdrant" => egui::Color32::from_rgb(0xD8, 0x3A, 0x7D),
         // Cassandra's eye blue, from its logo.
         "cassandra" => egui::Color32::from_rgb(0x11, 0x85, 0xB0),
+        // DynamoDB's blue, from its logo.
+        "dynamodb" => egui::Color32::from_rgb(0x40, 0x53, 0xD6),
         "s3" => egui::Color32::from_rgb(0xF5, 0x9E, 0x0B),
         // The object browser's other two stores, each its own colour:
         // the pill exists to be told apart at a glance.
@@ -534,8 +538,8 @@ mod tests {
         assert_eq!(tool_for_kind("elasticsearch"), Some("nosql"));
         // Cassandra opens there too since FEAT-0172.
         assert_eq!(tool_for_kind("cassandra"), Some("nosql"));
-        // No tool opens this kind as a connection yet.
-        assert_eq!(tool_for_kind("dynamodb"), None);
+        // And DynamoDB since FEAT-0215.
+        assert_eq!(tool_for_kind("dynamodb"), Some("nosql"));
     }
 
     #[test]

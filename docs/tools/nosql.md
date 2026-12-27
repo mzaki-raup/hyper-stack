@@ -162,6 +162,9 @@ and table columns.
 
 ## 10. Import, export, copy (P1)
 
+Built for MongoDB and CouchDB (export for every store): see the addendum
+*Export, Import and Copy To* (2026-12-27) for what is there and what is not.
+
 - Export container or query result: JSON array, JSON lines, Extended JSON,
   CSV (flattened with a chosen column set), ndjson for Elasticsearch `_bulk`.
   Streams all documents as a Job.
@@ -181,7 +184,7 @@ Profile kinds `mongodb`, `couchdb`, `elasticsearch`, `dynamodb`, `cassandra`:
 | mongodb | URI (`mongodb://`, `mongodb+srv://`) with SecretRef placeholders or host list + options; auth mechanism (SCRAM, X.509, AWS IAM, LDAP), auth source, TLS (CA, client cert), read preference, default database, SSH tunnel, read-only flag |
 | couchdb | base URL, auth (basic, cookie session, JWT), TLS, default database, SSH tunnel |
 | elasticsearch | node URLs, auth (basic, API key, bearer), TLS/CA, cloud id, default index pattern, SSH tunnel |
-| dynamodb | region, endpoint (for Local), credentials profile (shares the AWS credential import with S3), SecretRefs |
+| dynamodb | region, endpoint (for Local), access key, secret key, session token, or an AWS CLI profile to fill them from (read as S3's import does) |
 | cassandra | contact points, port, keyspace, credentials, TLS, datacenter |
 
 Test connection button, import from URI paste, Compass connection strings,
@@ -220,8 +223,16 @@ Test connection button, import from URI paste, Compass connection strings,
 | Ctrl+N | new document |
 | Delete | delete selected (confirm) |
 | Ctrl+1/2/3 | table / tree / JSON view |
-| Ctrl+Shift+X | explain |
-| Ctrl+Shift+I | infer schema |
+| Ctrl+Shift+Q | explain |
+| Ctrl+Shift+I | the Schema tab |
+| Ctrl+Alt+E | Export |
+| Ctrl+Alt+I | Import |
+| Ctrl+Alt+O | Copy To |
+| Ctrl+Alt+Shift+N | New Index |
+| Ctrl+Alt+W | the Views tab (CouchDB) |
+| Ctrl+Alt+Shift+W | New View (CouchDB) |
+| Ctrl+Alt+Y | the Replication tab (CouchDB) |
+| Ctrl+Alt+Shift+Y | New Replication (CouchDB) |
 | Alt+→ / Alt+← | next / previous page |
 
 ## 15. Tests
@@ -275,12 +286,10 @@ HS_COUCH=http://admin:…@127.0.0.1:5984 cargo test -p tool-nosql --test live`):
   appended. MongoDB only.
 - **Indexes**: name, definition and whether it is unique.
 
-Not written yet, and left in the spec above: Elasticsearch and DynamoDB,
-CouchDB views and attachments, schema inference, import and export,
-change streams, and the explain plan rendered as a tree rather than JSON.
-A document's fields are shown in name order: `serde_json::Value` is a
-sorted map, so the order the store keeps them in is gone before the view
-sees it.
+Not written yet, and left in the spec above: attachments, change streams, and the explain plan rendered as a tree rather than JSON.
+A document's fields are shown in the order the store keeps them in, and
+saved, exported and copied in it: the workspace builds `serde_json` with
+`preserve_order` (BUG-0191; until then they were sorted by name).
 
 ## Addendum (2026-10-17): the AI assistant
 
@@ -384,6 +393,319 @@ cancelled (**Cancel** beside the spinner, **NoSQL: Cancel the Read**, and
 on closing the tab), the driver no longer waited for. A view in the tree
 wears an eye glyph, and **NoSQL: Next Page** / **Previous Page** are
 palette commands for every store.
+
+## Addendum (2026-12-26): create and drop an index (FEAT-0207)
+
+- **The Indexes tab** has New Index, Drop Index and Refresh above its
+  table. The list belongs to the collection it was read from: another
+  collection's is read before anything is shown, so a drop never lands on
+  the wrong one. Unique says Yes or No, and nothing for CouchDB and Qdrant,
+  which have no such thing (it said no for every CouchDB index).
+- **New Index** is one form that shows what the store has, and under it
+  the command it makes, which is what runs:
+
+| Store | The form | The command |
+|---|---|---|
+| MongoDB | fields in their order, each ascending or descending; unique, sparse, a time to live in seconds (one date field), a partial filter | `createIndexes`, shown as the shell's `createIndex` |
+| CouchDB | fields in their order, all one way; a partial filter (a selector) | `POST /<db>/_index`, type `json` |
+| Cassandra | one column | `CREATE INDEX` |
+| Qdrant | not offered: its payload indexes are read only here | |
+
+  With no name typed, MongoDB's and CouchDB's is made of the fields and their
+  direction, as MongoDB's shell does it (`status_1_at_-1`): CouchDB's own is
+  a 40-character hash, which nobody could type to drop it. Cassandra names
+  its own (`orders_status_idx`). A server that refuses says why in the
+  dialog, which stays open; what it says is its own sentence, not the
+  driver's debug text (BUG-0187).
+- **Drop** asks for the index's name typed. `_id_`, `_all_docs` and a
+  primary key cannot be dropped, so the button is off for them.
+- **Guards:** both are writes: refused on a read-only connection, and on a
+  protected environment until the tab unlocks writes.
+- **Not yet:** text, geo and wildcard keys, usage figures (`$indexStats`),
+  storage-attached (SAI) indexes with their options.
+
+## Addendum (2026-12-27): Explain (FEAT-0208)
+
+**Explain** stands beside Run on Find (Ctrl+Shift+Q while a NoSQL tab is in
+front, **NoSQL: Explain the Query** in the palette). It asks the server how it
+runs the query on screen - the filter, projection, sort, skip and limit Run
+would send - and shows the answer as **Plan**, a fourth view after Table, Tree
+and JSON. Run, or another view, goes back to the documents; opening another
+collection forgets the plan.
+
+What leads, from the top:
+
+1. **How the documents are found**: the index by name, or a warning that
+   every document is read. One scanned part of the plan (one side of an
+   `$or`) makes it a scan, whatever index serves the rest.
+2. **The figures**, where the server counts them (MongoDB): returned,
+   documents examined, index keys examined, milliseconds.
+3. **The steps** as a tree, each in plain words with the server's own word
+   beside it, its figures, and its filter, key pattern and bounds.
+4. **Indexes left out** (CouchDB), each with the server's reason.
+
+The server's JSON is in a resizable column on the right, with **Copy JSON**.
+
+| Store | Asked | Notes |
+|---|---|---|
+| MongoDB | `explain`, `executionStats` | It runs the query. On the slot-based engine the steps come from `queryPlan`, without figures of their own; a sharded cluster has a plan a shard |
+| CouchDB | `_explain` | Nothing runs, so there are no figures. `_all_docs` is a scan unless the selector gives `_id` a range |
+| Cassandra, Qdrant | - | The button is disabled and says so |
+
+A read in flight is cancelled like any other; a refusal is said in the pane;
+a reply of a shape HyperStack does not know is shown as JSON alone.
+
+## Addendum (2026-12-27): the Schema tab (FEAT-0209)
+
+**Schema** stands after Indexes (Ctrl+Shift+I while a NoSQL tab is in front,
+**NoSQL: Read the Schema From a Sample** in the palette). It reads a sample of
+the collection and says what its documents hold:
+
+| Column | |
+|---|---|
+| Field | the dotted path; `lines[].sku` for a field of an array's documents |
+| Types | each type with its share of the values, the commonest first; one type alone has no share. MongoDB's own types are named (`objectId`, `date`, `decimal`, `long`) |
+| Present | how many of the objects that could hold the field do: of a customer's fields, the share of customers. `>99%` and `<1%` are never rounded to all or none |
+| Example | the first value that was not null, cut at 80 characters |
+
+- **The sample** is 1,000 documents unless another number is set (at most
+  50,000): at random on MongoDB (`$sample`; off, the first ones), the first
+  ones on the other stores. CouchDB's design documents are not data and are
+  left out.
+- It runs as a **Job** on a session of its own, so the tab stays free, with
+  its progress and Cancel in the strip and in the Jobs panel. The first look
+  at a collection reads it; what was read stays until Refresh.
+- At most 2,000 fields are kept, over the whole tree. A collection whose keys
+  are data has more, and the strip says that the rest were left out.
+- **Export JSON Schema** writes draft 2020-12. A field every object had is
+  required; nothing is closed to more fields, since a sample is not
+  everything; a typed MongoDB value is an object with its `$` key required, as
+  the document's JSON has it.
+- **Not yet:** the histogram per field, lengths and ranges, a MongoDB
+  `$jsonSchema` validator, TypeScript and Rust types, and feeding completion.
+
+## Addendum (2026-12-27): Export, Import and Copy To (FEAT-0210, FEAT-0211, FEAT-0212)
+
+Three buttons in Find's row, each with a dialog, a palette command and a key
+(§14). Each runs as a **Job** on a session of its own, 500 documents at a
+time, with progress and Cancel in the Jobs panel, so neither the tab nor the
+collection is held.
+
+### Export (every store)
+
+**Everything**, or **What the Filter Matches** (with its projection and
+sort; off when Find has no filter).
+
+| Format | A type JSON lacks | |
+|---|---|---|
+| JSON Array | its text: a date as ISO 8601, an ObjectId as its hex, a decimal as its digits | one array |
+| JSON Lines | the same | one document a line |
+| MongoDB Extended JSON | kept (`$oid`, `$date`, `$numberDecimal`, `$numberLong`) | one a line, what `mongoimport` reads; offered on MongoDB only |
+| CSV | its text | a row per document, nested documents as dotted columns, an array as its JSON; the columns are every field of every document, `_id` first |
+
+- The file is written beside its name as `<name>.part` and takes its name when
+  it is whole, so an export that fails never replaces what was there. One that
+  is cancelled leaves a whole file with what was read, and says how many.
+- In a CSV a null and a field that is not there are both an empty cell.
+
+### Import (MongoDB, CouchDB)
+
+From a JSON array, JSON Lines, documents laid out one after another, or CSV
+(comma, semicolon or tab). The dialog shows the first documents as they would
+be written, a row that cannot be read in its place.
+
+- **Into Collection**: a name that is not there makes a new one.
+- **A CSV column's type** is guessed from its first rows and can be changed:
+  Text, Number, True or False, JSON, Date and ObjectId (MongoDB), or Not
+  Imported. A dotted column becomes a nested document; an empty cell writes no
+  field.
+- **Write As**: New Documents, or Replace What Matches - the whole document
+  with the same value in the field **Match On** (MongoDB) or the same `_id`
+  (CouchDB, whose current revision is looked up); one that matches nothing is
+  added.
+- **On a Bad Row**: Leave It Out, or Stop. A bad row is one that cannot be
+  read or that the server refuses; the message counts them and says the
+  first's row and reason, and the job's log holds the first 20. Documents go
+  to the server a batch at a time (1 to 10,000), so Stop stops after the
+  batch the row is in.
+- **Dry Run** reads and checks the whole file and writes nothing. It does not
+  ask the server, so an `_id` that is there already is not seen.
+- Refused before the file is asked for, and again when it is about to run, on
+  a read-only connection and a protected environment until Allow Writes.
+- CouchDB: `_id` has to be text, `_rev` in the file is ignored, and a document
+  whose attachments are only stubs is left out.
+
+### Copy To (MongoDB and CouchDB, either way)
+
+The whole collection, to a saved connection, a database and a name.
+
+- **Changed Fields**: Masked (text becomes `***`, a number 0, true false; an
+  object or an array keeps its shape; a typed value becomes `***`), Left Out,
+  or Renamed. A field is a dotted path, also inside an array (`lines.price`).
+  `_id` cannot be changed. A rename never writes over another field: that
+  document is left out.
+- **The target's environment decides**, not the one the tab is in: a
+  protected one asks for its name to be typed, for this one copy. A read-only
+  connection refuses. The collection itself is refused as its own target, also
+  through another saved connection to the same server.
+- Read in `_id` order, over `_id`s of every type. A copy that stops -
+  cancelled, or an error - keeps what it wrote, and Copy To offers **Go On
+  Where It Stopped** while the target is the same, with the same changed
+  fields. The tab remembers that point until it is closed.
+- MongoDB to CouchDB writes the types JSON lacks as their text. CouchDB
+  documents get a new revision, and design documents are not copied; nor are a
+  MongoDB collection's indexes and options.
+
+**Not yet:** an Elasticsearch `_bulk` file, choosing a CSV's columns (a
+projection does it for a filtered export), import into Cassandra and Qdrant,
+and copying what a filter matches.
+
+## Addendum (2026-12-27): CouchDB views (FEAT-0213)
+
+**In the browse column** an open CouchDB database lists its views under its
+documents, as `design/view`, in order of name. A design document that holds no
+view one can ask (a Mango index's, a validation function's) is not listed; the
+Indexes tab has the first. Picking a view opens it in **Views**, a tab only
+CouchDB has.
+
+**The query**: Key, Start Key and End Key are JSON (`"open"`, `["a", 1]`),
+since that is how CouchDB compares them, and text without its quotes is told
+so before anything is sent. **Reduce** is offered for a view that has one, and
+**Group** (a row per key) while it is on; **Descending**, a limit, and Next and
+Previous Page. The first look at a view runs it, reduced only when asked. The
+rows are a table of Document, Key and Value; a click on one shows the document
+it came from in the column beside it, read when it is clicked. A reduced row
+has none.
+
+**New View** and **Edit View** open its design document's name, its name, its
+map and its reduce (a function, or `_sum`, `_count`, `_stats`,
+`_approx_count_distinct`) in the editor engine.
+
+- A save writes the design document back whole: its other views, their options,
+  shared code and validation function stay as they were.
+- It is sent with the revision that was read. A document changed on the server
+  since is refused: the dialog stays with what was typed and says so, and the
+  newer one is read for the next Edit View.
+- What the server says about a function that does not compile is shown in the
+  dialog.
+- **Delete View** asks first. A design document left with nothing in it goes
+  with its last view.
+- New, Edit and Delete follow the write guard: refused on a read-only
+  connection and a protected environment until Allow Writes. A view of another
+  language than JavaScript is queried but not edited.
+- A saved view is built by the server at its first query, which on a large
+  database takes a while; the query can be cancelled, and the server goes on
+  building.
+
+**Not yet:** `group_level`, `keys`, `stale`/`update` options, list, show and
+update functions, and renaming a design document.
+
+## Addendum (2026-12-27): CouchDB replication (FEAT-0214)
+
+**Replication**, a tab only CouchDB has, is what the server's
+`_scheduler/docs` says of every document in `_replicator`: State, Source,
+Target, Kind (Once or Continuous), Documents (written, and refused when any
+were), Last Change, and the server's reason when it has one. It is read when
+the tab opens and on Refresh, and every five seconds while one is starting or
+running and the tab is in front. The state wears its colour: failed and
+crashing (shown as Retrying) as errors, pending (Waiting) as a warning. A click
+on one shows it whole above the table with the server's reason, and stays on
+that replication when the list is read again in another order. Documents counts
+deletions too, which CouchDB copies as documents.
+
+**New Replication**
+
+| Field | |
+|---|---|
+| Source, Target | this connection, or another saved CouchDB connection |
+| Address | where **the server** finds that side, not this computer: filled from the connection, to be changed when the server sits in a container or behind a tunnel. CouchDB 3 takes no bare database name, not even its own |
+| Database | chosen or typed |
+| Kind | Once, or Continuous (goes on as the source changes, also after a restart of the server) |
+| Create the Target Database | on unless the target is there |
+
+- **Passwords.** Each side logs in as its saved connection does, with the
+  password from the vault, so none is typed here and none is kept by the form;
+  an address with a user or a password in it is refused, naming a saved
+  connection as the place for it. CouchDB itself keeps the password **in plain
+  text** in the `_replicator` document, where that server's administrators can
+  read it. The dialog says so above Start.
+- The target's environment decides, as in Copy To: a protected one asks for
+  its name to be typed, and a read-only connection is refused as a target. The
+  server that runs the replication is written to as well (`_replicator`), so
+  the tab's own write guard holds too.
+- The same database on both sides is refused.
+
+**Cancel Replication** asks first, then deletes the `_replicator` document with
+the revision just read. What was copied stays. On one that has ended it is
+**Remove**, and takes the record away.
+
+**Not yet:** a filter, a selector or a list of documents, proxies, and
+replications another server runs.
+
+## Addendum (2026-12-27): DynamoDB (FEAT-0215)
+
+A connection kind of its own, `dynamodb`, over HTTP signed with SigV4 by the
+signer S3 uses (ADR-008b), not the AWS SDK.
+
+**Connection**
+
+| Field | |
+|---|---|
+| Region | `us-east-1` unless changed; signed with, and names the tree's one top row |
+| Endpoint | empty for AWS (`https://dynamodb.<region>.amazonaws.com`); an address for DynamoDB Local |
+| Access Key, Secret Key, Session Token | the last two in the vault; Import From AWS Profile fills all of them as S3's form does |
+
+**The tree**: the region, its tables under it, each with its key in the
+tooltip and the item count AWS keeps, which it renews about every six hours.
+
+**Find.** The filter is a JSON object, `{"customer": "c-1", "total": {"$gte": 10}}`:
+a value is equality; `$ne`, `$lt`, `$lte`, `$gt`, `$gte`, `$between`, `$begins`,
+`$contains`, `$exists` and `$in` are the operators. Names and values travel as
+placeholders, so a reserved word needs nothing special.
+
+- **Query or Scan** is decided from the filter, never asked: the table's
+  partition key with equality is a Query on the table; else an index's is a
+  Query on that index; else it is a Scan. An index whose sort key is in the
+  filter too comes before the table. The sort key joins the key condition; a
+  Query takes one condition on it, so a range is `$between`.
+- **An index answers only a filter it covers.** One that holds a part of each
+  item (`KEYS_ONLY`, `INCLUDE`) reads the rest as missing, and would leave
+  items out unsaid, so it is passed over when the filter names an attribute it
+  does not hold. A global index that does cover it is completed by reading the
+  whole items by their keys. An item without an index's sort key is not in
+  that index, as DynamoDB keeps it; the line over the results names the index.
+- `a.b` is `b` inside `a`. The line over the results says Query or Scan, the
+  index, and the read capacity units it took.
+- **A Scan is billed for what it reads, not for what it returns.** A
+  filtered one, and Count, of a table over 10 MB ask first, once per table
+  and session, with the table's size and the units a whole read takes. A
+  page of an unfiltered one ends with the server's first answer, 1 MB at
+  most, so it may be shorter than the limit with a page after it.
+- Sort is `1` or `-1` on the sort key of what is queried; anything else is
+  refused with the reason. A projection is
+  `{"name": 1}`; the key comes along, and the key of the index that is read.
+- Pages go forward by the key the last one ended on, as Cassandra's do.
+
+**Items** are shown as plain JSON. What JSON cannot say keeps a mark, both
+ways: `{"$ss": […]}`, `{"$ns": […]}`, `{"$bs": […]}` for the sets,
+`{"$b": "<base64>"}` for binary, `{"$n": "…"}` for a number that a JSON
+number would round (DynamoDB keeps 38 digits), and `{"$m": {…}}` around a map
+that would read as one of these.
+
+**Writing.** New is refused when the key is taken, Save when the item is gone;
+changing a key attribute is refused, since that is another item. Both and
+Delete follow the write guard. DynamoDB has no revision: Save sends the
+attributes that changed and no others, on condition that they still are as they
+were read. So one changed by someone else since is refused rather than
+overwritten, and an item shown through a projection keeps the rest.
+
+**Also:** Indexes lists the global and local ones with their keys and
+projection, read only; Schema reads its sample from the start of the table and
+no further; Export reads all that matches, and its dialog says that this is
+billed. **Not offered:** DeleteTable, creating a table or an
+index, Import, Copy To and Delete Matching. **Not yet:** a PartiQL console,
+transactions, TTL and streams. Checked against DynamoDB Local only, never
+against AWS.
 
 ## Cassandra / ScyllaDB (depth phase I, 2026-12-03)
 
@@ -563,7 +885,7 @@ tables and views.
   number crate; `NaN` and `±Infinity` are strings; a `vector` is an
   array and read-only. The table view puts the columns in the server's
   order (the key first) and marks the key columns with a key glyph; the
-  JSON editor stays in name order (*What is implemented*, above).
+  JSON editor has them in the same order (*What is implemented*, above).
 - **Writes are statements, reviewed.** Save asks the session for the
   statement and shows it in **Review the Statement** - an `UPDATE … SET`
   of only the columns that changed, on the whole primary key, or for

@@ -10,7 +10,7 @@ use base64::Engine as _;
 
 use crate::store::{
     BulkSummary, ContainerInfo, ContainerKind, ContainerRef, DocStore, Document, Error,
-    FindSummary, IndexInfo, PutMode, Query, Result, Scope, StoreKind, parse_object,
+    FindSummary, IndexInfo, PutMode, Query, Result, Scope, StoreKind, WriteMode, parse_object,
 };
 
 #[derive(Clone, Default)]
@@ -86,7 +86,7 @@ impl CouchStore {
         Ok(store)
     }
 
-    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+    pub(crate) fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         let b = self.http.request(method, format!("{}{path}", self.base));
         match &self.auth {
             Some(a) => b.header(reqwest::header::AUTHORIZATION, a),
@@ -94,7 +94,7 @@ impl CouchStore {
         }
     }
 
-    async fn send(&self, req: reqwest::RequestBuilder) -> Result<serde_json::Value> {
+    pub(crate) async fn send(&self, req: reqwest::RequestBuilder) -> Result<serde_json::Value> {
         let resp = req.send().await?;
         let status = resp.status();
         let body = resp.text().await?;
@@ -117,11 +117,15 @@ impl CouchStore {
         Err(Error::coded(code, reason))
     }
 
-    async fn get(&self, path: &str) -> Result<serde_json::Value> {
+    pub(crate) async fn get(&self, path: &str) -> Result<serde_json::Value> {
         self.send(self.request(reqwest::Method::GET, path)).await
     }
 
-    async fn post(&self, path: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
+    pub(crate) async fn post(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
         self.send(self.request(reqwest::Method::POST, path).json(body))
             .await
     }
@@ -139,7 +143,7 @@ fn id_and_rev(v: &serde_json::Value) -> (String, Option<String>) {
 }
 
 /// Percent-encode a document id for a URL path (`a/b` is a legal id).
-fn encode_id(id: &str) -> String {
+pub(crate) fn encode_id(id: &str) -> String {
     let mut out = String::with_capacity(id.len());
     for b in id.bytes() {
         match b {
@@ -158,6 +162,10 @@ fn encode_id(id: &str) -> String {
 impl DocStore for CouchStore {
     fn kind(&self) -> StoreKind {
         StoreKind::Couch
+    }
+
+    fn as_couch(&mut self) -> Option<&mut CouchStore> {
+        Some(self)
     }
 
     fn version(&self) -> &str {
@@ -214,34 +222,7 @@ impl DocStore for CouchStore {
                     })
                     .unwrap_or_default()
             } else {
-                let mut body = serde_json::json!({
-                    "selector": serde_json::Value::Object(selector),
-                    "limit": limit + 1,
-                    "skip": q.skip.max(0),
-                });
-                if !q.projection.trim().is_empty() {
-                    // Mango takes a list of field names, not a projection map.
-                    let fields: Vec<String> = parse_object(&q.projection, "fields")?
-                        .keys()
-                        .cloned()
-                        .collect();
-                    body["fields"] = serde_json::json!(fields);
-                }
-                if !q.sort.trim().is_empty() {
-                    let sort = parse_object(&q.sort, "sort")?;
-                    let list: Vec<serde_json::Value> = sort
-                        .into_iter()
-                        .map(|(k, v)| {
-                            let dir = if v.as_i64().unwrap_or(1) < 0 {
-                                "desc"
-                            } else {
-                                "asc"
-                            };
-                            serde_json::json!({ k: dir })
-                        })
-                        .collect();
-                    body["sort"] = serde_json::Value::Array(list);
-                }
+                let body = mango_body(q, limit + 1)?;
                 let v = self.post(&format!("/{}/_find", c.name), &body).await?;
                 v.get("docs")
                     .and_then(|d| d.as_array())
@@ -295,7 +276,7 @@ impl DocStore for CouchStore {
         let reply = match mode {
             PutMode::Insert => {
                 // Let CouchDB assign the id unless the document names one.
-                obj.remove("_rev");
+                obj.shift_remove("_rev");
                 self.post(&format!("/{}", c.name), &json).await?
             }
             PutMode::Replace { rev } => {
@@ -426,21 +407,248 @@ impl DocStore for CouchStore {
                             .unwrap_or_default()
                             .to_string(),
                         definition: i.get("def").map(|d| d.to_string()).unwrap_or_default(),
-                        unique: false,
+                        unique: None,
+                        handle: crate::indexes::couch_handle(i),
                     })
                     .collect()
             })
             .unwrap_or_default())
     }
 
+    async fn write_batch(
+        &mut self,
+        c: &ContainerRef,
+        docs: Vec<serde_json::Value>,
+        mode: &WriteMode,
+    ) -> Result<Vec<(usize, String)>> {
+        let mut refused = Vec::new();
+        let (mut places, mut list) = (Vec::new(), Vec::new());
+        for (i, mut d) in docs.into_iter().enumerate() {
+            // One such document makes the server refuse the whole batch.
+            if let Err(why) = importable(&d) {
+                refused.push((i, why));
+                continue;
+            }
+            // Its revision was another database's, or an older one.
+            if let Some(o) = d.as_object_mut() {
+                o.shift_remove("_rev");
+            }
+            places.push(i);
+            list.push(d);
+        }
+        if list.is_empty() {
+            return Ok(refused);
+        }
+        if matches!(mode, WriteMode::Upsert { .. }) {
+            let keys: Vec<_> = list.iter().map(|d| d["_id"].clone()).collect();
+            let body = serde_json::json!({ "keys": keys });
+            let there = self.post(&format!("/{}/_all_docs", c.name), &body).await?;
+            let rows = there["rows"].as_array().map_or(&[][..], |r| r);
+            for (d, row) in list.iter_mut().zip(rows) {
+                let gone = row["value"]["deleted"] == true;
+                if let Some(rev) = row["value"]["rev"].as_str().filter(|_| !gone) {
+                    d["_rev"] = rev.into();
+                }
+            }
+        }
+        let body = serde_json::json!({ "docs": list });
+        let reply = self.post(&format!("/{}/_bulk_docs", c.name), &body).await?;
+        let rows = reply
+            .as_array()
+            .filter(|r| r.len() == places.len())
+            .ok_or_else(|| Error::msg("the server did not say what became of each document"))?;
+        for (i, r) in places.into_iter().zip(rows) {
+            if let Some(e) = r["error"].as_str() {
+                let why = r["reason"].as_str().unwrap_or(e);
+                refused.push((i, format!("{}: {why}", r["id"].as_str().unwrap_or(""))));
+            }
+        }
+        refused.sort_by_key(|(i, _)| *i);
+        Ok(refused)
+    }
+
+    async fn make_container(&mut self, c: &ContainerRef) -> Result<()> {
+        match self
+            .send(self.request(reqwest::Method::PUT, &format!("/{}", c.name)))
+            .await
+        {
+            Err(e) if e.code.as_deref() == Some("file_exists") => Ok(()),
+            r => r.map(|_| ()),
+        }
+    }
+
+    async fn read_batch(
+        &mut self,
+        c: &ContainerRef,
+        q: &Query,
+        from: Option<serde_json::Value>,
+        size: usize,
+    ) -> Result<(Vec<Document>, Option<serde_json::Value>)> {
+        let asks = [&q.filter, &q.sort, &q.projection];
+        if asks.iter().all(|a| a.trim().is_empty() || a.trim() == "{}") {
+            // One more than asked: its id is where the next batch starts.
+            let mut body = serde_json::json!({ "include_docs": true, "limit": size + 1 });
+            if let Some(key) = from {
+                body["start_key"] = key;
+            }
+            let mut v = self.post(&format!("/{}/_all_docs", c.name), &body).await?;
+            let mut rows = match v["rows"].take() {
+                serde_json::Value::Array(rows) => rows,
+                _ => return Err(Error::msg("the server's answer has no rows")),
+            };
+            let next = (rows.len() > size)
+                .then(|| rows.pop())
+                .flatten()
+                .map(|mut r| r["key"].take());
+            let docs = rows.iter_mut().map(|r| r["doc"].take()).collect();
+            return Ok((documents(docs), next));
+        }
+        let page = Query {
+            skip: 0,
+            ..q.clone()
+        };
+        let mut body = mango_body(&page, size as i64)?;
+        if let Some(bookmark) = from {
+            body["bookmark"] = bookmark;
+        }
+        let mut v = self.post(&format!("/{}/_find", c.name), &body).await?;
+        let docs = match v["docs"].take() {
+            serde_json::Value::Array(docs) => docs,
+            _ => return Err(Error::msg("the server's answer has no documents")),
+        };
+        // A page that is not full is the last one; its bookmark still is one.
+        let next = (docs.len() == size).then(|| v["bookmark"].take());
+        Ok((documents(docs), next))
+    }
+
+    async fn read_after(
+        &mut self,
+        c: &ContainerRef,
+        after: Option<&serde_json::Value>,
+        size: usize,
+    ) -> Result<Vec<Document>> {
+        // Design documents can fill a batch, so it is read on until there
+        // is one with something in it.
+        let mut after = after.cloned();
+        loop {
+            // One more, for the document at `after` itself.
+            let mut body = serde_json::json!({ "include_docs": true, "limit": size + 1 });
+            if let Some(key) = &after {
+                body["start_key"] = key.clone();
+            }
+            let mut v = self.post(&format!("/{}/_all_docs", c.name), &body).await?;
+            let mut rows = match v["rows"].take() {
+                serde_json::Value::Array(rows) => rows,
+                _ => return Err(Error::msg("the server's answer has no rows")),
+            };
+            rows.retain(|r| after.as_ref() != Some(&r["key"]));
+            rows.truncate(size);
+            let Some(last) = rows.last().map(|r| r["key"].clone()) else {
+                return Ok(Vec::new());
+            };
+            let docs = documents(rows.iter_mut().map(|r| r["doc"].take()).collect());
+            if !docs.is_empty() {
+                return Ok(docs);
+            }
+            after = Some(last);
+        }
+    }
+
+    async fn create_index(
+        &mut self,
+        c: &ContainerRef,
+        spec: &crate::indexes::IndexSpec,
+    ) -> Result<()> {
+        // The dialog names the problem in the app's language first.
+        let body = crate::indexes::couch_body(spec).map_err(|p| Error::msg(format!("{p:?}")))?;
+        self.post(&format!("/{}/_index", c.name), &body).await?;
+        Ok(())
+    }
+
+    async fn drop_index(&mut self, c: &ContainerRef, handle: &str) -> Result<()> {
+        self.send(self.request(
+            reqwest::Method::DELETE,
+            &format!("/{}/_index/{handle}", c.name),
+        ))
+        .await?;
+        Ok(())
+    }
+
     async fn explain(&mut self, c: &ContainerRef, q: &Query) -> Result<serde_json::Value> {
-        let selector = parse_object(&q.filter, "selector")?;
-        let body = serde_json::json!({
-            "selector": serde_json::Value::Object(selector),
-            "limit": q.limit.max(1),
-        });
+        let body = mango_body(q, q.limit.max(1))?;
         self.post(&format!("/{}/_explain", c.name), &body).await
     }
+}
+
+/// Documents about the data (design documents) are left out.
+fn documents(list: Vec<serde_json::Value>) -> Vec<Document> {
+    list.into_iter()
+        .map(|json| {
+            let (id, rev) = id_and_rev(&json);
+            Document::new(json, id, rev)
+        })
+        .filter(|d| !d.id.starts_with("_design/"))
+        .collect()
+}
+
+/// Why CouchDB would not take this document in a batch.
+fn importable(d: &serde_json::Value) -> std::result::Result<(), String> {
+    let Some(o) = d.as_object() else {
+        return Err("not a document".into());
+    };
+    if o.get("_id").is_some_and(|id| !id.is_string()) {
+        return Err("its _id is not text, which CouchDB needs".into());
+    }
+    if o.get("_deleted").is_some_and(|v| v == true) {
+        return Err("it is a deletion, not a document".into());
+    }
+    let stub = |a: &serde_json::Value| a["stub"] == true;
+    if let Some(a) = o.get("_attachments").and_then(|a| a.as_object())
+        && a.values().any(stub)
+    {
+        return Err("its attachments did not come with it".into());
+    }
+    let known = ["_id", "_rev", "_attachments", "_deleted"];
+    match o
+        .keys()
+        .find(|k| k.starts_with('_') && !known.contains(&k.as_str()))
+    {
+        Some(k) => Err(format!("CouchDB keeps names like {k} for itself")),
+        None => Ok(()),
+    }
+}
+
+/// A Mango query, as `_find` runs it and `_explain` explains it.
+fn mango_body(q: &Query, limit: i64) -> Result<serde_json::Value> {
+    let mut body = serde_json::json!({
+        "selector": serde_json::Value::Object(parse_object(&q.filter, "selector")?),
+        "limit": limit,
+        "skip": q.skip.max(0),
+    });
+    if !q.projection.trim().is_empty() {
+        // Mango takes a list of field names, not a projection map.
+        let fields: Vec<String> = parse_object(&q.projection, "fields")?
+            .keys()
+            .cloned()
+            .collect();
+        body["fields"] = serde_json::json!(fields);
+    }
+    if !q.sort.trim().is_empty() {
+        let sort = parse_object(&q.sort, "sort")?;
+        let list: Vec<serde_json::Value> = sort
+            .into_iter()
+            .map(|(k, v)| {
+                let dir = if v.as_i64().unwrap_or(1) < 0 {
+                    "desc"
+                } else {
+                    "asc"
+                };
+                serde_json::json!({ k: dir })
+            })
+            .collect();
+        body["sort"] = serde_json::Value::Array(list);
+    }
+    Ok(body)
 }
 
 #[cfg(test)]

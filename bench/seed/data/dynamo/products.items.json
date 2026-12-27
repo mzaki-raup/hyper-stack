@@ -1,0 +1,112 @@
+{
+ "RequestItems": {
+  "products": [
+   {
+    "PutRequest": {
+     "Item": {
+      "sku": {
+       "S": "ALL-TYPES"
+      },
+      "name": {
+       "S": "Every type — é, 漢"
+      },
+      "price": {
+       "N": "12.50"
+      },
+      "exact": {
+       "N": "0.1234567890123456789012345678901234567"
+      },
+      "live": {
+       "BOOL": true
+      },
+      "gone": {
+       "NULL": true
+      },
+      "tags": {
+       "SS": [
+        "a",
+        "b"
+       ]
+      },
+      "sizes": {
+       "NS": [
+        "1",
+        "2.5"
+       ]
+      },
+      "keys": {
+       "BS": [
+        "AAH+/w=="
+       ]
+      },
+      "thumb": {
+       "B": "AAH+/w=="
+      },
+      "list": {
+       "L": [
+        {
+         "N": "1"
+        },
+        {
+         "S": "two"
+        },
+        {
+         "L": []
+        }
+       ]
+      },
+      "stock": {
+       "M": {
+        "shop": {
+         "N": "2"
+        },
+        "warehouse": {
+         "N": "40"
+        }
+       }
+      },
+      "empty": {
+       "S": ""
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "sku": {
+       "S": "KEY-001"
+      },
+      "name": {
+       "S": "Mechanical Keyboard"
+      },
+      "price": {
+       "N": "129"
+      },
+      "tags": {
+       "SS": [
+        "input",
+        "rgb"
+       ]
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "sku": {
+       "S": "MON-002"
+      },
+      "name": {
+       "S": "27in Monitor"
+      },
+      "price": {
+       "N": "349.5"
+      }
+     }
+    }
+   }
+  ]
+ }
+}

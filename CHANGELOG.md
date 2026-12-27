@@ -11,7 +11,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- NoSQL: **New Index** and **Drop Index** on the Indexes tab, for MongoDB (order, unique, sparse, expiry, a partial filter), CouchDB (a Mango index) and Cassandra (one column). The form shows the command before it runs; a drop asks for the index's name. Both are refused on a read-only connection and a protected environment (FEAT-0207)
+- NoSQL: the Indexes tab no longer shows the last collection's indexes after another is picked, says nothing under Unique for a store that has no such thing (CouchDB said no), and says yes for MongoDB's `_id_` (FEAT-0207)
+- NoSQL: **Explain** beside Run (Ctrl+Shift+Q) for MongoDB and CouchDB: which index finds the documents or that every one is read, the documents and keys examined, and the plan's steps as a tree with the server's JSON beside it (FEAT-0208)
+- NoSQL: a **Schema** tab (Ctrl+Shift+I): the fields a sample of a collection has, their types with their share, how often each is there and an example, and Export JSON Schema (FEAT-0209)
+- NoSQL: **Export** a collection, or what the filter matches, to a JSON array, JSON Lines, MongoDB Extended JSON or CSV, as a job that can be cancelled and leaves a whole file (FEAT-0210)
+- NoSQL: **Import** a JSON or CSV file into a MongoDB collection or a CouchDB database, with a preview, a type per CSV column, new documents or replace what matches, leave out or stop on a bad row, and a dry run (FEAT-0211)
+- NoSQL: **Copy To** another connection, database or name, between MongoDB and CouchDB, with fields masked, left out or renamed; a copy that stopped goes on from there, and a protected target asks for its environment's name (FEAT-0212)
+- NoSQL: a **Views** tab for CouchDB: a database's views in the browse column, asked by key, start and end key, reduced and grouped, with the document of a row beside it; **New View**, **Edit View** and **Delete View**, refused when the design document has changed on the server; Ctrl+Alt+W and Ctrl+Alt+Shift+W, and Ctrl+Alt+Shift+N for New Index (FEAT-0213)
+- NoSQL: a **Replication** tab for CouchDB (Ctrl+Alt+Y): what the server replicates, with its state and reason; **New Replication** between two saved connections, once or continuously, with the passwords from the vault; **Cancel** and **Remove** ask first, and a protected target asks for its environment's name (FEAT-0214)
+- NoSQL: **DynamoDB** connections, for AWS and DynamoDB Local, with keys in the vault or imported from an AWS profile: tables, items by a JSON filter that becomes a Query on the table or an index when it gives a key and else a Scan, with the capacity units it took; a Scan of a large table asks first; items are added, changed and deleted one at a time, and a save is refused over someone else's change (FEAT-0215)
+- Bench: **DynamoDB Local** (profile `core`, port 8009) with three seeded tables; CouchDB's `orders` has a design document with three views and `orders_copy` to replicate into; MongoDB's `shop.all_types` has every type. A `.env` made earlier needs the new `DYNAMO_*` keys (CR-0126)
+- NoSQL: a document keeps the order of its fields when it is shown, saved, exported, imported or copied; saving a MongoDB document sorted them, nested ones too (BUG-0191)
+- A dropdown in a dialog opens above the dialog every time; reopened after the first time, it could open behind it (BUG-0190)
+- Database: Explain's key is Ctrl+Shift+Q; Ctrl+Shift+X never reached the app on Windows, where it is a cut (BUG-0189)
+- NoSQL: Next Page on a Qdrant collection shows the next points instead of an empty page (BUG-0188)
+- NoSQL: a MongoDB error reads as the server's own sentence instead of the driver's debug text with its labels and raw reply (BUG-0187)
 
 ## 0.187.0 — 2026-12-26
 

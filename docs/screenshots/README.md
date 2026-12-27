@@ -302,6 +302,10 @@ scratch `--data-dir` at 1736 x 900, against the bench's Cassandra 5.0.9
   `SELECT * FROM shop.orders_by_customer WHERE customer_id = 42` run: 100
   rows in the grid, Next Page enabled, History (1).
 
+- `nosql-dynamodb.png` - a `dynamodb` connection on DynamoDB Local with the
+  bench's `orders` table: the filter `{"customer": "c-1"}` and the sort
+  `{"day": -1}`, a Query on the table, one item open beside the list.
+
 Made as the ELK ones below: the window driven from behind with posted
 input, captured with `PrintWindow`, then quantised with
 `magick <in> -colors 256 -depth 8 <out>`.

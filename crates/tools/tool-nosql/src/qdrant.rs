@@ -254,6 +254,39 @@ impl DocStore for QdrantStore {
         Ok(out)
     }
 
+    async fn read_batch(
+        &mut self,
+        c: &ContainerRef,
+        q: &Query,
+        from: Option<serde_json::Value>,
+        size: usize,
+    ) -> Result<(Vec<Document>, Option<serde_json::Value>)> {
+        let mut body = serde_json::json!({
+            "limit": size,
+            "with_payload": true,
+            "with_vector": false,
+        });
+        if let Some(f) = filter_of(&q.filter)? {
+            body["filter"] = f;
+        }
+        if let Some(offset) = from {
+            body["offset"] = offset;
+        }
+        let v = self
+            .post(&format!("/collections/{}/points/scroll", c.name), body)
+            .await?;
+        let docs = v
+            .pointer("/result/points")
+            .and_then(|p| p.as_array())
+            .map(|p| p.iter().map(document_of).collect())
+            .unwrap_or_default();
+        let next = v
+            .pointer("/result/next_page_offset")
+            .filter(|n| !n.is_null())
+            .cloned();
+        Ok((docs, next))
+    }
+
     async fn find(&mut self, c: &ContainerRef, q: &Query) -> Result<(Vec<Document>, FindSummary)> {
         let started = Instant::now();
         let mut body = serde_json::json!({
@@ -268,21 +301,33 @@ impl DocStore for QdrantStore {
         if let Some(f) = filter_of(&q.filter)? {
             body["filter"] = f;
         }
-        // Qdrant pages by `offset`, which is a point id rather than a
-        // row number, so `skip` is honoured by scrolling past.
-        let doc = self
-            .post(&format!("/collections/{}/points/scroll", c.name), body)
-            .await?;
+        let path = format!("/collections/{}/points/scroll", c.name);
+        // Qdrant pages by `offset`, which is a point id rather than a row
+        // number: the points before the page are scrolled past, without
+        // their payloads, for the id the page starts at (BUG-0188).
+        if q.skip > 0 {
+            let mut past = body.clone();
+            past["limit"] = q.skip.into();
+            past["with_payload"] = false.into();
+            let doc = self.post(&path, past).await?;
+            match doc.pointer("/result/next_page_offset") {
+                Some(id) if !id.is_null() => body["offset"] = id.clone(),
+                _ => {
+                    let summary = FindSummary {
+                        elapsed: started.elapsed(),
+                        ..Default::default()
+                    };
+                    return Ok((Vec::new(), summary));
+                }
+            }
+        }
+        let doc = self.post(&path, body).await?;
         let points = doc
             .pointer("/result/points")
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default();
-        let docs: Vec<Document> = points
-            .iter()
-            .skip(q.skip.max(0) as usize)
-            .map(document_of)
-            .collect();
+        let docs: Vec<Document> = points.iter().map(document_of).collect();
         let more = doc
             .pointer("/result/next_page_offset")
             .is_some_and(|v| !v.is_null());
@@ -411,7 +456,8 @@ impl DocStore for QdrantStore {
                     // A payload index is not a uniqueness constraint;
                     // saying otherwise would be a claim Qdrant does not
                     // make.
-                    unique: false,
+                    unique: None,
+                    handle: None,
                 });
             }
         }
@@ -504,5 +550,80 @@ mod tests {
         assert!(f.get("must").is_some());
         assert!(filter_of("[1,2]").is_err(), "an array is not a filter");
         assert!(filter_of("not json").is_err());
+    }
+    /// A Qdrant of `total` points, ids 1 and up, that scrolls as the real
+    /// one does: `limit` points from the id in `offset`, and the next id.
+    fn scrolling(total: u64) -> String {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let (mut line, mut length) = (String::new(), 0);
+                while reader.read_line(&mut line).unwrap() > 2 {
+                    let low = line.to_ascii_lowercase();
+                    if let Some(n) = low.strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let ask: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                let from = ask["offset"].as_u64().unwrap_or(1);
+                let end = (from + ask["limit"].as_u64().unwrap_or(0)).min(total + 1);
+                let points: Vec<_> = (from..end)
+                    .map(|i| serde_json::json!({"id": i, "payload": {}}))
+                    .collect();
+                let next = (end <= total).then_some(end);
+                let text = serde_json::json!({
+                    "version": "1.0.0",
+                    "result": {"points": points, "next_page_offset": next},
+                })
+                .to_string();
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                    text.len()
+                );
+                stream.write_all((head + &text).as_bytes()).unwrap();
+            }
+        });
+        url
+    }
+
+    /// BUG-0188: the page was cut out of its own first `limit` points, so
+    /// every page after the first was empty.
+    #[test]
+    fn the_next_page_has_the_next_points() {
+        let cfg = ConnectConfig {
+            url: scrolling(5),
+            connect_timeout: Duration::from_secs(5),
+            ..Default::default()
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let mut s = QdrantStore::connect(&cfg).await.unwrap();
+            let c = ContainerRef::new("", "cities");
+            for (skip, want, more) in [
+                (0, vec!["1", "2"], true),
+                (2, vec!["3", "4"], true),
+                (4, vec!["5"], false),
+                (6, vec![], false),
+            ] {
+                let q = Query {
+                    limit: 2,
+                    skip,
+                    ..Default::default()
+                };
+                let (docs, summary) = s.find(&c, &q).await.unwrap();
+                let ids: Vec<&str> = docs.iter().map(|d| d.id.as_str()).collect();
+                assert_eq!((ids, summary.more), (want, more), "from {skip}");
+            }
+        });
     }
 }

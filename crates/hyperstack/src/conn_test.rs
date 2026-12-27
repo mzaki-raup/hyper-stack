@@ -247,6 +247,7 @@ pub fn testable(kind: &str) -> bool {
             | "couchdb"
             | "qdrant"
             | "cassandra"
+            | "dynamodb"
             | "elasticsearch"
             | "docker"
             | "podman"
@@ -635,6 +636,18 @@ fn probe(
                 }
             }))
         }
+        // The tables it can list: the service has no version to say.
+        "dynamodb" => {
+            let cfg = tool_nosql::profile::NoSqlFields::from_table("dynamodb", fields)
+                .resolve_dynamo(read_only, secrets, &lookup)
+                .map_err(nosql_error)?;
+            Ok(Box::pin(async move {
+                match tool_nosql::dynamo::DynamoStore::connect(&cfg).await {
+                    Ok(_) => Outcome::Ok(cfg.region),
+                    Err(e) => Outcome::Failed(e.to_string()),
+                }
+            }))
+        }
         // Elasticsearch or OpenSearch: `GET /` says which, its version and
         // the cluster's name (docs/tools/elk.md §3).
         "elasticsearch" => {
@@ -743,6 +756,7 @@ mod tests {
             "couchdb",
             "qdrant",
             "cassandra",
+            "dynamodb",
             "elasticsearch",
             "docker",
             "podman",

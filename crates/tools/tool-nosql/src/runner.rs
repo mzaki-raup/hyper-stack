@@ -14,6 +14,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use tokio::sync::{mpsc, watch};
 
+use crate::indexes::IndexSpec;
 use crate::store::{
     BulkSummary, Catalog, ContainerInfo, ContainerRef, DocStore, Document, Error, FindSummary,
     IndexInfo, PutMode, Query, Scope, StoreKind,
@@ -44,7 +45,19 @@ impl<T> Load<T> {
     }
 }
 
+/// A server's plan: read into a tree where its shape is known, and as text.
+pub struct Explained {
+    pub plan: Option<crate::plan::Plan>,
+    pub json: String,
+}
+
 pub enum Cmd {
+    /// The user agreed to a scan; the read it held up is sent again after.
+    AgreeToScan {
+        container: ContainerRef,
+    },
+    /// What only a CouchDB session is asked.
+    Couch(crate::couch_run::CouchCmd),
     Databases,
     Containers {
         database: String,
@@ -73,6 +86,16 @@ pub enum Cmd {
     },
     Indexes {
         container: ContainerRef,
+    },
+    CreateIndex {
+        container: ContainerRef,
+        spec: IndexSpec,
+    },
+    /// `name` is for the message; `handle` is what is dropped.
+    DropIndex {
+        container: ContainerRef,
+        name: String,
+        handle: String,
     },
     Aggregate {
         container: ContainerRef,
@@ -136,6 +159,13 @@ pub enum WriteKind {
     Delete,
 }
 
+/// A read that would scan a large table, waiting for the user's word.
+pub struct ScanAsk {
+    pub container: ContainerRef,
+    pub bytes: u64,
+    pub again: Cmd,
+}
+
 /// A statement waiting for the user's look before it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Review {
@@ -167,21 +197,38 @@ pub struct Shared {
     /// An exact count the user asked for.
     pub count: Option<u64>,
     pub indexes: Load<Vec<IndexInfo>>,
-    pub explain: Option<serde_json::Value>,
+    /// The container `indexes` is of: a list is never shown, or dropped
+    /// from, under another one.
+    pub indexes_of: Option<ContainerRef>,
+    /// An index is being created; its dialog waits for one of the next two.
+    pub index_busy: bool,
+    pub index_made: bool,
+    pub index_error: Option<String>,
+    /// The plan of the last Explain, read off the UI thread, and the
+    /// container it was asked of.
+    pub explain: Load<Arc<Explained>>,
+    pub explain_of: Option<ContainerRef>,
     /// A bulk delete's count, waiting for the dialog.
     pub bulk: Option<BulkSummary>,
     /// A count is being read (it can be a full scan).
     pub counting: bool,
     /// Why the last Find failed, for the pane's error state.
     pub find_error: Option<String>,
+    pub scan_ask: Option<ScanAsk>,
     /// A planned write, waiting for its review.
     pub review: Option<Review>,
     /// Bumped after a reviewed write ran, so the tab reads its page again
     /// and says which write it was ([`Shared::last_write`]).
     pub written: u64,
     pub last_write: Option<WriteKind>,
+    /// An import has ended with something written; true when into a
+    /// container the tree may not have yet.
+    pub imported: Option<bool>,
+    /// A copy that stopped short, its form ready to go on (FEAT-0212).
+    pub(crate) copy_left: Option<crate::copy_ui::CopyForm>,
     /// A save whose edit changed nothing: a note, not a failure.
     pub nothing_changed: bool,
+    pub couch: crate::couch_run::CouchShared,
     pub console: Console,
     pub catalog: Option<Catalog>,
     /// (ok, text) drained as toasts.
@@ -265,7 +312,7 @@ async fn load_databases(store: &mut dyn DocStore, shared: &Arc<Mutex<Shared>>) {
 /// cancelled words it through Fluent.
 pub const CANCELLED: &str = "cancelled";
 
-fn is_cancel(e: &Error) -> bool {
+pub(crate) fn is_cancel(e: &Error) -> bool {
     e.message == CANCELLED
 }
 
@@ -273,7 +320,7 @@ fn is_cancel(e: &Error) -> bool {
 /// The cancel is checked first, so a read whose answer is already there
 /// still loses to a cancel that came before it (GOTCHAS: `select!` picks
 /// at random among ready branches).
-async fn cancellable<T>(
+pub(crate) async fn cancellable<T>(
     cancel: &mut watch::Receiver<u64>,
     read: impl std::future::Future<Output = Result<T, Error>>,
 ) -> Result<T, Error> {
@@ -290,8 +337,15 @@ async fn serve(
     shared: &Arc<Mutex<Shared>>,
     cancel: &mut watch::Receiver<u64>,
 ) {
+    let large = |e: &Error| e.code.as_deref() == Some(crate::dynamo::LARGE_SCAN);
     match cmd {
+        Cmd::AgreeToScan { container } => store.agree_to_scan(&container),
         Cmd::Databases => load_databases(store, shared).await,
+        Cmd::Couch(cmd) => {
+            if let Some(couch) = store.as_couch() {
+                crate::couch_run::serve(cmd, couch, shared, cancel).await;
+            }
+        }
         Cmd::Containers { database } => {
             shared
                 .lock()
@@ -322,6 +376,16 @@ async fn serve(
                 }
                 // A cancelled read leaves the page that was there.
                 Err(e) if is_cancel(&e) => {}
+                Err(e) if large(&e) => {
+                    sh.scan_ask = Some(ScanAsk {
+                        bytes: store.scan_bytes(&container),
+                        again: Cmd::Find {
+                            container: container.clone(),
+                            query,
+                        },
+                        container,
+                    });
+                }
                 // Said in the pane, as its error state, not as a toast.
                 Err(e) => {
                     sh.docs.clear();
@@ -338,6 +402,16 @@ async fn serve(
             match r {
                 Ok(n) => sh.count = Some(n),
                 Err(e) if is_cancel(&e) => {}
+                Err(e) if large(&e) => {
+                    sh.scan_ask = Some(ScanAsk {
+                        bytes: store.scan_bytes(&container),
+                        again: Cmd::Count {
+                            container: container.clone(),
+                            filter,
+                        },
+                        container,
+                    });
+                }
                 Err(e) => sh.fail("count", &e),
             }
         }
@@ -391,12 +465,49 @@ async fn serve(
             Err(e) => shared.lock().fail("delete", &e),
         },
         Cmd::Indexes { container } => {
-            shared.lock().indexes = Load::Loading;
+            {
+                let mut sh = shared.lock();
+                sh.indexes = Load::Loading;
+                sh.indexes_of = Some(container.clone());
+            }
             let load = match cancellable(cancel, store.indexes(&container)).await {
                 Ok(i) => Load::Ready(i),
                 Err(e) => Load::Failed(e.to_string()),
             };
-            shared.lock().indexes = load;
+            // Another container's list may have been asked for meanwhile.
+            let mut sh = shared.lock();
+            if sh.indexes_of.as_ref() == Some(&container) {
+                sh.indexes = load;
+            }
+        }
+        Cmd::CreateIndex { container, spec } => {
+            shared.lock().index_busy = true;
+            let r = store.create_index(&container, &spec).await;
+            let mut sh = shared.lock();
+            sh.index_busy = false;
+            match r {
+                Ok(()) => {
+                    sh.index_made = true;
+                    // Read again by the tab.
+                    sh.indexes = Load::Idle;
+                }
+                Err(e) => sh.index_error = Some(e.to_string()),
+            }
+        }
+        Cmd::DropIndex {
+            container,
+            name,
+            handle,
+        } => {
+            let r = store.drop_index(&container, &handle).await;
+            let mut sh = shared.lock();
+            match r {
+                Ok(()) => {
+                    sh.say(true, format!("{name} dropped"));
+                    sh.indexes = Load::Idle;
+                }
+                Err(e) => sh.fail("drop the index", &e),
+            }
         }
         Cmd::Aggregate {
             container,
@@ -425,10 +536,26 @@ async fn serve(
                 }
             }
         }
-        Cmd::Explain { container, query } => match store.explain(&container, &query).await {
-            Ok(v) => shared.lock().explain = Some(v),
-            Err(e) => shared.lock().fail("explain", &e),
-        },
+        Cmd::Explain { container, query } => {
+            {
+                let mut sh = shared.lock();
+                sh.explain = Load::Loading;
+                sh.explain_of = Some(container.clone());
+            }
+            let load = match cancellable(cancel, store.explain(&container, &query)).await {
+                Ok(v) => Load::Ready(Arc::new(Explained {
+                    plan: crate::plan::read(store.kind(), &v),
+                    json: crate::flatten::pretty(&v),
+                })),
+                Err(e) if is_cancel(&e) => Load::Idle,
+                Err(e) => Load::Failed(e.to_string()),
+            };
+            // Another container may have been opened meanwhile.
+            let mut sh = shared.lock();
+            if sh.explain_of.as_ref() == Some(&container) {
+                sh.explain = load;
+            }
+        }
         Cmd::Plan {
             container,
             original,

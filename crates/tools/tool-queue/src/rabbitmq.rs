@@ -288,15 +288,13 @@ impl Driver for Rabbit {
                     headers.push((k.to_string(), text_of(v)));
                 }
             }
-            if let Some(props) = m.get("properties").and_then(Value::as_object) {
-                for (k, v) in props {
-                    if k == "headers" {
-                        for (hk, hv) in v.as_object().into_iter().flatten() {
-                            headers.push((hk.clone(), text_of(hv)));
-                        }
-                    } else {
-                        headers.push((k.clone(), text_of(v)));
+            for (k, v) in hs_core::fmt::by_name(m.get("properties")) {
+                if k == "headers" {
+                    for (hk, hv) in hs_core::fmt::by_name(Some(v)) {
+                        headers.push((hk.clone(), text_of(hv)));
                     }
+                } else {
+                    headers.push((k.clone(), text_of(v)));
                 }
             }
             let timestamp = m

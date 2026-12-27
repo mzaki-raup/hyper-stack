@@ -6,9 +6,9 @@
 
 /// Re-indent JSON with two spaces. `None` when it does not parse.
 ///
-/// The text is re-indented, not re-serialised: `serde_json::Value` is a
-/// sorted map, so round-tripping a body through it would reorder the
-/// user's keys (and rewrite their numbers). Only whitespace changes here.
+/// The text is re-indented, not re-serialised: round-tripping a body
+/// through `serde_json::Value` would rewrite the user's numbers. Only
+/// whitespace changes here.
 pub fn pretty_json(text: &str) -> Option<String> {
     pretty_json_with(text, "  ")
 }
@@ -651,9 +651,31 @@ pub fn in_sentence(text: &str) -> String {
     }
 }
 
+/// An object's entries by name. `serde_json` keeps the order an object came
+/// in, and a server that lists things as an object's keys may send them in
+/// any (BUG-0191).
+pub fn by_name(v: Option<&serde_json::Value>) -> Vec<(&String, &serde_json::Value)> {
+    let mut out: Vec<_> = v
+        .and_then(serde_json::Value::as_object)
+        .into_iter()
+        .flatten()
+        .collect();
+    out.sort_by_key(|(k, _)| *k);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_objects_entries_come_by_name() {
+        let v = serde_json::json!({"b": 1, "a": 2, "B": 3});
+        let names: Vec<_> = by_name(Some(&v)).into_iter().map(|(k, _)| k).collect();
+        assert_eq!(names, ["B", "a", "b"]);
+        assert!(by_name(None).is_empty());
+        assert!(by_name(Some(&serde_json::json!([1]))).is_empty());
+    }
 
     #[test]
     fn a_message_inside_a_sentence_starts_lower_case() {

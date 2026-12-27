@@ -78,7 +78,7 @@ The queue, automation and tracker tests take `HS_RABBITMQ`, `HS_KAFKA`,
 `HS_FORGEJO`, `HS_FORGEJO_ISSUES` and `HS_REDMINE`; the identity tests
 take `HS_KEYCLOAK`, `HS_LDAP` (with `HS_LDAP_PASSWORD`) and `HS_AD` (with
 `HS_AD_PASSWORD`); Cassandra takes
-`HS_CASSANDRA`; the ELK tests `HS_ELASTIC`, `HS_ELASTIC_API_KEY` and
+`HS_CASSANDRA` and DynamoDB `HS_DYNAMO`; the ELK tests `HS_ELASTIC`, `HS_ELASTIC_API_KEY` and
 `HS_KIBANA`; the Email tests `HS_MAILPIT`, `HS_MAILCATCHER`, `HS_MAILHOG`,
 `HS_SMTP4DEV` and `HS_INBUCKET`; the Analytics tests `HS_METABASE`,
 `HS_TABLEAU`, `HS_SASVIYA`, `HS_SUPERSET`, `HS_POWERBIRS` and `HS_GRAFANA`

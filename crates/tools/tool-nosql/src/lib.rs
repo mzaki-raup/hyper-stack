@@ -8,17 +8,38 @@
 //! what a filter matches counts first and asks for the environment typed.
 
 pub mod cassandra;
+pub mod copy;
+mod copy_ui;
 pub mod couch;
+pub mod couch_run;
 mod cql_ui;
+pub mod dynamo;
+pub mod export;
+mod export_ui;
 pub mod flatten;
 pub mod health;
+pub mod import;
+mod import_ui;
+mod index_ui;
+pub mod indexes;
 pub mod mongo;
+mod open;
+pub mod plan;
+mod plan_ui;
 pub mod profile;
 pub mod qdrant;
+pub mod replication;
+mod replication_ui;
 pub mod runner;
+pub mod sample;
+pub mod schema;
+mod schema_ui;
 pub mod search;
 mod search_ui;
 pub mod store;
+pub mod transfer;
 pub mod ui;
+pub mod views;
+mod views_ui;
 
 pub use ui::{DESCRIPTOR, NoSqlFactory, NoSqlTool, State};

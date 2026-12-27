@@ -366,126 +366,206 @@ Change Request : CR-0125
 
 ---
 
-## v0.26.0 — Planned
+## v0.26.0 — In-Progress
 
 > The owner, 2026-12-26: "NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication". Second of the six batches filed that day. The spec's stale parts (two sections numbered 12, a trait listing that is not the code's) are corrected with the first item that touches them.
 
 ### FEAT-0207 · NoSQL: create and drop an index
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §8, §12
+- **State:** Completed · **Spec:** docs/tools/nosql.md §8, §12
 - **Branch:** batch/v0.26.0
 - **Scope:** on the Indexes tab, New Index and Drop. MongoDB: fields with their order, unique, sparse, TTL, a partial filter. CouchDB: a Mango index. Cassandra: a secondary index through the reviewed-write path the console already classifies. Drop asks for the index's name typed; both are refused on a protected environment until writes are unlocked. CouchDB's Unique column stops showing a hard-coded "no".
-- [ ] Spec first: the form per engine, what each engine cannot do, the guards
-- [ ] `DocStore::create_index` / `drop_index` (default: not supported), the three drivers, the runner commands, the dialog (`hs_ui::dialog::button_row`, a modal keyed by engine), the empty-table hint
-- [ ] Test: unit - the command built per engine from the form; live (`HS_MONGO`, `HS_COUCH`, `HS_CASSANDRA`) - an index created, listed, dropped; a protected tab refuses both
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — bench MongoDB, CouchDB and Cassandra: create, see it listed, drop with the typed name; the dialog through *Checking a screen*
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the form per engine, what each engine cannot do, the guards
+- [x] `DocStore::create_index` / `drop_index` (default: not supported), the three drivers, the runner commands, the dialog (`hs_ui::dialog::button_row`, a modal keyed by engine), the empty-table hint
+- [x] Test: unit - the command built per engine from the form; live (`HS_MONGO`, `HS_COUCH`, `HS_CASSANDRA`) - an index created, listed, dropped; a protected tab refuses both — 2026-12-27: 5 unit tests and 3 live ones against MongoDB 7.0, CouchDB 3.5 and Cassandra 5.0. The tab's refusal is one function, tested before; the index commands' use of it was checked in the app, and a read-only Cassandra session refuses both live
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — bench MongoDB, CouchDB and Cassandra: create, see it listed, drop with the typed name; the dialog through *Checking a screen* — 2026-12-27, debug build: created, listed and dropped with the typed name on all three; a broken partial filter, two orders on CouchDB and an index MongoDB refuses each said in the form; both buttons off on a protected environment. Not looked at: tooltips, a slow build's spinner
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0187 · NoSQL: a MongoDB error is the driver's debug text
+
+- **State:** Completed · **Spec:** docs/tools/nosql.md, the FEAT-0207 addendum
+- **Branch:** batch/v0.26.0
+- **Scope:** found by FEAT-0207 in the app: an index the server refuses read `Command failed: … labels: {}, source: None, server response: Some(RawDocumentBuf { data: …`. The conversion in `mongo.rs` took the error's `to_string()`, so every MongoDB error in the activity read that way.
+- [x] Reproduce: `mongo_makes_and_drops_an_index_with_its_options` asks what a refusal says; it failed on `RawDocumentBuf` — 2026-12-27
+- [x] Fix: the server's message for a command and a write, the kind's text for the rest
+- [x] Test: the same, and a duplicate `_id` starts with `E11000`; all 12 live tests pass
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: 2026-12-27, debug build: expiry on `_id` is refused in one sentence in New Index
+- [x] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0188 · NoSQL: Qdrant's Next Page is always empty
+
+- **State:** In-Progress · **Spec:** docs/tools/nosql.md
+- **Branch:** batch/v0.26.0
+- **Scope:** found by reading `qdrant.rs` for FEAT-0209. `find` asked for `limit` points and then left `skip` of them out, so every page after the first was empty while Next Page stayed on offer.
+- [x] Reproduce: `the_next_page_has_the_next_points`, against a mocked scroll, gave no points from the third on — 2026-12-27
+- [x] Fix: scroll past the points before the page, without their payloads, and read from the id that gives
+- [x] Test: the same, over the first, middle, last and a page past the end
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [ ] App: `--data-dir` on a scratch folder — Next Page on a Qdrant collection
+- [x] Docs: CHANGELOG · CHECKLIST
+- **Notes:** no Qdrant server is on this machine, so the App box stays open; the mocked test pages as Qdrant's documented scroll does.
+
+### BUG-0189 · Explain's Ctrl+Shift+X never fires
+
+- **State:** In-Progress · **Spec:** docs/tools/database.md, docs/tools/nosql.md (keys)
+- **Branch:** batch/v0.26.0
+- **Scope:** found by FEAT-0208. `egui-winit` makes Ctrl with X, C or V a cut, copy or paste event whatever Shift and Alt are, so Database's Explain key never came as a key press, and NoSQL's new one would not have either. Both are Ctrl+Shift+Q (the query plan) now; a key a user set stays.
+- [x] Reproduce: `no_default_is_a_key_the_window_layer_takes` failed on both — 2026-12-27
+- [x] Fix: the two defaults
+- [x] Test: the same, over every default
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [ ] App: `--data-dir` on a scratch folder — the key in a Database and a NoSQL tab
+- [x] Docs: specs · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the App box stays open: the harness that drives the app in the background sends no Ctrl, so nobody has pressed the key yet.
+### BUG-0190 · A dropdown in a dialog opens behind it
+
+- **State:** Completed · **Spec:** docs/04-ui-design.md
+- **Branch:** batch/v0.26.0
+- **Scope:** found by FEAT-0210: Export's Format list opened above the dialog the first time, and behind it once the dialog had been closed and opened again, with only its last row in sight. Every plain dropdown in every dialog is the same egui popup.
+- [x] Reproduce: `a_dropdown_in_a_dialog_opens_above_it` failed - the dialog was drawn over the list's rows — 2026-12-27
+- [x] Fix: a dropdown's rows keep their list's layer above the open dialog, in the one helper that draws them (`form::add_selectable`)
+- [x] Test: the same; BUG-0141's stays
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — Export reopened, its Format list above the dialog and CSV picked from it; Import's and Copy To's lists — 2026-12-27
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0191 · NoSQL: saving a document puts its fields in alphabetical order
+
+- **State:** Completed · **Spec:** docs/tools/nosql.md
+- **Branch:** batch/v0.26.0
+- **Scope:** found by comparing FEAT-0212's copy with its source. `serde_json` sorts an object's keys unless told not to, so a MongoDB document read, edited and saved came back with its fields in alphabetical order, nested ones too. MongoDB compares a nested document field by field in order, so an exact match on one stopped finding it, and an `_id` made of fields was another `_id`. Import, Export and Copy To had it from the same map. The workspace builds `serde_json` with `preserve_order` now.
+- [x] Reproduce: `fields_keep_their_order_on_the_way_out_and_back` failed with `_id, at, customer, number` — 2026-12-27
+- [x] Fix: `preserve_order`, and what is removed from a document leaves the rest in place (`shift_remove`); lists a server sends as an object's keys (index lifecycles and mappings, client roles and settings, message properties, container labels) sort by name themselves (`fmt::by_name`)
+- [x] Test: the same; live: exports of each format come back with their field order — 2026-12-27
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — a MongoDB document saved and a collection of 1,200 copied, in their own order — 2026-12-27
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** four older tests expected the sorted order (the document view, the Elasticsearch hits table and results tree, a log line without a message field). They expect the stored order now, by the owner's decision of 2026-12-27.
 
 ### FEAT-0208 · NoSQL: Explain, with the plan as a tree
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §6, §14
+- **State:** Completed · **Spec:** docs/tools/nosql.md §6, §14
 - **Branch:** batch/v0.26.0
-- **Scope:** the drivers and the runner command exist (MongoDB `executionStats`, CouchDB `_explain`) and nothing calls them. An Explain button beside Find, Ctrl+Shift+X, and the answer as a tree with the figures that matter first (index used or a full scan, documents examined against returned, time), the raw JSON beside it.
-- [ ] Spec first: the tree per engine and which figures lead
-- [ ] The button, the key, the palette command, the plan view; loading, error and "this engine has no explain" states
-- [ ] Test: a recorded MongoDB plan and a recorded CouchDB plan into trees, a collection scan flagged; live - Explain on an indexed and an unindexed filter
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — bench MongoDB and CouchDB, with and without an index
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Scope:** the drivers and the runner command exist (MongoDB `executionStats`, CouchDB `_explain`) and nothing calls them. An Explain button beside Find, Ctrl+Shift+Q (Ctrl+Shift+X can never fire, BUG-0189), and the answer as a tree with the figures that matter first (index used or a full scan, documents examined against returned, time), the raw JSON beside it.
+- [x] Spec first: the tree per engine and which figures lead
+- [x] The button, the key, the palette command, the plan view; loading, error and "this engine has no explain" states
+- [x] Test: a recorded MongoDB plan and a recorded CouchDB plan into trees, a collection scan flagged; live - Explain on an indexed and an unindexed filter
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — bench MongoDB and CouchDB, with and without an index — 2026-12-27, debug build at the smallest window: MongoDB on `_id_` and as a full scan of 1,030 of 1,200, CouchDB with the index it left out, a filter that is no JSON, Cassandra's button disabled; the figures ran under the JSON column and were moved above it
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS (BUG-0189)
+- **Notes:** the key was not pressed in the app: the harness sends no Ctrl. Its binding is covered by the shortcut tests, and the button and the palette command run the same action.
 
 ### FEAT-0209 · NoSQL: schema inference from a sample
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §9, §14
+- **State:** Completed · **Spec:** docs/tools/nosql.md §9, §14
 - **Branch:** batch/v0.26.0
 - **Scope:** a Schema tab: sample N documents (1,000 by default, the first or a random sample where the engine can), then per path its types with their share, how often it is present, and an example; export as JSON Schema 2020-12. Runs as a Job; the result is cached until Refresh. Ctrl+Shift+I.
-- [ ] Spec first: the sample, the columns, nested documents and arrays, the JSON Schema that is written
-- [ ] The inference as a pure function over documents (beside `flatten.rs`), the Job, the tab as a `DataTable`, Export
-- [ ] Test: mixed types on one path counted, a path missing from some documents, arrays of documents, an empty collection's empty state, the JSON Schema validates its own sample
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a bench collection with mixed documents; Export opened in the Editor
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the sample, the columns, nested documents and arrays, the JSON Schema that is written
+- [x] The inference as a pure function over documents (beside `flatten.rs`), the Job, the tab as a `DataTable`, Export
+- [x] Test: mixed types on one path counted, a path missing from some documents, arrays of documents, an empty collection's empty state, the JSON Schema validates its own sample
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — a bench collection with mixed documents; Export opened in the Editor — 2026-12-27, debug build at the smallest window: 1,000 of 1,200 mixed invoices at random, CouchDB without its design documents, an empty Cassandra table, the exported schema in the Editor
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST
 
 ### FEAT-0210 · NoSQL: export a collection
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §10
+- **State:** Completed · **Spec:** docs/tools/nosql.md §10
 - **Branch:** batch/v0.26.0
 - **Scope:** Export on a collection or on the current filter's result: a JSON array, JSON lines, MongoDB Extended JSON, or CSV with nested paths flattened as the table shows them. Streamed page by page to the file as a Job with progress and cancel; a cancelled export says how far it got.
-- [ ] Spec first: the formats, what a type that JSON lacks becomes in each, the CSV's columns
-- [ ] The writers in `tool-nosql` (a tool may not use `tool-db`'s), the Job, the dialog
-- [ ] Test: each format round-trips a document with a date, an ObjectId, a nested document and an array; a cancel leaves a valid file; 100,000 documents without holding them in memory
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — each format from bench MongoDB and CouchDB, opened in the Editor
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the formats, what a type that JSON lacks becomes in each, the CSV's columns
+- [x] The writers in `tool-nosql` (a tool may not use `tool-db`'s), the Job, the dialog
+- [x] Test: each format round-trips a document with a date, an ObjectId, a nested document and an array; a cancel leaves a valid file; 100,000 documents without holding them in memory
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — bench MongoDB as JSON Lines (what a filter matches: 58, the count the server gives), Extended JSON (1,200) and CSV, bench CouchDB as a JSON array; each opened in the Editor — 2026-12-27
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ### FEAT-0211 · NoSQL: import into a collection
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §10
+- **State:** Completed · **Spec:** docs/tools/nosql.md §10
 - **Branch:** batch/v0.26.0
 - **Depends on:** FEAT-0210
 - **Scope:** Import from a JSON array, JSON lines or CSV: a preview of the first rows, a type per CSV column, insert or upsert on a chosen key, a batch size, skip or stop on a bad row, and a dry run that writes nothing. A Job with progress and cancel; refused on a protected environment until writes are unlocked.
-- [ ] Spec first: the dialog, the mapping, upsert per engine, what a dry run reports
-- [ ] The readers, the Job over the drivers' bulk writes, the dialog with its preview
-- [ ] Test: each format into documents; an upsert replaces and does not duplicate; a bad row skipped and counted, or stops; a dry run writes nothing; a protected tab refuses
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — FEAT-0210's exports imported into a new collection on bench MongoDB and CouchDB; the dialog through *Checking a screen*
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the dialog, the mapping, upsert per engine, what a dry run reports
+- [x] The readers, the Job over the drivers' bulk writes, the dialog with its preview
+- [x] Test: each format into documents; an upsert replaces and does not duplicate; a bad row skipped and counted, or stops; a dry run writes nothing; a protected tab refuses
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — FEAT-0210's Extended JSON imported into a new collection on bench MongoDB and compared with its source; a file with bad rows into bench CouchDB; the CSV's preview and types; the dialog through *Checking a screen* — 2026-12-27
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Replace What Matches is covered by the live tests, not pressed in the app.
 
 ### FEAT-0212 · NoSQL: copy a collection to another connection
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §10
+- **State:** Completed · **Spec:** docs/tools/nosql.md §10
 - **Branch:** batch/v0.26.0
 - **Depends on:** FEAT-0211
 - **Scope:** Copy To… on a collection: a target connection (a `growing_combo` of the saved ones of a kind that can take it), database and collection name; streamed as a Job, resumable from the last `_id` copied; per field drop, mask or rename. The target's environment is checked, not the source's: a protected target refuses until its writes are unlocked.
-- [ ] Spec first: which engine pairs copy, the resume rule, the transforms, the guard on the target
-- [ ] A second store opened for the Job only, the copy loop, the dialog
-- [ ] Test: live - a collection copied between two databases, cancelled midway and resumed to the same count; a masked field is masked at the target; a protected target refuses
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — bench MongoDB to a second database and CouchDB to CouchDB, one into a protected environment
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: which engine pairs copy, the resume rule, the transforms, the guard on the target
+- [x] A second store opened for the Job only, the copy loop, the dialog
+- [x] Test: live - a collection copied between two databases, cancelled midway and resumed to the same count; a masked field is masked at the target; a protected target refuses
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — bench MongoDB to a second database (1,200 documents, the same field for field), 600,000 cancelled and gone on with, one into a protected environment by its typed name, CouchDB to CouchDB with a document open and half typed, which stays — 2026-12-27
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ### FEAT-0213 · NoSQL: CouchDB design documents and views
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §2, §8
+- **State:** Completed · **Spec:** docs/tools/nosql.md §2, §8
 - **Branch:** batch/v0.26.0
 - **Scope:** a database's design documents and their views in the browse column; a view queried with key, start and end key, reduce, group and limit, the rows in the table; a design document's map and reduce functions edited in the editor engine and saved with its revision, behind the write guard.
-- [ ] Spec first: the tree, the query form, the editor, a save that meets a newer revision
-- [ ] `_design_docs`, `_view` and the design-document read and write in `couch.rs`; the form and the editor
-- [ ] Test: a recorded listing into the tree; the query string for each option; live (`HS_COUCH`) - a view created, queried with and without reduce, edited, a stale revision refused
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — bench CouchDB: a view made, queried, edited
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the tree, the query form, the editor, a save that meets a newer revision
+- [x] `_design_docs`, `_view` and the design-document read and write in `couch.rs`; the form and the editor
+- [x] Test: a recorded listing into the tree; the query string for each option; live (`HS_COUCH`) - a view created, queried with and without reduce, edited, a stale revision refused — 2026-12-27: 162 unit tests of the crate, 7 live ones against CouchDB 3.5; New View is refused on a protected environment
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — bench CouchDB: a view made, queried, edited — 2026-12-27, debug build: made, reduced and grouped, a row's document opened, a key without quotes, a function that does not compile, a save over a newer revision, one of two views deleted, a reduce written as a function, paging one row at a time. Not looked at: a slow build's Cancel, pressing the shortcuts (the harness sends no key combinations)
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ### FEAT-0214 · NoSQL: CouchDB replication
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §8
+- **State:** Completed · **Spec:** docs/tools/nosql.md §8
 - **Branch:** batch/v0.26.0
 - **Scope:** a Replication tab on a CouchDB connection: the `_replicator` documents with their state from `_scheduler/docs` (or `_active_tasks`), New Replication (source, target, one-shot or continuous, create target), and Cancel behind a confirmation. A password in a source or target URL goes to the vault, never into the saved form.
-- [ ] Spec first: the table, the form, the states, where a credential is kept
-- [ ] The calls in `couch.rs`, the tab, the dialog
-- [ ] Test: recorded answers into rows and states; live - a one-shot replication between two bench databases completes and the counts match; a test that writes a password greps the data folder afterwards
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — bench CouchDB: one-shot and continuous, cancel
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the table, the form, the states, where a credential is kept
+- [x] The calls in `couch.rs`, the tab, the dialog
+- [x] Test: recorded answers into rows and states; live - a one-shot replication between two bench databases completes and the counts match; a test that writes a password greps the data folder afterwards — 2026-12-27: 8 live tests against CouchDB 3.5. The test writes no data folder; the scratch app's was searched for the password after its replications, and no file held it
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — bench CouchDB: one-shot and continuous, cancel — 2026-12-27, debug build: also a target that cannot be reached, Remove, and the selection staying on its replication when the list is reordered. Not looked at: a protected target's typed name (Copy To's own check, looked at there), two servers, pressing the shortcuts
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ### FEAT-0215 · NoSQL: DynamoDB
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §2, §6, §11, §12 · ADR-008b, ADR-011
+- **State:** Completed · **Spec:** docs/tools/nosql.md §2, §6, §11, §12 · ADR-008b, ADR-011
 - **Branch:** batch/v0.26.0
 - **Depends on:** FEAT-0209, FEAT-0210
 - **Scope:** a DynamoDB connection (region, an endpoint for DynamoDB Local, access key and secret in the vault, or a profile imported as S3 does) through `hs_core::objstore::sigv4` and `reqwest`, not the AWS SDK. Tables, items by Query when the key is given and by Scan otherwise with a cost warning before a Scan of a large table, put and delete behind the guards, indexes (GSIs and LSIs) listed read-only, DeleteTable not offered. The `hs-db-driver` skill is the procedure.
-- [ ] Spec first: the profile, Query and Scan, the type mapping to and from DynamoDB's attribute values, what is not offered
-- [ ] A DynamoDB Local container on the bench and `HS_DYNAMO` in bench/README.md
-- [ ] `StoreKind::Dynamo`, the profile fields and form, the driver, the kind in both `KINDS` lists and the launcher, its mark
-- [ ] Test: unit - the signed request against a known vector, attribute values both ways, Query chosen over Scan when the key is in the filter; live (`HS_DYNAMO`) - a table's items read, put, deleted, paged; a test that writes the secret greps the data folder
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — bench DynamoDB Local: connect, browse, Query, Scan with its warning, put, delete, Schema and Export; the form through *Checking a screen*
-- [ ] Docs: spec · bench/README · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** AWS itself is not on this machine; the live check is DynamoDB Local only, and the item's App box will say so.
+- [x] Spec first: the profile, Query and Scan, the type mapping to and from DynamoDB's attribute values, what is not offered
+- [x] A DynamoDB Local container on the bench and `HS_DYNAMO` in bench/README.md — with CR-0126
+- [x] `StoreKind::Dynamo`, the profile fields and form, the driver, the kind in both `KINDS` lists and the launcher, its mark
+- [x] Test: unit - the signed request against a known vector, attribute values both ways, Query chosen over Scan when the key is in the filter; live (`HS_DYNAMO`) - a table's items read, put, deleted, paged; a test that writes the secret greps the data folder — 2026-12-27: 3 live tests on DynamoDB Local (the third exports a table of several 1 MB pages); `a_saved_dynamodb_key_is_in_the_vault_and_nowhere_else`. The signer is S3's and keeps its tests
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — bench DynamoDB Local: connect, browse, Query, Scan with its warning, put, delete, Schema and Export; the form through *Checking a screen* — 2026-12-27, debug build, DynamoDB Local only: connect, a profile imported from a made-up `~/.aws`, browse, Query on the table and on an index, sort, the Scan question, Count, New Item, Save, a save refused over another's change, Delete, Indexes, Schema. Export was looked at up to its file dialog, which the harness cannot drive; the live test writes the file
+- [x] Docs: spec · bench/README · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the bench container and bench/README are CR-0126's, by the owner's order of 2026-12-27; their two boxes are ticked with it. Two faults were found in the app and fixed before the commit: Sort and Project were dropped for a store that pages by state, and opening a table of large items read all of it. AWS itself is not on this machine; the live check is DynamoDB Local only, and the item's App box will say so.
+
+### CR-0126 · Bench: the servers and data of this batch's new kinds
+
+- **State:** Completed · **Spec:** bench/README.md
+- **Branch:** batch/v0.26.0
+- **Depends on:** FEAT-0214, FEAT-0215
+- **Scope:** asked for by the owner on 2026-12-27, once every new kind is in: `bench/docker-compose.yml`, `.env.example` (and what the ignored `.env` needs, said in the README), the seed scripts and their data, and `bench/README.md`. DynamoDB Local with tables that have a sort key, a GSI and an LSI; CouchDB with a design document whose views reduce and do not, and a second database to replicate into; a MongoDB collection with every type Export, Import and Copy To carry.
+- [x] The service, its port and its variables; `docker compose config` accepts the file
+- [x] The seed scripts and data, run twice with the same result, and `seed-all.sh`
+- [x] bench/README.md: the address, the variable of the password, the test variable, the memory per profile
+- [x] Test: the live tests of `tool-nosql` pass against the seeded bench — 2026-12-27: all 25, with mongo, couch and dynamo from a throwaway copy of the bench (its own project name and ports) and a Cassandra 5.0 seeded by the kit's unchanged script
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — each new kind opened on the seeded bench — 2026-12-27: `shop.all_types`, the three `sales` views, the Replication tab, `orders` by key
+- [x] Docs: bench/README · CHANGELOG · CHECKLIST
 
 ---
 
-## v0.25.0 — In-Progress
+## v0.25.0 — Done 2026-12-26
+
+> **Shipped in:** app v0.187.0, 2026-12-27 (CI run 941 on the branch, release run 942 on `main`)
 
 > The owner, 2026-12-26: "can you continue on these from the checklist … API: Rhai scripts, runner, WebSocket/SSE, GraphQL, cookies/proxy/certs", then "Take it as closed by ADR-020 (Boa), so A1 is assertions only." First of six batches filed that day (v0.25.0 to v0.30.0), one branch each.
 

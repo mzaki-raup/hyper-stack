@@ -18,12 +18,20 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
+use crate::copy_ui::CopyForm;
+use crate::couch_run::{CouchCmd, ViewRef};
+use crate::export_ui::ExportForm;
 use crate::flatten;
+use crate::import_ui::ImportForm;
+use crate::index_ui::{Answer, DropAsk, IndexForm};
 use crate::profile::{NoSqlFields, ProfileError};
+use crate::replication_ui::{self, ReplicationForm, ReplicationStop, ReplicationTab};
 use crate::runner::{self, Cmd, Load, Review, Shared, Status, WriteKind};
+use crate::schema_ui::{Ask, SchemaTab};
 use crate::search::{KibanaSetup, SearchState};
 use crate::search_ui::SearchTab;
-use crate::store::{ContainerRef, DocStore, Document, PutMode, Query, StoreKind};
+use crate::store::{ContainerRef, Document, PutMode, Query, StoreKind};
+use crate::views_ui::{self, ViewDrop, ViewForm, ViewsTab};
 use hs_core::elastic::kibana::KibanaConfig;
 
 pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
@@ -42,7 +50,14 @@ pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
 /// of indices is not a database of containers, so it has no `StoreKind`.
 /// Cassandra (and ScyllaDB, the same kind) joined on 2026-12-04
 /// (FEAT-0172): a keyspace is a database and a table a container.
-pub const KINDS: &[&str] = &["mongodb", "couchdb", "qdrant", "cassandra", SEARCH_KIND];
+pub const KINDS: &[&str] = &[
+    "mongodb",
+    "couchdb",
+    "qdrant",
+    "cassandra",
+    "dynamodb",
+    SEARCH_KIND,
+];
 
 /// The kind that opens the Search tab instead of a document store.
 pub const SEARCH_KIND: &str = "elasticsearch";
@@ -140,6 +155,14 @@ fn tree_words(kind: Option<StoreKind>) -> TreeWords {
             column: "nosql-cql-keyspaces",
             column_tip: "nosql-cql-column-tip",
             pick: "nosql-cql-pick",
+        },
+        Some(StoreKind::Dynamo) => TreeWords {
+            heading: "nosql-dynamo-tables",
+            reload: "nosql-dynamo-reload",
+            reload_tip: "nosql-dynamo-reload-tip",
+            column: "nosql-dynamo-tables",
+            column_tip: "nosql-dynamo-column-tip",
+            pick: "nosql-dynamo-pick",
         },
         _ => TreeWords {
             heading: "nosql-containers",
@@ -256,6 +279,39 @@ fn key_tip(s: &Services, k: &crate::store::KeyColumns) -> String {
     }
 }
 
+/// A CouchDB view's row in the tree, as tall as a collection's; true when
+/// it was clicked.
+fn view_row(ui: &mut egui::Ui, material: bool, on: bool, view: &ViewRef) -> bool {
+    let name = format!("{}/{}", view.design, view.view);
+    let row_h = ui.text_style_height(&egui::TextStyle::Body) + 2.0 * ui.spacing().button_padding.y;
+    let saved_h = ui.spacing().interact_size.y;
+    ui.spacing_mut().interact_size.y = row_h;
+    let hit = ui
+        .horizontal(|ui| {
+            ui.add_space(14.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let picture = material
+                .then(|| hs_ui::fileicons::for_kind("view"))
+                .flatten();
+            let label = match &picture {
+                Some(_) => name,
+                None => format!("{} {name}", ph::EYE),
+            };
+            let icon = picture.map(|src| {
+                ui.add(
+                    egui::Image::new(src)
+                        .fit_to_exact_size(egui::vec2(15.0, 15.0))
+                        .sense(egui::Sense::click()),
+                )
+            });
+            let r = form::add_selectable(ui, egui::Button::selectable(on, label));
+            r.clicked() || icon.is_some_and(|i| i.clicked())
+        })
+        .inner;
+    ui.spacing_mut().interact_size.y = saved_h;
+    hit
+}
+
 /// A muted note under a tree row, indented past the caret and wrapped at
 /// the column's width: a row of `ui.horizontal` does not wrap, so a long
 /// sentence there was cut at the column's edge.
@@ -316,6 +372,12 @@ pub enum Tab {
     Find,
     Aggregate,
     Indexes,
+    /// The fields a sample has (FEAT-0209).
+    Schema,
+    /// A CouchDB database's views (FEAT-0213).
+    Views,
+    /// A CouchDB server's replications (FEAT-0214).
+    Replication,
     /// The CQL console of a Cassandra connection (FEAT-0174).
     Console,
 }
@@ -329,13 +391,46 @@ pub enum View {
     Json,
 }
 
+/// What a file dialog was opened for.
+enum FileFor {
+    /// A JSON Schema to write.
+    Schema(String),
+    /// A collection to write.
+    Export(ExportForm),
+    /// A file to read into this container.
+    Import(StoreKind, ContainerRef),
+}
+
 enum Popup {
     /// Delete one document.
-    Delete { doc: Document },
+    Delete {
+        doc: Document,
+    },
     /// Delete everything the filter matches; the count arrives first.
-    DeleteMany { filter: String, typed: String },
+    DeleteMany {
+        filter: String,
+        typed: String,
+    },
+    /// A read that scans a large table (FEAT-0215).
+    Scan(crate::runner::ScanAsk),
     /// A planned write's statement, shown before it runs.
     Review(Review),
+    /// New Index's form (FEAT-0207).
+    NewIndex(IndexForm),
+    /// What to export, and as what (FEAT-0210).
+    Export(ExportForm),
+    /// What to do with a file's documents (FEAT-0211).
+    Import(ImportForm),
+    /// Where a copy of the collection goes (FEAT-0212).
+    Copy(CopyForm),
+    /// Drop an index: its name is typed first.
+    DropIndex(DropAsk),
+    /// New View's and Edit View's form (FEAT-0213).
+    View(Box<ViewForm>),
+    DropView(ViewDrop),
+    /// New Replication (FEAT-0214).
+    Replicate(Box<ReplicationForm>),
+    StopReplication(ReplicationStop),
     /// A console statement that writes or changes the schema, shown
     /// before it runs; `need` is the name a typed confirmation asks for.
     ConsoleAsk {
@@ -385,13 +480,15 @@ pub struct NoSqlTool {
     pages: Vec<Option<Vec<u8>>>,
     /// The number of the page on screen, from 1.
     page_no: usize,
-    /// The filter and page size the walk started with: a page state
+    /// The query the walk started with: a page state
     /// belongs to its query, so Next and Previous keep reading that one
     /// even after the boxes are edited (Run starts a new walk).
-    walk: (String, i64),
+    walk: Query,
     /// The runner's write count last seen, to read the page again after a
     /// reviewed write.
     seen_written: u64,
+    /// Import… was pressed; asked for once the tab has been drawn.
+    wants_import: bool,
     /// The CQL console, made when its sub-tab is first drawn.
     console: Option<crate::cql_ui::CqlConsole>,
     /// The console's read: the statement and where each walked page
@@ -407,6 +504,12 @@ pub struct NoSqlTool {
     assistant: hs_ui::ai_assistant::AssistantPanel,
     /// The database column is shown (the toolbar's first item).
     show_tree: bool,
+    /// Find's results area shows the plan instead of the documents.
+    show_plan: bool,
+    schema: SchemaTab,
+    views: ViewsTab,
+    replications: ReplicationTab,
+    file_ask: hs_core::file_dialog::FileAsk<FileFor>,
     /// The Search tab, when the connection is an Elasticsearch cluster
     /// rather than a document store (docs/tools/elk.md §6).
     search: Option<SearchTab>,
@@ -467,8 +570,9 @@ impl NoSqlTool {
             cancel: None,
             pages: vec![None],
             page_no: 1,
-            walk: (String::new(), DEFAULT_LIMIT),
+            walk: Query::with_limit(DEFAULT_LIMIT),
             seen_written: 0,
+            wants_import: false,
             console: None,
             console_walk: String::new(),
             console_pages: vec![None],
@@ -476,6 +580,11 @@ impl NoSqlTool {
             cql_keyspace: String::new(),
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
             show_tree: true,
+            show_plan: false,
+            schema: SchemaTab::default(),
+            views: ViewsTab::default(),
+            replications: ReplicationTab::default(),
+            file_ask: Default::default(),
             search: None,
             health: crate::health::Board::default(),
             home: false,
@@ -654,10 +763,8 @@ impl NoSqlTool {
     fn query(&self) -> Query {
         if self.pages_by_state() {
             return Query {
-                filter: self.walk.0.clone(),
-                limit: self.walk.1,
                 page: self.pages.last().cloned().flatten(),
-                ..Default::default()
+                ..self.walk.clone()
             };
         }
         Query {
@@ -809,6 +916,7 @@ impl NoSqlTool {
     /// session is open.
     fn restore_view(&mut self, (editing, mut open_dbs): KeptView) {
         open_dbs.retain(|db| {
+            self.read_designs(db);
             self.send(Cmd::Containers {
                 database: db.clone(),
             })
@@ -838,6 +946,8 @@ impl NoSqlTool {
         self.allow_ask.cancel();
         self.editing = None;
         self.open_dbs.clear();
+        self.views = ViewsTab::default();
+        self.replications = ReplicationTab::default();
         // Dropping the Search tab stops its session: what it still has on
         // its way is dropped with it.
         self.search = None;
@@ -876,8 +986,14 @@ impl NoSqlTool {
         );
         self.conn_name = name;
         self.cql_keyspace = fields.database.trim().to_string();
-        self.session_user = fields.user.clone();
-        self.session_label = if fields.user.is_empty() {
+        // An access key is no user's name: the place alone.
+        let dynamo = fields.store_kind() == Some(StoreKind::Dynamo);
+        self.session_user = if dynamo {
+            String::new()
+        } else {
+            fields.user.clone()
+        };
+        self.session_label = if self.session_user.is_empty() {
             fields.place()
         } else {
             format!("{}@{}", fields.user, fields.place())
@@ -901,105 +1017,12 @@ impl NoSqlTool {
             );
             return;
         };
-        let lookup = {
-            let envs = s.environments.read().clone();
-            let env_id = env_id.clone();
-            move |v: &str| envs.substitute(v, env_id.as_deref(), &[])
-        };
-        let read_only_now = self.read_only();
-        let say = |e: ProfileError| match e {
-            ProfileError::VaultLocked => s.t("nosql-vault-locked"),
-            ProfileError::MissingVariables(v) => s
-                .i18n
-                .t_args("nosql-missing-vars", &[("names", &v.join(", "))]),
-            ProfileError::Secret(e) | ProfileError::Invalid(e) => e,
-            ProfileError::UnknownKind(k) => s.i18n.t_args("nosql-unknown-kind", &[("kind", &k)]),
-        };
-        // The tunnel, when the profile names one, moves the host to a local
-        // port before the driver ever sees it.
-        let tunnel_id = fields.tunnel_ssh.clone();
-        let opener: crate::store::Opening = match kind {
-            StoreKind::Mongo => {
-                let cfg = match fields.resolve_mongo(read_only_now, s.secrets.as_ref(), &lookup) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        self.waiting_for_vault = e == ProfileError::VaultLocked;
-                        self.conn_error = Some(say(e));
-                        return;
-                    }
-                };
-                let tunnel = (!tunnel_id.is_empty()).then(|| {
-                    s.tunnels
-                        .ensure_local_forward(&tunnel_id, &cfg.host, cfg.port)
-                });
-                Box::pin(async move {
-                    let mut cfg = cfg;
-                    if let Some(rx) = tunnel {
-                        let port = rx
-                            .await
-                            .map_err(|_| "the SSH tunnel stopped".to_string())?
-                            .map_err(|e| format!("SSH tunnel: {e}"))?;
-                        cfg.host = "127.0.0.1".into();
-                        cfg.port = port;
-                    }
-                    crate::mongo::MongoStore::connect(&cfg)
-                        .await
-                        .map(|s| Box::new(s) as Box<dyn DocStore>)
-                        .map_err(|e| e.to_string())
-                })
-            }
-            StoreKind::Couch => {
-                let cfg = match fields.resolve_couch(read_only_now, s.secrets.as_ref(), &lookup) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        self.waiting_for_vault = e == ProfileError::VaultLocked;
-                        self.conn_error = Some(say(e));
-                        return;
-                    }
-                };
-                Box::pin(async move {
-                    crate::couch::CouchStore::connect(&cfg)
-                        .await
-                        .map(|s| Box::new(s) as Box<dyn DocStore>)
-                        .map_err(|e| e.to_string())
-                })
-            }
-            StoreKind::Qdrant => {
-                let cfg = match fields.resolve_qdrant(read_only_now, s.secrets.as_ref(), &lookup) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        self.waiting_for_vault = e == ProfileError::VaultLocked;
-                        self.conn_error = Some(say(e));
-                        return;
-                    }
-                };
-                Box::pin(async move {
-                    crate::qdrant::QdrantStore::connect(&cfg)
-                        .await
-                        .map(|s| Box::new(s) as Box<dyn DocStore>)
-                        .map_err(|e| e.to_string())
-                })
-            }
-            // No SSH tunnel for this store (nosql.md, Cassandra): the
-            // driver reaches every node it discovers. The session, and
-            // its TLS configuration with the CA file, are built inside
-            // the future, on the runtime.
-            StoreKind::Cassandra => {
-                let cfg = match fields.resolve_cassandra(read_only_now, s.secrets.as_ref(), &lookup)
-                {
-                    Ok(c) => c,
-                    Err(e) => {
-                        self.waiting_for_vault = e == ProfileError::VaultLocked;
-                        self.conn_error = Some(say(e));
-                        return;
-                    }
-                };
-                Box::pin(async move {
-                    crate::cassandra::CassandraStore::connect(&cfg)
-                        .await
-                        .map(|s| Box::new(s) as Box<dyn DocStore>)
-                        .map_err(|e| e.to_string())
-                })
+        let opener = match crate::open::opening(s, &fields, kind, self.read_only(), env_id) {
+            Ok(o) => o,
+            Err(e) => {
+                self.waiting_for_vault = e == ProfileError::VaultLocked;
+                self.conn_error = Some(crate::open::words(s, e));
+                return;
             }
         };
         tracing::info!("nosql: connecting {} ({})", self.conn_name, fields.kind);
@@ -1019,7 +1042,12 @@ impl NoSqlTool {
     fn run_find(&mut self) {
         self.pages = vec![None];
         self.page_no = 1;
-        self.walk = (self.state.filter.clone(), self.page_limit());
+        self.walk = Query {
+            filter: self.state.filter.clone(),
+            projection: self.state.projection.clone(),
+            sort: self.state.sort.clone(),
+            ..Query::with_limit(self.page_limit())
+        };
         self.find_page();
     }
 
@@ -1048,12 +1076,29 @@ impl NoSqlTool {
         self.state.database = Some(db);
         self.state.container = Some(name);
         self.state.skip = 0;
+        // A plan is of one container's query.
+        self.show_plan = false;
+        let mut sh = self.shared.lock();
+        sh.explain = Load::Idle;
+        sh.explain_of = None;
+    }
+
+    /// Ask the server how it runs the query on screen.
+    fn explain(&mut self) {
+        if let Some(c) = self.container() {
+            self.show_plan = true;
+            self.send(Cmd::Explain {
+                container: c,
+                query: self.query(),
+            });
+        }
     }
 
     /// Read the page on screen (again).
     fn find_page(&mut self) {
         if let Some(c) = self.container() {
             self.editing = None;
+            self.show_plan = false;
             self.send(Cmd::Find {
                 container: c,
                 query: self.query(),
@@ -1303,6 +1348,46 @@ impl Tool for NoSqlTool {
             c("nosql.cancel", "NoSQL: Cancel the Read"),
             c("nosql.cql", "NoSQL: Open the CQL Console"),
             CommandDescriptor {
+                shortcut_action: Some("nosql.new_index".into()),
+                ..c("nosql.new_index", "NoSQL: New Index")
+            },
+            CommandDescriptor {
+                shortcut_action: Some("nosql.views".into()),
+                ..c("nosql.views", "NoSQL: Open the CouchDB Views")
+            },
+            CommandDescriptor {
+                shortcut_action: Some("nosql.new_view".into()),
+                ..c("nosql.new_view", "NoSQL: New CouchDB View")
+            },
+            CommandDescriptor {
+                shortcut_action: Some("nosql.replication".into()),
+                ..c("nosql.replication", "NoSQL: Open the CouchDB Replications")
+            },
+            CommandDescriptor {
+                shortcut_action: Some("nosql.new_replication".into()),
+                ..c("nosql.new_replication", "NoSQL: New CouchDB Replication")
+            },
+            CommandDescriptor {
+                shortcut_action: Some("nosql.explain".into()),
+                ..c("nosql.explain", "NoSQL: Explain the Query")
+            },
+            CommandDescriptor {
+                shortcut_action: Some("nosql.export".into()),
+                ..c("nosql.export", "NoSQL: Export the Collection")
+            },
+            CommandDescriptor {
+                shortcut_action: Some("nosql.import".into()),
+                ..c("nosql.import", "NoSQL: Import Into the Collection")
+            },
+            CommandDescriptor {
+                shortcut_action: Some("nosql.copy".into()),
+                ..c("nosql.copy", "NoSQL: Copy the Collection To…")
+            },
+            CommandDescriptor {
+                shortcut_action: Some("nosql.schema".into()),
+                ..c("nosql.schema", "NoSQL: Read the Schema From a Sample")
+            },
+            CommandDescriptor {
                 id: "nosql.run".into(),
                 title: "NoSQL: Run the CQL Statement".into(),
                 shortcut_action: Some("run".into()),
@@ -1370,6 +1455,62 @@ impl Tool for NoSqlTool {
             }
             "nosql.cql" if self.kind == Some(StoreKind::Cassandra) => {
                 self.state.tab = Tab::Console;
+                true
+            }
+            "nosql.explain" if self.kind.is_some_and(StoreKind::has_explain) => {
+                self.state.tab = Tab::Find;
+                self.explain();
+                true
+            }
+            "nosql.export" if self.container().is_some() => {
+                self.ask_export();
+                true
+            }
+            "nosql.import" if self.kind.is_some_and(StoreKind::has_import) => {
+                self.ask_import(cx);
+                true
+            }
+            "nosql.copy" if self.kind.is_some_and(StoreKind::has_import) => {
+                self.ask_copy();
+                true
+            }
+            "nosql.schema" if self.kind.is_some() => {
+                self.state.tab = Tab::Schema;
+                true
+            }
+            "nosql.views" if self.kind == Some(StoreKind::Couch) => {
+                self.state.tab = Tab::Views;
+                true
+            }
+            "nosql.replication" if self.kind == Some(StoreKind::Couch) => {
+                self.state.tab = Tab::Replication;
+                true
+            }
+            "nosql.new_replication" if self.kind == Some(StoreKind::Couch) => {
+                if let Some(why) = self.refusal_text(cx.services) {
+                    cx.toast(ToastLevel::Error, why);
+                } else {
+                    self.state.tab = Tab::Replication;
+                    self.new_replication(cx.services);
+                }
+                true
+            }
+            "nosql.new_view" if self.kind == Some(StoreKind::Couch) => {
+                if let Some(why) = self.refusal_text(cx.services) {
+                    cx.toast(ToastLevel::Error, why);
+                } else {
+                    self.state.tab = Tab::Views;
+                    self.new_view(cx.services);
+                }
+                true
+            }
+            "nosql.new_index" if self.kind.is_some_and(|k| k.edits_indexes()) => {
+                if let Some(why) = self.refusal_text(cx.services) {
+                    cx.toast(ToastLevel::Error, why);
+                } else {
+                    self.state.tab = Tab::Indexes;
+                    self.new_index();
+                }
                 true
             }
             "nosql.count" => {
@@ -1616,18 +1757,27 @@ impl Tool for NoSqlTool {
             (Tab::Find, ph::MAGNIFYING_GLASS, "nosql-tab-find"),
             (Tab::Aggregate, ph::FUNNEL, "nosql-tab-aggregate"),
             (Tab::Indexes, ph::LIST_BULLETS, "nosql-tab-indexes"),
+            (Tab::Schema, ph::BLUEPRINT, "nosql-tab-schema"),
+            (Tab::Views, ph::EYE, "nosql-tab-views"),
+            (
+                Tab::Replication,
+                ph::ARROWS_LEFT_RIGHT,
+                "nosql-tab-replication",
+            ),
             (Tab::Console, ph::TERMINAL_WINDOW, "nosql-tab-cql"),
         ] {
-            // The console is Cassandra's alone.
-            if tab == Tab::Console && !cql {
+            // The console is Cassandra's alone, views and replication
+            // CouchDB's.
+            if tab == Tab::Console && !cql
+                || matches!(tab, Tab::Views | Tab::Replication)
+                    && self.kind != Some(StoreKind::Couch)
+            {
                 continue;
             }
             if hs_ui::toolbar::tab(ui, &theme, self.state.tab == tab, icon, &s.t(key)).clicked() {
                 self.state.tab = tab;
-                if tab == Tab::Indexes
-                    && let Some(c) = self.container()
-                {
-                    self.send(Cmd::Indexes { container: c });
+                if tab == Tab::Indexes {
+                    self.read_indexes();
                 }
             }
         }
@@ -1879,6 +2029,11 @@ impl NoSqlTool {
             }
             Some(Status::Ready { .. }) => {}
         }
+        self.write_picked(cx);
+        self.take_imported();
+        if std::mem::take(&mut self.wants_import) {
+            self.ask_import(cx);
+        }
         self.dialogs(ui, cx);
         // The database column is a resizable panel that hides from the
         // toolbar's first item (owner, 2026-11-07).
@@ -1925,10 +2080,15 @@ impl NoSqlTool {
                 Tab::Find => self.find_tab(ui, &theme, cx),
                 Tab::Aggregate => self.aggregate_tab(ui, &theme, cx),
                 Tab::Indexes => self.indexes_tab(ui, &theme, s),
+                Tab::Schema => self.schema_tab(ui, &theme, cx),
+                Tab::Views if self.kind == Some(StoreKind::Couch) => self.views_tab(ui, &theme, s),
                 Tab::Console if self.kind == Some(StoreKind::Cassandra) => {
                     self.console_tab(ui, &theme, cx)
                 }
-                Tab::Console => self.find_tab(ui, &theme, cx),
+                Tab::Replication if self.kind == Some(StoreKind::Couch) => {
+                    self.replication_tab(ui, &theme, s)
+                }
+                Tab::Views | Tab::Replication | Tab::Console => self.find_tab(ui, &theme, cx),
             }
         });
     }
@@ -1938,6 +2098,10 @@ impl NoSqlTool {
     /// the session uses (nothing when it uses none). With its item kind
     /// and glyph.
     fn breadcrumb(&self) -> Option<(String, &'static str, &'static str)> {
+        // Replications are the server's, not the open database's.
+        if self.state.tab == Tab::Replication && self.kind == Some(StoreKind::Couch) {
+            return None;
+        }
         if self.state.tab == Tab::Console && self.kind == Some(StoreKind::Cassandra) {
             return (!self.cql_keyspace.is_empty())
                 .then(|| (self.cql_keyspace.clone(), "database", ph::DATABASE));
@@ -2217,6 +2381,7 @@ impl NoSqlTool {
         };
         let mut open_db: Option<String> = None;
         let mut pick: Option<(String, String)> = None;
+        let mut pick_view: Option<(ViewRef, bool)> = None;
         let cql_kind = self.kind == Some(StoreKind::Cassandra);
         egui::ScrollArea::vertical()
             .id_salt("nosql-tree")
@@ -2270,8 +2435,13 @@ impl NoSqlTool {
                     }
                     match containers.get(db) {
                         Some(Load::Ready(list)) => {
+                            // A view on screen is the selected row, not the
+                            // documents it is of.
+                            let on_view = self.state.tab == Tab::Views
+                                && self.views.picked.as_ref().is_some_and(|v| v.db == *db);
                             for c in list {
-                                let selected = self.state.database.as_deref() == Some(db.as_str())
+                                let selected = !on_view
+                                    && self.state.database.as_deref() == Some(db.as_str())
                                     && self.state.container.as_deref() == Some(c.name.as_str());
                                 // The row is the name button's height before
                                 // it opens, so the picture shares its middle
@@ -2332,6 +2502,13 @@ impl NoSqlTool {
                             if list.is_empty() {
                                 tree_note(ui, theme, &s.t("nosql-no-containers"));
                             }
+                            for (view, has_reduce) in self.known_views(db) {
+                                let on = self.state.tab == Tab::Views
+                                    && self.views.picked.as_ref() == Some(&view);
+                                if view_row(ui, material, on, &view) {
+                                    pick_view = Some((view, has_reduce));
+                                }
+                            }
                         }
                         Some(Load::Failed(e)) => tree_note(ui, theme, &load_error(s, e)),
                         _ => {
@@ -2349,13 +2526,21 @@ impl NoSqlTool {
             } else {
                 self.open_dbs.insert(db.clone());
                 if !containers.contains_key(&db) {
+                    self.read_designs(&db);
                     self.send(Cmd::Containers { database: db });
                 }
             }
         }
         if let Some((db, name)) = pick {
             self.pick_container(db, name);
+            // The documents were asked for, not the view beside them.
+            if self.state.tab == Tab::Views {
+                self.state.tab = Tab::Find;
+            }
             self.run_find();
+        }
+        if let Some((view, has_reduce)) = pick_view {
+            self.pick_view(view, has_reduce);
         }
     }
 
@@ -2422,10 +2607,30 @@ impl NoSqlTool {
                 self.run_find();
             }
             let cql = self.kind == Some(StoreKind::Cassandra);
+            let explains = self.kind.is_none_or(StoreKind::has_explain);
+            let explain = ui.add_enabled(explains, |ui: &mut egui::Ui| {
+                hs_ui::toolbar::btn(ui, theme, ph::GRAPH, &s.t("nosql-explain"))
+            });
+            let explain = if explains {
+                let keys = s
+                    .shortcuts
+                    .read()
+                    .get_in("nosql", "nosql.explain")
+                    .map(|k| k.display())
+                    .unwrap_or_default();
+                explain.tip(s.i18n.t_args("nosql-explain-tip", &[("key", &keys)]))
+            } else {
+                explain.tip_disabled(s.t("nosql-no-explain"))
+            };
+            if explain.clicked() {
+                self.explain();
+            }
             let count_btn = hs_ui::toolbar::btn(ui, theme, ph::HASH, &s.t("nosql-count"));
             // COUNT(*) reads the whole table (nosql.md, *Cassandra*).
             let count_btn = if cql {
                 count_btn.tip(s.t("nosql-cql-count-tip"))
+            } else if self.kind == Some(StoreKind::Dynamo) {
+                count_btn.tip(s.t("nosql-dynamo-count-tip"))
             } else {
                 count_btn
             };
@@ -2492,6 +2697,8 @@ impl NoSqlTool {
             }
             let new_label = if cql {
                 s.t("nosql-cql-new-row")
+            } else if self.kind == Some(StoreKind::Dynamo) {
+                s.t("nosql-dynamo-new-item")
             } else {
                 s.t("nosql-new-document")
             };
@@ -2502,6 +2709,35 @@ impl NoSqlTool {
                 ));
                 self.inserting = true;
             }
+            if hs_ui::toolbar::btn(ui, theme, ph::EXPORT, &s.t("nosql-export"))
+                .tip(s.t("nosql-export-tip"))
+                .clicked()
+            {
+                self.ask_export();
+            }
+            let takes = self.kind.is_none_or(StoreKind::has_import);
+            let import = ui.add_enabled(takes, |ui: &mut egui::Ui| {
+                hs_ui::toolbar::btn(ui, theme, ph::DOWNLOAD_SIMPLE, &s.t("nosql-import"))
+            });
+            let import = if takes {
+                import.tip(s.t("nosql-import-tip"))
+            } else {
+                import.tip_disabled(s.t("nosql-no-import"))
+            };
+            if import.clicked() {
+                self.wants_import = true;
+            }
+            let copy = ui.add_enabled(takes, |ui: &mut egui::Ui| {
+                hs_ui::toolbar::btn(ui, theme, ph::COPY, &s.t("nosql-copy"))
+            });
+            let copy = if takes {
+                copy.tip(s.t("nosql-copy-tip"))
+            } else {
+                copy.tip_disabled(s.t("nosql-no-copy"))
+            };
+            if copy.clicked() {
+                self.ask_copy();
+            }
             // Not offered for Cassandra, and drawn disabled with the reason
             // (nosql.md, *Cassandra*).
             let bulk = self.kind.is_none_or(StoreKind::has_delete_matching);
@@ -2511,7 +2747,11 @@ impl NoSqlTool {
             let delete_matching = if bulk {
                 delete_matching
             } else {
-                delete_matching.tip_disabled(s.t("nosql-cql-no-delete-matching"))
+                delete_matching.tip_disabled(s.t(if self.kind == Some(StoreKind::Dynamo) {
+                    "nosql-dynamo-no-delete-matching"
+                } else {
+                    "nosql-cql-no-delete-matching"
+                }))
             };
             if delete_matching.clicked() {
                 self.popup = Some(Popup::DeleteMany {
@@ -2546,15 +2786,21 @@ impl NoSqlTool {
                 sh.find_error.clone(),
             )
         };
+        let explain = self.shared.lock().explain.clone();
+        let explaining = matches!(explain, Load::Loading);
+        // A plan is of Find's query; Aggregate shares only the documents.
+        let has_plan = self.state.tab == Tab::Find && !matches!(explain, Load::Idle);
+        let planning = has_plan && self.show_plan;
         // Cassandra speaks of rows; the other stores of documents.
         let cql = self.kind == Some(StoreKind::Cassandra);
+        let dynamo = self.kind == Some(StoreKind::Dynamo);
         if run_id != self.seen_run {
             self.seen_run = run_id;
             self.table = TableState::default();
         }
         // The open document sits in a resizable column on the right, so
         // the results keep the pane's full height (owner, 2026-11-07).
-        if self.editing.is_some() {
+        if self.editing.is_some() && !planning {
             egui::Panel::right(ui.id().with("nosql-doc-column"))
                 .resizable(true)
                 .default_size(420.0)
@@ -2567,13 +2813,19 @@ impl NoSqlTool {
                 (View::Tree, ph::TREE_STRUCTURE, "nosql-view-tree"),
                 (View::Json, ph::BRACKETS_CURLY, "nosql-view-json"),
             ] {
-                if hs_ui::toolbar::tab(ui, theme, self.state.view == view, icon, &s.t(key))
-                    .clicked()
-                {
+                let on = self.state.view == view && !planning;
+                if hs_ui::toolbar::tab(ui, theme, on, icon, &s.t(key)).clicked() {
                     self.state.view = view;
+                    self.show_plan = false;
                 }
             }
-            if finding || counting {
+            if has_plan
+                && hs_ui::toolbar::tab(ui, theme, planning, ph::GRAPH, &s.t("nosql-view-plan"))
+                    .clicked()
+            {
+                self.show_plan = true;
+            }
+            if finding || counting || explaining {
                 ui.spinner();
                 if hs_ui::toolbar::btn(ui, theme, ph::X, &s.t("cancel"))
                     .tip(s.t("nosql-cancel-tip"))
@@ -2583,10 +2835,12 @@ impl NoSqlTool {
                     c.cancel();
                 }
             }
-            if let Some(sum) = &summary {
+            if let Some(sum) = summary.as_ref().filter(|_| !planning) {
                 let text = s.i18n.t_args(
                     if cql {
                         "nosql-cql-summary"
+                    } else if dynamo {
+                        "nosql-dynamo-summary"
                     } else {
                         "nosql-summary"
                     },
@@ -2598,6 +2852,27 @@ impl NoSqlTool {
                 // The result strip is a header, so its words are body
                 // size rather than small print (owner's report, CR-0028).
                 ui.label(egui::RichText::new(text).color(theme.text_muted));
+                if let Some(how) = &sum.how {
+                    let key = match (how.scan, &how.index) {
+                        (true, _) => "nosql-dynamo-scan",
+                        (false, Some(_)) => "nosql-dynamo-query-on",
+                        (false, None) => "nosql-dynamo-query",
+                    };
+                    let text = s.i18n.t_args(
+                        key,
+                        &[
+                            ("index", how.index.as_deref().unwrap_or_default()),
+                            ("units", &how.units.to_string()),
+                        ],
+                    );
+                    let colour = if how.scan {
+                        theme.warning
+                    } else {
+                        theme.text_muted
+                    };
+                    ui.label(egui::RichText::new(text).color(colour))
+                        .tip(s.t("nosql-dynamo-units-tip"));
+                }
                 if sum.more {
                     ui.label(egui::RichText::new(s.t("nosql-more")).color(theme.warning));
                 }
@@ -2610,6 +2885,16 @@ impl NoSqlTool {
             }
         });
         ui.add_space(form::PANE_GAP);
+        if planning {
+            match &explain {
+                Load::Ready(e) => crate::plan_ui::show(ui, theme, s, e),
+                Load::Failed(e) => {
+                    form::note(ui, theme, ph::WARNING, &hs_core::fmt::sentence(e));
+                }
+                _ => form::hint(ui, theme, &s.t("nosql-explaining")),
+            }
+            return;
+        }
         // The error state: the store's sentence in the pane, not an empty
         // list (and for a filter that needs ALLOW FILTERING, why the pane
         // does not add it).
@@ -2628,6 +2913,8 @@ impl NoSqlTool {
                 theme,
                 &s.t(if cql {
                     "nosql-cql-no-rows"
+                } else if dynamo {
+                    "nosql-dynamo-no-items"
                 } else {
                     "nosql-no-documents"
                 }),
@@ -2749,6 +3036,8 @@ impl NoSqlTool {
             let title = if self.inserting {
                 if self.kind == Some(StoreKind::Cassandra) {
                     s.t("nosql-cql-new-row")
+                } else if self.kind == Some(StoreKind::Dynamo) {
+                    s.t("nosql-dynamo-new-item")
                 } else {
                     s.t("nosql-new-document")
                 }
@@ -2756,7 +3045,12 @@ impl NoSqlTool {
                 doc.id.clone()
             };
             ui.label(egui::RichText::new(title).strong());
-            if let Some(rev) = &doc.rev {
+            // DynamoDB's is the whole item as it was read.
+            if let Some(rev) = doc
+                .rev
+                .as_ref()
+                .filter(|_| self.kind != Some(StoreKind::Dynamo))
+            {
                 ui.label(egui::RichText::new(rev).small().color(theme.text_muted));
             }
         });
@@ -2896,13 +3190,483 @@ impl NoSqlTool {
         self.results(ui, theme, cx);
     }
 
+    /// A session of its own for a Job, on this tab's profile.
+    fn second_session(&self, s: &Services) -> Result<crate::store::Opening, String> {
+        let (Some(id), Some(kind)) = (&self.state.conn_id, self.kind) else {
+            return Err(s.t("nosql-no-profile"));
+        };
+        let profile = s.connections.read().by_id(id).cloned();
+        let Some(profile) = profile else {
+            return Err(s.t("nosql-no-profile"));
+        };
+        let fields = NoSqlFields::from_table(&profile.kind, &profile.fields);
+        crate::open::opening(s, &fields, kind, self.read_only(), profile.environment)
+            .map_err(|e| crate::open::words(s, e))
+    }
+
+    fn schema_tab(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
+        let s = cx.services;
+        let (Some(c), Some(kind)) = (self.container(), self.kind) else {
+            form::note(ui, theme, ph::TABLE, &s.t(tree_words(self.kind).pick));
+            return;
+        };
+        match self.schema.show(ui, theme, s, kind, &c) {
+            Some(Ask::Read) => self.read_schema(s, &c),
+            Some(Ask::Export(sampled)) => {
+                let text = flatten::pretty(&sampled.schema.json_schema(&c.name));
+                let name = format!("{}.schema.json", c.name);
+                self.file_ask.ask(FileFor::Schema(text), || {
+                    hs_core::file_dialog::Dialog::new()
+                        .set_file_name(name)
+                        .add_filter("JSON", &["json"])
+                        .save_file()
+                });
+            }
+            None => {}
+        }
+    }
+
+    /// Ask for a CouchDB database's design documents.
+    fn read_designs(&self, db: &str) {
+        if self.kind == Some(StoreKind::Couch)
+            && self.send(Cmd::Couch(CouchCmd::Designs { db: db.into() }))
+        {
+            let mut sh = self.shared.lock();
+            sh.couch.designs.insert(db.into(), Load::Loading);
+        }
+    }
+
+    /// The views the tree lists under a database, and whether each reduces.
+    fn known_views(&self, db: &str) -> Vec<(ViewRef, bool)> {
+        let sh = self.shared.lock();
+        let designs = sh.couch.designs.get(db).and_then(Load::ready);
+        designs
+            .into_iter()
+            .flatten()
+            .flat_map(|d| {
+                d.views.iter().map(|v| {
+                    let view = ViewRef {
+                        db: db.into(),
+                        design: d.name.clone(),
+                        view: v.name.clone(),
+                    };
+                    (view, !v.reduce.is_empty())
+                })
+            })
+            .collect()
+    }
+
+    /// Open a view in the Views tab, on the database it is of.
+    fn pick_view(&mut self, view: ViewRef, has_reduce: bool) {
+        if self.state.database.as_deref() != Some(view.db.as_str()) {
+            self.pick_container(view.db.clone(), view.db.clone());
+            self.run_find();
+        }
+        self.state.tab = Tab::Views;
+        let cmd = self.views.pick(view, has_reduce);
+        self.ask_couch(cmd);
+    }
+
+    /// Send, and show that it is on its way before the session has it.
+    fn ask_couch(&mut self, cmd: CouchCmd) {
+        let asked = cmd.clone();
+        if !self.send(Cmd::Couch(cmd)) {
+            return;
+        }
+        let mut sh = self.shared.lock();
+        match asked {
+            CouchCmd::Query { view, .. } => {
+                sh.couch.page = Load::Loading;
+                sh.couch.page_of = Some(view);
+            }
+            CouchCmd::Doc { .. } => sh.couch.doc = Load::Loading,
+            CouchCmd::Designs { db } => {
+                sh.couch.designs.insert(db, Load::Loading);
+            }
+            CouchCmd::SaveDesign { .. } => sh.couch.saving = true,
+            CouchCmd::Replicate(_) => sh.couch.starting = true,
+            CouchCmd::Replications | CouchCmd::StopReplication { .. } => {}
+        }
+    }
+
+    fn views_tab(&mut self, ui: &mut egui::Ui, theme: &Theme, s: &Services) {
+        let Some(db) = self.state.database.clone() else {
+            form::note(ui, theme, ph::EYE, &s.t(tree_words(self.kind).pick));
+            return;
+        };
+        if !self.shared.lock().couch.designs.contains_key(&db) {
+            self.read_designs(&db);
+        }
+        let refusal = self.refusal_text(s);
+        let shared = self.shared.clone();
+        let ask = {
+            let sh = shared.lock();
+            self.views
+                .show(ui, theme, s, &sh.couch, &db, refusal.as_deref())
+        };
+        match ask {
+            Some(views_ui::Ask::Send(cmd)) => self.ask_couch(cmd),
+            Some(views_ui::Ask::Cancel) => {
+                if let Some(c) = &self.cancel {
+                    c.cancel();
+                }
+            }
+            Some(views_ui::Ask::New) => self.new_view(s),
+            Some(views_ui::Ask::Edit(design, view)) => {
+                self.clear_view_answer();
+                self.popup = Some(Popup::View(Box::new(ViewForm::edit(s, db, design, view))));
+            }
+            Some(views_ui::Ask::Delete(design, view)) => {
+                self.popup = Some(Popup::DropView(ViewDrop { db, design, view }));
+            }
+            None => {}
+        }
+    }
+
+    fn replication_tab(&mut self, ui: &mut egui::Ui, theme: &Theme, s: &Services) {
+        let refusal = self.refusal_text(s);
+        let shared = self.shared.clone();
+        let ask = {
+            let sh = shared.lock();
+            self.replications
+                .show(ui, theme, s, &sh.couch, refusal.as_deref())
+        };
+        match ask {
+            Some(replication_ui::Ask::Send(cmd)) => self.ask_couch(cmd),
+            Some(replication_ui::Ask::New) => self.new_replication(s),
+            Some(replication_ui::Ask::Stop(r)) => {
+                self.popup = Some(Popup::StopReplication(ReplicationStop(r)));
+            }
+            None => {}
+        }
+    }
+
+    fn new_replication(&mut self, s: &Services) {
+        let Some(id) = self.state.conn_id.clone() else {
+            return;
+        };
+        let databases = {
+            let mut sh = self.shared.lock();
+            // What a dialog closed before its answer left behind.
+            sh.couch.started = false;
+            sh.couch.start_error = None;
+            sh.databases.ready().cloned().unwrap_or_default()
+        };
+        let open = self.state.database.clone();
+        let form = ReplicationForm::new(s, id, databases, open);
+        self.popup = Some(Popup::Replicate(Box::new(form)));
+    }
+
+    /// New View on the open database, in the design document being looked at.
+    fn new_view(&mut self, s: &Services) {
+        let Some(db) = self.state.database.clone() else {
+            return;
+        };
+        self.clear_view_answer();
+        let picked = self.views.picked.as_ref().filter(|p| p.db == db);
+        let design = picked.map(|p| p.design.clone()).unwrap_or_default();
+        self.popup = Some(Popup::View(Box::new(ViewForm::new(s, db, design))));
+    }
+
+    /// Forget what a dialog closed before its answer left behind.
+    fn clear_view_answer(&mut self) {
+        let mut sh = self.shared.lock();
+        sh.couch.saved = false;
+        sh.couch.save_error = None;
+    }
+
+    fn read_schema(&mut self, s: &Services, c: &ContainerRef) {
+        let ask = (c.clone(), self.schema.size, self.schema.random);
+        let open = self.second_session(s);
+        let slot = self.schema.slot(c);
+        match open {
+            Ok(open) => {
+                slot.job = Some(crate::sample::spawn(
+                    &s.jobs,
+                    s.i18n.t_args("nosql-schema-job", &[("name", &c.display())]),
+                    s.t("nosql-cancelled"),
+                    open,
+                    ask,
+                    slot.load.clone(),
+                ));
+            }
+            Err(e) => *slot.load.lock() = Load::Failed(e),
+        }
+    }
+
+    /// How many documents the tree says a container has.
+    fn known_count(&self, c: &ContainerRef) -> Option<u64> {
+        let sh = self.shared.lock();
+        let list = sh.containers.get(&c.database)?.ready()?;
+        list.iter().find(|i| i.name == c.name)?.count
+    }
+
+    /// Export…: the container on screen, or what its filter matches.
+    fn ask_export(&mut self) {
+        if let (Some(c), Some(kind)) = (self.container(), self.kind) {
+            self.popup = Some(Popup::Export(ExportForm::new(kind, c, self.query())));
+        }
+    }
+
+    fn export(&mut self, cx: &mut ToolContext, form: ExportForm, path: std::path::PathBuf) {
+        let s = cx.services;
+        let open = match self.second_session(s) {
+            Ok(open) => open,
+            Err(e) => return cx.toast(ToastLevel::Error, e),
+        };
+        let c = form.container.clone();
+        // The tree's count is what a bar can be drawn against.
+        let total = form.is_whole().then(|| self.known_count(&c)).flatten();
+        let (i18n, shared) = (s.i18n.clone(), self.shared.clone());
+        let title = s.i18n.t_args("nosql-export-job", &[("name", &c.display())]);
+        s.jobs.spawn(title, "nosql", move |h| async move {
+            let mut store = open.await?;
+            let to = (path.as_path(), form.format);
+            let r = crate::transfer::export(store.as_mut(), &c, &form.query(), to, total, &h).await;
+            let shown = path.display().to_string();
+            let (ok, text, end) = match r {
+                Ok(o) => {
+                    let key = if o.stopped {
+                        "nosql-export-stopped"
+                    } else {
+                        "nosql-export-done"
+                    };
+                    let args = [("n", o.done.to_string()), ("path", shown)];
+                    let args: Vec<(&str, &str)> =
+                        args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                    let text = i18n.t_args(key, &args);
+                    let end = if o.stopped { Err(text.clone()) } else { Ok(()) };
+                    (true, text, end)
+                }
+                Err(e) => {
+                    let text = i18n.t_args("nosql-export-failed", &[("why", &e)]);
+                    (false, text.clone(), Err(text))
+                }
+            };
+            shared.lock().messages.push((ok, text));
+            end
+        });
+    }
+
+    /// Import…: a file first, then what to do with it. Refused before
+    /// anything is picked where a write would be.
+    fn ask_import(&mut self, cx: &mut ToolContext) {
+        if let Some(why) = self.refusal_text(cx.services) {
+            return cx.toast(ToastLevel::Error, why);
+        }
+        let (Some(c), Some(kind)) = (self.container(), self.kind) else {
+            return;
+        };
+        let words = cx.services.t("nosql-import-files");
+        self.file_ask.ask(FileFor::Import(kind, c), || {
+            hs_core::file_dialog::Dialog::new()
+                .add_filter(words, &["json", "jsonl", "ndjson", "csv", "tsv"])
+                .pick_file()
+        });
+    }
+
+    fn import(&mut self, cx: &mut ToolContext, form: &ImportForm) {
+        let s = cx.services;
+        // The environment may have been locked again since the file was
+        // picked; a dry run writes nothing.
+        let Some(ask) = form.import() else { return };
+        if !ask.dry_run
+            && let Some(why) = self.refusal_text(s)
+        {
+            return cx.toast(ToastLevel::Error, why);
+        }
+        let open = match self.second_session(s) {
+            Ok(open) => open,
+            Err(e) => return cx.toast(ToastLevel::Error, e),
+        };
+        let (c, new) = (form.target(), form.is_new_target());
+        let (i18n, shared) = (s.i18n.clone(), self.shared.clone());
+        let title = s.i18n.t_args("nosql-import-job", &[("name", &c.display())]);
+        s.jobs.spawn(title, "nosql", move |h| async move {
+            let run = async {
+                let mut store = open.await?;
+                if new && !ask.dry_run {
+                    let made = store.make_container(&c).await;
+                    made.map_err(|e| e.to_string())?;
+                }
+                crate::transfer::import(store.as_mut(), &c, &ask, &h).await
+            };
+            let r = run.await;
+            let mut sh = shared.lock();
+            // A failure may have come after whole batches were written.
+            sh.imported = (!ask.dry_run).then_some(new);
+            let (ok, text) = match r {
+                Ok(o) => {
+                    for bad in &o.bad {
+                        h.log(format!("{}: {}", bad.row, bad.why));
+                    }
+                    let key = match (ask.dry_run, o.stopped) {
+                        (true, _) => "nosql-import-checked",
+                        (_, true) => "nosql-import-stopped",
+                        _ => "nosql-import-done",
+                    };
+                    let (n, name) = (o.done.to_string(), c.display());
+                    let mut text = i18n.t_args(key, &[("n", &n), ("name", &name)]);
+                    if let Some(first) = o.bad.first() {
+                        let (n, row) = (o.failed.to_string(), first.row.to_string());
+                        let args = [("n", n.as_str()), ("row", &row), ("why", &first.why)];
+                        text = format!("{text} {}", i18n.t_args("nosql-import-left", &args));
+                    }
+                    (o.failed == 0 && !o.stopped, text)
+                }
+                Err(e) => (false, i18n.t_args("nosql-import-failed", &[("why", &e)])),
+            };
+            sh.messages.push((ok, text.clone()));
+            if ok { Ok(()) } else { Err(text) }
+        });
+    }
+
+    /// Copy To…: a new form, or the one of the copy that stopped here.
+    fn ask_copy(&mut self) {
+        let (Some(c), Some(conn)) = (self.container(), self.state.conn_id.clone()) else {
+            return;
+        };
+        let sh = self.shared.lock();
+        let left = sh.copy_left.clone();
+        let left = left.filter(|f| f.is_from(&conn, &c));
+        let form = left.unwrap_or_else(|| {
+            let docs: Vec<_> = sh.docs.iter().take(50).map(|d| d.json.clone()).collect();
+            let databases = sh.databases.ready().cloned().unwrap_or_default();
+            CopyForm::new(c, conn, databases, flatten::columns(&docs))
+        });
+        drop(sh);
+        self.popup = Some(Popup::Copy(form));
+    }
+
+    fn copy(&mut self, cx: &mut ToolContext, form: CopyForm) {
+        let s = cx.services;
+        // The connection or its environment may have changed since the
+        // form was drawn.
+        let to = form.profile(s);
+        let to = to.and_then(|p| Some((crate::copy_ui::kind_of(&p)?, p)));
+        let (None, Some((to_kind, profile))) = (form.problem(s), to) else {
+            self.popup = Some(Popup::Copy(form));
+            return;
+        };
+        let fields = NoSqlFields::from_table(&profile.kind, &profile.fields);
+        let opened = crate::open::opening(s, &fields, to_kind, false, profile.environment)
+            .map_err(|e| crate::open::words(s, e));
+        let (from, to) = match (self.second_session(s), opened) {
+            (Ok(from), Ok(to)) => (from, to),
+            (Err(e), _) | (_, Err(e)) => return cx.toast(ToastLevel::Error, e),
+        };
+        let ask = crate::copy::CopyAsk {
+            from: form.container.clone(),
+            to: form.target(to_kind),
+            to_kind,
+            changes: form.changes(),
+            mode: form.mode(),
+            after: form.after(to_kind),
+            total: self.known_count(&form.container),
+        };
+        self.shared.lock().copy_left = None;
+        let (i18n, shared) = (s.i18n.clone(), self.shared.clone());
+        let name = format!("{} · {}", profile.name, ask.to.display());
+        let title = s.i18n.t_args("nosql-copy-job", &[("name", &name)]);
+        s.jobs.spawn(title, "nosql", move |h| async move {
+            let run = async {
+                let (mut from, mut to) = (from.await?, to.await?);
+                if ask.after.is_none() {
+                    let made = to.make_container(&ask.to).await;
+                    made.map_err(|e| e.to_string())?;
+                }
+                Ok(crate::copy::copy(from.as_mut(), to.as_mut(), &ask, &h).await)
+            };
+            let end = run.await.unwrap_or_else(|e| crate::copy::Copied {
+                last: ask.after.clone(),
+                error: Some(e),
+                ..Default::default()
+            });
+            for bad in &end.outcome.bad {
+                h.log(&bad.why);
+            }
+            let n = end.outcome.done.to_string();
+            let args = [("n", n.as_str()), ("name", &name)];
+            let mut text = match &end.error {
+                Some(why) => i18n.t_args("nosql-copy-failed", &[args[0], args[1], ("why", why)]),
+                None if end.outcome.stopped => i18n.t_args("nosql-copy-stopped", &args),
+                None => i18n.t_args("nosql-copy-done", &args),
+            };
+            if let Some(first) = end.outcome.bad.first() {
+                let n = end.outcome.failed.to_string();
+                let left = i18n.t_args("nosql-copy-left", &[("n", &n), ("why", &first.why)]);
+                text = format!("{text} {left}");
+            }
+            let short = end.error.is_some() || end.outcome.stopped;
+            let ok = !short && end.outcome.failed == 0;
+            let mut sh = shared.lock();
+            if form.to_same_connection() {
+                sh.imported = Some(true);
+            }
+            if let (true, Some(last)) = (short, end.last) {
+                sh.copy_left = Some(form.stopped_at(last, ask.to));
+            }
+            sh.messages.push((ok, text.clone()));
+            if ok { Ok(()) } else { Err(text) }
+        });
+    }
+
+    /// After an import: the tree's counts and the page on screen again.
+    fn take_imported(&mut self) {
+        let Some(new) = self.shared.lock().imported.take() else {
+            return;
+        };
+        if new {
+            self.send(Cmd::Databases);
+        }
+        for database in self.open_dbs.iter().cloned().collect::<Vec<_>>() {
+            self.send(Cmd::Containers { database });
+        }
+        // Reading the page closes the open document, and what is typed in it.
+        if self.editing.is_none() {
+            self.find_page();
+        }
+    }
+
+    /// Write what a file dialog was opened for, once a place is picked.
+    fn write_picked(&mut self, cx: &mut ToolContext) {
+        let Some((ask, path)) = self.file_ask.take_one() else {
+            return;
+        };
+        let text = match ask {
+            FileFor::Schema(text) => text,
+            FileFor::Export(form) => return self.export(cx, form, path),
+            FileFor::Import(kind, c) => {
+                self.popup = Some(Popup::Import(ImportForm::new(kind, c, path)));
+                return;
+            }
+        };
+        let shown = path.display().to_string();
+        match std::fs::write(&path, text) {
+            Ok(()) => cx.toast(
+                ToastLevel::Success,
+                cx.services
+                    .i18n
+                    .t_args("nosql-schema-saved", &[("path", &shown)]),
+            ),
+            Err(e) => cx.toast(
+                ToastLevel::Error,
+                cx.services.i18n.t_args(
+                    "nosql-schema-not-saved",
+                    &[("path", &shown), ("why", &e.to_string())],
+                ),
+            ),
+        }
+    }
+
     fn indexes_tab(&mut self, ui: &mut egui::Ui, theme: &Theme, s: &Services) {
         if self.container().is_none() {
             form::note(ui, theme, ph::TABLE, &s.t(tree_words(self.kind).pick));
             return;
         }
-        let indexes = self.shared.lock().indexes.clone();
+        let indexes = self.open_indexes();
         ui.add_space(form::PANE_GAP);
+        self.index_buttons(ui, theme, s, indexes.ready().map_or(&[][..], |v| v));
         match indexes {
             Load::Ready(list) => {
                 // The indexes as the table every other list uses (CR-0039).
@@ -2918,10 +3682,11 @@ impl NoSqlTool {
                         vec![
                             i.name,
                             i.definition,
-                            if i.unique {
-                                "✓".to_string()
-                            } else {
-                                String::new()
+                            // Nothing where the store has no such thing.
+                            match i.unique {
+                                Some(true) => s.t("nosql-index-yes"),
+                                Some(false) => s.t("nosql-index-no"),
+                                None => String::new(),
                             },
                         ]
                     })
@@ -2947,13 +3712,116 @@ impl NoSqlTool {
                 }
             }
             Load::Failed(e) => form::note(ui, theme, ph::WARNING, &load_error(s, &e)),
-            _ => {
+            Load::Loading => {
                 ui.spinner();
-                if let Some(c) = self.container() {
-                    self.send(Cmd::Indexes { container: c });
-                }
+            }
+            Load::Idle => {
+                ui.spinner();
+                self.read_indexes();
             }
         }
+    }
+
+    /// The open container's indexes; `Idle` while the list at hand is
+    /// another's.
+    fn open_indexes(&self) -> Load<Vec<crate::store::IndexInfo>> {
+        let sh = self.shared.lock();
+        if sh.indexes_of == self.container() {
+            sh.indexes.clone()
+        } else {
+            Load::Idle
+        }
+    }
+
+    /// Ask for the open container's indexes, once.
+    fn read_indexes(&mut self) {
+        let Some(c) = self.container() else { return };
+        self.indexes_table.selected = None;
+        if self.send(Cmd::Indexes {
+            container: c.clone(),
+        }) {
+            let mut sh = self.shared.lock();
+            sh.indexes = Load::Loading;
+            sh.indexes_of = Some(c);
+        }
+    }
+
+    /// New Index, Drop Index and Refresh above the table.
+    fn index_buttons(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        s: &Services,
+        list: &[crate::store::IndexInfo],
+    ) {
+        let edits = self.kind.is_some_and(|k| k.edits_indexes());
+        let picked = self
+            .indexes_table
+            .selected
+            .and_then(|i| list.get(i))
+            .and_then(|i| Some((i.name.clone(), i.handle.clone()?)));
+        let refusal = self.refusal_text(s);
+        let (mut new, mut drop, mut refresh) = (false, false, false);
+        form::centred_row_wrapped(ui, |ui| {
+            if edits {
+                let why = |r: egui::Response, tip: &str| {
+                    let text = refusal.clone().unwrap_or_else(|| s.t(tip));
+                    r.tip_disabled(text.clone()).tip(text)
+                };
+                let r = ui.add_enabled(refusal.is_none(), |ui: &mut egui::Ui| {
+                    form::button(ui, theme, ph::PLUS_SQUARE, &s.t("nosql-index-new"))
+                });
+                new = why(r, "nosql-index-new-tip").clicked();
+                let r = ui.add_enabled(
+                    refusal.is_none() && picked.is_some(),
+                    |ui: &mut egui::Ui| {
+                        form::button(ui, theme, ph::TRASH, &s.t("nosql-index-drop"))
+                    },
+                );
+                drop = why(r, "nosql-index-drop-tip").clicked();
+            }
+            refresh = form::button(ui, theme, ph::ARROWS_CLOCKWISE, &s.t("nosql-index-refresh"))
+                .clicked();
+        });
+        ui.add_space(form::PANE_GAP);
+        if new {
+            self.new_index();
+        }
+        if drop && let (Some((name, handle)), Some(c)) = (picked, self.container()) {
+            self.popup = Some(Popup::DropIndex(DropAsk::new(c, name, handle)));
+        }
+        if refresh {
+            self.read_indexes();
+        }
+    }
+
+    /// Open New Index on the open container, offering the fields of the
+    /// documents on screen.
+    fn new_index(&mut self) {
+        let (Some(kind), Some(c)) = (self.kind, self.container()) else {
+            return;
+        };
+        if !kind.edits_indexes() {
+            return;
+        }
+        let known = {
+            let sh = self.shared.lock();
+            match &sh.summary {
+                // Cassandra says a table's columns, with no row to show too.
+                Some(s) if !s.columns.is_empty() => s.columns.clone(),
+                _ => {
+                    let docs: Vec<_> = sh.docs.iter().take(50).map(|d| d.json.clone()).collect();
+                    flatten::columns(&docs)
+                }
+            }
+        };
+        {
+            // What a dialog closed before its answer left behind.
+            let mut sh = self.shared.lock();
+            sh.index_error = None;
+            sh.index_made = false;
+        }
+        self.popup = Some(Popup::NewIndex(IndexForm::new(kind, c, known)));
     }
 
     fn dialogs(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
@@ -2973,6 +3841,9 @@ impl NoSqlTool {
         if let Some(r) = review {
             self.popup = Some(Popup::Review(r));
         }
+        if let Some(ask) = self.shared.lock().scan_ask.take() {
+            self.popup = Some(Popup::Scan(ask));
+        }
         if unchanged {
             cx.toast(ToastLevel::Info, s.t("nosql-cql-nothing-changed"));
         }
@@ -2990,11 +3861,215 @@ impl NoSqlTool {
             }
             self.find_page();
         }
+        if let Some(r) = self.shared.lock().couch.stopped.take() {
+            match r {
+                Ok(()) => cx.toast(ToastLevel::Success, s.t("nosql-repl-stopped")),
+                Err(e) => cx.toast(ToastLevel::Error, hs_core::fmt::sentence(&e)),
+            }
+        }
+        if !matches!(self.popup, Some(Popup::View(_))) {
+            let mut sh = self.shared.lock();
+            if std::mem::take(&mut sh.couch.saved) {
+                cx.toast(ToastLevel::Success, s.t("nosql-view-written"));
+            }
+            if let Some(e) = sh.couch.save_error.take() {
+                cx.toast(ToastLevel::Error, hs_core::fmt::sentence(&e));
+            }
+        }
         let Some(popup) = self.popup.take() else {
             return;
         };
         let mut keep = Some(popup);
         match keep.as_mut().expect("just set") {
+            Popup::Scan(ask) => {
+                let (mut go, mut close) = (false, false);
+                egui::Modal::new(egui::Id::new("nosql-scan")).show(ui.ctx(), |ui| {
+                    ui.set_width(460.0);
+                    ui.heading(s.t("nosql-dynamo-scan-title"));
+                    ui.add_space(form::ROW_GAP);
+                    // An eventually consistent read is half a unit for 4 KB.
+                    ui.label(s.i18n.t_args(
+                        "nosql-dynamo-scan-body",
+                        &[
+                            ("table", &ask.container.name),
+                            ("mb", &(ask.bytes / (1024 * 1024)).to_string()),
+                            ("units", &ask.bytes.div_ceil(8192).to_string()),
+                        ],
+                    ));
+                    ui.add_space(form::ROW_GAP);
+                    hs_ui::dialog::button_row(ui, |ui| {
+                        go = form::primary_button(
+                            ui,
+                            &theme,
+                            &format!("{} {}", ph::PLAY, s.t("nosql-dynamo-scan-go")),
+                        )
+                        .clicked();
+                        close = form::button(ui, &theme, ph::X, &s.t("cancel")).clicked();
+                    });
+                });
+                if go && let Some(Popup::Scan(ask)) = keep.take() {
+                    self.send(Cmd::AgreeToScan {
+                        container: ask.container,
+                    });
+                    self.send(ask.again);
+                } else if close {
+                    keep = None;
+                }
+            }
+            Popup::Import(f) => match f.show(ui.ctx(), s, &theme) {
+                Answer::Open => {}
+                Answer::Cancel => keep = None,
+                Answer::Create => {
+                    if let Some(Popup::Import(f)) = keep.take() {
+                        self.import(cx, &f);
+                    }
+                }
+            },
+            Popup::Copy(f) => match f.show(ui.ctx(), s, &theme) {
+                Answer::Open => {}
+                Answer::Cancel => keep = None,
+                Answer::Create => {
+                    if let Some(Popup::Copy(f)) = keep.take() {
+                        self.copy(cx, f);
+                    }
+                }
+            },
+            Popup::Export(f) => match f.show(ui.ctx(), s, &theme) {
+                Answer::Open => {}
+                Answer::Cancel => keep = None,
+                Answer::Create => {
+                    let name = format!("{}.{}", f.container.name, f.format.extension());
+                    let ends = f.format.extension();
+                    if let Some(Popup::Export(f)) = keep.take() {
+                        self.file_ask.ask(FileFor::Export(f), || {
+                            hs_core::file_dialog::Dialog::new()
+                                .set_file_name(name)
+                                .add_filter(ends.to_uppercase(), &[ends])
+                                .save_file()
+                        });
+                    }
+                }
+            },
+            Popup::NewIndex(f) => {
+                let busy = {
+                    let mut sh = self.shared.lock();
+                    if let Some(e) = sh.index_error.take() {
+                        f.error = Some(e);
+                    }
+                    if std::mem::take(&mut sh.index_made) {
+                        cx.toast(ToastLevel::Success, s.t("nosql-index-made"));
+                        return;
+                    }
+                    sh.index_busy
+                };
+                match f.show(ui.ctx(), s, &theme, busy) {
+                    Answer::Open => {}
+                    Answer::Cancel => keep = None,
+                    Answer::Create => {
+                        f.error = None;
+                        let cmd = Cmd::CreateIndex {
+                            container: f.container.clone(),
+                            spec: f.spec.clone(),
+                        };
+                        self.guarded(cx, cmd);
+                    }
+                }
+            }
+            Popup::View(f) => {
+                let (designs, saved, busy) = {
+                    let mut sh = self.shared.lock();
+                    if let Some(e) = sh.couch.save_error.take() {
+                        f.failed(e);
+                    }
+                    let designs = sh.couch.designs.get(&f.db).and_then(Load::ready);
+                    let designs = designs.cloned().unwrap_or_default();
+                    let saved = std::mem::take(&mut sh.couch.saved);
+                    (designs, saved, sh.couch.saving)
+                };
+                if saved {
+                    let view = f.saved_as();
+                    let has_reduce = f.has_reduce();
+                    cx.toast(ToastLevel::Success, s.t("nosql-view-saved"));
+                    self.pick_view(view, has_reduce);
+                    return;
+                }
+                match f.show(ui.ctx(), s, &theme, &designs, busy) {
+                    Answer::Open => {}
+                    Answer::Cancel => keep = None,
+                    Answer::Create => {
+                        if let Some(why) = self.refusal_text(s) {
+                            f.failed(why);
+                        } else if let Some(cmd) = f.command(&designs) {
+                            self.ask_couch(cmd);
+                        }
+                    }
+                }
+            }
+            Popup::DropView(ask) => match ask.show(ui.ctx(), s, &theme) {
+                Answer::Open => {}
+                Answer::Cancel => keep = None,
+                Answer::Create => {
+                    if let Some(why) = self.refusal_text(s) {
+                        cx.toast(ToastLevel::Error, why);
+                    } else {
+                        match ask.command() {
+                            Ok(cmd) => self.ask_couch(cmd),
+                            Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
+                        }
+                    }
+                    keep = None;
+                }
+            },
+            Popup::Replicate(f) => {
+                let busy = {
+                    let mut sh = self.shared.lock();
+                    if let Some(e) = sh.couch.start_error.take() {
+                        f.failed(e);
+                    }
+                    if std::mem::take(&mut sh.couch.started) {
+                        cx.toast(ToastLevel::Success, s.t("nosql-repl-started"));
+                        return;
+                    }
+                    sh.couch.starting
+                };
+                match f.show(ui.ctx(), s, &theme, busy) {
+                    Answer::Open => {}
+                    Answer::Cancel => keep = None,
+                    Answer::Create => {
+                        if let Some(why) = self.refusal_text(s) {
+                            f.failed(why);
+                        } else if let Some(cmd) = f.command(s) {
+                            self.ask_couch(cmd);
+                        }
+                    }
+                }
+            }
+            Popup::StopReplication(r) => match r.show(ui.ctx(), s, &theme) {
+                Answer::Open => {}
+                Answer::Cancel => keep = None,
+                Answer::Create => {
+                    if let Some(why) = self.refusal_text(s) {
+                        cx.toast(ToastLevel::Error, why);
+                    } else {
+                        let doc_id = r.0.doc_id.clone();
+                        self.ask_couch(CouchCmd::StopReplication { doc_id });
+                    }
+                    keep = None;
+                }
+            },
+            Popup::DropIndex(ask) => match ask.show(ui.ctx(), s, &theme) {
+                Answer::Open => {}
+                Answer::Cancel => keep = None,
+                Answer::Create => {
+                    let cmd = Cmd::DropIndex {
+                        container: ask.container.clone(),
+                        name: ask.name.clone(),
+                        handle: ask.handle.clone(),
+                    };
+                    self.guarded(cx, cmd);
+                    keep = None;
+                }
+            },
             Popup::Delete { doc } => {
                 let doc = doc.clone();
                 let mut go = false;
@@ -3384,7 +4459,14 @@ mod tests {
     fn every_kind_the_tool_lists_is_one_it_can_open() {
         assert_eq!(
             KINDS,
-            &["mongodb", "couchdb", "qdrant", "cassandra", "elasticsearch"]
+            &[
+                "mongodb",
+                "couchdb",
+                "qdrant",
+                "cassandra",
+                "dynamodb",
+                "elasticsearch"
+            ]
         );
         assert_eq!(DESCRIPTOR.id, "nosql");
         // Elasticsearch is no document store: `connect` opens it in the
@@ -3453,13 +4535,14 @@ mod tests {
             StoreKind::Couch,
             StoreKind::Qdrant,
             StoreKind::Cassandra,
+            StoreKind::Dynamo,
         ]
         .iter()
         .map(|k| k.filter_example())
         .collect();
         seen.sort_unstable();
         seen.dedup();
-        assert_eq!(seen.len(), 4, "no two stores share an example");
+        assert_eq!(seen.len(), 5, "no two stores share an example");
         assert!(StoreKind::Qdrant.filter_example().contains("must"));
         // Qdrant has neither a projection nor a sort.
         assert!(!StoreKind::Qdrant.has_projection_and_sort());
@@ -3556,6 +4639,21 @@ mod tests {
         assert_eq!(t.write_refusal(), None);
         t.read_only_profile = true;
         assert_eq!(t.write_refusal(), Some("nosql-refused-read-only"));
+    }
+
+    /// DynamoDB pages by state and has a projection and a sort: every page is
+    /// asked with them.
+    #[test]
+    fn a_walk_keeps_its_projection_and_its_sort() {
+        let mut t = NoSqlTool::new(State::default());
+        t.kind = Some(StoreKind::Dynamo);
+        t.state.projection = r#"{"total": 1}"#.into();
+        t.state.sort = r#"{"day": -1}"#.into();
+        t.run_find();
+        t.state.sort.clear();
+        let q = t.query();
+        assert_eq!(q.projection, r#"{"total": 1}"#);
+        assert_eq!(q.sort, r#"{"day": -1}"#);
     }
 
     /// Cassandra pages by state: Next follows the state the page returned,
@@ -3672,6 +4770,20 @@ mod tests {
         assert_eq!(parse_translate_command("settings:connection:01HZ"), None);
     }
 
+    /// An import or a copy ends while a document is being typed: the page is
+    /// not read again under it, which would close it.
+    #[test]
+    fn a_transfer_that_ends_keeps_the_document_being_typed() {
+        let mut t = NoSqlTool::new(State::default());
+        t.pick_container("shop".into(), "orders".into());
+        let doc = Document::new(serde_json::json!({"_id": "a"}), "a", None);
+        t.editing = Some((doc, "{ half typed".into()));
+        t.shared.lock().imported = Some(true);
+        t.take_imported();
+        assert_eq!(t.editing.as_ref().unwrap().1, "{ half typed");
+        assert_eq!(t.shared.lock().imported, None);
+    }
+
     #[test]
     fn a_filter_stays_with_its_table() {
         let mut t = NoSqlTool::new(State::default());
@@ -3744,6 +4856,22 @@ mod tests {
         let q = t.query();
         assert_eq!(q.limit, 10);
         assert_eq!(q.skip, 0, "a negative skip is nonsense");
+    }
+
+    /// FEAT-0207: an index is dropped from the list on screen, so a list
+    /// read from one collection is never shown under another.
+    #[test]
+    fn the_indexes_of_another_collection_are_not_shown() {
+        let mut t = NoSqlTool::new(State::default());
+        t.pick_container("shop".into(), "orders".into());
+        {
+            let mut sh = t.shared.lock();
+            sh.indexes = Load::Ready(Vec::new());
+            sh.indexes_of = Some(ContainerRef::new("shop", "orders"));
+        }
+        assert_eq!(t.open_indexes(), Load::Ready(Vec::new()));
+        t.pick_container("shop".into(), "customers".into());
+        assert_eq!(t.open_indexes(), Load::Idle);
     }
 
     #[test]

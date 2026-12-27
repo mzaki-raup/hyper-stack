@@ -55,7 +55,8 @@ fn walk(prefix: &str, value: &serde_json::Value, out: &mut Vec<(String, String)>
     }
 }
 
-fn scalar(v: &serde_json::Value) -> String {
+/// One value as a table shows it: text without its quotes.
+pub fn scalar(v: &serde_json::Value) -> String {
     match v {
         serde_json::Value::Null => "null".into(),
         serde_json::Value::String(s) => s.clone(),
@@ -105,9 +106,8 @@ pub fn rows(docs: &[serde_json::Value], columns: &[String]) -> Vec<Vec<Cell>> {
         .collect()
 }
 
-/// Lay a document out for the JSON view. Fields come out in name order:
-/// `serde_json::Value` is a sorted map, so the order the store keeps them in
-/// is already gone by the time a document reaches here.
+/// Lay a document out for the JSON view, its fields in the order the store
+/// keeps them in.
 pub fn pretty(value: &serde_json::Value) -> String {
     let compact = value.to_string();
     hs_core::fmt::pretty_json(&compact).unwrap_or(compact)
@@ -181,8 +181,8 @@ mod tests {
         let text = pretty(&d);
         assert!(text.contains('\n'));
         assert!(text.contains("\"a\": 2"));
-        // `serde_json::Value` is a sorted map, so a document's fields are
-        // shown in name order, not the order the store keeps them in.
-        assert!(text.find("\"a\"").unwrap() < text.find("\"b\"").unwrap());
+        // A document's fields are shown in the order the store keeps them
+        // in, not by name (BUG-0191).
+        assert!(text.find("\"b\"").unwrap() < text.find("\"a\"").unwrap());
     }
 }

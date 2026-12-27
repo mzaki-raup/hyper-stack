@@ -706,8 +706,14 @@ One tab per **SMTP catcher** - the server a developer's application "sends" its 
 |---|---|
 | ![MongoDB find view](docs/screenshots/nosql-browser.png) | ![Document JSON column](docs/screenshots/nosql-document-json.png) |
 | **Containers** — databases and collections (MongoDB) or databases and document counts (CouchDB); a collection opens in **Find** with filter, projection and sort, the documents as a table and a JSON editor with delete/update guards; **Aggregate** and **Indexes** are beside it | **Document** - the clicked document's JSON in the right column, with Save, Delete and Cancel |
-| ![Aggregate](docs/screenshots/nosql-aggregate.png) | |
-| **Aggregate** - a JSON pipeline with a page limit, previewed as a table or JSON; **Indexes** lists each collection's indexes | |
+| ![Aggregate](docs/screenshots/nosql-aggregate.png) | ![New Index](docs/screenshots/nosql-index.png) |
+| **Aggregate** - a JSON pipeline with a page limit, previewed as a table or JSON | **Indexes** - each collection's indexes, with **New Index** (MongoDB: order, unique, sparse, expiry, a partial filter; CouchDB: a Mango index; Cassandra: one column), which shows its command before it runs, and **Drop Index**, which asks for the index's name; both are off on a protected environment |
+| ![Explain](docs/screenshots/nosql-explain.png) | ![Schema](docs/screenshots/nosql-schema.png) |
+| **Explain** (Ctrl+Shift+Q; MongoDB and CouchDB) - the index that finds the documents or that every one is read, what was examined for what was returned, and the plan's steps with the server's JSON | **Schema** (Ctrl+Shift+I) - the fields a sample of the collection has, their types with their share, how often each is there and an example; **Export JSON Schema** writes it as draft 2020-12 |
+| ![Import](docs/screenshots/nosql-import.png) | ![Copy To](docs/screenshots/nosql-copy.png) |
+| **Export** and **Import** (Ctrl+Alt+E, Ctrl+Alt+I) - a collection, or what the filter matches, to a JSON array, JSON Lines, MongoDB Extended JSON or CSV; and a file into MongoDB or CouchDB with a preview, a type per CSV column, new documents or replace what matches, and a dry run | **Copy To** (Ctrl+Alt+O; MongoDB and CouchDB) - to another connection, database or name, with fields masked, left out or renamed; one that was stopped goes on from there, and a protected target asks for its environment's name |
+| ![Views](docs/screenshots/nosql-views.png) | ![Replication](docs/screenshots/nosql-replication.png) |
+| **Views** (Ctrl+Alt+W; CouchDB) - a database's views in the browse column, asked by key, start and end key, reduced and grouped, with the document of a row beside it; **New View**, **Edit View** and **Delete View**, where a function CouchDB refuses shows the server's own error and a design document changed meanwhile is not overwritten | **Replication** (Ctrl+Alt+Y; CouchDB) - what the server replicates, with its state, the documents copied and its reason when it fails; **New Replication** from one saved connection to another, once or continuously, and **Cancel** or **Remove**, which ask first |
 
 Click a document in Find or Aggregate and its JSON opens in a resizable
 column to the right of the results; the database column can be hidden
@@ -773,6 +779,23 @@ named in Test Connection, but has not been tried against a server here.
 | | |
 |---|---|
 | ![Address Translation](docs/screenshots/nosql-cassandra-translation.png) | **Address Translation** - a node in a container or behind NAT advertises an address this machine may not reach. Under Server, rows of **Advertised Address** (an IP, as the node reports it) and **Reachable Address** (a host or IP, resolved when the session opens; `{{variables}}` allowed; a port left out is the Port above) send that node elsewhere; a node not in the list is reached as it advertises. A row that does not parse is said under the table and Save waits for it. When a node does not answer, the error names it (and where a translation sent it), and Test Connection and the tab offer **Add a Translation**, a row from that address to the first contact point, for you to check and save |
+
+| | |
+|---|---|
+| ![DynamoDB items](docs/screenshots/nosql-dynamodb.png) | **DynamoDB** (AWS and DynamoDB Local) - a region's tables in the browse column and their items a page at a time, the key columns first. The filter is JSON: when it gives a partition key, of the table or of an index that can answer it, it becomes a Query, and else a Scan; the status line says which, on what index, and the capacity units it took |
+
+A `dynamodb` connection is set up in Settings → Connections: **Region**,
+an **Endpoint** for DynamoDB Local (empty for AWS), **Access Key**,
+**Secret Key** and, for temporary keys, **Session Token**, typed or filled
+by **Import From AWS Profile**; the secrets are kept in the vault. A
+filtered Scan or a Count of a table over 10 MB asks first, with the
+table's size and about what it costs. A click opens an item as JSON, with
+sets, binary and long numbers marked by their type; **Save**, **New Item**
+and **Delete** write one item at a time, and a save is refused when the
+item has changed since it was read. **Indexes** lists the global and local
+ones, **Schema** and **Export** read as they do for the other stores;
+Import, Copy To, Delete Matching, and making or deleting a table are not
+offered. It has not been tried against AWS itself.
 
 For every store, a failed Find is said in the pane, each table or
 collection keeps its own filter, and a read in flight can be cancelled
@@ -1018,7 +1041,7 @@ Full reasoning in [docs/08-decisions.md](docs/08-decisions.md).
 | Code editor | [tools/editor.md](docs/tools/editor.md) | Yes |
 | Database client | [tools/database.md](docs/tools/database.md) | Yes |
 | Redis cache viewer | [tools/redis.md](docs/tools/redis.md) | Yes |
-| NoSQL / document DB client (MongoDB, CouchDB, Elasticsearch, DynamoDB, …) | [tools/nosql.md](docs/tools/nosql.md), [tools/elk.md](docs/tools/elk.md) | Yes (MongoDB, CouchDB, Qdrant, Cassandra / ScyllaDB, Elasticsearch / OpenSearch) |
+| NoSQL / document DB client (MongoDB, CouchDB, Elasticsearch, DynamoDB, …) | [tools/nosql.md](docs/tools/nosql.md), [tools/elk.md](docs/tools/elk.md) | Yes (MongoDB, CouchDB, Qdrant, Cassandra / ScyllaDB, DynamoDB, Elasticsearch / OpenSearch) |
 | Log tail viewer | [tools/logs.md](docs/tools/logs.md) | Yes (local + SSH sources) |
 | API client (REST / WebSocket / GraphQL / gRPC) | [tools/api-client.md](docs/tools/api-client.md) | Yes (REST) |
 | SSH + SFTP | [tools/ssh-sftp.md](docs/tools/ssh-sftp.md) | Yes |

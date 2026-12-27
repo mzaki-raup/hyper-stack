@@ -12,7 +12,7 @@ use mongodb::{Client, Collection};
 
 use crate::store::{
     BulkSummary, ContainerInfo, ContainerKind, ContainerRef, DocStore, Document, Error,
-    FindSummary, IndexInfo, PutMode, Query, Result, Scope, StoreKind,
+    FindSummary, IndexInfo, PutMode, Query, Result, Scope, StoreKind, WriteMode,
 };
 
 /// Everything needed to open a session, with secrets already resolved and any
@@ -54,13 +54,16 @@ impl std::fmt::Debug for ConnectConfig {
 
 impl From<mongodb::error::Error> for Error {
     fn from(e: mongodb::error::Error) -> Self {
-        // The server's own label is more use than the whole chain.
-        let code = match &*e.kind {
-            mongodb::error::ErrorKind::Command(c) => Some(c.code_name.clone()),
-            _ => None,
+        use mongodb::error::{ErrorKind, WriteFailure};
+        // The server's own label and sentence. The error's own text goes on
+        // with its labels, source and raw reply, as debug output (BUG-0187).
+        let (code, message) = match &*e.kind {
+            ErrorKind::Command(c) => (Some(c.code_name.clone()), c.message.clone()),
+            ErrorKind::Write(WriteFailure::WriteError(w)) => (None, w.message.clone()),
+            other => (None, other.to_string()),
         };
         Error {
-            message: e.to_string(),
+            message,
             code: code.filter(|c| !c.is_empty()),
         }
     }
@@ -69,6 +72,8 @@ impl From<mongodb::error::Error> for Error {
 pub struct MongoStore {
     client: Client,
     version: String,
+    /// The cursor [`DocStore::read_batch`] goes on with.
+    reading: Option<mongodb::Cursor<BsonDoc>>,
 }
 
 impl MongoStore {
@@ -117,7 +122,11 @@ impl MongoStore {
             .get_str("version")
             .map(str::to_string)
             .unwrap_or_default();
-        Ok(MongoStore { client, version })
+        Ok(MongoStore {
+            client,
+            version,
+            reading: None,
+        })
     }
 
     fn collection(&self, c: &ContainerRef) -> Collection<BsonDoc> {
@@ -166,6 +175,22 @@ pub fn id_display(id: &Bson) -> String {
 fn to_document(d: BsonDoc) -> Document {
     let id = d.get("_id").map(id_display).unwrap_or_default();
     Document::new(bson_doc_to_json(d), id, None)
+}
+
+/// A document on its way to a file or another collection: a 64-bit integer
+/// says that it is one, which relaxed Extended JSON leaves out and a small
+/// one would come back as 32-bit without.
+fn to_typed_document(d: BsonDoc) -> Document {
+    fn typed(b: Bson) -> serde_json::Value {
+        match b {
+            Bson::Int64(i) => serde_json::json!({ "$numberLong": i.to_string() }),
+            Bson::Document(d) => d.into_iter().map(|(k, v)| (k, typed(v))).collect(),
+            Bson::Array(a) => a.into_iter().map(typed).collect(),
+            other => other.into_relaxed_extjson(),
+        }
+    }
+    let id = d.get("_id").map(id_display).unwrap_or_default();
+    Document::new(typed(Bson::Document(d)), id, None)
 }
 
 #[async_trait]
@@ -320,14 +345,176 @@ impl DocStore for MongoStore {
                 .as_ref()
                 .and_then(|o| o.name.clone())
                 .unwrap_or_default();
-            let unique = i.options.as_ref().and_then(|o| o.unique).unwrap_or(false);
+            // The server keeps `_id` unique without saying so.
+            let unique =
+                name == "_id_" || i.options.as_ref().and_then(|o| o.unique).unwrap_or(false);
             out.push(IndexInfo {
+                handle: (name != "_id_").then(|| name.clone()),
                 name,
                 definition: Bson::Document(i.keys).into_relaxed_extjson().to_string(),
-                unique,
+                unique: Some(unique),
             });
         }
         Ok(out)
+    }
+
+    async fn write_batch(
+        &mut self,
+        c: &ContainerRef,
+        docs: Vec<serde_json::Value>,
+        mode: &WriteMode,
+    ) -> Result<Vec<(usize, String)>> {
+        use mongodb::error::ErrorKind;
+        let coll = self.collection(c);
+        let mut refused = Vec::new();
+        let mut list = Vec::with_capacity(docs.len());
+        for (i, d) in docs.iter().enumerate() {
+            match value_to_bson_doc(d) {
+                Ok(b) => list.push((i, b)),
+                Err(e) => refused.push((i, e.message)),
+            }
+        }
+        match mode {
+            WriteMode::Insert if !list.is_empty() => {
+                let (places, list): (Vec<usize>, Vec<BsonDoc>) = list.into_iter().unzip();
+                if let Err(e) = coll.insert_many(&list).ordered(false).await {
+                    match &*e.kind {
+                        ErrorKind::InsertMany(m)
+                            if m.write_concern_error.is_none() && m.write_errors.is_some() =>
+                        {
+                            let errors = m.write_errors.iter().flatten();
+                            refused.extend(errors.map(|w| (places[w.index], w.message.clone())));
+                        }
+                        _ => return Err(e.into()),
+                    }
+                }
+            }
+            WriteMode::Insert => {}
+            WriteMode::Upsert { key } => {
+                for (i, b) in list {
+                    let value = value_to_bson_doc(&serde_json::json!({
+                        "v": crate::store::value_at(&docs[i], key),
+                    }))?
+                    .remove("v");
+                    // `$eq`, so a document as the key is never read as an
+                    // operator.
+                    let filter = doc! { key.as_str(): { "$eq": value } };
+                    if let Err(e) = coll.replace_one(filter, &b).upsert(true).await {
+                        match &*e.kind {
+                            ErrorKind::Write(_) => refused.push((i, Error::from(e).message)),
+                            _ => return Err(e.into()),
+                        }
+                    }
+                }
+            }
+        }
+        refused.sort_by_key(|(i, _)| *i);
+        Ok(refused)
+    }
+
+    async fn read_batch(
+        &mut self,
+        c: &ContainerRef,
+        q: &Query,
+        from: Option<serde_json::Value>,
+        size: usize,
+    ) -> Result<(Vec<Document>, Option<serde_json::Value>)> {
+        if from.is_none() {
+            let coll = self.collection(c);
+            let mut find = coll.find(json_to_bson_doc(&q.filter, "filter")?);
+            let projection = json_to_bson_doc(&q.projection, "projection")?;
+            if !projection.is_empty() {
+                find = find.projection(projection);
+            }
+            let sort = json_to_bson_doc(&q.sort, "sort")?;
+            if !sort.is_empty() {
+                find = find.sort(sort);
+            }
+            self.reading = Some(find.await?);
+        }
+        let Some(cursor) = &mut self.reading else {
+            return Err(Error::msg("this read is over"));
+        };
+        let mut docs = Vec::with_capacity(size);
+        while docs.len() < size {
+            match cursor.next().await {
+                Some(d) => docs.push(to_typed_document(d?)),
+                None => {
+                    self.reading = None;
+                    return Ok((docs, None));
+                }
+            }
+        }
+        Ok((docs, Some(serde_json::Value::Bool(true))))
+    }
+
+    async fn read_after(
+        &mut self,
+        c: &ContainerRef,
+        after: Option<&serde_json::Value>,
+        size: usize,
+    ) -> Result<Vec<Document>> {
+        let by_id = doc! { "_id": 1 };
+        let coll = self.collection(c);
+        // One more, for the document at `after` itself.
+        let mut find = coll
+            .find(doc! {})
+            .sort(by_id.clone())
+            .limit(size as i64 + 1);
+        let after = match after {
+            Some(id) => value_to_bson_doc(&serde_json::json!({ "_id": id }))?.remove("_id"),
+            None => None,
+        };
+        if let Some(id) = &after {
+            // Not `$gt`, which sees no `_id` of another type.
+            find = find
+                .hint(mongodb::options::Hint::Keys(by_id))
+                .min(doc! { "_id": id.clone() });
+        }
+        let mut cursor = find.await?;
+        let mut docs = Vec::with_capacity(size);
+        while docs.len() < size
+            && let Some(d) = cursor.next().await
+        {
+            let d = d?;
+            if after.is_none() || d.get("_id") != after.as_ref() {
+                docs.push(to_typed_document(d));
+            }
+        }
+        Ok(docs)
+    }
+
+    async fn create_index(
+        &mut self,
+        c: &ContainerRef,
+        spec: &crate::indexes::IndexSpec,
+    ) -> Result<()> {
+        // The dialog names the problem in the app's language first.
+        let (keys, options) =
+            crate::indexes::mongo_parts(spec).map_err(|p| Error::msg(format!("{p:?}")))?;
+        let mut key = BsonDoc::new();
+        for (name, direction) in keys {
+            key.insert(name, direction);
+        }
+        let mut index = doc! { "key": key };
+        for (name, value) in options {
+            let value = Bson::try_from(value)
+                .map_err(|e| Error::msg(format!("the {name} is not valid: {e}")))?;
+            index.insert(name, value);
+        }
+        self.client
+            .database(&c.database)
+            .run_command(doc! { "createIndexes": &c.name, "indexes": [index] })
+            .await?;
+        Ok(())
+    }
+
+    async fn drop_index(&mut self, c: &ContainerRef, handle: &str) -> Result<()> {
+        self.client
+            .database(&c.database)
+            .run_command(doc! { "dropIndexes": &c.name, "index": handle })
+            .await?;
+        Ok(())
     }
 
     async fn aggregate(
@@ -356,10 +543,17 @@ impl DocStore for MongoStore {
 
     async fn explain(&mut self, c: &ContainerRef, q: &Query) -> Result<serde_json::Value> {
         let filter = json_to_bson_doc(&q.filter, "filter")?;
+        let projection = json_to_bson_doc(&q.projection, "projection")?;
         let sort = json_to_bson_doc(&q.sort, "sort")?;
         let mut find = doc! { "find": c.name.clone(), "filter": filter };
+        if !projection.is_empty() {
+            find.insert("projection", projection);
+        }
         if !sort.is_empty() {
             find.insert("sort", sort);
+        }
+        if q.skip > 0 {
+            find.insert("skip", q.skip);
         }
         if q.limit > 0 {
             find.insert("limit", q.limit);
@@ -376,6 +570,21 @@ impl DocStore for MongoStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0191: a document read and saved had its fields in alphabetical
+    /// order. A nested document is another value to MongoDB then, and an
+    /// `_id` made of fields another `_id`.
+    #[test]
+    fn fields_keep_their_order_on_the_way_out_and_back() {
+        let text = r#"{"_id":{"z":1,"a":2},"number":"INV-1","at":{"$date":"2026-12-27T10:00:00Z"},"customer":{"name":"Ada","email":null}}"#;
+        let sent = json_to_bson_doc(text, "document").unwrap();
+        let shown = crate::flatten::pretty(&bson_doc_to_json(sent.clone()));
+        let back = json_to_bson_doc(&shown, "document").unwrap();
+        let names = |d: &BsonDoc| d.keys().cloned().collect::<Vec<_>>();
+        assert_eq!(names(&back), ["_id", "number", "at", "customer"]);
+        assert_eq!(names(back.get_document("_id").unwrap()), ["z", "a"]);
+        assert_eq!(back, sent);
+    }
 
     #[test]
     fn a_config_never_prints_its_password_or_uri() {

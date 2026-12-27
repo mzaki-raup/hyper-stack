@@ -1,9 +1,10 @@
 //! Driver tests against real servers, skipped unless the environment names
 //! them: `HS_MONGO=127.0.0.1:27017`,
-//! `HS_COUCH=http://admin:password@127.0.0.1:5984` and
-//! `HS_CASSANDRA=127.0.0.1:9042:dev:password:shop` (bench/README.md; the
-//! Cassandra test only reads). The MongoDB and CouchDB tests write only
-//! inside a database called `hstest` and clean up after themselves.
+//! `HS_COUCH=http://admin:password@127.0.0.1:5984`,
+//! `HS_DYNAMO=http://access:secret@127.0.0.1:8000` and
+//! `HS_CASSANDRA=127.0.0.1:9042:dev:password:shop` (bench/README.md). What
+//! they write - the documents, and the indexes of FEAT-0207 - is inside a
+//! database or keyspace called `hstest`, and they clean up after themselves.
 //!
 //! `docker run -d -p 27017:27017 mongo:7` and
 //! `docker run -d -p 5984:5984 -e COUCHDB_USER=admin -e COUCHDB_PASSWORD=… couchdb:3`
@@ -12,9 +13,15 @@
 use std::time::Duration;
 
 use tool_nosql::cassandra::{self, CassandraStore};
+use tool_nosql::copy::{self, Change, CopyAsk, FieldChange};
 use tool_nosql::couch::{self, CouchStore};
+use tool_nosql::dynamo::{self, DynamoStore};
+use tool_nosql::export::Format;
 use tool_nosql::mongo::{self, MongoStore};
-use tool_nosql::store::{ContainerRef, DocStore, Document, PutMode, Query, Scope};
+use tool_nosql::store::{
+    ContainerRef, DocStore, Document, PutMode, Query, Scope, StoreKind, WriteMode,
+};
+use tool_nosql::transfer::{self, Import};
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
@@ -820,5 +827,1256 @@ fn cassandra_address_translation_moves_a_node() {
         let s = CassandraStore::connect(&working).await.expect("connect");
         assert!(!s.version().is_empty());
         eprintln!("translated to localhost:9042: Cassandra {}", s.version());
+    });
+}
+
+/// An index on one field made from its form, listed, and dropped by the
+/// handle the list gives (FEAT-0207).
+async fn an_index_comes_and_goes(s: &mut dyn DocStore, c: &ContainerRef, field: &str) {
+    use tool_nosql::indexes::{IndexField, IndexSpec};
+    const NAME: &str = "hs_test_index";
+    // A clean slate, however the last run ended.
+    for i in s.indexes(c).await.expect("indexes") {
+        if i.name == NAME {
+            s.drop_index(c, &i.handle.expect("droppable"))
+                .await
+                .expect("drop");
+        }
+    }
+    let spec = IndexSpec {
+        name: NAME.into(),
+        fields: vec![IndexField {
+            name: field.into(),
+            descending: false,
+        }],
+        ..Default::default()
+    };
+    s.create_index(c, &spec).await.expect("create");
+    let list = s.indexes(c).await.expect("indexes");
+    let made = list.iter().find(|i| i.name == NAME).expect("listed");
+    assert!(made.definition.contains(field), "{}", made.definition);
+    // Its own key cannot be dropped.
+    assert!(list.iter().any(|i| i.handle.is_none()), "{list:?}");
+    let handle = made.handle.clone().expect("droppable");
+    s.drop_index(c, &handle).await.expect("drop");
+    let list = s.indexes(c).await.expect("indexes");
+    assert!(list.iter().all(|i| i.name != NAME), "{list:?}");
+}
+
+#[test]
+fn mongo_makes_and_drops_an_index_with_its_options() {
+    use tool_nosql::indexes::{IndexField, IndexSpec};
+    let Some(cfg) = mongo_config() else {
+        eprintln!("HS_MONGO not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let mut s = MongoStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest", "index_orders");
+        // The collection has to be there for its indexes to be listed.
+        let doc = Document::new(
+            serde_json::json!({"_id": "one", "status": "paid"}),
+            "one",
+            None,
+        );
+        let _ = s.put(&c, &doc, PutMode::Insert).await;
+        an_index_comes_and_goes(&mut s, &c, "status").await;
+        // `z` before `a`: the order typed, which a sorted map would lose.
+        let field = |name: &str, descending| IndexField {
+            name: name.into(),
+            descending,
+        };
+        let spec = IndexSpec {
+            fields: vec![field("z", true), field("a", false)],
+            unique: true,
+            partial: r#"{"total": {"$gt": 5}}"#.into(),
+            ..Default::default()
+        };
+        s.create_index(&c, &spec).await.expect("create");
+        let list = s.indexes(&c).await.expect("indexes");
+        let made = list
+            .iter()
+            .find(|i| i.name == "z_-1_a_1")
+            .expect("named by the shell's rule");
+        assert_eq!(made.unique, Some(true));
+        // Which the server does not say of its own key, though it is.
+        let own = list.iter().find(|i| i.name == "_id_").expect("its own key");
+        assert_eq!(own.unique, Some(true));
+        // What the server refuses is said: a name taken by other fields.
+        let clash = IndexSpec {
+            name: made.name.clone(),
+            fields: vec![field("other", false)],
+            ..Default::default()
+        };
+        let e = s.create_index(&c, &clash).await.unwrap_err();
+        eprintln!("a clash says: {e}");
+        assert!(e.message.contains(&made.name), "{e}");
+        // BUG-0187: the server's sentence, not the driver's debug dump.
+        for noise in ["RawDocumentBuf", "labels:", "source:"] {
+            assert!(!e.message.contains(noise), "{e}");
+        }
+        // The same of a write it refuses: a second document called `one`.
+        let e = s.put(&c, &doc, PutMode::Insert).await.unwrap_err();
+        eprintln!("a duplicate says: {e}");
+        assert!(e.message.starts_with("E11000"), "{e}");
+        let ttl = IndexSpec {
+            fields: vec![field("seen", false)],
+            ttl_secs: Some(3600),
+            ..Default::default()
+        };
+        s.create_index(&c, &ttl).await.expect("a time to live");
+        for name in ["z_-1_a_1", "seen_1"] {
+            s.drop_index(&c, name).await.expect("drop");
+        }
+        s.delete_many(&c, "{}", false).await.expect("clean up");
+    });
+}
+
+#[test]
+fn couch_makes_and_drops_a_mango_index() {
+    let Some(cfg) = couch_config() else {
+        eprintln!("HS_COUCH not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        // A database of its own: the test beside this one deletes `hstest`.
+        let http = reqwest::Client::new();
+        let db = format!("{}/hstest_indexes", cfg.url);
+        let r = http
+            .put(&db)
+            .basic_auth(&cfg.user, cfg.password.clone())
+            .send()
+            .await
+            .expect("create");
+        assert!(
+            r.status().is_success() || r.status() == 412,
+            "{}",
+            r.status()
+        );
+        let mut s = CouchStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest_indexes", "hstest_indexes");
+        an_index_comes_and_goes(&mut s, &c, "status").await;
+        http.delete(&db)
+            .basic_auth(&cfg.user, cfg.password.clone())
+            .send()
+            .await
+            .expect("clean up");
+    });
+}
+
+/// FEAT-0213: a view made, asked with and without its reduce, edited, a
+/// stale revision refused, and gone with its document.
+#[test]
+fn couch_views_are_made_asked_edited_and_deleted() {
+    use tool_nosql::couch_run::ViewRef;
+    use tool_nosql::views::{View, ViewQuery, with_view, without_view};
+    let Some(cfg) = couch_config() else {
+        eprintln!("HS_COUCH not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let http = reqwest::Client::new();
+        let db = "hstest_views";
+        let url = format!("{}/{db}", cfg.url);
+        let ask = |m| {
+            http.request(m, &url)
+                .basic_auth(&cfg.user, cfg.password.clone())
+        };
+        // Left by a run that stopped halfway, if at all.
+        let _ = ask(reqwest::Method::DELETE).send().await;
+        let r = ask(reqwest::Method::PUT).send().await.expect("create");
+        assert!(r.status().is_success(), "{}", r.status());
+        let mut s = CouchStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new(db, db);
+        for (id, status, total) in [("a", "open", 1), ("b", "open", 2), ("c", "paid", 5)] {
+            let doc = serde_json::json!({"_id": id, "status": status, "total": total});
+            s.put(&c, &Document::new(doc, id, None), PutMode::Insert)
+                .await
+                .expect("insert");
+        }
+        let view = View {
+            name: "by_status".into(),
+            map: "function (doc) { emit(doc.status, doc.total); }".into(),
+            reduce: "_sum".into(),
+        };
+        let doc = with_view(None, "orders", None, &view).unwrap();
+        s.save_design(db, "orders", "", Some(&doc))
+            .await
+            .expect("save");
+        let first = s.designs(db).await.expect("list").remove(0);
+        assert_eq!(
+            (first.name.as_str(), &first.views),
+            ("orders", &vec![view.clone()])
+        );
+
+        let at = ViewRef {
+            db: db.into(),
+            design: "orders".into(),
+            view: "by_status".into(),
+        };
+        let q = ViewQuery {
+            limit: 2,
+            ..Default::default()
+        };
+        let p = s.view(&at, &q, true).await.expect("rows");
+        assert_eq!((p.rows.len(), p.total, p.more), (2, Some(3), true));
+        assert_eq!(p.rows[0].id.as_deref(), Some("a"));
+        let open = ViewQuery {
+            key: "\"open\"".into(),
+            ..q.clone()
+        };
+        assert!(!s.view(&at, &open, true).await.expect("a key").more);
+        let sums = ViewQuery {
+            reduce: true,
+            group: true,
+            ..q.clone()
+        };
+        let p = s.view(&at, &sums, true).await.expect("reduced");
+        let sums: Vec<_> = p
+            .rows
+            .iter()
+            .map(|r| (r.key.as_str(), r.value.as_i64()))
+            .collect();
+        assert_eq!(sums, [(Some("open"), Some(3)), (Some("paid"), Some(5))]);
+
+        // Without its reduce, a view cannot be told to reduce or not to.
+        let plain = View {
+            reduce: String::new(),
+            ..view.clone()
+        };
+        let doc = with_view(Some(&first), "orders", Some("by_status"), &plain).unwrap();
+        s.save_design(db, "orders", &first.rev, Some(&doc))
+            .await
+            .expect("edit");
+        assert_eq!(
+            s.view(&at, &q, false).await.expect("no reduce").rows.len(),
+            2
+        );
+        // The revision that was edited is not the last one any more.
+        let e = s
+            .save_design(db, "orders", &first.rev, Some(&doc))
+            .await
+            .unwrap_err();
+        assert!(e.message.contains("changed on the server"), "{e}");
+        // A function that is none is refused, in the server's words.
+        let now = s.designs(db).await.expect("list").remove(0);
+        let bad = View {
+            map: "function (doc) {".into(),
+            ..plain
+        };
+        let doc = with_view(Some(&now), "orders", Some("by_status"), &bad).unwrap();
+        let e = s
+            .save_design(db, "orders", &now.rev, Some(&doc))
+            .await
+            .unwrap_err();
+        assert!(e.message.to_lowercase().contains("compil"), "{e}");
+        eprintln!("a bad function says: {e}");
+
+        assert_eq!(
+            s.document(db, "c").await.expect("a row's document")["total"],
+            5
+        );
+        assert_eq!(without_view(&now, "by_status").unwrap(), None);
+        s.save_design(db, "orders", &now.rev, None)
+            .await
+            .expect("delete");
+        assert!(s.designs(db).await.expect("list").is_empty());
+        ask(reqwest::Method::DELETE).send().await.expect("clean up");
+    });
+}
+
+/// FEAT-0214: a one-shot replication completes with every document there,
+/// its password is not in what the list shows, and its record is removed.
+/// The server reaches itself at the port it listens on, 5984.
+#[test]
+fn couch_replicates_one_database_into_another() {
+    use tool_nosql::replication::{Side, State, document};
+    let Some(cfg) = couch_config() else {
+        eprintln!("HS_COUCH not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let http = reqwest::Client::new();
+        let (from, to) = ("hstest_repl_from", "hstest_repl_to");
+        let ask = |m, db: &str| {
+            http.request(m, format!("{}/{db}", cfg.url))
+                .basic_auth(&cfg.user, cfg.password.clone())
+        };
+        for db in [from, to] {
+            let _ = ask(reqwest::Method::DELETE, db).send().await;
+        }
+        let r = ask(reqwest::Method::PUT, from)
+            .send()
+            .await
+            .expect("create");
+        assert!(r.status().is_success(), "{}", r.status());
+        let mut s = CouchStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new(from, from);
+        for id in ["a", "b", "c"] {
+            let doc = serde_json::json!({"_id": id, "total": 1});
+            s.put(&c, &Document::new(doc, id, None), PutMode::Insert)
+                .await
+                .expect("insert");
+        }
+        let side = |db: &str| Side {
+            address: "http://127.0.0.1:5984".into(),
+            database: db.into(),
+            user: cfg.user.clone(),
+            password: cfg.password.clone().unwrap_or_default(),
+        };
+        let doc = document(&side(from), &side(to), false, true).unwrap();
+        s.replicate(&doc).await.expect("start");
+        let mut mine = None;
+        for _ in 0..60 {
+            let list = s.replications().await.expect("list");
+            mine = list.into_iter().find(|r| r.target.contains(to));
+            if mine.as_ref().is_some_and(|r| r.state == State::Completed) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let mine = mine.expect("in the list");
+        assert_eq!(
+            (mine.state, mine.written, mine.refused),
+            (State::Completed, Some(3), 0)
+        );
+        let password = cfg.password.clone().expect("a password");
+        assert!(
+            !format!("{mine:?}").contains(&password),
+            "the list shows a password"
+        );
+        let n = s
+            .count(&ContainerRef::new(to, to), "")
+            .await
+            .expect("count");
+        assert_eq!(n, 3);
+        s.stop_replication(&mine.doc_id).await.expect("remove");
+        let left = s.replications().await.expect("list");
+        assert!(left.iter().all(|r| r.doc_id != mine.doc_id));
+        for db in [from, to] {
+            ask(reqwest::Method::DELETE, db)
+                .send()
+                .await
+                .expect("clean up");
+        }
+    });
+}
+
+#[test]
+fn cassandra_makes_and_drops_an_index() {
+    let Some(cfg) = cassandra_config() else {
+        eprintln!("HS_CASSANDRA not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let mut s = CassandraStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest", "orders");
+        an_index_comes_and_goes(&mut s, &c, "status").await;
+        // A session opened for reading refuses both, whatever the tab does.
+        let ro = cassandra::ConnectConfig {
+            read_only: true,
+            ..cfg.clone()
+        };
+        let mut r = CassandraStore::connect(&ro).await.expect("connect");
+        let spec = tool_nosql::indexes::IndexSpec {
+            fields: vec![tool_nosql::indexes::IndexField {
+                name: "status".into(),
+                descending: false,
+            }],
+            ..Default::default()
+        };
+        let made = r.create_index(&c, &spec).await.unwrap_err();
+        let dropped = r.drop_index(&c, "orders_status_idx").await.unwrap_err();
+        for e in [made, dropped] {
+            assert!(e.message.contains("read-only"), "{e}");
+        }
+    });
+}
+
+/// Explain, on a filter no index serves and on one that an index does.
+async fn a_plan_names_its_index(s: &mut dyn DocStore, c: &ContainerRef) {
+    use tool_nosql::plan::{self, Access};
+    let query = |filter: &str| Query {
+        filter: filter.into(),
+        ..Query::with_limit(10)
+    };
+    for id in ["one", "two"] {
+        let doc = serde_json::json!({"_id": id, "status": id, "total": 1});
+        s.put(c, &Document::new(doc, id, None), PutMode::Insert)
+            .await
+            .expect("insert");
+    }
+    let spec = tool_nosql::indexes::IndexSpec {
+        fields: vec![tool_nosql::indexes::IndexField {
+            name: "status".into(),
+            descending: false,
+        }],
+        ..Default::default()
+    };
+    s.create_index(c, &spec).await.expect("index");
+    let kind = s.kind();
+    let raw = s.explain(c, &query(r#"{"total": 1}"#)).await.expect("scan");
+    let scan = plan::read(kind, &raw).expect("a plan");
+    assert_eq!(scan.access, Access::FullScan, "{raw}");
+    let raw = s
+        .explain(c, &query(r#"{"status": "one"}"#))
+        .await
+        .expect("index");
+    let by = plan::read(kind, &raw).expect("a plan");
+    assert_eq!(by.access, Access::Index(vec!["status_1".into()]), "{raw}");
+    if kind == StoreKind::Mongo {
+        assert_eq!((scan.docs, scan.returned), (Some(2), Some(2)));
+        assert_eq!((by.docs, by.keys, by.returned), (Some(1), Some(1), Some(1)));
+        // The plan is of the query Run sends: covered by the index alone.
+        let covered = Query {
+            projection: r#"{"_id": 0, "status": 1}"#.into(),
+            ..query(r#"{"status": "one"}"#)
+        };
+        let raw = s.explain(c, &covered).await.expect("covered");
+        assert_eq!(plan::read(kind, &raw).expect("a plan").docs, Some(0));
+    }
+    assert!(s.explain(c, &query("{\"$nope\": 1}")).await.is_err());
+}
+
+/// Make (or delete) a CouchDB database of a test's own: another test beside
+/// it deletes `hstest`.
+async fn couch_db(cfg: &couch::ConnectConfig, method: reqwest::Method, name: &str) {
+    // Made already, or gone already, is as asked.
+    let already = if method == reqwest::Method::PUT {
+        412
+    } else {
+        404
+    };
+    let r = reqwest::Client::new()
+        .request(method, format!("{}/{name}", cfg.url))
+        .basic_auth(&cfg.user, cfg.password.clone())
+        .send()
+        .await
+        .expect("reached");
+    assert!(
+        r.status().is_success() || r.status() == already,
+        "{}",
+        r.status()
+    );
+}
+
+#[test]
+fn mongo_explains_a_query() {
+    let Some(cfg) = mongo_config() else {
+        eprintln!("HS_MONGO not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let mut s = MongoStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest", "plan_orders");
+        s.delete_many(&c, "{}", false).await.expect("empty");
+        a_plan_names_its_index(&mut s, &c).await;
+        s.drop_index(&c, "status_1").await.expect("drop");
+        s.delete_many(&c, "{}", false).await.expect("clean up");
+    });
+}
+
+#[test]
+fn couch_explains_a_query() {
+    let Some(cfg) = couch_config() else {
+        eprintln!("HS_COUCH not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        couch_db(&cfg, reqwest::Method::PUT, "hstest_plans").await;
+        let mut s = CouchStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest_plans", "hstest_plans");
+        a_plan_names_its_index(&mut s, &c).await;
+        couch_db(&cfg, reqwest::Method::DELETE, "hstest_plans").await;
+    });
+}
+
+/// Read in batches of 7: every document once, in whatever order, and the
+/// schema a sample of them gives.
+async fn batches_read_everything_once(
+    s: &mut dyn DocStore,
+    c: &ContainerRef,
+    q: &Query,
+    want: usize,
+) {
+    let (mut ids, mut from, mut calls) = (Vec::new(), None, 0);
+    loop {
+        let (docs, next) = s.read_batch(c, q, from, 7).await.expect("a batch");
+        assert!(docs.len() <= 7);
+        ids.extend(docs.into_iter().map(|d| d.id));
+        calls += 1;
+        from = next;
+        if from.is_none() {
+            break;
+        }
+    }
+    let read = ids.len();
+    ids.sort();
+    ids.dedup();
+    assert_eq!((read, ids.len()), (want, want), "in {calls} batches");
+    assert!(!ids.iter().any(|i| i.starts_with("_design/")), "{ids:?}");
+}
+
+async fn twenty_documents(s: &mut dyn DocStore, c: &ContainerRef) {
+    for i in 0..20 {
+        let id = format!("doc-{i:02}");
+        // `extra` on every other one, and one whole document out of kind.
+        let mut doc = serde_json::json!({"_id": id, "n": i, "even": i % 2 == 0});
+        if i % 2 == 0 {
+            doc["extra"] = serde_json::json!({"deep": "x"});
+        }
+        if i == 3 {
+            doc["n"] = serde_json::json!("three");
+        }
+        s.put(c, &Document::new(doc, id, None), PutMode::Insert)
+            .await
+            .expect("insert");
+    }
+}
+
+async fn a_sample_says_the_fields(s: &mut dyn DocStore, c: &ContainerRef, random: bool) {
+    let schema = tool_nosql::sample::read(s, c, 1_000, random, |_| {})
+        .await
+        .expect("a sample");
+    assert_eq!(schema.docs, 20);
+    let fields = schema.fields();
+    let field = |p: &str| {
+        let f = fields.iter().find(|f| f.path == p);
+        f.unwrap_or_else(|| panic!("no {p} in {fields:?}")).clone()
+    };
+    assert_eq!(field("n").types_text(), "integer 95% · string 5%");
+    assert_eq!(field("extra").present_text(), "50%");
+    assert_eq!(field("extra.deep").present_text(), "100%");
+    let few = tool_nosql::sample::read(s, c, 5, random, |_| {})
+        .await
+        .expect("a small sample");
+    assert_eq!(few.docs, 5);
+}
+
+#[test]
+fn mongo_reads_in_batches_and_samples() {
+    let Some(cfg) = mongo_config() else {
+        eprintln!("HS_MONGO not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let mut s = MongoStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest", "batch_docs");
+        s.delete_many(&c, "{}", false).await.expect("empty");
+        twenty_documents(&mut s, &c).await;
+        let even = Query {
+            filter: r#"{"even": true}"#.into(),
+            sort: r#"{"_id": -1}"#.into(),
+            ..Default::default()
+        };
+        batches_read_everything_once(&mut s, &c, &Query::default(), 20).await;
+        batches_read_everything_once(&mut s, &c, &even, 10).await;
+        a_sample_says_the_fields(&mut s, &c, true).await;
+        a_sample_says_the_fields(&mut s, &c, false).await;
+        s.delete_many(&c, "{}", false).await.expect("clean up");
+    });
+}
+
+#[test]
+fn couch_reads_in_batches_and_samples() {
+    let Some(cfg) = couch_config() else {
+        eprintln!("HS_COUCH not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        couch_db(&cfg, reqwest::Method::PUT, "hstest_batches").await;
+        let mut s = CouchStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest_batches", "hstest_batches");
+        twenty_documents(&mut s, &c).await;
+        // An index is a design document: it is no document of the data.
+        let spec = tool_nosql::indexes::IndexSpec {
+            fields: vec![tool_nosql::indexes::IndexField {
+                name: "even".into(),
+                descending: false,
+            }],
+            ..Default::default()
+        };
+        s.create_index(&c, &spec).await.expect("index");
+        let even = Query {
+            filter: r#"{"even": true}"#.into(),
+            ..Default::default()
+        };
+        batches_read_everything_once(&mut s, &c, &Query::default(), 20).await;
+        batches_read_everything_once(&mut s, &c, &even, 10).await;
+        a_sample_says_the_fields(&mut s, &c, false).await;
+        couch_db(&cfg, reqwest::Method::DELETE, "hstest_batches").await;
+    });
+}
+
+/// Run `work` as a Job, as the tab does, and give what it came to.
+fn in_job<T, F, Fut>(work: F) -> T
+where
+    T: Send + 'static,
+    F: FnOnce(hs_core::jobs::JobHandle) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = T> + Send,
+{
+    let rt = hs_core::runtime::AppRuntime::new(std::sync::Arc::new(hs_core::runtime::NoopWaker))
+        .expect("runtime");
+    let (tx, rx) = std::sync::mpsc::channel();
+    hs_core::jobs::Jobs::new(rt.clone()).spawn("test", "nosql", move |h| async move {
+        let _ = tx.send(work(h).await);
+        Ok(())
+    });
+    rx.recv_timeout(Duration::from_secs(120)).expect("the job")
+}
+
+fn import_of(path: &std::path::Path, mode: WriteMode) -> Import {
+    Import {
+        path: path.to_path_buf(),
+        columns: tool_nosql::import::csv_columns(path, true).unwrap_or_default(),
+        mode,
+        batch: 7,
+        skip_bad: true,
+        dry_run: false,
+    }
+}
+
+/// Each format out and in again gives the same documents, dates and ids
+/// with their types where the format has them.
+#[test]
+fn mongo_exports_come_back_as_they_were() {
+    let Some(cfg) = mongo_config() else {
+        eprintln!("HS_MONGO not set; skipping");
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a folder");
+    let dir = dir.path().to_path_buf();
+    in_job(move |h| async move {
+        let mut s = MongoStore::connect(&cfg).await.expect("connect");
+        let from = ContainerRef::new("hstest", "transfer_from");
+        let to = ContainerRef::new("hstest", "transfer_to");
+        let all = Query::default();
+        s.delete_many(&from, "{}", false).await.expect("empty");
+        for i in 0..20 {
+            let doc = serde_json::json!({
+                "_id": {"$oid": format!("{i:024x}")},
+                "n": i,
+                "at": {"$date": "2026-12-27T10:00:00Z"},
+                "who": {"name": format!("Ada, \"{i}\"")},
+                "tags": ["a", {"b": 1}],
+                // A small one is still a 64-bit integer when it comes back.
+                "views": {"$numberLong": "5"},
+            });
+            s.put(&from, &Document::new(doc, "", None), PutMode::Insert)
+                .await
+                .expect("insert");
+        }
+        let (want, _) = s.read_batch(&from, &all, None, 100).await.expect("read");
+        for (format, name) in [
+            (Format::Extended, "a.json"),
+            (Format::Csv, "a.csv"),
+            (Format::Json, "b.json"),
+            (Format::JsonLines, "a.jsonl"),
+        ] {
+            let path = dir.join(name);
+            let out = transfer::export(&mut s, &from, &all, (&path, format), Some(20), &h)
+                .await
+                .expect("export");
+            assert_eq!((out.done, out.stopped), (20, false));
+            s.delete_many(&to, "{}", false).await.expect("empty");
+            let ask = import_of(&path, WriteMode::Insert);
+            let dry = Import {
+                dry_run: true,
+                ..ask.clone()
+            };
+            let out = transfer::import(&mut s, &to, &dry, &h).await.expect("dry");
+            assert_eq!(
+                (out.done, s.count(&to, "{}").await.expect("count")),
+                (20, 0)
+            );
+            let out = transfer::import(&mut s, &to, &ask, &h).await.expect("in");
+            assert_eq!((out.done, out.failed), (20, 0), "{name}: {:?}", out.bad);
+            let (got, _) = s.read_batch(&to, &all, None, 100).await.expect("read");
+            // A CSV's number column does not say how wide its numbers are.
+            let mut same = vec!["who", "tags", "n"];
+            match format {
+                Format::Extended => same.extend(["_id", "at", "views"]),
+                Format::Csv => same.extend(["_id", "at"]),
+                _ => {}
+            }
+            // Every format keeps the fields where they stood (BUG-0191).
+            let order = |d: &Document| {
+                let fields = d.json.as_object().expect("a document");
+                fields.keys().cloned().collect::<Vec<_>>()
+            };
+            for (got, want) in got.iter().zip(&want) {
+                assert_eq!(order(got), order(want), "{name}");
+                for field in &same {
+                    assert_eq!(got.json[field], want.json[field], "{name} {field}");
+                }
+            }
+            // A second time each one is there already.
+            let again = transfer::import(&mut s, &to, &ask, &h)
+                .await
+                .expect("again");
+            assert_eq!((again.done, again.failed), (0, 20), "{name}");
+            assert!(again.bad[0].why.starts_with("E11000"), "{:?}", again.bad[0]);
+            let stop = Import {
+                skip_bad: false,
+                ..ask.clone()
+            };
+            let out = transfer::import(&mut s, &to, &stop, &h)
+                .await
+                .expect("stop");
+            assert_eq!(out.failed, 7, "one batch, and no other");
+            let mode = WriteMode::Upsert { key: "n".into() };
+            let out = transfer::import(&mut s, &to, &import_of(&path, mode), &h).await;
+            let out = out.expect("upsert");
+            assert_eq!((out.done, out.failed), (20, 0), "{name}: {:?}", out.bad);
+            assert_eq!(s.count(&to, "{}").await.expect("count"), 20);
+        }
+        // A cancel keeps what was read, as a whole file.
+        let path = dir.join("cut.json");
+        h.cancel_token().cancel();
+        let to_file = (path.as_path(), Format::Json);
+        let out = transfer::export(&mut s, &from, &all, to_file, None, &h).await;
+        assert!(out.expect("cut").stopped);
+        let text = std::fs::read_to_string(&path).expect("the file");
+        serde_json::from_str::<Vec<serde_json::Value>>(&text).expect("a whole array");
+        for c in [&from, &to] {
+            s.delete_many(c, "{}", false).await.expect("clean up");
+        }
+    });
+}
+
+/// CouchDB: into a database that is made for it, over what is there, and
+/// past the rows it would refuse the whole batch for.
+#[test]
+fn couch_takes_an_import() {
+    let Some(cfg) = couch_config() else {
+        eprintln!("HS_COUCH not set; skipping");
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("a.jsonl");
+    let mut text: String = (0..10)
+        .map(|i| format!("{{\"_id\":\"d{i}\",\"_rev\":\"9-old\",\"n\":{i}}}\n"))
+        .collect();
+    text += "{\"_id\":{\"$oid\":\"6adc7e75aba757934f000001\"}}\n";
+    text += "{\"_id\":\"x\",\"_mine\":1}\n{\"_id\":\"y\",\n{\"_id\":\"d10\",\"n\":10}\n";
+    std::fs::write(&path, text).expect("the file");
+    in_job(move |h| async move {
+        let mut s = CouchStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new("hstest_import", "hstest_import");
+        couch_db(&cfg, reqwest::Method::DELETE, "hstest_import").await;
+        s.make_container(&c).await.expect("made");
+        s.make_container(&c).await.expect("there already");
+        let ask = import_of(&path, WriteMode::Insert);
+        let out = transfer::import(&mut s, &c, &ask, &h).await.expect("in");
+        let rows: Vec<u64> = out.bad.iter().map(|b| b.row).collect();
+        assert_eq!((out.done, rows), (11, vec![11, 12, 13]), "{:?}", out.bad);
+        let out = transfer::import(&mut s, &c, &ask, &h).await.expect("again");
+        assert_eq!((out.done, out.failed), (0, 14));
+        let mode = WriteMode::Upsert { key: "_id".into() };
+        let ask = import_of(&path, mode);
+        let out = transfer::import(&mut s, &c, &ask, &h)
+            .await
+            .expect("upsert");
+        assert_eq!((out.done, out.failed), (11, 3), "{:?}", out.bad);
+        let (docs, _) = s
+            .read_batch(&c, &Query::default(), None, 50)
+            .await
+            .expect("read");
+        assert_eq!(docs.len(), 11);
+        assert!(docs[0].rev.as_ref().expect("a rev").starts_with("2-"));
+        couch_db(&cfg, reqwest::Method::DELETE, "hstest_import").await;
+    });
+}
+
+/// A copy cancelled on its way and gone on with has every document once, a
+/// field masked in all of them, and `_id`s of several types.
+#[test]
+fn mongo_copies_and_goes_on_after_a_cancel() {
+    let Some(cfg) = mongo_config() else {
+        eprintln!("HS_MONGO not set; skipping");
+        return;
+    };
+    const N: u64 = 20_000;
+    let from = ContainerRef::new("hstest", "copy_from");
+    let to = ContainerRef::new("hstest_copy", "copy_to");
+    let ask = CopyAsk {
+        from: from.clone(),
+        to: to.clone(),
+        to_kind: StoreKind::Mongo,
+        changes: vec![
+            FieldChange {
+                path: "who.email".into(),
+                change: Change::Mask,
+            },
+            FieldChange {
+                path: "n".into(),
+                change: Change::Rename("number".into()),
+            },
+        ],
+        mode: WriteMode::Insert,
+        after: None,
+        total: Some(N),
+    };
+    let (cfg1, ask1) = (cfg.clone(), ask.clone());
+    let first = in_job(move |h| async move {
+        let mut a = MongoStore::connect(&cfg1).await.expect("connect");
+        let mut b = MongoStore::connect(&cfg1).await.expect("connect");
+        for c in [&ask1.from, &ask1.to] {
+            a.delete_many(c, "{}", false).await.expect("empty");
+        }
+        let docs: Vec<_> = (0..N)
+            .map(|i| {
+                let id = match i % 3 {
+                    0 => serde_json::json!(i),
+                    1 => serde_json::json!(format!("s{i:06}")),
+                    _ => serde_json::json!({"$oid": format!("{i:024x}")}),
+                };
+                serde_json::json!({
+                    "_id": id, "n": {"$numberLong": i.to_string()},
+                    "who": {"email": "ada@example.com", "name": "Ada"},
+                })
+            })
+            .collect();
+        for batch in docs.chunks(5_000) {
+            let r = a.write_batch(&ask1.from, batch.to_vec(), &WriteMode::Insert);
+            assert_eq!(r.await.expect("seeded"), Vec::new());
+        }
+        let mut watch = MongoStore::connect(&cfg1).await.expect("connect");
+        let (there, token) = (ask1.to.clone(), h.cancel_token());
+        tokio::spawn(async move {
+            while watch.count(&there, "{}").await.expect("count") == 0 {}
+            token.cancel();
+        });
+        copy::copy(&mut a, &mut b, &ask1, &h).await
+    });
+    assert!(first.outcome.stopped, "{first:?}");
+    assert!((1..N).contains(&first.outcome.done), "{first:?}");
+    let ask = CopyAsk {
+        after: first.last,
+        ..ask
+    };
+    in_job(move |h| async move {
+        let mut a = MongoStore::connect(&cfg).await.expect("connect");
+        let mut b = MongoStore::connect(&cfg).await.expect("connect");
+        let rest = copy::copy(&mut a, &mut b, &ask, &h).await;
+        assert_eq!((rest.error, rest.outcome.failed), (None, 0));
+        assert_eq!(first.outcome.done + rest.outcome.done, N);
+        assert_eq!(b.count(&to, "{}").await.expect("count"), N);
+        let shown = b
+            .count(&to, r#"{"who.email": {"$ne": "***"}}"#)
+            .await
+            .expect("count");
+        assert_eq!(shown, 0, "every one is masked");
+        let long = r#"{"number": {"$type": "long"}, "who.name": "Ada"}"#;
+        assert_eq!(b.count(&to, long).await.expect("count"), N);
+        for c in [&from, &to] {
+            a.delete_many(c, "{}", false).await.expect("clean up");
+        }
+    });
+}
+
+/// CouchDB to CouchDB, and MongoDB to CouchDB: revisions are each
+/// database's own, design documents stay, and an ObjectId becomes text.
+#[test]
+fn couch_takes_a_copy() {
+    let Some(cfg) = couch_config() else {
+        eprintln!("HS_COUCH not set; skipping");
+        return;
+    };
+    let mongo = mongo_config();
+    in_job(move |h| async move {
+        let mut a = CouchStore::connect(&cfg).await.expect("connect");
+        let mut b = CouchStore::connect(&cfg).await.expect("connect");
+        let place = |name: &str| ContainerRef::new(name, name);
+        let (from, to) = (place("hstest_copy_from"), place("hstest_copy_to"));
+        for c in [&from, &to] {
+            couch_db(&cfg, reqwest::Method::DELETE, &c.name).await;
+            a.make_container(c).await.expect("made");
+        }
+        let docs: Vec<_> = (0..1_200)
+            .map(|i| serde_json::json!({"_id": format!("d{i:05}"), "n": i, "ssn": "1"}))
+            .collect();
+        let r = a.write_batch(&from, docs, &WriteMode::Insert).await;
+        assert_eq!(r.expect("seeded"), Vec::new());
+        let index = tool_nosql::indexes::IndexSpec {
+            fields: vec![tool_nosql::indexes::IndexField {
+                name: "n".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        a.create_index(&from, &index)
+            .await
+            .expect("a design document");
+        let mut ask = CopyAsk {
+            from: from.clone(),
+            to: to.clone(),
+            to_kind: StoreKind::Couch,
+            changes: vec![FieldChange {
+                path: "ssn".into(),
+                change: Change::Drop,
+            }],
+            mode: WriteMode::Insert,
+            after: None,
+            total: None,
+        };
+        let out = copy::copy(&mut a, &mut b, &ask, &h).await;
+        assert_eq!((out.error, out.outcome.done), (None, 1_200));
+        assert_eq!(out.last, Some(serde_json::json!("d01199")));
+        let all = Query::default();
+        let (got, _) = b.read_batch(&to, &all, None, 2_000).await.expect("read");
+        assert_eq!(got.len(), 1_200);
+        assert!(got.iter().all(|d| d.json.get("ssn").is_none()));
+        // Once more: each one is there, and is said by its name.
+        let out = copy::copy(&mut a, &mut b, &ask, &h).await;
+        assert_eq!((out.outcome.done, out.outcome.failed), (0, 1_200));
+        assert!(out.outcome.bad[0].why.starts_with("d00000: "));
+        if let Some(mongo) = &mongo {
+            let mut m = MongoStore::connect(mongo).await.expect("connect");
+            let c = ContainerRef::new("hstest", "copy_to_couch");
+            m.delete_many(&c, "{}", false).await.expect("empty");
+            let doc = serde_json::json!({
+                "_id": {"$oid": "6adc7e75aba757934f000001"},
+                "at": {"$date": "2026-12-27T10:00:00Z"},
+            });
+            let r = m.write_batch(&c, vec![doc], &WriteMode::Insert).await;
+            assert_eq!(r.expect("seeded"), Vec::new());
+            ask.from = c.clone();
+            let out = copy::copy(&mut m, &mut b, &ask, &h).await;
+            assert_eq!(
+                (out.error, out.outcome.done),
+                (None, 1),
+                "{:?}",
+                out.outcome
+            );
+            let q = Query {
+                filter: r#"{"_id": "6adc7e75aba757934f000001"}"#.into(),
+                ..Query::with_limit(5)
+            };
+            let (got, _) = b.find(&to, &q).await.expect("find");
+            assert_eq!(got[0].json["at"], "2026-12-27T10:00:00Z");
+            m.delete_many(&c, "{}", false).await.expect("clean up");
+        }
+        for c in [&from, &to] {
+            couch_db(&cfg, reqwest::Method::DELETE, &c.name).await;
+        }
+    });
+}
+
+/// `HS_DYNAMO=http://access:secret@127.0.0.1:8000`, DynamoDB Local.
+fn dynamo_config() -> Option<dynamo::ConnectConfig> {
+    let url = std::env::var("HS_DYNAMO").ok()?;
+    let (scheme, rest) = url.split_once("://")?;
+    let (keys, place) = rest.rsplit_once('@')?;
+    let (access, secret) = keys.split_once(':')?;
+    Some(dynamo::ConnectConfig {
+        region: "us-east-1".into(),
+        endpoint: format!("{scheme}://{place}"),
+        credentials: hs_core::objstore::sigv4::Credentials {
+            access_key: access.into(),
+            secret_key: secret.into(),
+            session_token: None,
+        },
+        read_only: false,
+        connect_timeout: Duration::from_secs(5),
+    })
+}
+
+/// Make the table anew: `customer` and `day` its key, `by_total` a local
+/// index, `by_status` a global one that holds the keys alone.
+async fn dynamo_table(s: &dynamo::DynamoStore, name: &str) {
+    let _ = s
+        .call("DeleteTable", serde_json::json!({ "TableName": name }))
+        .await;
+    let key = |h: &str, r: Option<&str>| {
+        let mut k = vec![serde_json::json!({"AttributeName": h, "KeyType": "HASH"})];
+        k.extend(r.map(|r| serde_json::json!({"AttributeName": r, "KeyType": "RANGE"})));
+        k
+    };
+    let body = serde_json::json!({
+        "TableName": name, "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+            {"AttributeName": "customer", "AttributeType": "S"},
+            {"AttributeName": "day", "AttributeType": "S"},
+            {"AttributeName": "total", "AttributeType": "N"},
+            {"AttributeName": "status", "AttributeType": "S"}],
+        "KeySchema": key("customer", Some("day")),
+        "LocalSecondaryIndexes": [{"IndexName": "by_total",
+            "KeySchema": key("customer", Some("total")),
+            "Projection": {"ProjectionType": "KEYS_ONLY"}}],
+        "GlobalSecondaryIndexes": [{"IndexName": "by_status",
+            "KeySchema": key("status", Some("total")),
+            "Projection": {"ProjectionType": "KEYS_ONLY"}}],
+    });
+    s.call("CreateTable", body).await.expect("a table");
+}
+
+#[test]
+fn dynamo_reads_by_key_index_and_scan_and_writes_one_item() {
+    let Some(cfg) = dynamo_config() else {
+        eprintln!("HS_DYNAMO not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let name = "hstest-orders";
+        let mut s = DynamoStore::connect(&cfg).await.expect("connect");
+        dynamo_table(&s, name).await;
+        let items: Vec<serde_json::Value> = (0..250)
+            .map(|i| {
+                serde_json::json!({
+                    "customer": {"S": format!("c{}", i % 5)},
+                    "day": {"S": format!("2026-{:03}", i)},
+                    "total": {"N": i.to_string()},
+                    "status": {"S": if i % 2 == 0 { "open" } else { "paid" }},
+                    "note": {"S": format!("n{i}")},
+                    "tags": {"SS": ["a", "b"]},
+                })
+            })
+            .collect();
+        for part in items.chunks(25) {
+            let puts: Vec<_> = part
+                .iter()
+                .map(|i| serde_json::json!({"PutRequest": {"Item": i}}))
+                .collect();
+            s.call(
+                "BatchWriteItem",
+                serde_json::json!({"RequestItems": {name: puts}}),
+            )
+            .await
+            .expect("seeded");
+        }
+        assert_eq!(s.databases().await.expect("region"), ["us-east-1"]);
+        let scope = Scope {
+            database: "us-east-1".into(),
+        };
+        let all = s.containers(&scope).await.expect("tables");
+        let t = all.iter().find(|t| t.name == name).expect("listed");
+        assert_eq!(t.count, Some(250));
+        assert_eq!(t.keys.as_ref().expect("a key").clustering, ["day"]);
+        let c = ContainerRef::new("us-east-1", name);
+
+        // Every item once, page by page, whatever way it is read.
+        for (filter, projection, limit, want, index, scan) in [
+            ("", "", 60, 250, None, true),
+            (r#"{"note": {"$begins": "n1"}}"#, "", 7, 111, None, true),
+            (r#"{"customer": "c1"}"#, "", 20, 50, None, false),
+            (
+                r#"{"customer": "c1", "total": {"$gte": 101}}"#,
+                "",
+                20,
+                30,
+                Some("by_total"),
+                false,
+            ),
+            (
+                r#"{"status": "open"}"#,
+                "",
+                40,
+                125,
+                Some("by_status"),
+                false,
+            ),
+            // What is asked for lacks the index's own key.
+            (
+                r#"{"status": "open", "day": {"$gte": "2026-100"}}"#,
+                r#"{"note": 1}"#,
+                7,
+                75,
+                Some("by_status"),
+                false,
+            ),
+            // `note` is not in the index, so it is no answer.
+            (
+                r#"{"status": "open", "note": {"$begins": "n1"}}"#,
+                "",
+                40,
+                55,
+                None,
+                true,
+            ),
+        ] {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut q = Query {
+                filter: filter.into(),
+                projection: projection.into(),
+                ..Query::with_limit(limit)
+            };
+            loop {
+                let (docs, sum) = s.find(&c, &q).await.expect(filter);
+                assert!(docs.len() <= limit as usize);
+                let how = sum.how.expect("how it was read");
+                assert_eq!((how.index.as_deref(), how.scan), (index, scan), "{filter}");
+                assert!(how.units > 0.0 || docs.is_empty());
+                for d in docs {
+                    assert!(d.json["note"].is_string(), "a whole item: {}", d.json);
+                    assert!(seen.insert(d.id), "read twice: {filter}");
+                }
+                q.page = sum.next_page;
+                if q.page.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(seen.len(), want, "{filter}");
+            let n = s.count(&c, filter).await.expect("count");
+            assert_eq!(n as usize, want, "{filter}");
+        }
+        let newest = Query {
+            filter: r#"{"customer": "c1"}"#.into(),
+            sort: r#"{"day": -1}"#.into(),
+            ..Query::with_limit(1)
+        };
+        let (docs, _) = s.find(&c, &newest).await.expect("sorted");
+        assert_eq!(docs[0].json["day"], "2026-246");
+        assert_eq!(docs[0].json["tags"], serde_json::json!({"$ss": ["a", "b"]}));
+
+        // A batch goes on where the last one ended.
+        let (first, next) = s
+            .read_batch(&c, &Query::default(), None, 200)
+            .await
+            .expect("batch");
+        let (rest, end) = s
+            .read_batch(&c, &Query::default(), next, 200)
+            .await
+            .expect("batch");
+        assert_eq!((first.len(), rest.len(), end), (200, 50, None));
+
+        // A save sends what changed, and is refused over another's change.
+        let read = docs[0].clone();
+        let mut mine = read.clone();
+        mine.json["status"] = "sent".into();
+        mine.json["exact"] = serde_json::json!({"$n": "0.12345678901234567890123456789"});
+        let replace = |d: &Document| PutMode::Replace { rev: d.rev.clone() };
+        let saved = s.put(&c, &mine, replace(&read)).await.expect("saved");
+        let (docs, _) = s.find(&c, &newest).await.expect("read again");
+        assert_eq!(docs[0].json, saved.json);
+        let mut late = read.clone();
+        late.json["status"] = "lost".into();
+        let e = s.put(&c, &late, replace(&read)).await.expect_err("stale");
+        assert!(e.message.contains("changed"), "{e}");
+        late.json = saved.json.clone();
+        late.json["day"] = "2027-001".into();
+        let e = s.put(&c, &late, replace(&saved)).await.expect_err("a key");
+        assert!(e.message.contains("part of the key"), "{e}");
+        let e = s.put(&c, &saved, PutMode::Insert).await.expect_err("there");
+        assert!(e.message.contains("already"), "{e}");
+        late.rev = None;
+        s.put(&c, &late, PutMode::Insert).await.expect("a new one");
+        s.delete(&c, &saved).await.expect("deleted");
+        let e = s.delete(&c, &saved).await.expect_err("gone");
+        assert!(e.message.contains("gone"), "{e}");
+
+        let names: Vec<String> = s
+            .indexes(&c)
+            .await
+            .expect("indexes")
+            .into_iter()
+            .map(|i| i.name)
+            .collect();
+        assert_eq!(names, ["primary key", "by_total", "by_status"]);
+
+        let mut look = DynamoStore::connect(&dynamo::ConnectConfig {
+            read_only: true,
+            ..cfg.clone()
+        })
+        .await
+        .expect("connect");
+        assert!(look.delete(&c, &read).await.is_err(), "read-only");
+        s.call("DeleteTable", serde_json::json!({ "TableName": name }))
+            .await
+            .expect("clean up");
+    });
+}
+
+/// Every item, though the server ends a page at 1 MB; a number and a set as
+/// they are, and only what a filter matches.
+#[test]
+fn dynamo_exports_every_page_of_a_table() {
+    let Some(cfg) = dynamo_config() else {
+        eprintln!("HS_DYNAMO not set; skipping");
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("items.jsonl");
+    in_job(move |h| async move {
+        let name = "hstest-export";
+        let mut s = DynamoStore::connect(&cfg).await.expect("connect");
+        dynamo_table(&s, name).await;
+        let text = "x".repeat(390 * 1024);
+        for i in 0..8 {
+            let item = serde_json::json!({"customer": {"S": format!("c{}", i % 2)},
+                "day": {"S": i.to_string()}, "total": {"N": "10.50"},
+                "tags": {"SS": ["a"]}, "text": {"S": text}});
+            let body = serde_json::json!({"TableName": name, "Item": item});
+            s.call("PutItem", body).await.expect("seeded");
+        }
+        let c = ContainerRef::new("us-east-1", name);
+        for (filter, want) in [("", 8), (r#"{"customer": "c1"}"#, 4)] {
+            let q = Query {
+                filter: filter.into(),
+                ..Default::default()
+            };
+            let to = (path.as_path(), Format::JsonLines);
+            let out = transfer::export(&mut s, &c, &q, to, None, &h).await;
+            assert_eq!(out.expect("export").done, want);
+            let text = std::fs::read_to_string(&path).expect("the file");
+            let rows: Vec<serde_json::Value> = text
+                .lines()
+                .map(|l| serde_json::from_str(l).expect("a row"))
+                .collect();
+            assert_eq!(rows.len() as u64, want);
+            let mut days: Vec<&str> = rows.iter().filter_map(|r| r["day"].as_str()).collect();
+            days.sort_unstable();
+            days.dedup();
+            assert_eq!(days.len() as u64, want, "each item once");
+        }
+        s.call("DeleteTable", serde_json::json!({ "TableName": name }))
+            .await
+            .expect("clean up");
+    });
+}
+
+#[test]
+fn dynamo_asks_before_it_scans_a_large_table() {
+    let Some(cfg) = dynamo_config() else {
+        eprintln!("HS_DYNAMO not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let name = "hstest-large";
+        let mut s = DynamoStore::connect(&cfg).await.expect("connect");
+        dynamo_table(&s, name).await;
+        let text = "x".repeat(390 * 1024);
+        for i in 0..30 {
+            let item = serde_json::json!({"customer": {"S": "c"},
+                "day": {"S": format!("{i:02}")}, "text": {"S": text}});
+            s.call(
+                "PutItem",
+                serde_json::json!({"TableName": name, "Item": item}),
+            )
+            .await
+            .expect("seeded");
+        }
+        let c = ContainerRef::new("us-east-1", name);
+        let q = |filter: &str| Query {
+            filter: filter.into(),
+            ..Query::with_limit(5)
+        };
+        // A page of everything is bounded, and a key is no scan.
+        let (docs, sum) = s.find(&c, &Query::with_limit(50)).await.expect("a page");
+        assert!(docs.len() < 5 && sum.more, "{} items", docs.len());
+        assert!(sum.how.expect("read").units < 200.0);
+        s.find(&c, &q(r#"{"customer": "c"}"#)).await.expect("a key");
+        let missing = q(r#"{"note": "none"}"#);
+        let e = s.find(&c, &missing).await.expect_err("asked first");
+        assert_eq!(e.code.as_deref(), Some(dynamo::LARGE_SCAN));
+        let e = s.count(&c, "").await.expect_err("asked first");
+        assert_eq!(e.code.as_deref(), Some(dynamo::LARGE_SCAN));
+        assert!(s.scan_bytes(&c) > 10 * 1024 * 1024);
+        s.agree_to_scan(&c);
+        assert!(s.find(&c, &missing).await.expect("agreed").0.is_empty());
+        assert_eq!(s.count(&c, "").await.expect("agreed"), 30);
+        s.call("DeleteTable", serde_json::json!({ "TableName": name }))
+            .await
+            .expect("clean up");
     });
 }

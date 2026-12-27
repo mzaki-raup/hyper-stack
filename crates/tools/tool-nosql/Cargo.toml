@@ -29,6 +29,7 @@ bson = { workspace = true }
 scylla = { workspace = true }
 reqwest = { workspace = true }
 base64 = { workspace = true }
+csv = { workspace = true }
 
 [dev-dependencies]
 egui_kittest = { workspace = true }

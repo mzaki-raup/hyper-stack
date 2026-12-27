@@ -1,0 +1,114 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "catalogue.products",
+  "indexFilterSet": false,
+  "parsedQuery": {
+   "$or": [
+    {
+     "price": {
+      "$eq": 3
+     }
+    },
+    {
+     "sku": {
+      "$eq": "A"
+     }
+    }
+   ]
+  },
+  "queryHash": "B17ADDC6",
+  "planCacheKey": "CCBD7E36",
+  "optimizationTimeMillis": 5,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "winningPlan": {
+   "stage": "SUBPLAN",
+   "inputStage": {
+    "stage": "LIMIT",
+    "limitAmount": 50,
+    "inputStage": {
+     "stage": "COLLSCAN",
+     "filter": {
+      "$or": [
+       {
+        "price": {
+         "$eq": 3
+        }
+       },
+       {
+        "sku": {
+         "$eq": "A"
+        }
+       }
+      ]
+     },
+     "direction": "forward"
+    }
+   }
+  },
+  "rejectedPlans": []
+ },
+ "executionStats": {
+  "executionSuccess": true,
+  "nReturned": 0,
+  "executionTimeMillis": 5,
+  "totalKeysExamined": 0,
+  "totalDocsExamined": 5,
+  "executionStages": {
+   "stage": "SUBPLAN",
+   "nReturned": 0,
+   "executionTimeMillisEstimate": 0,
+   "works": 6,
+   "advanced": 0,
+   "needTime": 5,
+   "needYield": 0,
+   "saveState": 0,
+   "restoreState": 0,
+   "isEOF": 1,
+   "inputStage": {
+    "stage": "LIMIT",
+    "nReturned": 0,
+    "executionTimeMillisEstimate": 0,
+    "works": 6,
+    "advanced": 0,
+    "needTime": 5,
+    "needYield": 0,
+    "saveState": 0,
+    "restoreState": 0,
+    "isEOF": 1,
+    "limitAmount": 50,
+    "inputStage": {
+     "stage": "COLLSCAN",
+     "filter": {
+      "$or": [
+       {
+        "price": {
+         "$eq": 3
+        }
+       },
+       {
+        "sku": {
+         "$eq": "A"
+        }
+       }
+      ]
+     },
+     "nReturned": 0,
+     "executionTimeMillisEstimate": 0,
+     "works": 6,
+     "advanced": 0,
+     "needTime": 5,
+     "needYield": 0,
+     "saveState": 0,
+     "restoreState": 0,
+     "isEOF": 1,
+     "direction": "forward",
+     "docsExamined": 5
+    }
+   }
+  }
+ },
+ "ok": 1
+}

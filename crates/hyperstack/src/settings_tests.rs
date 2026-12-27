@@ -616,6 +616,81 @@ fn a_saved_cassandra_password_is_in_the_vault_and_nowhere_else() {
     }
 }
 
+/// DynamoDB's form (FEAT-0215) has a region and keys and nothing of a
+/// server's; the secret key and the session token typed into it are moved to
+/// the vault by Save, and are nowhere in the data folder afterwards.
+#[test]
+fn a_saved_dynamodb_key_is_in_the_vault_and_nowhere_else() {
+    use secrecy::ExposeSecret;
+    let typed = ["dynamo-key-81c4", "dynamo-token-93f7"];
+    let dir = tempfile::tempdir().unwrap();
+    let boot = boot(dir.path());
+    let s = &boot.services;
+    s.secrets
+        .initialize(&secrecy::SecretString::from("master".to_string()))
+        .unwrap();
+    let f = tool_nosql::profile::NoSqlFields {
+        kind: "dynamodb".into(),
+        region: "eu-west-1".into(),
+        user: "AKIATEST".into(),
+        password: typed[0].into(),
+        session_token: typed[1].into(),
+        ..Default::default()
+    };
+    let mut c = ConnectionProfile {
+        name: "aws".into(),
+        kind: "dynamodb".into(),
+        ..Default::default()
+    };
+    f.write_into(&mut c.fields);
+    let id = c.id.clone();
+    let mut h = harness(
+        s,
+        SettingsState {
+            page: settings_ui::page_for_kind("dynamodb"),
+            conn_selected: Some(id.clone()),
+            conn_draft: Some((c, String::new())),
+            ..Default::default()
+        },
+    );
+    h.run();
+    for label in [
+        "Region",
+        "Endpoint",
+        "Access Key",
+        "Secret Key",
+        "Session Token",
+    ] {
+        assert!(h.query_all_by_label(label).next().is_some(), "{label}");
+    }
+    for label in ["Host", "Port", "SSH Tunnel", "Kind-Specific Fields (TOML)"] {
+        assert!(h.query_all_by_label(label).next().is_none(), "{label}");
+    }
+    h.get_by_label("Save").click();
+    h.run();
+    let saved = s.connections.read().by_id(&id).cloned().expect("saved");
+    let f = tool_nosql::profile::NoSqlFields::from_table("dynamodb", &saved.fields);
+    assert_eq!(
+        (f.region.as_str(), f.user.as_str()),
+        ("eu-west-1", "AKIATEST")
+    );
+    for (kept, typed) in [&f.password, &f.session_token].into_iter().zip(typed) {
+        let r = hs_core::secrets::SecretRef::parse(kept).expect("a reference");
+        assert_eq!(s.secrets.get(&r).unwrap().expose_secret(), typed);
+    }
+    assert!(crate::conn_test::testable("dynamodb"));
+    s.secrets.lock();
+    for file in files_under(dir.path()) {
+        let bytes = std::fs::read(&file).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            !typed.iter().any(|t| text.contains(t)),
+            "{} holds a typed secret",
+            file.display()
+        );
+    }
+}
+
 /// Address Translation (FEAT-0175): the table under Server with its
 /// Add button; a row that does not parse is said under it and Save is
 /// refused until it does; Add a Translation fills a row from the

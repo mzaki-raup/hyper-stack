@@ -240,7 +240,7 @@ store that already exists.
 | API: Rhai scripts, runner, WebSocket/SSE, GraphQL, cookies/proxy/certs | Pending | Filed 2026-12-26 as task batch v0.25.0 (FEAT-0199 to FEAT-0206, the section at the end of this file). Rhai is closed by ADR-020 - scripts are JavaScript on Boa and are built - so what is left of "scripts" is the assertions table (owner, 2026-12-26) |
 | SQL: SQL Server, inline editing, explain, CSV import, Excel export | Completed | Inline editing, explain tree, CSV import and Excel export landed as depth programme phase B (2026-10-30); the ER diagram, DDL generator and the schema and data compares as phase H (2026-10-31); SQL Server with FEAT-0068 (2026-11-01) |
 | NoSQL: Elasticsearch/OpenSearch | Completed | Built as depth phase M (FEAT-0167 to FEAT-0171, 2026-12-04): the connection, the Search tab, the Logs source, Open in Kibana and the health card; what is still to be seen on screen is in the phase M row below. OpenSearch untested (none on the bench). OpenSearch 2.17.1 tried 2026-12-23 (phase M row) |
-| NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication | Pending | Indexes are listed (name, definition, unique - `docs/tools/nosql.md` §12); nothing else of this row is written. Filed 2026-12-26 as task batch v0.26.0 (FEAT-0207 to FEAT-0215) |
+| NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication | Completed | Task batch v0.26.0 (FEAT-0207 to FEAT-0215, 2026-12-27; its section at the end of this file says what each store has). DynamoDB was checked against DynamoDB Local only; a PartiQL console is not built |
 | Redis: dashboard, slowlog, pub/sub, streams, big-key finder, bulk ops | Completed | Depth programme phase A, 2026-10-30 |
 | Logs: Docker/k8s/journalctl/Event Log sources, merge, statistics, alerts | Completed | Docker and Kubernetes sources through the Container activity (2026-10-24); journald, Event Log, merge, statistics and alerts as depth programme phase D (2026-10-30) |
 | Editor: tree-sitter, minimap, snippets, formatter, three-way merge | Pending | Filed 2026-12-26 as task batch v0.27.0 (FEAT-0216 to FEAT-0221). VS Code extensions are deferred: the Editor stays as it is (owner, 2026-12-26) |
@@ -815,31 +815,37 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| API: an assertions table per request (FEAT-0199) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
-| API: the collection runner with its report (FEAT-0200) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; Ctrl+F6, since the spec's Ctrl+Shift+R was taken; the batch is not merged yet |
-| API: a proxy, for the app and per request (FEAT-0201) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; http and https proxies, SOCKS not built; the batch is not merged yet |
-| API: the cookie jar (FEAT-0202) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; cookies with an expiry are stored, in the vault only; the batch is not merged yet |
-| API: client certificates per host (FEAT-0203) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
-| API: WebSocket requests (FEAT-0204) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
-| API: Server-Sent Events requests (FEAT-0205) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet |
-| API: GraphQL body, introspection and schema explorer (FEAT-0206) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; the batch is not merged yet. The query has no colours yet |
-| API: History keeps a sent URL with its vault secrets in the clear (BUG-0184) | Completed | 2026-12-26 on `batch/v0.25.0`: reproduced, fixed (the escaped form too), gate and app check done; the batch is not merged yet |
-| API: a send that fails shows an error icon and no reason (BUG-0185) | Completed | 2026-12-26 on `batch/v0.25.0`: reproduced, fixed, gate and app check done; the batch is not merged yet |
-| API: a refused client certificate always says so (BUG-0186) | Completed | 2026-12-26 on `batch/v0.25.0`: found and fixed; the batch is not merged yet |
+| API: an assertions table per request (FEAT-0199) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; shipped in v0.187.0 |
+| API: the collection runner with its report (FEAT-0200) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; Ctrl+F6, since the spec's Ctrl+Shift+R was taken; shipped in v0.187.0 |
+| API: a proxy, for the app and per request (FEAT-0201) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; http and https proxies, SOCKS not built; shipped in v0.187.0 |
+| API: the cookie jar (FEAT-0202) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; cookies with an expiry are stored, in the vault only; shipped in v0.187.0 |
+| API: client certificates per host (FEAT-0203) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; shipped in v0.187.0 |
+| API: WebSocket requests (FEAT-0204) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; shipped in v0.187.0 |
+| API: Server-Sent Events requests (FEAT-0205) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; shipped in v0.187.0 |
+| API: GraphQL body, introspection and schema explorer (FEAT-0206) | Completed | 2026-12-26 on `batch/v0.25.0`: gate and app check done; shipped in v0.187.0. The query has no colours yet |
+| API: History keeps a sent URL with its vault secrets in the clear (BUG-0184) | Completed | 2026-12-26 on `batch/v0.25.0`: reproduced, fixed (the escaped form too), gate and app check done; shipped in v0.187.0 |
+| API: a send that fails shows an error icon and no reason (BUG-0185) | Completed | 2026-12-26 on `batch/v0.25.0`: reproduced, fixed, gate and app check done; shipped in v0.187.0 |
+| API: a refused client certificate always says so (BUG-0186) | Completed | 2026-12-26 on `batch/v0.25.0`: found and fixed; shipped in v0.187.0 |
 
 ### v0.26.0 — NoSQL depth (`batch/v0.26.0`)
 
 | Item | State | Notes |
 |---|---|---|
-| NoSQL: create and drop an index (FEAT-0207) | Pending | |
-| NoSQL: Explain, with the plan as a tree (FEAT-0208) | Pending | |
-| NoSQL: schema inference from a sample (FEAT-0209) | Pending | |
-| NoSQL: export a collection (FEAT-0210) | Pending | |
-| NoSQL: import into a collection (FEAT-0211) | Pending | |
-| NoSQL: copy a collection to another connection (FEAT-0212) | Pending | |
-| NoSQL: CouchDB design documents and views (FEAT-0213) | Pending | |
-| NoSQL: CouchDB replication (FEAT-0214) | Pending | |
-| NoSQL: DynamoDB (FEAT-0215) | Pending | |
+| NoSQL: create and drop an index (FEAT-0207) | Completed | MongoDB, CouchDB and Cassandra; Qdrant's stay read-only |
+| NoSQL: a MongoDB error is the server's sentence (BUG-0187) | Completed | Found by FEAT-0207 |
+| NoSQL: Qdrant's Next Page is always empty (BUG-0188) | In-Progress | Fixed against a mocked scroll; no Qdrant server here to see it in the app |
+| Explain's Ctrl+Shift+X never fires (BUG-0189) | In-Progress | Database and NoSQL: Ctrl+Shift+Q |
+| NoSQL: Explain, with the plan as a tree (FEAT-0208) | Completed | MongoDB and CouchDB; Cassandra and Qdrant have no such answer |
+| NoSQL: schema inference from a sample (FEAT-0209) | Completed | Every store; at random on MongoDB |
+| A dropdown in a dialog opens behind it (BUG-0190) | Completed | Found by FEAT-0210; fixed once for every dropdown |
+| NoSQL: saving a document sorts its fields (BUG-0191) | Completed | Found by FEAT-0212 |
+| NoSQL: export a collection (FEAT-0210) | Completed | Every store; four formats |
+| NoSQL: import into a collection (FEAT-0211) | Completed | MongoDB and CouchDB |
+| NoSQL: copy a collection to another connection (FEAT-0212) | Completed | MongoDB and CouchDB, either way; whole collections |
+| NoSQL: CouchDB design documents and views (FEAT-0213) | Completed | Queried, made, edited and deleted; `group_level` and list functions not yet |
+| NoSQL: CouchDB replication (FEAT-0214) | Completed | Between saved connections, once or continuously; filters not yet |
+| NoSQL: DynamoDB (FEAT-0215) | Completed | Checked against DynamoDB Local, never AWS |
+| Bench: the servers and data of the new kinds (CR-0126) | Completed | DynamoDB Local, CouchDB views and a database to replicate into, a MongoDB collection of every type |
 
 ### v0.27.0 — Editor depth (`batch/v0.27.0`)
 

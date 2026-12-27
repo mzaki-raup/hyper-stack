@@ -17,6 +17,7 @@ use hs_core::elastic::kibana::{
 use hs_core::elastic::{
     Alias, DataStream, Elastic, ElasticConfig, Health, Hit, Index, Info, Product,
 };
+use hs_core::fmt::by_name;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -848,20 +849,15 @@ pub struct FieldRow {
 const NOT_OPTIONS: [&str; 4] = ["type", "analyzer", "properties", "fields"];
 
 fn walk_fields(index: &str, prefix: &str, properties: &Value, out: &mut Vec<FieldRow>) {
-    let Some(map) = properties.as_object() else {
-        return;
-    };
-    for (name, def) in map {
+    for (name, def) in by_name(Some(properties)) {
         let path = if prefix.is_empty() {
             name.clone()
         } else {
             format!("{prefix}.{name}")
         };
         let text = |k: &str| def.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-        let options: Vec<String> = def
-            .as_object()
+        let options: Vec<String> = by_name(Some(def))
             .into_iter()
-            .flatten()
             .filter(|(k, _)| !NOT_OPTIONS.contains(&k.as_str()))
             .map(|(k, v)| match v {
                 Value::String(s) => format!("{k}: {s}"),
@@ -892,7 +888,7 @@ fn walk_fields(index: &str, prefix: &str, properties: &Value, out: &mut Vec<Fiel
 /// multi-fields under it, by path.
 pub fn field_rows(mapping: &Value) -> Vec<FieldRow> {
     let mut out = Vec::new();
-    for (index, body) in mapping.as_object().into_iter().flatten() {
+    for (index, body) in by_name(Some(mapping)) {
         if let Some(properties) = body.pointer("/mappings/properties") {
             walk_fields(index, "", properties, &mut out);
         }
@@ -1197,11 +1193,8 @@ fn text_under(v: &Value, pointer: &str) -> String {
 /// `total_managed_indices`).
 pub fn lifecycle_rows(product: Product, explained: &Value) -> Vec<LifecycleRow> {
     match product {
-        Product::Elasticsearch => explained
-            .get("indices")
-            .and_then(Value::as_object)
+        Product::Elasticsearch => by_name(explained.get("indices"))
             .into_iter()
-            .flatten()
             .map(|(name, i)| {
                 let failed = text_at(i, "failed_step");
                 let why = i
@@ -1231,10 +1224,8 @@ pub fn lifecycle_rows(product: Product, explained: &Value) -> Vec<LifecycleRow> 
                 }
             })
             .collect(),
-        Product::OpenSearch => explained
-            .as_object()
+        Product::OpenSearch => by_name(Some(explained))
             .into_iter()
-            .flatten()
             .filter(|(_, i)| i.is_object())
             .map(|(name, i)| {
                 let policy = text_at(i, "policy_id");
@@ -1703,7 +1694,7 @@ mod tests {
         assert_eq!(
             table.columns,
             [
-                "_id", "_score", "created", "customer", "items", "order_id", "status", "total"
+                "_id", "_score", "order_id", "customer", "items", "total", "status", "created"
             ]
         );
         assert_eq!(
@@ -1711,12 +1702,12 @@ mod tests {
             [
                 "o-0000",
                 "1.0",
-                "2026-11-01",
+                "1000",
                 "Linus",
                 "[1 item]",
-                "1000",
+                "75.19",
                 "paid",
-                "75.19"
+                "2026-11-01"
             ]
         );
         assert_eq!(table.rows.len(), 2);
@@ -1760,12 +1751,12 @@ mod tests {
             &lines[..7],
             [
                 "by_status = ",
+                "  doc_count_error_upper_bound = 0",
+                "  sum_other_doc_count = 0",
                 "  buckets [4] = ",
                 "    0 = ",
-                "      doc_count = 33",
                 "      key = paid",
-                "    1 = ",
-                "      doc_count = 15",
+                "      doc_count = 33",
             ]
         );
         assert!(lines.contains(&"  sum_other_doc_count = 0".to_string()));
@@ -1786,7 +1777,7 @@ mod tests {
             (rows[0].value.as_str(), rows[0].hit),
             ("hs-orders", Some(0))
         );
-        assert_eq!(line(&rows[1]), "  created = 2026-11-01");
+        assert_eq!(line(&rows[1]), "  order_id = 1000");
         assert!(
             rows.iter()
                 .any(|r| r.key == "items" && r.value == "[1 item]")

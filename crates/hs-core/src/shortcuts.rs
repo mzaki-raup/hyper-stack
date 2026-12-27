@@ -254,7 +254,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("run.alt", "F5"),
     ("api.run_collection", "Ctrl+F6"),
     ("db.run_script", "Ctrl+Shift+Enter"),
-    ("db.explain", "Ctrl+Shift+X"),
+    ("db.explain", "Ctrl+Shift+Q"),
     ("db.refresh_schema", "Ctrl+Shift+R"),
     ("db.commit", "Alt+C"),
     ("db.rollback", "Alt+R"),
@@ -293,6 +293,17 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("editor.implementation", "Ctrl+Alt+F12"),
     ("editor.usages_popup", "Ctrl+Alt+F7"),
     ("editor.type_definition", "Ctrl+Shift+F12"),
+    // A NoSQL tab's own keys (docs/tools/nosql.md §14).
+    ("nosql/nosql.explain", "Ctrl+Shift+Q"),
+    ("nosql/nosql.schema", "Ctrl+Shift+I"),
+    ("nosql/nosql.export", "Ctrl+Alt+E"),
+    ("nosql/nosql.import", "Ctrl+Alt+I"),
+    ("nosql/nosql.copy", "Ctrl+Alt+O"),
+    ("nosql/nosql.new_index", "Ctrl+Alt+Shift+N"),
+    ("nosql/nosql.views", "Ctrl+Alt+W"),
+    ("nosql/nosql.new_view", "Ctrl+Alt+Shift+W"),
+    ("nosql/nosql.replication", "Ctrl+Alt+Y"),
+    ("nosql/nosql.new_replication", "Ctrl+Alt+Shift+Y"),
     // IntelliJ's keys, while an Editor tab is in front (FEAT-0181). A
     // `scope/action` row wins over a global one with the same keys there
     // and is unknown everywhere else.
@@ -538,6 +549,22 @@ mod tests {
         ] {
             assert_eq!(km.get(action).map(|c| c.display()).as_deref(), Some(combo));
         }
+    }
+
+    /// BUG-0189: egui-winit makes Ctrl with X, C or V - Shift and Alt held
+    /// or not - a cut, copy or paste event, so no such key press ever comes.
+    #[test]
+    fn no_default_is_a_key_the_window_layer_takes() {
+        use egui::Key;
+        let dead: Vec<_> = DEFAULTS
+            .iter()
+            .filter(|(_, combo)| {
+                let c = KeyCombo::parse(combo).expect("a default parses");
+                (c.ctrl && matches!(c.key, Key::X | Key::C | Key::V))
+                    || (c.shift && matches!(c.key, Key::Insert | Key::Delete))
+            })
+            .collect();
+        assert!(dead.is_empty(), "{dead:?}");
     }
 
     /// FEAT-0181: an Editor tab's own keys win there and nowhere else.

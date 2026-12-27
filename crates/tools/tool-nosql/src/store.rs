@@ -22,6 +22,9 @@ pub enum StoreKind {
     /// same native protocol through the `scylla` driver (ADR-040). A
     /// keyspace is a database, a table a container, a row a document.
     Cassandra,
+    /// Amazon DynamoDB, and DynamoDB Local: a region is the one database, a
+    /// table a container, an item a document.
+    Dynamo,
 }
 
 impl StoreKind {
@@ -32,6 +35,7 @@ impl StoreKind {
             StoreKind::Couch => "couchdb",
             StoreKind::Qdrant => "qdrant",
             StoreKind::Cassandra => "cassandra",
+            StoreKind::Dynamo => "dynamodb",
         }
     }
 
@@ -41,6 +45,7 @@ impl StoreKind {
             StoreKind::Couch => "CouchDB",
             StoreKind::Qdrant => "Qdrant",
             StoreKind::Cassandra => "Cassandra",
+            StoreKind::Dynamo => "DynamoDB",
         }
     }
 
@@ -54,6 +59,7 @@ impl StoreKind {
             StoreKind::Qdrant => "filter",
             // What follows `WHERE` in a CQL `SELECT` (nosql.md, Cassandra).
             StoreKind::Cassandra => "where",
+            StoreKind::Dynamo => "filter",
         }
     }
 
@@ -66,6 +72,7 @@ impl StoreKind {
             StoreKind::Couch => r#"{"status": {"$eq": "failed"}}"#,
             StoreKind::Qdrant => r#"{"must": [{"key": "author", "match": {"value": "ada"}}]}"#,
             StoreKind::Cassandra => "customer_id = 42 AND day >= '2026-12-01'",
+            StoreKind::Dynamo => r#"{"customer": "c-1", "total": {"$gte": 10}}"#,
         }
     }
 
@@ -79,20 +86,41 @@ impl StoreKind {
 
     /// CQL has no skip: it pages forwards by the page state the last page
     /// returned (nosql.md, *Cassandra*: "There is no skip").
+    /// DynamoDB goes on from the key the last page ended at.
     pub fn pages_by_state(self) -> bool {
-        matches!(self, StoreKind::Cassandra)
+        matches!(self, StoreKind::Cassandra | StoreKind::Dynamo)
     }
 
     /// Delete Matching counts first; for Cassandra that count is itself a
     /// full scan, so it is not offered.
     pub fn has_delete_matching(self) -> bool {
-        !matches!(self, StoreKind::Cassandra)
+        !matches!(self, StoreKind::Cassandra | StoreKind::Dynamo)
+    }
+
+    /// The server picks a random sample by itself.
+    pub fn samples_at_random(self) -> bool {
+        matches!(self, StoreKind::Mongo)
+    }
+
+    /// Whether a file can be imported into this store's containers.
+    pub fn has_import(self) -> bool {
+        matches!(self, StoreKind::Mongo | StoreKind::Couch)
+    }
+
+    /// The server says how it would run a query.
+    pub fn has_explain(self) -> bool {
+        matches!(self, StoreKind::Mongo | StoreKind::Couch)
     }
 
     /// A save or delete is turned into a statement, shown in a review, and
     /// that statement is what runs.
     pub fn reviews_writes(self) -> bool {
         matches!(self, StoreKind::Cassandra)
+    }
+
+    /// New Index and Drop on the Indexes tab.
+    pub fn edits_indexes(self) -> bool {
+        !matches!(self, StoreKind::Qdrant | StoreKind::Dynamo)
     }
 }
 
@@ -141,7 +169,7 @@ pub enum ContainerKind {
     Table,
 }
 
-/// A Cassandra table's key, for the tree's tooltip.
+/// A Cassandra or DynamoDB table's key, for the tree's tooltip.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeyColumns {
     pub partition: Vec<String>,
@@ -200,7 +228,8 @@ pub struct Document {
     pub json: serde_json::Value,
     /// `_id` rendered for display and for addressing the document again.
     pub id: String,
-    /// CouchDB's `_rev`; `None` elsewhere.
+    /// CouchDB's `_rev`; the item as it was read for DynamoDB, which has no
+    /// revision to compare; `None` elsewhere.
     pub rev: Option<String>,
 }
 
@@ -210,6 +239,51 @@ impl Document {
             json,
             id: id.into(),
             rev,
+        }
+    }
+}
+
+/// What an import does with a document that is already there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteMode {
+    /// The server refuses it, and it is a bad row.
+    Insert,
+    /// It takes the place of the one with the same value in `key`.
+    Upsert { key: String },
+}
+
+impl WriteMode {
+    /// Why this document cannot be written this way, before it is sent.
+    pub fn check(&self, doc: &serde_json::Value) -> std::result::Result<(), String> {
+        match self {
+            WriteMode::Upsert { key } if value_at(doc, key).is_none_or(|v| v.is_null()) => {
+                Err(format!("it has no {key} to match on"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The value at a dotted path.
+pub fn value_at<'a>(doc: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
+    path.split('.').try_fold(doc, |v, key| v.get(key))
+}
+
+/// Whether a server takes this as a new container's name.
+pub fn container_name_ok(kind: StoreKind, name: &str) -> bool {
+    match kind {
+        StoreKind::Couch => {
+            name.starts_with(|c: char| c.is_ascii_lowercase())
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_$()+-".contains(c))
+        }
+        _ => {
+            !name.is_empty()
+                && !name.starts_with("system.")
+                && !name.starts_with('.')
+                && !name.ends_with('.')
+                && !name.contains(['$', '\0'])
         }
     }
 }
@@ -254,6 +328,17 @@ pub struct FindSummary {
     pub columns: Vec<String>,
     /// The primary key's columns, which the view marks.
     pub keys: Vec<String>,
+    /// How the store read it, where that is what it is paid by (DynamoDB).
+    pub how: Option<How>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct How {
+    /// The table was read from its start; else a key was looked up.
+    pub scan: bool,
+    pub index: Option<String>,
+    /// Read capacity units.
+    pub units: f64,
 }
 
 /// How a write is applied.
@@ -281,7 +366,12 @@ pub struct IndexInfo {
     pub name: String,
     /// "{ createdAt: -1 }" or the Mango definition.
     pub definition: String,
-    pub unique: bool,
+    /// `None` for a store whose indexes have no such thing.
+    pub unique: Option<bool>,
+    /// What [`DocStore::drop_index`] takes; `None` for one that cannot be
+    /// dropped (`_id_`, `_all_docs`, a primary key) and for a store that
+    /// drops none here.
+    pub handle: Option<String>,
 }
 
 /// Keyspace (database) → table (container) → its columns, the key first:
@@ -311,6 +401,47 @@ pub trait DocStore: Send {
     /// Run a query and return the documents it matched.
     async fn find(&mut self, c: &ContainerRef, q: &Query) -> Result<(Vec<Document>, FindSummary)>;
 
+    /// Everything `q` matches, `size` documents at a time and however many
+    /// there are: `from` is where the batch before said to go on, `None` to
+    /// start; `None` back is the end. The query's limit, skip and page are
+    /// not its own. A store that has documents about the data (CouchDB's
+    /// design documents) leaves them out.
+    async fn read_batch(
+        &mut self,
+        c: &ContainerRef,
+        q: &Query,
+        from: Option<serde_json::Value>,
+        size: usize,
+    ) -> Result<(Vec<Document>, Option<serde_json::Value>)>;
+
+    /// Every document in the order of its `_id`, `size` at a time: the ones
+    /// after `after`, or the first. What a copy that stopped goes on with.
+    async fn read_after(
+        &mut self,
+        _c: &ContainerRef,
+        _after: Option<&serde_json::Value>,
+        _size: usize,
+    ) -> Result<Vec<Document>> {
+        Err(Error::msg("this store copies nothing"))
+    }
+
+    /// Write a batch of documents, and say which were refused: each one's
+    /// place in the batch, and why. An error is the whole batch's.
+    async fn write_batch(
+        &mut self,
+        _c: &ContainerRef,
+        _docs: Vec<serde_json::Value>,
+        _mode: &WriteMode,
+    ) -> Result<Vec<(usize, String)>> {
+        Err(Error::msg("this store takes no import"))
+    }
+
+    /// Make the container a batch is about to go to, where the first write
+    /// does not make it. One that is there already is left as it is.
+    async fn make_container(&mut self, _c: &ContainerRef) -> Result<()> {
+        Ok(())
+    }
+
     /// Count what a filter matches, which can be expensive and is asked for
     /// separately.
     async fn count(&mut self, c: &ContainerRef, filter: &str) -> Result<u64>;
@@ -331,6 +462,20 @@ pub trait DocStore: Send {
 
     /// The container's indexes.
     async fn indexes(&mut self, c: &ContainerRef) -> Result<Vec<IndexInfo>>;
+
+    /// Create an index from its form ([`crate::indexes`]).
+    async fn create_index(
+        &mut self,
+        _c: &ContainerRef,
+        _spec: &crate::indexes::IndexSpec,
+    ) -> Result<()> {
+        Err(Error::msg("this store creates no index here"))
+    }
+
+    /// Drop an index by its [`IndexInfo::handle`].
+    async fn drop_index(&mut self, _c: &ContainerRef, _handle: &str) -> Result<()> {
+        Err(Error::msg("this store drops no index here"))
+    }
 
     /// An aggregation pipeline (Mongo) or a Mango explain (Couch), as JSON
     /// text. `None` when the store has no such thing.
@@ -380,6 +525,20 @@ pub trait DocStore: Send {
         _page: Option<Vec<u8>>,
     ) -> Result<(Vec<Document>, FindSummary)> {
         Err(Error::msg("this store has no console"))
+    }
+
+    /// Let [`crate::dynamo::LARGE_SCAN`] through for this table from here on.
+    fn agree_to_scan(&mut self, _c: &ContainerRef) {}
+
+    /// What a scan of the table reads.
+    fn scan_bytes(&self, _c: &ContainerRef) -> u64 {
+        0
+    }
+
+    /// The CouchDB session behind this, for what only CouchDB is asked
+    /// ([`crate::couch_run`]).
+    fn as_couch(&mut self) -> Option<&mut crate::couch::CouchStore> {
+        None
     }
 
     /// The schema, for the console's completion.

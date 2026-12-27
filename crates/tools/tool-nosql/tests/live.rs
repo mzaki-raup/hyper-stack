@@ -962,6 +962,127 @@ fn couch_makes_and_drops_a_mango_index() {
     });
 }
 
+/// FEAT-0213: a view made, asked with and without its reduce, edited, a
+/// stale revision refused, and gone with its document.
+#[test]
+fn couch_views_are_made_asked_edited_and_deleted() {
+    use tool_nosql::couch_run::ViewRef;
+    use tool_nosql::views::{View, ViewQuery, with_view, without_view};
+    let Some(cfg) = couch_config() else {
+        eprintln!("HS_COUCH not set; skipping");
+        return;
+    };
+    runtime().block_on(async {
+        let http = reqwest::Client::new();
+        let db = "hstest_views";
+        let url = format!("{}/{db}", cfg.url);
+        let ask = |m| {
+            http.request(m, &url)
+                .basic_auth(&cfg.user, cfg.password.clone())
+        };
+        // Left by a run that stopped halfway, if at all.
+        let _ = ask(reqwest::Method::DELETE).send().await;
+        let r = ask(reqwest::Method::PUT).send().await.expect("create");
+        assert!(r.status().is_success(), "{}", r.status());
+        let mut s = CouchStore::connect(&cfg).await.expect("connect");
+        let c = ContainerRef::new(db, db);
+        for (id, status, total) in [("a", "open", 1), ("b", "open", 2), ("c", "paid", 5)] {
+            let doc = serde_json::json!({"_id": id, "status": status, "total": total});
+            s.put(&c, &Document::new(doc, id, None), PutMode::Insert)
+                .await
+                .expect("insert");
+        }
+        let view = View {
+            name: "by_status".into(),
+            map: "function (doc) { emit(doc.status, doc.total); }".into(),
+            reduce: "_sum".into(),
+        };
+        let doc = with_view(None, "orders", None, &view).unwrap();
+        s.save_design(db, "orders", "", Some(&doc))
+            .await
+            .expect("save");
+        let first = s.designs(db).await.expect("list").remove(0);
+        assert_eq!(
+            (first.name.as_str(), &first.views),
+            ("orders", &vec![view.clone()])
+        );
+
+        let at = ViewRef {
+            db: db.into(),
+            design: "orders".into(),
+            view: "by_status".into(),
+        };
+        let q = ViewQuery {
+            limit: 2,
+            ..Default::default()
+        };
+        let p = s.view(&at, &q, true).await.expect("rows");
+        assert_eq!((p.rows.len(), p.total, p.more), (2, Some(3), true));
+        assert_eq!(p.rows[0].id.as_deref(), Some("a"));
+        let open = ViewQuery {
+            key: "\"open\"".into(),
+            ..q.clone()
+        };
+        assert!(!s.view(&at, &open, true).await.expect("a key").more);
+        let sums = ViewQuery {
+            reduce: true,
+            group: true,
+            ..q.clone()
+        };
+        let p = s.view(&at, &sums, true).await.expect("reduced");
+        let sums: Vec<_> = p
+            .rows
+            .iter()
+            .map(|r| (r.key.as_str(), r.value.as_i64()))
+            .collect();
+        assert_eq!(sums, [(Some("open"), Some(3)), (Some("paid"), Some(5))]);
+
+        // Without its reduce, a view cannot be told to reduce or not to.
+        let plain = View {
+            reduce: String::new(),
+            ..view.clone()
+        };
+        let doc = with_view(Some(&first), "orders", Some("by_status"), &plain).unwrap();
+        s.save_design(db, "orders", &first.rev, Some(&doc))
+            .await
+            .expect("edit");
+        assert_eq!(
+            s.view(&at, &q, false).await.expect("no reduce").rows.len(),
+            2
+        );
+        // The revision that was edited is not the last one any more.
+        let e = s
+            .save_design(db, "orders", &first.rev, Some(&doc))
+            .await
+            .unwrap_err();
+        assert!(e.message.contains("changed on the server"), "{e}");
+        // A function that is none is refused, in the server's words.
+        let now = s.designs(db).await.expect("list").remove(0);
+        let bad = View {
+            map: "function (doc) {".into(),
+            ..plain
+        };
+        let doc = with_view(Some(&now), "orders", Some("by_status"), &bad).unwrap();
+        let e = s
+            .save_design(db, "orders", &now.rev, Some(&doc))
+            .await
+            .unwrap_err();
+        assert!(e.message.to_lowercase().contains("compil"), "{e}");
+        eprintln!("a bad function says: {e}");
+
+        assert_eq!(
+            s.document(db, "c").await.expect("a row's document")["total"],
+            5
+        );
+        assert_eq!(without_view(&now, "by_status").unwrap(), None);
+        s.save_design(db, "orders", &now.rev, None)
+            .await
+            .expect("delete");
+        assert!(s.designs(db).await.expect("list").is_empty());
+        ask(reqwest::Method::DELETE).send().await.expect("clean up");
+    });
+}
+
 #[test]
 fn cassandra_makes_and_drops_an_index() {
     let Some(cfg) = cassandra_config() else {

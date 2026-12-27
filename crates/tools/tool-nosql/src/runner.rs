@@ -52,6 +52,8 @@ pub struct Explained {
 }
 
 pub enum Cmd {
+    /// What only a CouchDB session is asked.
+    Couch(crate::couch_run::CouchCmd),
     Databases,
     Containers {
         database: String,
@@ -214,6 +216,7 @@ pub struct Shared {
     pub(crate) copy_left: Option<crate::copy_ui::CopyForm>,
     /// A save whose edit changed nothing: a note, not a failure.
     pub nothing_changed: bool,
+    pub couch: crate::couch_run::CouchShared,
     pub console: Console,
     pub catalog: Option<Catalog>,
     /// (ok, text) drained as toasts.
@@ -297,7 +300,7 @@ async fn load_databases(store: &mut dyn DocStore, shared: &Arc<Mutex<Shared>>) {
 /// cancelled words it through Fluent.
 pub const CANCELLED: &str = "cancelled";
 
-fn is_cancel(e: &Error) -> bool {
+pub(crate) fn is_cancel(e: &Error) -> bool {
     e.message == CANCELLED
 }
 
@@ -305,7 +308,7 @@ fn is_cancel(e: &Error) -> bool {
 /// The cancel is checked first, so a read whose answer is already there
 /// still loses to a cancel that came before it (GOTCHAS: `select!` picks
 /// at random among ready branches).
-async fn cancellable<T>(
+pub(crate) async fn cancellable<T>(
     cancel: &mut watch::Receiver<u64>,
     read: impl std::future::Future<Output = Result<T, Error>>,
 ) -> Result<T, Error> {
@@ -324,6 +327,11 @@ async fn serve(
 ) {
     match cmd {
         Cmd::Databases => load_databases(store, shared).await,
+        Cmd::Couch(cmd) => {
+            if let Some(couch) = store.as_couch() {
+                crate::couch_run::serve(cmd, couch, shared, cancel).await;
+            }
+        }
         Cmd::Containers { database } => {
             shared
                 .lock()

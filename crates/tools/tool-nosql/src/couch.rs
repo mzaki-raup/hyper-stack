@@ -86,7 +86,7 @@ impl CouchStore {
         Ok(store)
     }
 
-    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+    pub(crate) fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         let b = self.http.request(method, format!("{}{path}", self.base));
         match &self.auth {
             Some(a) => b.header(reqwest::header::AUTHORIZATION, a),
@@ -94,7 +94,7 @@ impl CouchStore {
         }
     }
 
-    async fn send(&self, req: reqwest::RequestBuilder) -> Result<serde_json::Value> {
+    pub(crate) async fn send(&self, req: reqwest::RequestBuilder) -> Result<serde_json::Value> {
         let resp = req.send().await?;
         let status = resp.status();
         let body = resp.text().await?;
@@ -117,7 +117,7 @@ impl CouchStore {
         Err(Error::coded(code, reason))
     }
 
-    async fn get(&self, path: &str) -> Result<serde_json::Value> {
+    pub(crate) async fn get(&self, path: &str) -> Result<serde_json::Value> {
         self.send(self.request(reqwest::Method::GET, path)).await
     }
 
@@ -158,6 +158,10 @@ pub(crate) fn encode_id(id: &str) -> String {
 impl DocStore for CouchStore {
     fn kind(&self) -> StoreKind {
         StoreKind::Couch
+    }
+
+    fn as_couch(&mut self) -> Option<&mut CouchStore> {
+        Some(self)
     }
 
     fn version(&self) -> &str {

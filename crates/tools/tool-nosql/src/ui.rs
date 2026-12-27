@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use crate::copy_ui::CopyForm;
+use crate::couch_run::{CouchCmd, ViewRef};
 use crate::export_ui::ExportForm;
 use crate::flatten;
 use crate::import_ui::ImportForm;
@@ -29,6 +30,7 @@ use crate::schema_ui::{Ask, SchemaTab};
 use crate::search::{KibanaSetup, SearchState};
 use crate::search_ui::SearchTab;
 use crate::store::{ContainerRef, Document, PutMode, Query, StoreKind};
+use crate::views_ui::{self, ViewDrop, ViewForm, ViewsTab};
 use hs_core::elastic::kibana::KibanaConfig;
 
 pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
@@ -261,6 +263,39 @@ fn key_tip(s: &Services, k: &crate::store::KeyColumns) -> String {
     }
 }
 
+/// A CouchDB view's row in the tree, as tall as a collection's; true when
+/// it was clicked.
+fn view_row(ui: &mut egui::Ui, material: bool, on: bool, view: &ViewRef) -> bool {
+    let name = format!("{}/{}", view.design, view.view);
+    let row_h = ui.text_style_height(&egui::TextStyle::Body) + 2.0 * ui.spacing().button_padding.y;
+    let saved_h = ui.spacing().interact_size.y;
+    ui.spacing_mut().interact_size.y = row_h;
+    let hit = ui
+        .horizontal(|ui| {
+            ui.add_space(14.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let picture = material
+                .then(|| hs_ui::fileicons::for_kind("view"))
+                .flatten();
+            let label = match &picture {
+                Some(_) => name,
+                None => format!("{} {name}", ph::EYE),
+            };
+            let icon = picture.map(|src| {
+                ui.add(
+                    egui::Image::new(src)
+                        .fit_to_exact_size(egui::vec2(15.0, 15.0))
+                        .sense(egui::Sense::click()),
+                )
+            });
+            let r = form::add_selectable(ui, egui::Button::selectable(on, label));
+            r.clicked() || icon.is_some_and(|i| i.clicked())
+        })
+        .inner;
+    ui.spacing_mut().interact_size.y = saved_h;
+    hit
+}
+
 /// A muted note under a tree row, indented past the caret and wrapped at
 /// the column's width: a row of `ui.horizontal` does not wrap, so a long
 /// sentence there was cut at the column's edge.
@@ -323,6 +358,8 @@ pub enum Tab {
     Indexes,
     /// The fields a sample has (FEAT-0209).
     Schema,
+    /// A CouchDB database's views (FEAT-0213).
+    Views,
     /// The CQL console of a Cassandra connection (FEAT-0174).
     Console,
 }
@@ -348,9 +385,14 @@ enum FileFor {
 
 enum Popup {
     /// Delete one document.
-    Delete { doc: Document },
+    Delete {
+        doc: Document,
+    },
     /// Delete everything the filter matches; the count arrives first.
-    DeleteMany { filter: String, typed: String },
+    DeleteMany {
+        filter: String,
+        typed: String,
+    },
     /// A planned write's statement, shown before it runs.
     Review(Review),
     /// New Index's form (FEAT-0207).
@@ -363,6 +405,9 @@ enum Popup {
     Copy(CopyForm),
     /// Drop an index: its name is typed first.
     DropIndex(DropAsk),
+    /// New View's and Edit View's form (FEAT-0213).
+    View(Box<ViewForm>),
+    DropView(ViewDrop),
     /// A console statement that writes or changes the schema, shown
     /// before it runs; `need` is the name a typed confirmation asks for.
     ConsoleAsk {
@@ -439,6 +484,7 @@ pub struct NoSqlTool {
     /// Find's results area shows the plan instead of the documents.
     show_plan: bool,
     schema: SchemaTab,
+    views: ViewsTab,
     file_ask: hs_core::file_dialog::FileAsk<FileFor>,
     /// The Search tab, when the connection is an Elasticsearch cluster
     /// rather than a document store (docs/tools/elk.md §6).
@@ -512,6 +558,7 @@ impl NoSqlTool {
             show_tree: true,
             show_plan: false,
             schema: SchemaTab::default(),
+            views: ViewsTab::default(),
             file_ask: Default::default(),
             search: None,
             health: crate::health::Board::default(),
@@ -846,6 +893,7 @@ impl NoSqlTool {
     /// session is open.
     fn restore_view(&mut self, (editing, mut open_dbs): KeptView) {
         open_dbs.retain(|db| {
+            self.read_designs(db);
             self.send(Cmd::Containers {
                 database: db.clone(),
             })
@@ -875,6 +923,7 @@ impl NoSqlTool {
         self.allow_ask.cancel();
         self.editing = None;
         self.open_dbs.clear();
+        self.views = ViewsTab::default();
         // Dropping the Search tab stops its session: what it still has on
         // its way is dropped with it.
         self.search = None;
@@ -1263,7 +1312,18 @@ impl Tool for NoSqlTool {
             c("nosql.previous_page", "NoSQL: Previous Page"),
             c("nosql.cancel", "NoSQL: Cancel the Read"),
             c("nosql.cql", "NoSQL: Open the CQL Console"),
-            c("nosql.new_index", "NoSQL: New Index"),
+            CommandDescriptor {
+                shortcut_action: Some("nosql.new_index".into()),
+                ..c("nosql.new_index", "NoSQL: New Index")
+            },
+            CommandDescriptor {
+                shortcut_action: Some("nosql.views".into()),
+                ..c("nosql.views", "NoSQL: Open the CouchDB Views")
+            },
+            CommandDescriptor {
+                shortcut_action: Some("nosql.new_view".into()),
+                ..c("nosql.new_view", "NoSQL: New CouchDB View")
+            },
             CommandDescriptor {
                 shortcut_action: Some("nosql.explain".into()),
                 ..c("nosql.explain", "NoSQL: Explain the Query")
@@ -1373,6 +1433,19 @@ impl Tool for NoSqlTool {
             }
             "nosql.schema" if self.kind.is_some() => {
                 self.state.tab = Tab::Schema;
+                true
+            }
+            "nosql.views" if self.kind == Some(StoreKind::Couch) => {
+                self.state.tab = Tab::Views;
+                true
+            }
+            "nosql.new_view" if self.kind == Some(StoreKind::Couch) => {
+                if let Some(why) = self.refusal_text(cx.services) {
+                    cx.toast(ToastLevel::Error, why);
+                } else {
+                    self.state.tab = Tab::Views;
+                    self.new_view(cx.services);
+                }
                 true
             }
             "nosql.new_index" if self.kind.is_some_and(|k| k.edits_indexes()) => {
@@ -1629,10 +1702,13 @@ impl Tool for NoSqlTool {
             (Tab::Aggregate, ph::FUNNEL, "nosql-tab-aggregate"),
             (Tab::Indexes, ph::LIST_BULLETS, "nosql-tab-indexes"),
             (Tab::Schema, ph::BLUEPRINT, "nosql-tab-schema"),
+            (Tab::Views, ph::EYE, "nosql-tab-views"),
             (Tab::Console, ph::TERMINAL_WINDOW, "nosql-tab-cql"),
         ] {
-            // The console is Cassandra's alone.
-            if tab == Tab::Console && !cql {
+            // The console is Cassandra's alone, and views CouchDB's.
+            if tab == Tab::Console && !cql
+                || tab == Tab::Views && self.kind != Some(StoreKind::Couch)
+            {
                 continue;
             }
             if hs_ui::toolbar::tab(ui, &theme, self.state.tab == tab, icon, &s.t(key)).clicked() {
@@ -1942,10 +2018,11 @@ impl NoSqlTool {
                 Tab::Aggregate => self.aggregate_tab(ui, &theme, cx),
                 Tab::Indexes => self.indexes_tab(ui, &theme, s),
                 Tab::Schema => self.schema_tab(ui, &theme, cx),
+                Tab::Views if self.kind == Some(StoreKind::Couch) => self.views_tab(ui, &theme, s),
                 Tab::Console if self.kind == Some(StoreKind::Cassandra) => {
                     self.console_tab(ui, &theme, cx)
                 }
-                Tab::Console => self.find_tab(ui, &theme, cx),
+                Tab::Views | Tab::Console => self.find_tab(ui, &theme, cx),
             }
         });
     }
@@ -2234,6 +2311,7 @@ impl NoSqlTool {
         };
         let mut open_db: Option<String> = None;
         let mut pick: Option<(String, String)> = None;
+        let mut pick_view: Option<(ViewRef, bool)> = None;
         let cql_kind = self.kind == Some(StoreKind::Cassandra);
         egui::ScrollArea::vertical()
             .id_salt("nosql-tree")
@@ -2287,8 +2365,13 @@ impl NoSqlTool {
                     }
                     match containers.get(db) {
                         Some(Load::Ready(list)) => {
+                            // A view on screen is the selected row, not the
+                            // documents it is of.
+                            let on_view = self.state.tab == Tab::Views
+                                && self.views.picked.as_ref().is_some_and(|v| v.db == *db);
                             for c in list {
-                                let selected = self.state.database.as_deref() == Some(db.as_str())
+                                let selected = !on_view
+                                    && self.state.database.as_deref() == Some(db.as_str())
                                     && self.state.container.as_deref() == Some(c.name.as_str());
                                 // The row is the name button's height before
                                 // it opens, so the picture shares its middle
@@ -2349,6 +2432,13 @@ impl NoSqlTool {
                             if list.is_empty() {
                                 tree_note(ui, theme, &s.t("nosql-no-containers"));
                             }
+                            for (view, has_reduce) in self.known_views(db) {
+                                let on = self.state.tab == Tab::Views
+                                    && self.views.picked.as_ref() == Some(&view);
+                                if view_row(ui, material, on, &view) {
+                                    pick_view = Some((view, has_reduce));
+                                }
+                            }
                         }
                         Some(Load::Failed(e)) => tree_note(ui, theme, &load_error(s, e)),
                         _ => {
@@ -2366,13 +2456,21 @@ impl NoSqlTool {
             } else {
                 self.open_dbs.insert(db.clone());
                 if !containers.contains_key(&db) {
+                    self.read_designs(&db);
                     self.send(Cmd::Containers { database: db });
                 }
             }
         }
         if let Some((db, name)) = pick {
             self.pick_container(db, name);
+            // The documents were asked for, not the view beside them.
+            if self.state.tab == Tab::Views {
+                self.state.tab = Tab::Find;
+            }
             self.run_find();
+        }
+        if let Some((view, has_reduce)) = pick_view {
+            self.pick_view(view, has_reduce);
         }
     }
 
@@ -3017,6 +3115,119 @@ impl NoSqlTool {
         }
     }
 
+    /// Ask for a CouchDB database's design documents.
+    fn read_designs(&self, db: &str) {
+        if self.kind == Some(StoreKind::Couch)
+            && self.send(Cmd::Couch(CouchCmd::Designs { db: db.into() }))
+        {
+            let mut sh = self.shared.lock();
+            sh.couch.designs.insert(db.into(), Load::Loading);
+        }
+    }
+
+    /// The views the tree lists under a database, and whether each reduces.
+    fn known_views(&self, db: &str) -> Vec<(ViewRef, bool)> {
+        let sh = self.shared.lock();
+        let designs = sh.couch.designs.get(db).and_then(Load::ready);
+        designs
+            .into_iter()
+            .flatten()
+            .flat_map(|d| {
+                d.views.iter().map(|v| {
+                    let view = ViewRef {
+                        db: db.into(),
+                        design: d.name.clone(),
+                        view: v.name.clone(),
+                    };
+                    (view, !v.reduce.is_empty())
+                })
+            })
+            .collect()
+    }
+
+    /// Open a view in the Views tab, on the database it is of.
+    fn pick_view(&mut self, view: ViewRef, has_reduce: bool) {
+        if self.state.database.as_deref() != Some(view.db.as_str()) {
+            self.pick_container(view.db.clone(), view.db.clone());
+            self.run_find();
+        }
+        self.state.tab = Tab::Views;
+        let cmd = self.views.pick(view, has_reduce);
+        self.ask_couch(cmd);
+    }
+
+    /// Send, and show that it is on its way before the session has it.
+    fn ask_couch(&mut self, cmd: CouchCmd) {
+        let asked = cmd.clone();
+        if !self.send(Cmd::Couch(cmd)) {
+            return;
+        }
+        let mut sh = self.shared.lock();
+        match asked {
+            CouchCmd::Query { view, .. } => {
+                sh.couch.page = Load::Loading;
+                sh.couch.page_of = Some(view);
+            }
+            CouchCmd::Doc { .. } => sh.couch.doc = Load::Loading,
+            CouchCmd::Designs { db } => {
+                sh.couch.designs.insert(db, Load::Loading);
+            }
+            CouchCmd::SaveDesign { .. } => sh.couch.saving = true,
+        }
+    }
+
+    fn views_tab(&mut self, ui: &mut egui::Ui, theme: &Theme, s: &Services) {
+        let Some(db) = self.state.database.clone() else {
+            form::note(ui, theme, ph::EYE, &s.t(tree_words(self.kind).pick));
+            return;
+        };
+        if !self.shared.lock().couch.designs.contains_key(&db) {
+            self.read_designs(&db);
+        }
+        let refusal = self.refusal_text(s);
+        let shared = self.shared.clone();
+        let ask = {
+            let sh = shared.lock();
+            self.views
+                .show(ui, theme, s, &sh.couch, &db, refusal.as_deref())
+        };
+        match ask {
+            Some(views_ui::Ask::Send(cmd)) => self.ask_couch(cmd),
+            Some(views_ui::Ask::Cancel) => {
+                if let Some(c) = &self.cancel {
+                    c.cancel();
+                }
+            }
+            Some(views_ui::Ask::New) => self.new_view(s),
+            Some(views_ui::Ask::Edit(design, view)) => {
+                self.clear_view_answer();
+                self.popup = Some(Popup::View(Box::new(ViewForm::edit(s, db, design, view))));
+            }
+            Some(views_ui::Ask::Delete(design, view)) => {
+                self.popup = Some(Popup::DropView(ViewDrop { db, design, view }));
+            }
+            None => {}
+        }
+    }
+
+    /// New View on the open database, in the design document being looked at.
+    fn new_view(&mut self, s: &Services) {
+        let Some(db) = self.state.database.clone() else {
+            return;
+        };
+        self.clear_view_answer();
+        let picked = self.views.picked.as_ref().filter(|p| p.db == db);
+        let design = picked.map(|p| p.design.clone()).unwrap_or_default();
+        self.popup = Some(Popup::View(Box::new(ViewForm::new(s, db, design))));
+    }
+
+    /// Forget what a dialog closed before its answer left behind.
+    fn clear_view_answer(&mut self) {
+        let mut sh = self.shared.lock();
+        sh.couch.saved = false;
+        sh.couch.save_error = None;
+    }
+
     fn read_schema(&mut self, s: &Services, c: &ContainerRef) {
         let ask = (c.clone(), self.schema.size, self.schema.random);
         let open = self.second_session(s);
@@ -3500,6 +3711,15 @@ impl NoSqlTool {
             }
             self.find_page();
         }
+        if !matches!(self.popup, Some(Popup::View(_))) {
+            let mut sh = self.shared.lock();
+            if std::mem::take(&mut sh.couch.saved) {
+                cx.toast(ToastLevel::Success, s.t("nosql-view-written"));
+            }
+            if let Some(e) = sh.couch.save_error.take() {
+                cx.toast(ToastLevel::Error, hs_core::fmt::sentence(&e));
+            }
+        }
         let Some(popup) = self.popup.take() else {
             return;
         };
@@ -3564,6 +3784,51 @@ impl NoSqlTool {
                     }
                 }
             }
+            Popup::View(f) => {
+                let (designs, saved, busy) = {
+                    let mut sh = self.shared.lock();
+                    if let Some(e) = sh.couch.save_error.take() {
+                        f.failed(e);
+                    }
+                    let designs = sh.couch.designs.get(&f.db).and_then(Load::ready);
+                    let designs = designs.cloned().unwrap_or_default();
+                    let saved = std::mem::take(&mut sh.couch.saved);
+                    (designs, saved, sh.couch.saving)
+                };
+                if saved {
+                    let view = f.saved_as();
+                    let has_reduce = f.has_reduce();
+                    cx.toast(ToastLevel::Success, s.t("nosql-view-saved"));
+                    self.pick_view(view, has_reduce);
+                    return;
+                }
+                match f.show(ui.ctx(), s, &theme, &designs, busy) {
+                    Answer::Open => {}
+                    Answer::Cancel => keep = None,
+                    Answer::Create => {
+                        if let Some(why) = self.refusal_text(s) {
+                            f.failed(why);
+                        } else if let Some(cmd) = f.command(&designs) {
+                            self.ask_couch(cmd);
+                        }
+                    }
+                }
+            }
+            Popup::DropView(ask) => match ask.show(ui.ctx(), s, &theme) {
+                Answer::Open => {}
+                Answer::Cancel => keep = None,
+                Answer::Create => {
+                    if let Some(why) = self.refusal_text(s) {
+                        cx.toast(ToastLevel::Error, why);
+                    } else {
+                        match ask.command() {
+                            Ok(cmd) => self.ask_couch(cmd),
+                            Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
+                        }
+                    }
+                    keep = None;
+                }
+            },
             Popup::DropIndex(ask) => match ask.show(ui.ctx(), s, &theme) {
                 Answer::Open => {}
                 Answer::Cancel => keep = None,

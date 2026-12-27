@@ -18,6 +18,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - NoSQL: **Export** a collection, or what the filter matches, to a JSON array, JSON Lines, MongoDB Extended JSON or CSV, as a job that can be cancelled and leaves a whole file (FEAT-0210)
 - NoSQL: **Import** a JSON or CSV file into a MongoDB collection or a CouchDB database, with a preview, a type per CSV column, new documents or replace what matches, leave out or stop on a bad row, and a dry run (FEAT-0211)
 - NoSQL: **Copy To** another connection, database or name, between MongoDB and CouchDB, with fields masked, left out or renamed; a copy that stopped goes on from there, and a protected target asks for its environment's name (FEAT-0212)
+- NoSQL: a **Views** tab for CouchDB: a database's views in the browse column, asked by key, start and end key, reduced and grouped, with the document of a row beside it; **New View**, **Edit View** and **Delete View**, refused when the design document has changed on the server; Ctrl+Alt+W and Ctrl+Alt+Shift+W, and Ctrl+Alt+Shift+N for New Index (FEAT-0213)
 - NoSQL: a document keeps the order of its fields when it is shown, saved, exported, imported or copied; saving a MongoDB document sorted them, nested ones too (BUG-0191)
 - A dropdown in a dialog opens above the dialog every time; reopened after the first time, it could open behind it (BUG-0190)
 - Database: Explain's key is Ctrl+Shift+Q; Ctrl+Shift+X never reached the app on Windows, where it is a cut (BUG-0189)

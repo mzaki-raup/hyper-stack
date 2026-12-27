@@ -712,6 +712,8 @@ One tab per **SMTP catcher** - the server a developer's application "sends" its 
 | **Explain** (Ctrl+Shift+Q; MongoDB and CouchDB) - the index that finds the documents or that every one is read, what was examined for what was returned, and the plan's steps with the server's JSON | **Schema** (Ctrl+Shift+I) - the fields a sample of the collection has, their types with their share, how often each is there and an example; **Export JSON Schema** writes it as draft 2020-12 |
 | ![Import](docs/screenshots/nosql-import.png) | ![Copy To](docs/screenshots/nosql-copy.png) |
 | **Export** and **Import** (Ctrl+Alt+E, Ctrl+Alt+I) - a collection, or what the filter matches, to a JSON array, JSON Lines, MongoDB Extended JSON or CSV; and a file into MongoDB or CouchDB with a preview, a type per CSV column, new documents or replace what matches, and a dry run | **Copy To** (Ctrl+Alt+O; MongoDB and CouchDB) - to another connection, database or name, with fields masked, left out or renamed; one that was stopped goes on from there, and a protected target asks for its environment's name |
+| ![Views](docs/screenshots/nosql-views.png) | |
+| **Views** (Ctrl+Alt+W; CouchDB) - a database's views in the browse column, asked by key, start and end key, reduced and grouped, with the document of a row beside it; **New View**, **Edit View** and **Delete View**, where a function CouchDB refuses shows the server's own error and a design document changed meanwhile is not overwritten | |
 
 Click a document in Find or Aggregate and its JSON opens in a resizable
 column to the right of the results; the database column can be hidden

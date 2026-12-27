@@ -842,9 +842,10 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | NoSQL: export a collection (FEAT-0210) | Completed | Every store; four formats |
 | NoSQL: import into a collection (FEAT-0211) | Completed | MongoDB and CouchDB |
 | NoSQL: copy a collection to another connection (FEAT-0212) | Completed | MongoDB and CouchDB, either way; whole collections |
-| NoSQL: CouchDB design documents and views (FEAT-0213) | Pending | |
+| NoSQL: CouchDB design documents and views (FEAT-0213) | Completed | Queried, made, edited and deleted; `group_level` and list functions not yet |
 | NoSQL: CouchDB replication (FEAT-0214) | Pending | |
 | NoSQL: DynamoDB (FEAT-0215) | Pending | |
+| Bench: the servers and data of the new kinds (CR-0126) | Pending | After DynamoDB |
 
 ### v0.27.0 — Editor depth (`batch/v0.27.0`)
 

@@ -507,6 +507,12 @@ pub trait DocStore: Send {
         Err(Error::msg("this store has no console"))
     }
 
+    /// The CouchDB session behind this, for what only CouchDB is asked
+    /// ([`crate::couch_run`]).
+    fn as_couch(&mut self) -> Option<&mut crate::couch::CouchStore> {
+        None
+    }
+
     /// The schema, for the console's completion.
     async fn catalog(&mut self) -> Result<Catalog> {
         Ok(Catalog::new())

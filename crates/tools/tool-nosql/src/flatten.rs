@@ -55,7 +55,8 @@ fn walk(prefix: &str, value: &serde_json::Value, out: &mut Vec<(String, String)>
     }
 }
 
-fn scalar(v: &serde_json::Value) -> String {
+/// One value as a table shows it: text without its quotes.
+pub fn scalar(v: &serde_json::Value) -> String {
     match v {
         serde_json::Value::Null => "null".into(),
         serde_json::Value::String(s) => s.clone(),

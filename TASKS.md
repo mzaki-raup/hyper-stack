@@ -510,15 +510,15 @@ Change Request : CR-0125
 
 ### FEAT-0213 · NoSQL: CouchDB design documents and views
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §2, §8
+- **State:** Completed · **Spec:** docs/tools/nosql.md §2, §8
 - **Branch:** batch/v0.26.0
 - **Scope:** a database's design documents and their views in the browse column; a view queried with key, start and end key, reduce, group and limit, the rows in the table; a design document's map and reduce functions edited in the editor engine and saved with its revision, behind the write guard.
-- [ ] Spec first: the tree, the query form, the editor, a save that meets a newer revision
-- [ ] `_design_docs`, `_view` and the design-document read and write in `couch.rs`; the form and the editor
-- [ ] Test: a recorded listing into the tree; the query string for each option; live (`HS_COUCH`) - a view created, queried with and without reduce, edited, a stale revision refused
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — bench CouchDB: a view made, queried, edited
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the tree, the query form, the editor, a save that meets a newer revision
+- [x] `_design_docs`, `_view` and the design-document read and write in `couch.rs`; the form and the editor
+- [x] Test: a recorded listing into the tree; the query string for each option; live (`HS_COUCH`) - a view created, queried with and without reduce, edited, a stale revision refused — 2026-12-27: 162 unit tests of the crate, 7 live ones against CouchDB 3.5; New View is refused on a protected environment
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — bench CouchDB: a view made, queried, edited — 2026-12-27, debug build: made, reduced and grouped, a row's document opened, a key without quotes, a function that does not compile, a save over a newer revision, one of two views deleted, a reduce written as a function, paging one row at a time. Not looked at: a slow build's Cancel, pressing the shortcuts (the harness sends no key combinations)
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ### FEAT-0214 · NoSQL: CouchDB replication
 
@@ -546,6 +546,20 @@ Change Request : CR-0125
 - [ ] App: `--data-dir` on a scratch folder — bench DynamoDB Local: connect, browse, Query, Scan with its warning, put, delete, Schema and Export; the form through *Checking a screen*
 - [ ] Docs: spec · bench/README · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** AWS itself is not on this machine; the live check is DynamoDB Local only, and the item's App box will say so.
+
+### CR-0126 · Bench: the servers and data of this batch's new kinds
+
+- **State:** Pending · **Spec:** bench/README.md
+- **Branch:** batch/v0.26.0
+- **Depends on:** FEAT-0214, FEAT-0215
+- **Scope:** asked for by the owner on 2026-12-27, once every new kind is in: `bench/docker-compose.yml`, `.env.example` (and what the ignored `.env` needs, said in the README), the seed scripts and their data, and `bench/README.md`. DynamoDB Local with tables that have a sort key, a GSI and an LSI; CouchDB with a design document whose views reduce and do not, and a second database to replicate into; a MongoDB collection with every type Export, Import and Copy To carry.
+- [ ] The service, its port and its variables; `docker compose config` accepts the file
+- [ ] The seed scripts and data, run twice with the same result, and `seed-all.sh`
+- [ ] bench/README.md: the address, the variable of the password, the test variable, the memory per profile
+- [ ] Test: the live tests of `tool-nosql` pass against the seeded bench
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — each new kind opened on the seeded bench
+- [ ] Docs: bench/README · CHANGELOG · CHECKLIST
 
 ---
 

@@ -11,6 +11,7 @@ pub mod cassandra;
 pub mod copy;
 mod copy_ui;
 pub mod couch;
+pub mod couch_run;
 mod cql_ui;
 pub mod export;
 mod export_ui;
@@ -35,5 +36,7 @@ mod search_ui;
 pub mod store;
 pub mod transfer;
 pub mod ui;
+pub mod views;
+mod views_ui;
 
 pub use ui::{DESCRIPTOR, NoSqlFactory, NoSqlTool, State};

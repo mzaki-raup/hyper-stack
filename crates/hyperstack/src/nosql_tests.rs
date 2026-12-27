@@ -788,10 +788,11 @@ fn refresh_cluster_health_is_listed_only_on_the_dashboard() {
     }
 }
 
-/// New Index and Import are writes: a protected environment refuses each
-/// before a form or a file dialog opens (FEAT-0207, FEAT-0211).
+/// New Index, Import and New View are writes: a protected environment
+/// refuses each before a form or a file dialog opens (FEAT-0207, FEAT-0211,
+/// FEAT-0213).
 #[test]
-fn a_protected_environment_refuses_a_new_index_and_an_import() {
+fn a_protected_environment_refuses_what_writes() {
     let dir = tempfile::tempdir().unwrap();
     let boot = boot(dir.path());
     let s = &boot.services;
@@ -818,7 +819,7 @@ fn a_protected_environment_refuses_a_new_index_and_an_import() {
     s.connections.write().upsert(profile).unwrap();
     let mut h = open_saved(s, &id);
     h.step();
-    for id in ["nosql.new_index", "nosql.import"] {
+    for id in ["nosql.new_index", "nosql.import", "nosql.new_view"] {
         let toasts: Vec<String> = command(&mut h, id)
             .into_iter()
             .filter_map(|a| match a {

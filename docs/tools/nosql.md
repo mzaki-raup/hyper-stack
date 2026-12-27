@@ -228,6 +228,9 @@ Test connection button, import from URI paste, Compass connection strings,
 | Ctrl+Alt+E | Export |
 | Ctrl+Alt+I | Import |
 | Ctrl+Alt+O | Copy To |
+| Ctrl+Alt+Shift+N | New Index |
+| Ctrl+Alt+W | the Views tab (CouchDB) |
+| Ctrl+Alt+Shift+W | New View (CouchDB) |
 | Alt+→ / Alt+← | next / previous page |
 
 ## 15. Tests
@@ -282,8 +285,7 @@ HS_COUCH=http://admin:…@127.0.0.1:5984 cargo test -p tool-nosql --test live`):
 - **Indexes**: name, definition and whether it is unique.
 
 Not written yet, and left in the spec above: Elasticsearch and DynamoDB,
-CouchDB views and attachments, schema inference, import and export,
-change streams, and the explain plan rendered as a tree rather than JSON.
+attachments, change streams, and the explain plan rendered as a tree rather than JSON.
 A document's fields are shown in the order the store keeps them in, and
 saved, exported and copied in it: the workspace builds `serde_json` with
 `preserve_order` (BUG-0191; until then they were sorted by name).
@@ -556,6 +558,46 @@ The whole collection, to a saved connection, a database and a name.
 **Not yet:** an Elasticsearch `_bulk` file, choosing a CSV's columns (a
 projection does it for a filtered export), import into Cassandra and Qdrant,
 and copying what a filter matches.
+
+## Addendum (2026-12-27): CouchDB views (FEAT-0213)
+
+**In the browse column** an open CouchDB database lists its views under its
+documents, as `design/view`, in order of name. A design document that holds no
+view one can ask (a Mango index's, a validation function's) is not listed; the
+Indexes tab has the first. Picking a view opens it in **Views**, a tab only
+CouchDB has.
+
+**The query**: Key, Start Key and End Key are JSON (`"open"`, `["a", 1]`),
+since that is how CouchDB compares them, and text without its quotes is told
+so before anything is sent. **Reduce** is offered for a view that has one, and
+**Group** (a row per key) while it is on; **Descending**, a limit, and Next and
+Previous Page. The first look at a view runs it, reduced only when asked. The
+rows are a table of Document, Key and Value; a click on one shows the document
+it came from in the column beside it, read when it is clicked. A reduced row
+has none.
+
+**New View** and **Edit View** open its design document's name, its name, its
+map and its reduce (a function, or `_sum`, `_count`, `_stats`,
+`_approx_count_distinct`) in the editor engine.
+
+- A save writes the design document back whole: its other views, their options,
+  shared code and validation function stay as they were.
+- It is sent with the revision that was read. A document changed on the server
+  since is refused: the dialog stays with what was typed and says so, and the
+  newer one is read for the next Edit View.
+- What the server says about a function that does not compile is shown in the
+  dialog.
+- **Delete View** asks first. A design document left with nothing in it goes
+  with its last view.
+- New, Edit and Delete follow the write guard: refused on a read-only
+  connection and a protected environment until Allow Writes. A view of another
+  language than JavaScript is queried but not edited.
+- A saved view is built by the server at its first query, which on a large
+  database takes a while; the query can be cancelled, and the server goes on
+  building.
+
+**Not yet:** `group_level`, `keys`, `stale`/`update` options, list, show and
+update functions, and renaming a design document.
 
 ## Cassandra / ScyllaDB (depth phase I, 2026-12-03)
 

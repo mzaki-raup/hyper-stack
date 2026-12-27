@@ -34,6 +34,13 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **New workspace member on a branch + merged release bump.** `update-version.ps1` can't see a crate that exists only on the branch, so `Cargo.lock` keeps its old version and every `--locked` command fails with "cannot update the lock file". Run a plain `cargo check`, then commit the one-line lock fix. The release job may already have tagged `main`.
 - **Diff base.** `git diff <base>..HEAD` for "the last N days" needs the right base commit. A wrong base produced empty diffs for six crates in review.
 - **Fluent/English locale** is the source for all visible strings. Edit `locales/en.ftl` with the Edit tool, never a heredoc. (See Patch Scripts.)
+- **`RPC failed; HTTP 401` from GitHub on a push over 1 MB is not a bad
+  token.** Above `http.postBuffer` (1 MB) Git first sends a probe of four
+  bytes. Seen 2026-12-27 with Git 2.52 and GitHub CLI's credential helper:
+  the sign-in was accepted for `info/refs` and refused on the probe, which
+  went without it. `git push --dry-run` passing is the sign. Push with
+  `git -c http.postBuffer=52428800 push`; the forge had taken the branch
+  already, so only the mirror was missing it.
 
 ## Release Pipeline and Updater
 
@@ -1037,6 +1044,11 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **`gui-smoke.ps1 keys '^c'` is a Copy event, not Ctrl+C (2026-12-24).** egui-winit turns Ctrl+C into `Event::Copy` before a widget sees the key, so the terminal copies its selection and nothing is written to the shell. To check an interrupt on screen use the app's own Stop, and prove it by the program's process id; the byte itself is covered by `crates/hs-term/tests/interrupt.rs`.
 - **The terminal panel shows two rows in the harness window (2026-12-24).** At 1736x900 with the editor above it, a command's output scrolls out of sight at once. Prove what a shell ran from the shell itself: `h > file` for the command line, `$env:NAME > file` for the environment, a process id for "still running".
 - **`egui_kittest`'s `event_modifiers` holds the modifiers for one frame (2026-12-24).** It queues modifiers-on, the event, modifiers-off, a frame each, and `run()` goes on until the UI is quiet, so the response read afterwards is from a frame with no modifier. A test of "Ctrl held over a word" read `None` twice. Record what each frame returned in the test's state and look through the frames; and move the pointer in a frame of its own first, since `hovered()` is known the frame after (CR-0117).
+- **A test that starts a program by name gets another one on CI.** Git Bash
+  puts Git's `sort`, `find` and the like before Windows' own; the runner's
+  service does not. The formatter's test passed every local gate and failed
+  run 945: Windows' `sort` refuses a long text without `\r\n`. Run such a
+  test with `C:\Windows\System32` first in `PATH` too.
 
 ## Security and Vault
 

@@ -363,8 +363,9 @@ mod tests {
     #[test]
     fn the_text_goes_in_and_comes_back() {
         let dir = tempfile::tempdir().unwrap();
-        // More than a pipe holds.
-        let text = "b\na\n".repeat(100_000);
+        // More than a pipe holds. Windows' own `sort` takes a text without
+        // `\r\n` for one line, and refuses it.
+        let text = "b\r\na\r\n".repeat(100_000);
         let out = run(&command("sort", &[]), dir.path(), text, LIMIT, || false);
         let sorted = format!("{}{}", "a\n".repeat(100_000), "b\n".repeat(100_000));
         assert!(out == Ok(sorted));

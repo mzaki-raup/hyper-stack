@@ -18,6 +18,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
+use crate::copy_ui::CopyForm;
 use crate::export_ui::ExportForm;
 use crate::flatten;
 use crate::import_ui::ImportForm;
@@ -358,6 +359,8 @@ enum Popup {
     Export(ExportForm),
     /// What to do with a file's documents (FEAT-0211).
     Import(ImportForm),
+    /// Where a copy of the collection goes (FEAT-0212).
+    Copy(CopyForm),
     /// Drop an index: its name is typed first.
     DropIndex(DropAsk),
     /// A console statement that writes or changes the schema, shown
@@ -1274,6 +1277,10 @@ impl Tool for NoSqlTool {
                 ..c("nosql.import", "NoSQL: Import Into the Collection")
             },
             CommandDescriptor {
+                shortcut_action: Some("nosql.copy".into()),
+                ..c("nosql.copy", "NoSQL: Copy the Collection To…")
+            },
+            CommandDescriptor {
                 shortcut_action: Some("nosql.schema".into()),
                 ..c("nosql.schema", "NoSQL: Read the Schema From a Sample")
             },
@@ -1358,6 +1365,10 @@ impl Tool for NoSqlTool {
             }
             "nosql.import" if self.kind.is_some_and(StoreKind::has_import) => {
                 self.ask_import(cx);
+                true
+            }
+            "nosql.copy" if self.kind.is_some_and(StoreKind::has_import) => {
+                self.ask_copy();
                 true
             }
             "nosql.schema" if self.kind.is_some() => {
@@ -2544,6 +2555,17 @@ impl NoSqlTool {
             if import.clicked() {
                 self.wants_import = true;
             }
+            let copy = ui.add_enabled(takes, |ui: &mut egui::Ui| {
+                hs_ui::toolbar::btn(ui, theme, ph::COPY, &s.t("nosql-copy"))
+            });
+            let copy = if takes {
+                copy.tip(s.t("nosql-copy-tip"))
+            } else {
+                copy.tip_disabled(s.t("nosql-no-copy"))
+            };
+            if copy.clicked() {
+                self.ask_copy();
+            }
             // Not offered for Cassandra, and drawn disabled with the reason
             // (nosql.md, *Cassandra*).
             let bulk = self.kind.is_none_or(StoreKind::has_delete_matching);
@@ -3141,6 +3163,96 @@ impl NoSqlTool {
         });
     }
 
+    /// Copy To…: a new form, or the one of the copy that stopped here.
+    fn ask_copy(&mut self) {
+        let (Some(c), Some(conn)) = (self.container(), self.state.conn_id.clone()) else {
+            return;
+        };
+        let sh = self.shared.lock();
+        let left = sh.copy_left.clone();
+        let left = left.filter(|f| f.is_from(&conn, &c));
+        let form = left.unwrap_or_else(|| {
+            let docs: Vec<_> = sh.docs.iter().take(50).map(|d| d.json.clone()).collect();
+            let databases = sh.databases.ready().cloned().unwrap_or_default();
+            CopyForm::new(c, conn, databases, flatten::columns(&docs))
+        });
+        drop(sh);
+        self.popup = Some(Popup::Copy(form));
+    }
+
+    fn copy(&mut self, cx: &mut ToolContext, form: CopyForm) {
+        let s = cx.services;
+        // The connection or its environment may have changed since the
+        // form was drawn.
+        let to = form.profile(s);
+        let to = to.and_then(|p| Some((crate::copy_ui::kind_of(&p)?, p)));
+        let (None, Some((to_kind, profile))) = (form.problem(s), to) else {
+            self.popup = Some(Popup::Copy(form));
+            return;
+        };
+        let fields = NoSqlFields::from_table(&profile.kind, &profile.fields);
+        let opened = crate::open::opening(s, &fields, to_kind, false, profile.environment)
+            .map_err(|e| crate::open::words(s, e));
+        let (from, to) = match (self.second_session(s), opened) {
+            (Ok(from), Ok(to)) => (from, to),
+            (Err(e), _) | (_, Err(e)) => return cx.toast(ToastLevel::Error, e),
+        };
+        let ask = crate::copy::CopyAsk {
+            from: form.container.clone(),
+            to: form.target(to_kind),
+            to_kind,
+            changes: form.changes(),
+            mode: form.mode(),
+            after: form.after(to_kind),
+            total: self.known_count(&form.container),
+        };
+        self.shared.lock().copy_left = None;
+        let (i18n, shared) = (s.i18n.clone(), self.shared.clone());
+        let name = format!("{} · {}", profile.name, ask.to.display());
+        let title = s.i18n.t_args("nosql-copy-job", &[("name", &name)]);
+        s.jobs.spawn(title, "nosql", move |h| async move {
+            let run = async {
+                let (mut from, mut to) = (from.await?, to.await?);
+                if ask.after.is_none() {
+                    let made = to.make_container(&ask.to).await;
+                    made.map_err(|e| e.to_string())?;
+                }
+                Ok(crate::copy::copy(from.as_mut(), to.as_mut(), &ask, &h).await)
+            };
+            let end = run.await.unwrap_or_else(|e| crate::copy::Copied {
+                last: ask.after.clone(),
+                error: Some(e),
+                ..Default::default()
+            });
+            for bad in &end.outcome.bad {
+                h.log(&bad.why);
+            }
+            let n = end.outcome.done.to_string();
+            let args = [("n", n.as_str()), ("name", &name)];
+            let mut text = match &end.error {
+                Some(why) => i18n.t_args("nosql-copy-failed", &[args[0], args[1], ("why", why)]),
+                None if end.outcome.stopped => i18n.t_args("nosql-copy-stopped", &args),
+                None => i18n.t_args("nosql-copy-done", &args),
+            };
+            if let Some(first) = end.outcome.bad.first() {
+                let n = end.outcome.failed.to_string();
+                let left = i18n.t_args("nosql-copy-left", &[("n", &n), ("why", &first.why)]);
+                text = format!("{text} {left}");
+            }
+            let short = end.error.is_some() || end.outcome.stopped;
+            let ok = !short && end.outcome.failed == 0;
+            let mut sh = shared.lock();
+            if form.to_same_connection() {
+                sh.imported = Some(true);
+            }
+            if let (true, Some(last)) = (short, end.last) {
+                sh.copy_left = Some(form.stopped_at(last, ask.to));
+            }
+            sh.messages.push((ok, text.clone()));
+            if ok { Ok(()) } else { Err(text) }
+        });
+    }
+
     /// After an import: the tree's counts and the page on screen again.
     fn take_imported(&mut self) {
         let Some(new) = self.shared.lock().imported.take() else {
@@ -3152,7 +3264,10 @@ impl NoSqlTool {
         for database in self.open_dbs.iter().cloned().collect::<Vec<_>>() {
             self.send(Cmd::Containers { database });
         }
-        self.find_page();
+        // Reading the page closes the open document, and what is typed in it.
+        if self.editing.is_none() {
+            self.find_page();
+        }
     }
 
     /// Write what a file dialog was opened for, once a place is picked.
@@ -3396,6 +3511,15 @@ impl NoSqlTool {
                 Answer::Create => {
                     if let Some(Popup::Import(f)) = keep.take() {
                         self.import(cx, &f);
+                    }
+                }
+            },
+            Popup::Copy(f) => match f.show(ui.ctx(), s, &theme) {
+                Answer::Open => {}
+                Answer::Cancel => keep = None,
+                Answer::Create => {
+                    if let Some(Popup::Copy(f)) = keep.take() {
+                        self.copy(cx, f);
                     }
                 }
             },
@@ -4128,6 +4252,20 @@ mod tests {
             Some(("01HZX5J9K2".to_string(), "[::1]:9042".to_string()))
         );
         assert_eq!(parse_translate_command("settings:connection:01HZ"), None);
+    }
+
+    /// An import or a copy ends while a document is being typed: the page is
+    /// not read again under it, which would close it.
+    #[test]
+    fn a_transfer_that_ends_keeps_the_document_being_typed() {
+        let mut t = NoSqlTool::new(State::default());
+        t.pick_container("shop".into(), "orders".into());
+        let doc = Document::new(serde_json::json!({"_id": "a"}), "a", None);
+        t.editing = Some((doc, "{ half typed".into()));
+        t.shared.lock().imported = Some(true);
+        t.take_imported();
+        assert_eq!(t.editing.as_ref().unwrap().1, "{ half typed");
+        assert_eq!(t.shared.lock().imported, None);
     }
 
     #[test]

@@ -710,6 +710,8 @@ One tab per **SMTP catcher** - the server a developer's application "sends" its 
 | **Aggregate** - a JSON pipeline with a page limit, previewed as a table or JSON | **Indexes** - each collection's indexes, with **New Index** (MongoDB: order, unique, sparse, expiry, a partial filter; CouchDB: a Mango index; Cassandra: one column), which shows its command before it runs, and **Drop Index**, which asks for the index's name; both are off on a protected environment |
 | ![Explain](docs/screenshots/nosql-explain.png) | ![Schema](docs/screenshots/nosql-schema.png) |
 | **Explain** (Ctrl+Shift+Q; MongoDB and CouchDB) - the index that finds the documents or that every one is read, what was examined for what was returned, and the plan's steps with the server's JSON | **Schema** (Ctrl+Shift+I) - the fields a sample of the collection has, their types with their share, how often each is there and an example; **Export JSON Schema** writes it as draft 2020-12 |
+| ![Import](docs/screenshots/nosql-import.png) | ![Copy To](docs/screenshots/nosql-copy.png) |
+| **Export** and **Import** (Ctrl+Alt+E, Ctrl+Alt+I) - a collection, or what the filter matches, to a JSON array, JSON Lines, MongoDB Extended JSON or CSV; and a file into MongoDB or CouchDB with a preview, a type per CSV column, new documents or replace what matches, and a dry run | **Copy To** (Ctrl+Alt+O; MongoDB and CouchDB) - to another connection, database or name, with fields masked, left out or renamed; one that was stopped goes on from there, and a protected target asks for its environment's name |
 
 Click a document in Find or Aggregate and its JSON opens in a resizable
 column to the right of the results; the database column can be hidden

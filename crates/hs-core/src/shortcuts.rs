@@ -298,6 +298,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("nosql/nosql.schema", "Ctrl+Shift+I"),
     ("nosql/nosql.export", "Ctrl+Alt+E"),
     ("nosql/nosql.import", "Ctrl+Alt+I"),
+    ("nosql/nosql.copy", "Ctrl+Alt+O"),
     // IntelliJ's keys, while an Editor tab is in front (FEAT-0181). A
     // `scope/action` row wins over a global one with the same keys there
     // and is unknown everywhere else.

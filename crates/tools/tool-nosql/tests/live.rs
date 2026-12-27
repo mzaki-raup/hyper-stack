@@ -12,6 +12,7 @@
 use std::time::Duration;
 
 use tool_nosql::cassandra::{self, CassandraStore};
+use tool_nosql::copy::{self, Change, CopyAsk, FieldChange};
 use tool_nosql::couch::{self, CouchStore};
 use tool_nosql::export::Format;
 use tool_nosql::mongo::{self, MongoStore};
@@ -1258,6 +1259,8 @@ fn mongo_exports_come_back_as_they_were() {
                 "at": {"$date": "2026-12-27T10:00:00Z"},
                 "who": {"name": format!("Ada, \"{i}\"")},
                 "tags": ["a", {"b": 1}],
+                // A small one is still a 64-bit integer when it comes back.
+                "views": {"$numberLong": "5"},
             });
             s.put(&from, &Document::new(doc, "", None), PutMode::Insert)
                 .await
@@ -1289,10 +1292,23 @@ fn mongo_exports_come_back_as_they_were() {
             let out = transfer::import(&mut s, &to, &ask, &h).await.expect("in");
             assert_eq!((out.done, out.failed), (20, 0), "{name}: {:?}", out.bad);
             let (got, _) = s.read_batch(&to, &all, None, 100).await.expect("read");
-            if matches!(format, Format::Extended | Format::Csv) {
-                assert_eq!(got, want, "{name}");
-            } else {
-                assert_eq!(got[3].json["who"], want[3].json["who"], "{name}");
+            // A CSV's number column does not say how wide its numbers are.
+            let mut same = vec!["who", "tags", "n"];
+            match format {
+                Format::Extended => same.extend(["_id", "at", "views"]),
+                Format::Csv => same.extend(["_id", "at"]),
+                _ => {}
+            }
+            // Every format keeps the fields where they stood (BUG-0191).
+            let order = |d: &Document| {
+                let fields = d.json.as_object().expect("a document");
+                fields.keys().cloned().collect::<Vec<_>>()
+            };
+            for (got, want) in got.iter().zip(&want) {
+                assert_eq!(order(got), order(want), "{name}");
+                for field in &same {
+                    assert_eq!(got.json[field], want.json[field], "{name} {field}");
+                }
             }
             // A second time each one is there already.
             let again = transfer::import(&mut s, &to, &ask, &h)
@@ -1369,5 +1385,180 @@ fn couch_takes_an_import() {
         assert_eq!(docs.len(), 11);
         assert!(docs[0].rev.as_ref().expect("a rev").starts_with("2-"));
         couch_db(&cfg, reqwest::Method::DELETE, "hstest_import").await;
+    });
+}
+
+/// A copy cancelled on its way and gone on with has every document once, a
+/// field masked in all of them, and `_id`s of several types.
+#[test]
+fn mongo_copies_and_goes_on_after_a_cancel() {
+    let Some(cfg) = mongo_config() else {
+        eprintln!("HS_MONGO not set; skipping");
+        return;
+    };
+    const N: u64 = 20_000;
+    let from = ContainerRef::new("hstest", "copy_from");
+    let to = ContainerRef::new("hstest_copy", "copy_to");
+    let ask = CopyAsk {
+        from: from.clone(),
+        to: to.clone(),
+        to_kind: StoreKind::Mongo,
+        changes: vec![
+            FieldChange {
+                path: "who.email".into(),
+                change: Change::Mask,
+            },
+            FieldChange {
+                path: "n".into(),
+                change: Change::Rename("number".into()),
+            },
+        ],
+        mode: WriteMode::Insert,
+        after: None,
+        total: Some(N),
+    };
+    let (cfg1, ask1) = (cfg.clone(), ask.clone());
+    let first = in_job(move |h| async move {
+        let mut a = MongoStore::connect(&cfg1).await.expect("connect");
+        let mut b = MongoStore::connect(&cfg1).await.expect("connect");
+        for c in [&ask1.from, &ask1.to] {
+            a.delete_many(c, "{}", false).await.expect("empty");
+        }
+        let docs: Vec<_> = (0..N)
+            .map(|i| {
+                let id = match i % 3 {
+                    0 => serde_json::json!(i),
+                    1 => serde_json::json!(format!("s{i:06}")),
+                    _ => serde_json::json!({"$oid": format!("{i:024x}")}),
+                };
+                serde_json::json!({
+                    "_id": id, "n": {"$numberLong": i.to_string()},
+                    "who": {"email": "ada@example.com", "name": "Ada"},
+                })
+            })
+            .collect();
+        for batch in docs.chunks(5_000) {
+            let r = a.write_batch(&ask1.from, batch.to_vec(), &WriteMode::Insert);
+            assert_eq!(r.await.expect("seeded"), Vec::new());
+        }
+        let mut watch = MongoStore::connect(&cfg1).await.expect("connect");
+        let (there, token) = (ask1.to.clone(), h.cancel_token());
+        tokio::spawn(async move {
+            while watch.count(&there, "{}").await.expect("count") == 0 {}
+            token.cancel();
+        });
+        copy::copy(&mut a, &mut b, &ask1, &h).await
+    });
+    assert!(first.outcome.stopped, "{first:?}");
+    assert!((1..N).contains(&first.outcome.done), "{first:?}");
+    let ask = CopyAsk {
+        after: first.last,
+        ..ask
+    };
+    in_job(move |h| async move {
+        let mut a = MongoStore::connect(&cfg).await.expect("connect");
+        let mut b = MongoStore::connect(&cfg).await.expect("connect");
+        let rest = copy::copy(&mut a, &mut b, &ask, &h).await;
+        assert_eq!((rest.error, rest.outcome.failed), (None, 0));
+        assert_eq!(first.outcome.done + rest.outcome.done, N);
+        assert_eq!(b.count(&to, "{}").await.expect("count"), N);
+        let shown = b
+            .count(&to, r#"{"who.email": {"$ne": "***"}}"#)
+            .await
+            .expect("count");
+        assert_eq!(shown, 0, "every one is masked");
+        let long = r#"{"number": {"$type": "long"}, "who.name": "Ada"}"#;
+        assert_eq!(b.count(&to, long).await.expect("count"), N);
+        for c in [&from, &to] {
+            a.delete_many(c, "{}", false).await.expect("clean up");
+        }
+    });
+}
+
+/// CouchDB to CouchDB, and MongoDB to CouchDB: revisions are each
+/// database's own, design documents stay, and an ObjectId becomes text.
+#[test]
+fn couch_takes_a_copy() {
+    let Some(cfg) = couch_config() else {
+        eprintln!("HS_COUCH not set; skipping");
+        return;
+    };
+    let mongo = mongo_config();
+    in_job(move |h| async move {
+        let mut a = CouchStore::connect(&cfg).await.expect("connect");
+        let mut b = CouchStore::connect(&cfg).await.expect("connect");
+        let place = |name: &str| ContainerRef::new(name, name);
+        let (from, to) = (place("hstest_copy_from"), place("hstest_copy_to"));
+        for c in [&from, &to] {
+            couch_db(&cfg, reqwest::Method::DELETE, &c.name).await;
+            a.make_container(c).await.expect("made");
+        }
+        let docs: Vec<_> = (0..1_200)
+            .map(|i| serde_json::json!({"_id": format!("d{i:05}"), "n": i, "ssn": "1"}))
+            .collect();
+        let r = a.write_batch(&from, docs, &WriteMode::Insert).await;
+        assert_eq!(r.expect("seeded"), Vec::new());
+        let index = tool_nosql::indexes::IndexSpec {
+            fields: vec![tool_nosql::indexes::IndexField {
+                name: "n".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        a.create_index(&from, &index)
+            .await
+            .expect("a design document");
+        let mut ask = CopyAsk {
+            from: from.clone(),
+            to: to.clone(),
+            to_kind: StoreKind::Couch,
+            changes: vec![FieldChange {
+                path: "ssn".into(),
+                change: Change::Drop,
+            }],
+            mode: WriteMode::Insert,
+            after: None,
+            total: None,
+        };
+        let out = copy::copy(&mut a, &mut b, &ask, &h).await;
+        assert_eq!((out.error, out.outcome.done), (None, 1_200));
+        assert_eq!(out.last, Some(serde_json::json!("d01199")));
+        let all = Query::default();
+        let (got, _) = b.read_batch(&to, &all, None, 2_000).await.expect("read");
+        assert_eq!(got.len(), 1_200);
+        assert!(got.iter().all(|d| d.json.get("ssn").is_none()));
+        // Once more: each one is there, and is said by its name.
+        let out = copy::copy(&mut a, &mut b, &ask, &h).await;
+        assert_eq!((out.outcome.done, out.outcome.failed), (0, 1_200));
+        assert!(out.outcome.bad[0].why.starts_with("d00000: "));
+        if let Some(mongo) = &mongo {
+            let mut m = MongoStore::connect(mongo).await.expect("connect");
+            let c = ContainerRef::new("hstest", "copy_to_couch");
+            m.delete_many(&c, "{}", false).await.expect("empty");
+            let doc = serde_json::json!({
+                "_id": {"$oid": "6adc7e75aba757934f000001"},
+                "at": {"$date": "2026-12-27T10:00:00Z"},
+            });
+            let r = m.write_batch(&c, vec![doc], &WriteMode::Insert).await;
+            assert_eq!(r.expect("seeded"), Vec::new());
+            ask.from = c.clone();
+            let out = copy::copy(&mut m, &mut b, &ask, &h).await;
+            assert_eq!(
+                (out.error, out.outcome.done),
+                (None, 1),
+                "{:?}",
+                out.outcome
+            );
+            let q = Query {
+                filter: r#"{"_id": "6adc7e75aba757934f000001"}"#.into(),
+                ..Query::with_limit(5)
+            };
+            let (got, _) = b.find(&to, &q).await.expect("find");
+            assert_eq!(got[0].json["at"], "2026-12-27T10:00:00Z");
+            m.delete_many(&c, "{}", false).await.expect("clean up");
+        }
+        for c in [&from, &to] {
+            couch_db(&cfg, reqwest::Method::DELETE, &c.name).await;
+        }
     });
 }

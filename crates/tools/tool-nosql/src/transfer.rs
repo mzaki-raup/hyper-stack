@@ -28,7 +28,7 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    fn fail(&mut self, row: BadRow) {
+    pub(crate) fn fail(&mut self, row: BadRow) {
         self.failed += 1;
         if self.bad.len() < MAX_BAD {
             self.bad.push(row);
@@ -336,8 +336,9 @@ mod tests {
             let n = match format {
                 Format::Csv => csv::Reader::from_reader(text.as_bytes())
                     .into_records()
-                    .map(|r| r.expect("a whole row"))
-                    .count(),
+                    .collect::<Result<Vec<_>, _>>()
+                    .expect("whole rows")
+                    .len(),
                 _ => serde_json::from_str::<Vec<Value>>(&text)
                     .expect("a whole array")
                     .len(),

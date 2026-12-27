@@ -476,15 +476,6 @@ impl DocStore for CouchStore {
         from: Option<serde_json::Value>,
         size: usize,
     ) -> Result<(Vec<Document>, Option<serde_json::Value>)> {
-        let to_docs = |list: Vec<serde_json::Value>| {
-            list.into_iter()
-                .map(|json| {
-                    let (id, rev) = id_and_rev(&json);
-                    Document::new(json, id, rev)
-                })
-                .filter(|d| !d.id.starts_with("_design/"))
-                .collect::<Vec<_>>()
-        };
         let asks = [&q.filter, &q.sort, &q.projection];
         if asks.iter().all(|a| a.trim().is_empty() || a.trim() == "{}") {
             // One more than asked: its id is where the next batch starts.
@@ -502,7 +493,7 @@ impl DocStore for CouchStore {
                 .flatten()
                 .map(|mut r| r["key"].take());
             let docs = rows.iter_mut().map(|r| r["doc"].take()).collect();
-            return Ok((to_docs(docs), next));
+            return Ok((documents(docs), next));
         }
         let page = Query {
             skip: 0,
@@ -519,7 +510,40 @@ impl DocStore for CouchStore {
         };
         // A page that is not full is the last one; its bookmark still is one.
         let next = (docs.len() == size).then(|| v["bookmark"].take());
-        Ok((to_docs(docs), next))
+        Ok((documents(docs), next))
+    }
+
+    async fn read_after(
+        &mut self,
+        c: &ContainerRef,
+        after: Option<&serde_json::Value>,
+        size: usize,
+    ) -> Result<Vec<Document>> {
+        // Design documents can fill a batch, so it is read on until there
+        // is one with something in it.
+        let mut after = after.cloned();
+        loop {
+            // One more, for the document at `after` itself.
+            let mut body = serde_json::json!({ "include_docs": true, "limit": size + 1 });
+            if let Some(key) = &after {
+                body["start_key"] = key.clone();
+            }
+            let mut v = self.post(&format!("/{}/_all_docs", c.name), &body).await?;
+            let mut rows = match v["rows"].take() {
+                serde_json::Value::Array(rows) => rows,
+                _ => return Err(Error::msg("the server's answer has no rows")),
+            };
+            rows.retain(|r| after.as_ref() != Some(&r["key"]));
+            rows.truncate(size);
+            let Some(last) = rows.last().map(|r| r["key"].clone()) else {
+                return Ok(Vec::new());
+            };
+            let docs = documents(rows.iter_mut().map(|r| r["doc"].take()).collect());
+            if !docs.is_empty() {
+                return Ok(docs);
+            }
+            after = Some(last);
+        }
     }
 
     async fn create_index(
@@ -548,6 +572,17 @@ impl DocStore for CouchStore {
     }
 }
 
+/// Documents about the data (design documents) are left out.
+fn documents(list: Vec<serde_json::Value>) -> Vec<Document> {
+    list.into_iter()
+        .map(|json| {
+            let (id, rev) = id_and_rev(&json);
+            Document::new(json, id, rev)
+        })
+        .filter(|d| !d.id.starts_with("_design/"))
+        .collect()
+}
+
 /// Why CouchDB would not take this document in a batch.
 fn importable(d: &serde_json::Value) -> std::result::Result<(), String> {
     let Some(o) = d.as_object() else {
@@ -563,7 +598,7 @@ fn importable(d: &serde_json::Value) -> std::result::Result<(), String> {
     if let Some(a) = o.get("_attachments").and_then(|a| a.as_object())
         && a.values().any(stub)
     {
-        return Err("its attachments are not in the file".into());
+        return Err("its attachments did not come with it".into());
     }
     let known = ["_id", "_rev", "_attachments", "_deleted"];
     match o

@@ -210,6 +210,8 @@ pub struct Shared {
     /// An import has ended with something written; true when into a
     /// container the tree may not have yet.
     pub imported: Option<bool>,
+    /// A copy that stopped short, its form ready to go on (FEAT-0212).
+    pub(crate) copy_left: Option<crate::copy_ui::CopyForm>,
     /// A save whose edit changed nothing: a note, not a failure.
     pub nothing_changed: bool,
     pub console: Console,

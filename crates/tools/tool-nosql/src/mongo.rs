@@ -177,6 +177,22 @@ fn to_document(d: BsonDoc) -> Document {
     Document::new(bson_doc_to_json(d), id, None)
 }
 
+/// A document on its way to a file or another collection: a 64-bit integer
+/// says that it is one, which relaxed Extended JSON leaves out and a small
+/// one would come back as 32-bit without.
+fn to_typed_document(d: BsonDoc) -> Document {
+    fn typed(b: Bson) -> serde_json::Value {
+        match b {
+            Bson::Int64(i) => serde_json::json!({ "$numberLong": i.to_string() }),
+            Bson::Document(d) => d.into_iter().map(|(k, v)| (k, typed(v))).collect(),
+            Bson::Array(a) => a.into_iter().map(typed).collect(),
+            other => other.into_relaxed_extjson(),
+        }
+    }
+    let id = d.get("_id").map(id_display).unwrap_or_default();
+    Document::new(typed(Bson::Document(d)), id, None)
+}
+
 #[async_trait]
 impl DocStore for MongoStore {
     fn kind(&self) -> StoreKind {
@@ -422,7 +438,7 @@ impl DocStore for MongoStore {
         let mut docs = Vec::with_capacity(size);
         while docs.len() < size {
             match cursor.next().await {
-                Some(d) => docs.push(to_document(d?)),
+                Some(d) => docs.push(to_typed_document(d?)),
                 None => {
                     self.reading = None;
                     return Ok((docs, None));
@@ -430,6 +446,42 @@ impl DocStore for MongoStore {
             }
         }
         Ok((docs, Some(serde_json::Value::Bool(true))))
+    }
+
+    async fn read_after(
+        &mut self,
+        c: &ContainerRef,
+        after: Option<&serde_json::Value>,
+        size: usize,
+    ) -> Result<Vec<Document>> {
+        let by_id = doc! { "_id": 1 };
+        let coll = self.collection(c);
+        // One more, for the document at `after` itself.
+        let mut find = coll
+            .find(doc! {})
+            .sort(by_id.clone())
+            .limit(size as i64 + 1);
+        let after = match after {
+            Some(id) => value_to_bson_doc(&serde_json::json!({ "_id": id }))?.remove("_id"),
+            None => None,
+        };
+        if let Some(id) = &after {
+            // Not `$gt`, which sees no `_id` of another type.
+            find = find
+                .hint(mongodb::options::Hint::Keys(by_id))
+                .min(doc! { "_id": id.clone() });
+        }
+        let mut cursor = find.await?;
+        let mut docs = Vec::with_capacity(size);
+        while docs.len() < size
+            && let Some(d) = cursor.next().await
+        {
+            let d = d?;
+            if after.is_none() || d.get("_id") != after.as_ref() {
+                docs.push(to_typed_document(d));
+            }
+        }
+        Ok(docs)
     }
 
     async fn create_index(

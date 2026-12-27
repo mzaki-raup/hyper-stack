@@ -394,6 +394,17 @@ pub trait DocStore: Send {
         size: usize,
     ) -> Result<(Vec<Document>, Option<serde_json::Value>)>;
 
+    /// Every document in the order of its `_id`, `size` at a time: the ones
+    /// after `after`, or the first. What a copy that stopped goes on with.
+    async fn read_after(
+        &mut self,
+        _c: &ContainerRef,
+        _after: Option<&serde_json::Value>,
+        _size: usize,
+    ) -> Result<Vec<Document>> {
+        Err(Error::msg("this store copies nothing"))
+    }
+
     /// Write a batch of documents, and say which were refused: each one's
     /// place in the batch, and why. An error is the whole batch's.
     async fn write_batch(

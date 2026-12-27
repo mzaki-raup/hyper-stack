@@ -17,6 +17,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - NoSQL: a **Schema** tab (Ctrl+Shift+I): the fields a sample of a collection has, their types with their share, how often each is there and an example, and Export JSON Schema (FEAT-0209)
 - NoSQL: **Export** a collection, or what the filter matches, to a JSON array, JSON Lines, MongoDB Extended JSON or CSV, as a job that can be cancelled and leaves a whole file (FEAT-0210)
 - NoSQL: **Import** a JSON or CSV file into a MongoDB collection or a CouchDB database, with a preview, a type per CSV column, new documents or replace what matches, leave out or stop on a bad row, and a dry run (FEAT-0211)
+- NoSQL: **Copy To** another connection, database or name, between MongoDB and CouchDB, with fields masked, left out or renamed; a copy that stopped goes on from there, and a protected target asks for its environment's name (FEAT-0212)
 - NoSQL: a document keeps the order of its fields when it is shown, saved, exported, imported or copied; saving a MongoDB document sorted them, nested ones too (BUG-0191)
 - A dropdown in a dialog opens above the dialog every time; reopened after the first time, it could open behind it (BUG-0190)
 - Database: Explain's key is Ctrl+Shift+Q; Ctrl+Shift+X never reached the app on Windows, where it is a cut (BUG-0189)

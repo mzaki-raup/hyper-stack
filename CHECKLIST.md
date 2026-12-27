@@ -841,7 +841,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | NoSQL: saving a document sorts its fields (BUG-0191) | Completed | Found by FEAT-0212 |
 | NoSQL: export a collection (FEAT-0210) | Completed | Every store; four formats |
 | NoSQL: import into a collection (FEAT-0211) | Completed | MongoDB and CouchDB |
-| NoSQL: copy a collection to another connection (FEAT-0212) | Pending | |
+| NoSQL: copy a collection to another connection (FEAT-0212) | Completed | MongoDB and CouchDB, either way; whole collections |
 | NoSQL: CouchDB design documents and views (FEAT-0213) | Pending | |
 | NoSQL: CouchDB replication (FEAT-0214) | Pending | |
 | NoSQL: DynamoDB (FEAT-0215) | Pending | |

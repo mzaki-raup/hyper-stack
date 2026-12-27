@@ -497,16 +497,16 @@ Change Request : CR-0125
 
 ### FEAT-0212 · NoSQL: copy a collection to another connection
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md §10
+- **State:** Completed · **Spec:** docs/tools/nosql.md §10
 - **Branch:** batch/v0.26.0
 - **Depends on:** FEAT-0211
 - **Scope:** Copy To… on a collection: a target connection (a `growing_combo` of the saved ones of a kind that can take it), database and collection name; streamed as a Job, resumable from the last `_id` copied; per field drop, mask or rename. The target's environment is checked, not the source's: a protected target refuses until its writes are unlocked.
-- [ ] Spec first: which engine pairs copy, the resume rule, the transforms, the guard on the target
-- [ ] A second store opened for the Job only, the copy loop, the dialog
-- [ ] Test: live - a collection copied between two databases, cancelled midway and resumed to the same count; a masked field is masked at the target; a protected target refuses
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — bench MongoDB to a second database and CouchDB to CouchDB, one into a protected environment
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: which engine pairs copy, the resume rule, the transforms, the guard on the target
+- [x] A second store opened for the Job only, the copy loop, the dialog
+- [x] Test: live - a collection copied between two databases, cancelled midway and resumed to the same count; a masked field is masked at the target; a protected target refuses
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — bench MongoDB to a second database (1,200 documents, the same field for field), 600,000 cancelled and gone on with, one into a protected environment by its typed name, CouchDB to CouchDB with a document open and half typed, which stays — 2026-12-27
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ### FEAT-0213 · NoSQL: CouchDB design documents and views
 

@@ -103,6 +103,12 @@ impl Schema {
     }
 
     fn see(&mut self, at: &mut Shape, v: &Value) {
+        // Some reads say that an integer is a 64-bit one, some do not.
+        let long = v["$numberLong"]
+            .as_str()
+            .and_then(|s| s.parse::<i64>().ok());
+        let long = long.map(Value::from);
+        let v = long.as_ref().unwrap_or(v);
         at.seen += 1;
         let (name, wrapper) = type_of(v);
         *at.types.entry(name.to_string()).or_default() += 1;

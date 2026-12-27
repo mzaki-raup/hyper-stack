@@ -1,0 +1,16 @@
+{
+  "language": "javascript",
+  "views": {
+    "by_day": {
+      "map": "function (doc) {\n  if (doc.day) emit(doc.day, doc.status);\n}"
+    },
+    "total_by_status": {
+      "map": "function (doc) {\n  if (doc.status) emit(doc.status, doc.total);\n}",
+      "reduce": "_sum"
+    },
+    "count_by_month": {
+      "map": "function (doc) {\n  if (doc.day) emit(doc.day.split(\"-\"), 1);\n}",
+      "reduce": "_count"
+    }
+  }
+}

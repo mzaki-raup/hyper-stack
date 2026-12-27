@@ -1,0 +1,942 @@
+{
+ "RequestItems": {
+  "orders": [
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-1"
+      },
+      "day": {
+       "S": "2026-12-01"
+      },
+      "total": {
+       "N": "10.0"
+      },
+      "status": {
+       "S": "open"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "1"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Leeds"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-2"
+      },
+      "day": {
+       "S": "2026-12-02"
+      },
+      "total": {
+       "N": "17.5"
+      },
+      "status": {
+       "S": "open"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "2"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Oslo"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-3"
+      },
+      "day": {
+       "S": "2026-12-03"
+      },
+      "total": {
+       "N": "25.0"
+      },
+      "status": {
+       "S": "open"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "3"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Kyoto"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-1"
+      },
+      "day": {
+       "S": "2026-12-04"
+      },
+      "total": {
+       "N": "32.5"
+      },
+      "status": {
+       "S": "paid"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "4"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Leeds"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-2"
+      },
+      "day": {
+       "S": "2026-12-05"
+      },
+      "total": {
+       "N": "40.0"
+      },
+      "status": {
+       "S": "paid"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "1"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Oslo"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-3"
+      },
+      "day": {
+       "S": "2026-12-06"
+      },
+      "total": {
+       "N": "47.5"
+      },
+      "status": {
+       "S": "paid"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "2"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Kyoto"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-1"
+      },
+      "day": {
+       "S": "2026-12-07"
+      },
+      "total": {
+       "N": "55.0"
+      },
+      "status": {
+       "S": "shipped"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "3"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Leeds"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-2"
+      },
+      "day": {
+       "S": "2026-12-08"
+      },
+      "total": {
+       "N": "62.5"
+      },
+      "status": {
+       "S": "shipped"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "4"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Oslo"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-3"
+      },
+      "day": {
+       "S": "2026-12-09"
+      },
+      "total": {
+       "N": "70.0"
+      },
+      "status": {
+       "S": "shipped"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "1"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Kyoto"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-1"
+      },
+      "day": {
+       "S": "2026-12-10"
+      },
+      "total": {
+       "N": "77.5"
+      },
+      "status": {
+       "S": "open"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "2"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Leeds"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-2"
+      },
+      "day": {
+       "S": "2026-12-11"
+      },
+      "total": {
+       "N": "85.0"
+      },
+      "status": {
+       "S": "open"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "3"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Oslo"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-3"
+      },
+      "day": {
+       "S": "2026-12-12"
+      },
+      "total": {
+       "N": "92.5"
+      },
+      "status": {
+       "S": "open"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "4"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Kyoto"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-1"
+      },
+      "day": {
+       "S": "2026-12-13"
+      },
+      "total": {
+       "N": "100.0"
+      },
+      "status": {
+       "S": "paid"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "1"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Leeds"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-2"
+      },
+      "day": {
+       "S": "2026-12-14"
+      },
+      "total": {
+       "N": "107.5"
+      },
+      "status": {
+       "S": "paid"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "2"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Oslo"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-3"
+      },
+      "day": {
+       "S": "2026-12-15"
+      },
+      "total": {
+       "N": "115.0"
+      },
+      "status": {
+       "S": "paid"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "3"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Kyoto"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-1"
+      },
+      "day": {
+       "S": "2026-12-16"
+      },
+      "total": {
+       "N": "122.5"
+      },
+      "status": {
+       "S": "shipped"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "4"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Leeds"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-2"
+      },
+      "day": {
+       "S": "2026-12-17"
+      },
+      "total": {
+       "N": "130.0"
+      },
+      "status": {
+       "S": "shipped"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "1"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Oslo"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-3"
+      },
+      "day": {
+       "S": "2026-12-18"
+      },
+      "total": {
+       "N": "137.5"
+      },
+      "status": {
+       "S": "shipped"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "2"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Kyoto"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-1"
+      },
+      "day": {
+       "S": "2026-12-19"
+      },
+      "total": {
+       "N": "145.0"
+      },
+      "status": {
+       "S": "open"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "3"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Leeds"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-2"
+      },
+      "day": {
+       "S": "2026-12-20"
+      },
+      "total": {
+       "N": "152.5"
+      },
+      "status": {
+       "S": "open"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "4"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Oslo"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-3"
+      },
+      "day": {
+       "S": "2026-12-21"
+      },
+      "total": {
+       "N": "160.0"
+      },
+      "status": {
+       "S": "open"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "1"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Kyoto"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-1"
+      },
+      "day": {
+       "S": "2026-12-22"
+      },
+      "total": {
+       "N": "167.5"
+      },
+      "status": {
+       "S": "paid"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "2"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Leeds"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-2"
+      },
+      "day": {
+       "S": "2026-12-23"
+      },
+      "total": {
+       "N": "175.0"
+      },
+      "status": {
+       "S": "paid"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "3"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Oslo"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "PutRequest": {
+     "Item": {
+      "customer": {
+       "S": "c-3"
+      },
+      "day": {
+       "S": "2026-12-24"
+      },
+      "total": {
+       "N": "182.5"
+      },
+      "status": {
+       "S": "paid"
+      },
+      "items": {
+       "L": [
+        {
+         "M": {
+          "sku": {
+           "S": "KEY-001"
+          },
+          "qty": {
+           "N": "4"
+          }
+         }
+        }
+       ]
+      },
+      "address": {
+       "M": {
+        "city": {
+         "S": "Kyoto"
+        }
+       }
+      }
+     }
+    }
+   }
+  ]
+ }
+}

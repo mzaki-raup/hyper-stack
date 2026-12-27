@@ -1,0 +1,110 @@
+[
+  {
+    "_id": {
+      "$oid": "000000000000000000000001"
+    },
+    "name": "every type — é, 漢, \"quoted\", a,comma",
+    "zebra": 1,
+    "apple": "after zebra: the stored order is kept",
+    "int32": {
+      "$numberInt": "-7"
+    },
+    "int64": {
+      "$numberLong": "9007199254740993"
+    },
+    "small_int64": {
+      "$numberLong": "5"
+    },
+    "double": {
+      "$numberDouble": "2.0"
+    },
+    "not_a_number": {
+      "$numberDouble": "NaN"
+    },
+    "infinite": {
+      "$numberDouble": "-Infinity"
+    },
+    "decimal": {
+      "$numberDecimal": "0.10"
+    },
+    "yes": true,
+    "nothing": null,
+    "date": {
+      "$date": {
+        "$numberLong": "1798365600123"
+      }
+    },
+    "before_1970": {
+      "$date": {
+        "$numberLong": "-86400000"
+      }
+    },
+    "owner": {
+      "$oid": "65f0c0ffee0000000000beef"
+    },
+    "binary": {
+      "$binary": {
+        "base64": "AAH+/w==",
+        "subType": "00"
+      }
+    },
+    "uuid": {
+      "$binary": {
+        "base64": "EjRWeBI0VngSNFZ4EjRWeA==",
+        "subType": "04"
+      }
+    },
+    "regex": {
+      "$regularExpression": {
+        "pattern": "^a.b",
+        "options": "i"
+      }
+    },
+    "timestamp": {
+      "$timestamp": {
+        "t": 1798365600,
+        "i": 1
+      }
+    },
+    "code": {
+      "$code": "function () { return 1; }"
+    },
+    "lowest": {
+      "$minKey": 1
+    },
+    "highest": {
+      "$maxKey": 1
+    },
+    "list": [
+      1,
+      "two",
+      [
+        3
+      ],
+      {
+        "four": 4
+      }
+    ],
+    "empty_list": [],
+    "nested": {
+      "deep": {
+        "er": true
+      }
+    },
+    "empty": {}
+  },
+  {
+    "_id": {
+      "$oid": "000000000000000000000002"
+    },
+    "name": "other fields",
+    "zebra": "a string where the first has a number",
+    "extra": 1
+  },
+  {
+    "_id": {
+      "$oid": "000000000000000000000003"
+    },
+    "name": "no more than a name"
+  }
+]

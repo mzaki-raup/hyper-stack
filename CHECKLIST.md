@@ -240,7 +240,7 @@ store that already exists.
 | API: Rhai scripts, runner, WebSocket/SSE, GraphQL, cookies/proxy/certs | Pending | Filed 2026-12-26 as task batch v0.25.0 (FEAT-0199 to FEAT-0206, the section at the end of this file). Rhai is closed by ADR-020 - scripts are JavaScript on Boa and are built - so what is left of "scripts" is the assertions table (owner, 2026-12-26) |
 | SQL: SQL Server, inline editing, explain, CSV import, Excel export | Completed | Inline editing, explain tree, CSV import and Excel export landed as depth programme phase B (2026-10-30); the ER diagram, DDL generator and the schema and data compares as phase H (2026-10-31); SQL Server with FEAT-0068 (2026-11-01) |
 | NoSQL: Elasticsearch/OpenSearch | Completed | Built as depth phase M (FEAT-0167 to FEAT-0171, 2026-12-04): the connection, the Search tab, the Logs source, Open in Kibana and the health card; what is still to be seen on screen is in the phase M row below. OpenSearch untested (none on the bench). OpenSearch 2.17.1 tried 2026-12-23 (phase M row) |
-| NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication | Pending | Indexes are listed (name, definition, unique - `docs/tools/nosql.md` §12); nothing else of this row is written. Filed 2026-12-26 as task batch v0.26.0 (FEAT-0207 to FEAT-0215) |
+| NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication | Completed | Task batch v0.26.0 (FEAT-0207 to FEAT-0215, 2026-12-27; its section at the end of this file says what each store has). DynamoDB was checked against DynamoDB Local only; a PartiQL console is not built |
 | Redis: dashboard, slowlog, pub/sub, streams, big-key finder, bulk ops | Completed | Depth programme phase A, 2026-10-30 |
 | Logs: Docker/k8s/journalctl/Event Log sources, merge, statistics, alerts | Completed | Docker and Kubernetes sources through the Container activity (2026-10-24); journald, Event Log, merge, statistics and alerts as depth programme phase D (2026-10-30) |
 | Editor: tree-sitter, minimap, snippets, formatter, three-way merge | Pending | Filed 2026-12-26 as task batch v0.27.0 (FEAT-0216 to FEAT-0221). VS Code extensions are deferred: the Editor stays as it is (owner, 2026-12-26) |
@@ -844,8 +844,8 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | NoSQL: copy a collection to another connection (FEAT-0212) | Completed | MongoDB and CouchDB, either way; whole collections |
 | NoSQL: CouchDB design documents and views (FEAT-0213) | Completed | Queried, made, edited and deleted; `group_level` and list functions not yet |
 | NoSQL: CouchDB replication (FEAT-0214) | Completed | Between saved connections, once or continuously; filters not yet |
-| NoSQL: DynamoDB (FEAT-0215) | In-Progress | Built, and checked against DynamoDB Local, never AWS; its bench container is CR-0126 |
-| Bench: the servers and data of the new kinds (CR-0126) | Pending | After DynamoDB |
+| NoSQL: DynamoDB (FEAT-0215) | Completed | Checked against DynamoDB Local, never AWS |
+| Bench: the servers and data of the new kinds (CR-0126) | Completed | DynamoDB Local, CouchDB views and a database to replicate into, a MongoDB collection of every type |
 
 ### v0.27.0 — Editor depth (`batch/v0.27.0`)
 

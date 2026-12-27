@@ -1,0 +1,68 @@
+{
+ "TableName": "orders",
+ "BillingMode": "PAY_PER_REQUEST",
+ "AttributeDefinitions": [
+  {
+   "AttributeName": "customer",
+   "AttributeType": "S"
+  },
+  {
+   "AttributeName": "day",
+   "AttributeType": "S"
+  },
+  {
+   "AttributeName": "total",
+   "AttributeType": "N"
+  },
+  {
+   "AttributeName": "status",
+   "AttributeType": "S"
+  }
+ ],
+ "KeySchema": [
+  {
+   "AttributeName": "customer",
+   "KeyType": "HASH"
+  },
+  {
+   "AttributeName": "day",
+   "KeyType": "RANGE"
+  }
+ ],
+ "LocalSecondaryIndexes": [
+  {
+   "IndexName": "by_total",
+   "KeySchema": [
+    {
+     "AttributeName": "customer",
+     "KeyType": "HASH"
+    },
+    {
+     "AttributeName": "total",
+     "KeyType": "RANGE"
+    }
+   ],
+   "Projection": {
+    "ProjectionType": "ALL"
+   }
+  }
+ ],
+ "GlobalSecondaryIndexes": [
+  {
+   "IndexName": "by_status",
+   "KeySchema": [
+    {
+     "AttributeName": "status",
+     "KeyType": "HASH"
+    },
+    {
+     "AttributeName": "day",
+     "KeyType": "RANGE"
+    }
+   ],
+   "Projection": {
+    "ProjectionType": "KEYS_ONLY"
+   }
+  }
+ ]
+}

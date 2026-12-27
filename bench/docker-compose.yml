@@ -111,6 +111,25 @@ services:
       timeout: 5s
       retries: 10
 
+  # DynamoDB Local. -sharedDb: one database whatever region and keys a client
+  # signs with (it checks neither). root: the image's own user cannot write to
+  # a new volume. 8009 on the host, 8000 being a port that is often taken.
+  dynamo:
+    <<: *defaults
+    image: amazon/dynamodb-local:latest
+    profiles: [core]
+    user: root
+    command: ["-Xmx512m", "-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/data"]
+    ports: ["${DYNAMO_PORT:-8009}:8000"]
+    volumes: [dynamo-data:/data]
+    mem_limit: 1g
+    healthcheck:
+      # An unsigned call is answered 400: it is up.
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://127.0.0.1:8000/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   # MinIO with real keys. The upstream minio/minio images are no longer on
   # Docker Hub; Bitnami's frozen legacy build is the one still published.
   # That build has no web console (nothing listens on 9001), so only the S3
@@ -994,6 +1013,7 @@ volumes:
   valkey-data:
   couch-data:
   couch-config:
+  dynamo-data:
   s3-data:
   qdrant-data:
   ssh-config:

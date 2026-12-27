@@ -17,13 +17,13 @@ HyperStack profile works against either by changing only the host.
 
 | Path | What |
 |---|---|
-| `docker-compose.yml` | 51 services in twelve profiles, named volumes, healthchecks, memory limits |
+| `docker-compose.yml` | 53 services in twelve profiles, named volumes, healthchecks, memory limits |
 | `.env.example` | Every variable, host ports included; passwords are `change-me`. Copy to `.env` (gitignored) and fill them in |
 | `config/` | Files mounted into containers: the Kafka SASL JAAS template, Jenkins' init script and job definitions, the PuppetDB fake's nginx config and recorded answers, Grafana's provisioning and dashboard (`config/grafana/`), Superset's bench-only settings (`config/superset/`) |
 | `mock/` | The stand-ins for licensed products, one `server.py` each: `tableau/`, `sasviya/`, `powerbirs/` |
 | `seed/seed-all.sh` | Loads all demo data into whatever is running; idempotent |
 | `seed/seed-<service>.sh` | One script per service (`seed-k8s.sh` for k3s, `seed-heavy.sh` for the whole heavy profile, `seed-mail.sh` for the five catchers, `seed-hop.sh` for Hop and Hop Server) |
-| `seed/data/` | The data the seeds load: SQL dumps, Mongo/Couch/Qdrant JSON, Cassandra CQL, Redis commands, S3 and WebDAV files, RabbitMQ definitions, Kafka messages, the Redmine seed, the Kubernetes manifests, the Keycloak realms, the LDAP tree (`ldap/seed.ldif`), Forgejo's workflow file, Nexus' sample file |
+| `seed/data/` | The data the seeds load: SQL dumps, Mongo/Couch/Qdrant/DynamoDB JSON, Cassandra CQL, Redis commands, S3 and WebDAV files, RabbitMQ definitions, Kafka messages, the Redmine seed, the Kubernetes manifests, the Keycloak realms, the LDAP tree (`ldap/seed.ldif`), Forgejo's workflow file, Nexus' sample file |
 | `fixtures/` | Files the app was tested with (below) |
 | `fixtures/make-git-fixtures.sh` | Recreates the git fixture repositories from scratch |
 | `.state/` | Written by the seeds: generated tokens, the k3s kubeconfigs, Hop's sample project (`hop-samples/`) and the logs of the Hop runs (`hop-run.log`, `hop-server-run.log`) (gitignored) |
@@ -86,7 +86,7 @@ The limits are ceilings (`mem_limit`); idle use is much lower.
 
 | Profile | Services | Limit total | Typical use |
 |---|---|---|---|
-| `core` | postgres, mysql, mongo, redis, valkey, couch, s3 (MinIO), qdrant, ssh, webdav, httpbin | 5.1 GB | 1.5-2 GB |
+| `core` | postgres, mysql, mongo, redis, valkey, couch, dynamo (DynamoDB Local), s3 (MinIO), qdrant, ssh, webdav, httpbin | 6.1 GB | 1.5-2 GB |
 | `queue` | rabbitmq, kafka, kafka-sasl, nats, mqtt | 2.9 GB | 1-1.5 GB |
 | `ci` | forgejo, forgejo-runner, jenkins, teamcity, teamcity-agent, redmine, puppetdb-fake | 5.8 GB | 3-4 GB |
 | `k8s` | k3s (single-node Kubernetes) with the demo workloads | 2 GB | about 0.8-1 GB |
@@ -116,7 +116,9 @@ Measured on 2026-11-08 (`docker stats`, a few minutes after seeding):
 `core` 1.1 GB, `queue` 0.9 GB, `ci` without TeamCity 0.7 GB, TeamCity server
 and agent 1.9 GB, k3s with the demo workloads 0.5 GB, SQL Server 0.9 GB,
 ClickHouse 0.35 GB. Cassandra, measured on 2026-12-03 after seeding: 0.8 GB.
-Hop Server, measured on 2026-12-05 after one run: 0.45 GB.
+Hop Server, measured on 2026-12-05 after one run: 0.45 GB. DynamoDB Local,
+measured on 2026-12-27 after seeding: 0.16 GB (its Java heap is capped at
+512 MB).
 
 ## Credentials
 
@@ -133,7 +135,8 @@ defaults; each is a variable in `.env` ([Host ports](#host-ports)).
 | MongoDB | `<host>:27017` | none needed (auth off), or `$MONGO_USER` (`dev`) | `$MONGO_PASSWORD` | `shop`, `catalogue`, `hstest`; authSource `admin` | same |
 | Redis | `<host>:6381` | - | none | db 0 | same |
 | Valkey | `<host>:6380` | - | none | db 0 | same |
-| CouchDB | `http://<host>:5984` | `$COUCHDB_USER` (`admin`), also `dev` | `$COUCHDB_PASSWORD`; `dev`: `$COUCH_DEV_PASSWORD` | `notes`, `orders` | same |
+| CouchDB | `http://<host>:5984` | `$COUCHDB_USER` (`admin`), also `dev` | `$COUCHDB_PASSWORD`; `dev`: `$COUCH_DEV_PASSWORD` | `notes`, `orders`, `orders_copy` | same address and admins |
+| DynamoDB Local | `http://<host>:8009` (`DYNAMO_PORT`), the connection's **Endpoint**; region `$DYNAMO_REGION` (`us-east-1`) | access key `$DYNAMO_ACCESS_KEY` (`dev`) | secret key `$DYNAMO_SECRET_KEY`; no session token. It checks neither | tables `orders`, `products`, `events` | not on the Windows/WSL bench |
 | Cassandra (profile `cassandra`) | `<host>:9042` (`CASSANDRA_PORT`), CQL native protocol, no TLS | `$CASSANDRA_USER` (`dev`); also `reader` (read-only) and the superuser `cassandra` | `$CASSANDRA_PASSWORD`; `$CASSANDRA_READER_PASSWORD`; `$CASSANDRA_ADMIN_PASSWORD` | keyspaces `shop`, `audit`, `hstest`; datacenter `dc1` - see [Cassandra](#cassandra-profile-cassandra) | not on the Windows/WSL bench |
 | S3 | `http://<host>:9000` (no web console: the Bitnami legacy MinIO build has none) | access key `$S3_ACCESS_KEY` (`dev`) | `$S3_SECRET_KEY`, region `us-east-1`, path-style | buckets `hyperstack`, `backups` | **adobe/s3mock: it checks no credentials at all; any key and secret work** |
 | Qdrant | `http://<host>:6333` (gRPC `:6334`) | - | no API key | `articles`, `faces` | same |
@@ -178,6 +181,12 @@ writes it to `.state/` and prints where: `forgejo-token`, `jenkins-token`,
 `elastic-api-key` (and, not tokens but credentials all the same, the two
 kubeconfigs in `.state/k3s/`).
 
+A `.env` made before 2026-12-27 has no DynamoDB Local keys: copy
+`DYNAMO_PORT`, `DYNAMO_REGION`, `DYNAMO_ACCESS_KEY` and
+`DYNAMO_SECRET_KEY` from `.env.example` into it (the seed stops without the
+last three), then `docker compose up -d dynamo` and
+`./seed/seed-all.sh dynamo`.
+
 `.env.example` names every key the bench uses. Some of them are read by
 nothing and are there to be looked up: `LDAP_BASE_DN` and `AD_BASE_DN`
 (the base a connection in the app takes; each follows from the domain in
@@ -193,9 +202,10 @@ one.
 |---|---|
 | PostgreSQL | `shop`: `customers` 5, `products` 5, `orders` 5, `order_lines` 7, view `order_totals` |
 | MySQL | `shop`: `agents` 4, `tickets` 6 (enum priority, a foreign key) |
-| MongoDB | `shop.orders` 3, `shop.customers` 1, `catalogue.products` 5 (unique `sku`), `catalogue.reviews` 4, `hstest.orders` (empty) |
+| MongoDB | `shop.orders` 3, `shop.customers` 1, `shop.all_types` 3 (the first has every type Export, Import and Copy To carry), `catalogue.products` 5 (unique `sku`), `catalogue.reviews` 4, `hstest.orders` (empty) |
 | Redis / Valkey | 23 / 11 keys: `app:*`, `cart:*`, `user:*` hashes, `session:*`, `queue:*` lists, `tags:*` sets, `leaderboard` zset, `events` / `events:signup` streams, `alpha`, `zeta` |
-| CouchDB | `notes` 3 docs, `orders` 2 docs |
+| CouchDB | `notes` 3 docs; `orders` 12 docs and the design document `sales`, with the views `by_day` (no reduce), `total_by_status` (`_sum`) and `count_by_month` (`_count`, its key an array to group by level); `orders_copy`, empty, to replicate into - a re-run makes it anew |
+| DynamoDB Local | `orders` 24 (key `customer` + `day`, the local index `by_total`, the global `by_status`), `products` 3 (`ALL-TYPES` has every attribute type), `events` 32 of 390 KB each, so that a Scan of it asks first. A re-run makes the three tables anew |
 | Cassandra | `shop`: `products` 36, `orders_by_customer` 412 (260 of them customer 42's), `events` 42, `page_views` 6 (counters), `all_types` 4; `audit.changes` 24; `hstest.orders` (empty); logins `dev` and `reader` - see [Cassandra](#cassandra-profile-cassandra) |
 | S3 | `hyperstack`: `data.csv`, `docs/{api/b.txt,guides/a.txt,notes.md,readme.txt}`, `images/logo.png`, `src/{lib/c.txt,main.rs}`; `backups` empty |
 | SSH / SFTP | in the user's home (`/config`): `hs-sftp/` with `notes.txt`, `rename-me.txt`, `delete-me.txt`, `overwrite-me.txt` and `folder/inside.txt`, for the rename, delete, save-back and new-folder checks. A file is written only when it is missing or changed, so a re-run puts back what a check renamed, deleted or overwrote and touches nothing else |
@@ -944,6 +954,7 @@ export HS_MYSQL=$H:$MYSQL_PORT:$MYSQL_USER:$MYSQL_PASSWORD:shop
 export HS_REDIS=$H:$REDIS_PORT
 export HS_MONGO=$H:$MONGO_PORT
 export HS_COUCH=http://$COUCHDB_USER:$COUCHDB_PASSWORD@$H:$COUCH_PORT
+export HS_DYNAMO=http://$DYNAMO_ACCESS_KEY:$DYNAMO_SECRET_KEY@$H:$DYNAMO_PORT   # makes and deletes its own hstest-* tables
 export HS_CASSANDRA=$H:$CASSANDRA_PORT:$CASSANDRA_USER:$CASSANDRA_PASSWORD:shop
 export HS_S3_ENDPOINT=http://$H:$S3_PORT HS_S3_ACCESS_KEY=$S3_ACCESS_KEY HS_S3_SECRET_KEY=$S3_SECRET_KEY
 export HS_S3_REGION=$S3_REGION HS_S3_BUCKET=hyperstack   # both optional: us-east-1 and hyperstack are the tests' defaults

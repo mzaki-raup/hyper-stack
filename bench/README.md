@@ -20,7 +20,7 @@ HyperStack profile works against either by changing only the host.
 | `docker-compose.yml` | 53 services in twelve profiles, named volumes, healthchecks, memory limits |
 | `.env.example` | Every variable, host ports included; passwords are `change-me`. Copy to `.env` (gitignored) and fill them in |
 | `config/` | Files mounted into containers: the Kafka SASL JAAS template, Jenkins' init script and job definitions, the PuppetDB fake's nginx config and recorded answers, Grafana's provisioning and dashboard (`config/grafana/`), Superset's bench-only settings (`config/superset/`) |
-| `mock/` | The stand-ins for licensed products, one `server.py` each: `tableau/`, `sasviya/`, `powerbirs/` |
+| `mock/` | The stand-ins for licensed products, one `server.py` each: `tableau/`, `sasviya/`, `powerbirs/`; and `api/`, the sample shop of the [API Client](#api-client) collection, which is started by hand |
 | `seed/seed-all.sh` | Loads all demo data into whatever is running; idempotent |
 | `seed/seed-<service>.sh` | One script per service (`seed-k8s.sh` for k3s, `seed-heavy.sh` for the whole heavy profile, `seed-mail.sh` for the five catchers, `seed-hop.sh` for Hop and Hop Server) |
 | `seed/data/` | The data the seeds load: SQL dumps, Mongo/Couch/Qdrant/DynamoDB JSON, Cassandra CQL, Redis commands, S3 and WebDAV files, RabbitMQ definitions, Kafka messages, the Redmine seed, the Kubernetes manifests, the Keycloak realms, the LDAP tree (`ldap/seed.ldif`), Forgejo's workflow file, Nexus' sample file |
@@ -120,20 +120,36 @@ Hop Server, measured on 2026-12-05 after one run: 0.45 GB. DynamoDB Local,
 measured on 2026-12-27 after seeding: 0.16 GB (its Java heap is capped at
 512 MB).
 
-### gRPC
+## API Client
 
-No service of its own. Qdrant answers gRPC with reflection on `:6334`
-(`qdrant.Collections/List` needs no fields; unary methods only). For a
-server stream, an error status and every kind of field, run the API
-Client's own test server, `shop.v1.Orders` with reflection, no TLS, on the
-loopback address:
+`fixtures/api/shop-checks.json` is the collection the API Client is tried
+out with: REST with scripts, assertions and saved examples, cookies and a
+redirect, GraphQL, an event stream, a WebSocket, a client certificate, and
+gRPC. It is HyperStack's own format, which **Import** does not read: with
+the app closed, copy it into `workspaces/<workspace>/api/collections/` of
+the data folder (`HyperStackData/` beside the exe, or the `--data-dir`).
 
-```bash
-cargo run -p tool-api --example grpc_server --features testserver -- 50051
-```
+Its requests ask these; start the ones you want. The addresses are the
+collection's variables.
 
-`WatchOrder` with `{"events": 40, "pauseMs": 400}` gives time to cancel,
-and `GetOrder` of order `404` answers `NOT_FOUND`.
+| Variable | Server | Start it, from the repository's root |
+|---|---|---|
+| `base`, `ws` | the sample shop, `127.0.0.1:8766` | `python3 bench/mock/api/server.py` |
+| `partner` | the same over TLS, `127.0.0.1:8767` | add `--mtls crates/tools/tool-api/tests/fixtures/mtls` |
+| `grpc` | `shop.v1.Orders` with reflection, no TLS, `127.0.0.1:50051` | `cargo run -p tool-api --example grpc_server --features testserver -- 50051` |
+| `qdrant` | this kit's Qdrant, gRPC on `:6334` | the `core` profile |
+
+- The shop needs only Python 3 and listens on this computer alone; `--host`
+  changes that. Its token and session are samples.
+- **Login** first: it keeps the token **Me** sends.
+- **Get Order**'s last assertion fails on purpose.
+- **Partner Orders** needs an entry in Settings → API Client → Client
+  Certificates: host `127.0.0.1:8767`, and `client.pem`, `client.key` and
+  `ca.pem` of the folder above.
+- **Slow Report** and **Watch Order** give time to cancel, and **Missing
+  Order** answers `NOT_FOUND`.
+- The mock server (the sidebar's **Mock Server**) serves the collection's
+  own examples, without any of these.
 
 ## Credentials
 
@@ -217,14 +233,14 @@ one.
 |---|---|
 | PostgreSQL | `shop`: `customers` 5, `products` 5, `orders` 5, `order_lines` 7, view `order_totals` |
 | MySQL | `shop`: `agents` 4, `tickets` 6 (enum priority, a foreign key) |
-| MongoDB | `shop.orders` 3, `shop.customers` 1, `shop.all_types` 3 (the first has every type Export, Import and Copy To carry), `catalogue.products` 5 (unique `sku`), `catalogue.reviews` 4, `hstest.orders` (empty) |
+| MongoDB | `shop.orders` 3, `shop.customers` 1, `shop.invoices` 1,200 (made up; optional and null fields, and one total as text), `shop.all_types` 3 (the first has every type Export, Import and Copy To carry), `catalogue.products` 5 (unique `sku`), `catalogue.reviews` 4, `hstest.orders` (empty) |
 | Redis / Valkey | 23 / 11 keys: `app:*`, `cart:*`, `user:*` hashes, `session:*`, `queue:*` lists, `tags:*` sets, `leaderboard` zset, `events` / `events:signup` streams, `alpha`, `zeta` |
 | CouchDB | `notes` 3 docs; `orders` 12 docs and the design document `sales`, with the views `by_day` (no reduce), `total_by_status` (`_sum`) and `count_by_month` (`_count`, its key an array to group by level); `orders_copy`, empty, to replicate into - a re-run makes it anew |
 | DynamoDB Local | `orders` 24 (key `customer` + `day`, the local index `by_total`, the global `by_status`), `products` 3 (`ALL-TYPES` has every attribute type), `events` 32 of 390 KB each, so that a Scan of it asks first. A re-run makes the three tables anew |
 | Cassandra | `shop`: `products` 36, `orders_by_customer` 412 (260 of them customer 42's), `events` 42, `page_views` 6 (counters), `all_types` 4; `audit.changes` 24; `hstest.orders` (empty); logins `dev` and `reader` - see [Cassandra](#cassandra-profile-cassandra) |
 | S3 | `hyperstack`: `data.csv`, `docs/{api/b.txt,guides/a.txt,notes.md,readme.txt}`, `images/logo.png`, `src/{lib/c.txt,main.rs}`; `backups` empty |
 | SSH / SFTP | in the user's home (`/config`): `hs-sftp/` with `notes.txt`, `rename-me.txt`, `delete-me.txt`, `overwrite-me.txt` and `folder/inside.txt`, for the rename, delete, save-back and new-folder checks. A file is written only when it is missing or changed, so a re-run puts back what a check renamed, deleted or overwrote and touches nothing else |
-| Qdrant | `articles` (5 points, dim 4, cosine), `faces` (1 point, dim 3, euclid) |
+| Qdrant | `articles` (120 points, dim 4, cosine: three pages of 50), `faces` (1 point, dim 3, euclid) |
 | WebDAV | `/documents/plan.md`, `/documents/2026/standup.txt`, `/photos/holiday.jpg`, `/hs-check/`, `/hello.txt` |
 | RabbitMQ | exchange `shop` (topic) bound to `orders.created` on `order.*`; queues `demo` (3 ready messages), `orders.created`, `emails.outbound` |
 | Kafka | `orders.created` (3 partitions, 12 keyed orders), `payments`, `billing`; group `billing` read 4 and lags 8 |
@@ -936,6 +952,7 @@ docker compose --profile mail up -d
 | `duckdb/shop.duckdb` | DuckDB driver checks |
 | `csv/new-tickets.csv` | CSV import into MySQL `shop.tickets` |
 | `logs/*.log` | Logs activity sources: plain-text levels (`hs-bench*.log`), JSON lines (`app.log`, `billing-worker.log`, `checkout-api.log`), a build log, file:line links (`hs-logprobe.log`) |
+| `api/shop-checks.json` | The [API Client](#api-client) collection |
 | `images/shop-banner.png` | Graphics / image viewer sample |
 | `diagram/architecture-mermaid.txt` | Diagram generator input (flowchart + sequence diagram) |
 | `s3-sync-local/` | The local side of the S3 folder sync |

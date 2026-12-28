@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Bench: the API Client's **Shop Checks** collection and the sample server its requests ask, 120 articles for Qdrant, and 1,200 invoices for MongoDB (CR-0127)
 
 ## 0.191.0 — 2026-12-28
 

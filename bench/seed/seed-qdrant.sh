@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Qdrant: `articles` (5 points, dim 4, cosine) and `faces` (1 point, dim 3, euclid).
+# Qdrant: `articles` (120 points, dim 4, cosine) and `faces` (1 point, dim 3, euclid).
 SEED_NAME=qdrant
 source "$(dirname "$0")/lib.sh"
 running qdrant || { log "not running - skipped"; exit 0; }

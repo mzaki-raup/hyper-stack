@@ -242,6 +242,21 @@ Change Request : CR-0125
 - [x] Docs: spec · ADR · bench/README · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** tried against the crate's own test server and, for reflection, a refused field and a unary call, a real one: Qdrant 1.18.3, 2026-12-28. Compiling on Linux and macOS was not checked here: CI builds Windows only, and Linux/macOS delivery is on hold. Client and two-way streaming are not built (spec §12).
 
+### CR-0127 · Bench: the API Client's collection, its sample server, and more data
+
+- **State:** Completed · **Spec:** bench/README.md
+- **Branch:** chore/bench-kit
+- **Depends on:** FEAT-0227
+- **Scope:** asked for by the owner on 2026-12-28: "add the latest api collection you use for test. Put inside bench folder, and please update seed/data that you use in qdrant, etc. And then push it to bench branch". `fixtures/api/shop-checks.json` with one server for all its requests but gRPC (`mock/api/server.py`), 120 articles for Qdrant instead of 5, and MongoDB's `shop.invoices`. No application code changes.
+- [x] The collection and the server; no password, no private path
+- [x] The seeds, run twice with the same result — 2026-12-28: `articles` 120 and `faces` 1, on Qdrant 1.18.3 (the kit pins 1.20.0); `shop.invoices` 1,200 on MongoDB 7
+- [x] bench/README.md: how to load the collection and start what it asks
+- [x] Test: every endpoint of the server asked by a script, with and without the client certificate — 2026-12-28
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28, on the same Rust code (run for FEAT-0227)
+- [x] App: `--data-dir` on a scratch folder — all 17 requests sent and answered — 2026-12-28
+- [x] Docs: bench/README · CHANGELOG
+- **Notes:** CouchDB, DynamoDB and Cassandra already hold what was tested against (CR-0126).
+
 ---
 
 ## v0.28.0 — In-Progress

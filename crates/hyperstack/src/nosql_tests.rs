@@ -249,8 +249,18 @@ fn an_empty_cluster_says_it_has_nothing_yet() {
     // The column and the Overview's table both say so.
     assert_eq!(count(&h, &s.t("nosql-search-no-indices")), 2);
     assert_eq!(count(&h, &s.t("nosql-search-loading")), 0);
-    // The header band names the product, its version and its health.
+    // The header band names the product, its version and its health. They
+    // are reads of their own, which may land after the lists (BUG-0196).
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let blank = |h: &Harness<'_, Tab<'_>>| {
+        let header = h.state().tool.header().expect("a header band");
+        header.facts.iter().any(|(_, v)| v.is_empty())
+    };
     h.step();
+    while blank(&h) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
     let header = h.state().tool.header().expect("a header band");
     let fact = |label: &str| {
         header

@@ -257,6 +257,15 @@ Change Request : CR-0125
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** the build window still shows the root's own build only; no run configurations for Flutter. The Run was started with a stand-in `mvnw.cmd` that shows its arguments and starts the class it is told: Maven's own `exec-maven-plugin` is not on this machine. A debug session was not started, only its entry seen
 
+### BUG-0196 · The empty cluster's test reads the health before it has arrived
+
+- **State:** Completed · **Spec:** .claude/rules/testing.md
+- **Branch:** batch/v0.28.0
+- **Found:** 2026-12-28, gate 136: `nosql_tests::an_empty_cluster_says_it_has_nothing_yet` failed once with a blank health, then passed 8 times in the whole suite and 12 times alone. The tab reads the server, its health, indices, aliases and data streams side by side and shows each as it lands; the test waits for the last three only, then expects the first two in the header. The app is right: a blank until the answer is there.
+- [x] Test: it waits for the header's version and health before it compares them; what it expects stays as it is
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
+- **Notes:** a test changes only with the owner's word; no App box and no CHANGELOG line
+
 ### BUG-0195 · Editor: Run and Build fail in PowerShell for a wrapper or a main class
 
 - **State:** Completed · **Spec:** docs/tools/editor.md §13

@@ -13,6 +13,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 - Editor: **projects in subfolders** are found. A repository with a `flutter` and a `java` folder shows both languages in the project tree and the header, and each Maven or Gradle build below gets its Run, Build and Debug configurations by itself, run in its own folder (FEAT-0230)
 - Editor: Run for a Maven project of one module names the main class found in its sources, so `exec:java` works without one in the POM (FEAT-0230)
+- Editor: Run and Build work in PowerShell, the default shell, for a project with a Maven or Gradle wrapper, for a main class (`-Dexec.mainClass`), for several build profiles and for a build tool set with a path that has spaces. PowerShell refused or split those commands (BUG-0195)
 
 ## 0.189.0 — 2026-12-28
 

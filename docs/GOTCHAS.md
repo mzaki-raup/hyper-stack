@@ -1082,6 +1082,15 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Logs and subprocesses
 
+- **A command line typed into PowerShell is not one for `cmd` (BUG-0195,
+  2026-12-28).** `mvnw.cmd x` in the folder that holds it is "not
+  recognized" without `.\`; `"C:\a b\mvn" x` is a parse error without
+  `&`; `-Dexec.mainClass=x` reaches the program as `-Dexec` and
+  `.mainClass=x`; `-Pa,b` does not parse. The tests compared the command
+  as text and never ran it, so the Editor's Run was wrong in its default
+  shell from the first wrapper on. `tool-editor::terminal::for_powershell`
+  rewrites a line on its way to the shell, and one test runs a real
+  PowerShell: a command that is built as text needs one such test.
 - **A PowerShell script handed to `powershell -Command "..."` through
   `cmd /C` is printed, not run.** `cmd` passes the quotes on, PowerShell
   sees one double-quoted string expression and echoes it with `$vars`

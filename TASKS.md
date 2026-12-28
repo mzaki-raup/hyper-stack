@@ -257,6 +257,16 @@ Change Request : CR-0125
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** the build window still shows the root's own build only; no run configurations for Flutter. The Run was started with a stand-in `mvnw.cmd` that shows its arguments and starts the class it is told: Maven's own `exec-maven-plugin` is not on this machine. A debug session was not started, only its entry seen
 
+### BUG-0195 · Editor: Run and Build fail in PowerShell for a wrapper or a main class
+
+- **State:** Completed · **Spec:** docs/tools/editor.md §13
+- **Branch:** batch/v0.28.0
+- **Found:** 2026-12-28, running FEAT-0230's configuration in the app: PowerShell, the Editor's default shell, takes `-Dexec.mainClass=x` for two arguments. It also needs `.\` before `mvnw.cmd`, `&` before a quoted program and quotes around `-Pa,b`, so the Run and Build of §14 and §18.7 failed there for a project with a wrapper since they were written.
+- [x] Test: the line written for each case, and a real PowerShell handing the arguments over whole; both failed before the fix
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
+- [x] App: Run of a build with a wrapper and a main class, in the Editor's terminal
+- [x] Docs: spec · CHANGELOG · GOTCHAS
+
 ### FEAT-0222 · Shell: files dropped on the window open where they belong
 
 - **State:** Pending · **Spec:** docs/04-ui-design.md · docs/03-architecture.md (`ToolDescriptor.accepts`)

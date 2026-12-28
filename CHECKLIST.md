@@ -863,6 +863,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Item | State | Notes |
 |---|---|---|
 | Editor: projects in subfolders, with Java's run configurations (FEAT-0230) | Completed | The owner, 2026-12-28 |
+| Editor: Run and Build in PowerShell (BUG-0195) | Completed | Wrappers, `-Dexec.mainClass`, several profiles, a program path with spaces |
 | Shell: files dropped on the window (FEAT-0222) | Pending | |
 | Shell: dragging between tools (FEAT-0223) | Pending | |
 | Shell: Search Everywhere finds saved items of every tool (FEAT-0224) | Pending | |

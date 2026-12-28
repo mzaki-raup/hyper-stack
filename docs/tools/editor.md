@@ -776,6 +776,12 @@ leaving it. Owner's requirement, 2026-10-17.
   Terminal activity's own default, otherwise the first shell detected.
   Settings → Editor → Terminal picks another; a terminal that is already
   running keeps the shell it started with.
+- **What PowerShell is given.** Run, Build and the goals are written the
+  way `cmd` and `sh` take them; for PowerShell the line is changed as
+  little as it needs (BUG-0195): a wrapper of the folder gets its `.\`, a
+  quoted program its `&`, and an argument with a dot or a comma in it
+  (`-Dexec.mainClass=x`, `-Pa,b`) its quotes. What is quoted already, or
+  written in PowerShell's own syntax, is left as it is.
 - **Several.** The strip lists the panel's terminals; **+** adds one in
   the same folder, the bin closes the active one, and ✕ hides the panel
   without killing anything. A shell that exits says so and offers a

@@ -10,8 +10,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use hs_core::Services;
 use hs_core::tool::{
-    Accept, CommandDescriptor, OpenRequest, Printable, QuickOpenItem, Speakable, ToastLevel, Tool,
-    ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
+    Accept, CommandDescriptor, OpenRequest, Printable, SavedItem, SavedReader, Speakable,
+    ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
 };
 use hs_ui::form;
 use hs_ui::icons::ph;
@@ -58,6 +58,34 @@ impl ToolFactory for ScratchpadFactory {
         }
         Box::new(Scratchpad::new(services, state, path))
     }
+    /// Every note.
+    fn saved_items(&self, s: &Services) -> Option<SavedReader> {
+        let dir = notes_dir(s);
+        let (untitled, tool) = (s.t("scratchpad-untitled"), s.t(DESCRIPTOR.title_key));
+        Some(Box::new(move || {
+            list_notes(&dir)
+                .iter()
+                .map(|n| SavedItem {
+                    title: if n.title.is_empty() {
+                        untitled.clone()
+                    } else {
+                        n.title.clone()
+                    },
+                    subtitle: if n.folder.is_empty() {
+                        tool.clone()
+                    } else {
+                        format!("{tool} / {}", n.folder.replace('/', " / "))
+                    },
+                    icon: hs_ui::icons::ph::NOTE,
+                    like: "note.md",
+                    request: OpenRequest::File {
+                        uri: note_item(&n.id),
+                        line: None,
+                    },
+                })
+                .collect()
+        }))
+    }
 }
 
 impl Scratchpad {
@@ -83,7 +111,6 @@ impl Scratchpad {
             collapsed: Default::default(),
             path,
             untitled: services.t("scratchpad-untitled"),
-            tool_name: services.t("tool-scratchpad"),
             renaming: None,
             rename_focus: false,
             confirm_delete_folder: None,
@@ -166,10 +193,8 @@ pub struct Scratchpad {
     /// timestamps: a save looks the note up again, because another tab may
     /// have moved it into a folder in the meantime.
     path: Option<PathBuf>,
-    /// "Untitled" and the activity's name in the user's language, kept for
-    /// `quick_open_items`, which is handed no services.
+    /// "Untitled" in the user's language, for the note rows.
     untitled: String,
-    tool_name: String,
     /// The folder being renamed and the name typed so far.
     renaming: Option<(String, String)>,
     /// Put the cursor in the rename field on the next frame, once.
@@ -1199,7 +1224,6 @@ impl Scratchpad {
     fn rescan(&mut self, s: &Services) {
         let dir = notes_dir(s);
         self.untitled = s.t("scratchpad-untitled");
-        self.tool_name = s.t("tool-scratchpad");
         self.scanned = Some(Instant::now());
         self.scanning = Some(s.runtime.offload(move || scan(&dir)));
     }
@@ -1216,7 +1240,6 @@ impl Scratchpad {
     fn rescan_now(&mut self, s: &Services) {
         let dir = notes_dir(s);
         self.untitled = s.t("scratchpad-untitled");
-        self.tool_name = s.t("tool-scratchpad");
         self.scanned = Some(Instant::now());
         // A walk under way read the folder as it was before this.
         self.scanning = None;
@@ -2298,29 +2321,6 @@ impl Tool for Scratchpad {
     /// The note this tab shows, so deleting it closes the tab (BUG-0139).
     fn saved_item(&self) -> Option<String> {
         self.state.id.as_deref().map(note_item)
-    }
-
-    /// Every note, for Ctrl+P, with the folder it sits in as the subtitle.
-    /// Each Scratchpad tab offers the same list; the palette keeps one copy
-    /// of each, and `open` sends a note to its own tab whichever tab is
-    /// handed the choice.
-    fn quick_open_items(&self) -> Vec<QuickOpenItem> {
-        self.notes
-            .iter()
-            .map(|n| QuickOpenItem {
-                id: format!("note://{}", n.id),
-                title: if n.title.is_empty() {
-                    self.untitled.clone()
-                } else {
-                    n.title.clone()
-                },
-                subtitle: if n.folder.is_empty() {
-                    self.tool_name.clone()
-                } else {
-                    format!("{} / {}", self.tool_name, n.folder.replace('/', " / "))
-                },
-            })
-            .collect()
     }
 
     /// The tab showing a note takes requests for it; an empty new tab takes

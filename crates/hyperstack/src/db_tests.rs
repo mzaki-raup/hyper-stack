@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use hs_core::Services;
 use hs_core::connections::ConnectionProfile;
 use hs_core::paths::DataDir;
@@ -639,4 +639,77 @@ fn a_new_query_comes_in_front_of_the_design_tab() {
     pump(&mut h, "the designer in front", |h| offers(h, "Apply"));
     h.get_by_role_and_label(Role::Button, "New Query").click();
     pump(&mut h, "the query tab in front", |h| !offers(h, "Apply"));
+}
+
+/// What a drag from `from` carries, and that letting go ends it.
+fn drag(h: &mut Harness<'_, Tab<'_>>, from: egui::Pos2) -> Option<(String, bool)> {
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    for i in 1..4 {
+        h.hover_at(from + egui::vec2(8.0 * i as f32, 0.0));
+        h.step();
+    }
+    let got = hs_ui::drops::dragged(&h.ctx).map(|d| d.item.clone());
+    h.drop_at(from + egui::vec2(24.0, 0.0));
+    h.step();
+    h.step();
+    match got? {
+        hs_core::tool::DragItem::Text { body, json } => Some((body, json)),
+        other => panic!("a result is dragged as text, not {other:?}"),
+    }
+}
+
+/// FEAT-0223: a cell is dragged as its value, a row number as the row, the
+/// `#` as every row shown.
+#[test]
+fn a_result_is_dragged_by_its_cells_and_its_row_numbers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("drag.db");
+    make_db(&file, false);
+    seed(
+        &file,
+        &["INSERT INTO customers (id, email) VALUES (1, 'a@x'), (2, 'b@x')"],
+    );
+    let boot = boot(tmp.path());
+    let s = &boot.services;
+    let p = profile("drag", &file);
+    let id = p.id.clone();
+    s.connections.write().upsert(p).unwrap();
+    let mut h = harness_with_sql(s, id, "SELECT * FROM customers ORDER BY id");
+    // Until the session is up Run is disabled, and the command does nothing.
+    h.state_mut().toolbar = true;
+    pump(&mut h, "the session", |h| {
+        h.query_all_by_label_contains("Run Script")
+            .any(|n| !n.accesskit_node().is_disabled())
+    });
+    h.state_mut().command = Some("db.run_script".into());
+    // `step`, not `pump`: a spinner turns while the statement runs.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while h.query_by_label("b@x").is_none() {
+        assert!(std::time::Instant::now() < deadline, "no result");
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let cell = h.get_by_label("b@x").rect();
+    let (body, json) = drag(&mut h, cell.left_center() + egui::vec2(4.0, 0.0)).expect("the cell");
+    assert_eq!((body.as_str(), json), ("b@x", false));
+
+    let one = h.get_by_label("2").rect();
+    let gutter = egui::pos2(one.right() - 85.0, one.center().y);
+    let (body, json) = drag(&mut h, gutter).expect("the row");
+    assert!(json);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({ "id": 2, "email": "b@x" })
+    );
+
+    let top = h.get_by_label("a@x").rect().center().y - hs_ui::table::HEADER_HEIGHT;
+    let (body, json) = drag(&mut h, egui::pos2(gutter.x, top)).expect("every row");
+    assert!(json);
+    let rows: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(rows.as_array().map(Vec::len), Some(2));
+    assert_eq!(rows[0]["email"], "a@x");
 }

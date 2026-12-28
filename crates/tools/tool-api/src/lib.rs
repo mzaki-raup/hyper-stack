@@ -36,8 +36,8 @@ use std::sync::Arc;
 use hs_core::Services;
 use hs_core::events::Event;
 use hs_core::tool::{
-    Accept, Action, CommandDescriptor, OpenRequest, Printable, QuickOpenItem, Speakable,
-    ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
+    Accept, Action, CommandDescriptor, DragItem, OpenRequest, Printable, SavedItem, SavedReader,
+    Speakable, ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
 };
 use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
@@ -76,6 +76,31 @@ impl ToolFactory for ApiFactory {
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
         Box::new(ApiTool::new(services, state))
+    }
+    /// The requests of every collection.
+    fn saved_items(&self, s: &Services) -> Option<SavedReader> {
+        let dir = s.workspace.read().root().join("api").join("collections");
+        Some(Box::new(move || {
+            let mut out = Vec::new();
+            for c in Collection::load_all(&dir) {
+                for (path, r) in c.requests() {
+                    out.push(SavedItem {
+                        title: format!("{} {}", r.method, r.name),
+                        subtitle: std::iter::once(c.name.clone())
+                            .chain(path)
+                            .collect::<Vec<_>>()
+                            .join(" / "),
+                        icon: ph::PAPER_PLANE_TILT,
+                        like: "request.http",
+                        request: OpenRequest::File {
+                            uri: format!("api://{}/{}", c.id, r.id),
+                            line: None,
+                        },
+                    });
+                }
+            }
+            out
+        }))
     }
 }
 
@@ -218,6 +243,9 @@ pub struct ApiTool {
     /// The Body tab's schema explorer.
     pub(crate) gql: gql_tab::GqlView,
     pub(crate) body_view: ui::BodyEditor,
+    /// A dropped body that waits for the question, because the request has
+    /// one already (FEAT-0223).
+    body_drop: Option<(String, bool)>,
     pub(crate) resp_view: ui::ResponseView,
     pub(crate) rename: Option<(String, String)>,
     pub(crate) save_to: Option<ui::SaveTo>,
@@ -338,6 +366,7 @@ impl ApiTool {
             ws: Default::default(),
             gql: Default::default(),
             body_view: ui::BodyEditor::new(s),
+            body_drop: None,
             resp_view: ui::ResponseView::new(s),
             rename: None,
             save_to: None,
@@ -521,6 +550,39 @@ impl ApiTool {
         match self.plan(&request).prepare_ws(s, scopes) {
             Ok(p) => self.ws.connect(s, p),
             Err(e) => self.ws.fail(e),
+        }
+    }
+
+    /// Put a dropped value in the request's body and show it.
+    fn use_as_body(&mut self, text: &str, json: bool) {
+        let kind = if json { BodyKind::Json } else { BodyKind::Text };
+        self.request.body.kind = kind;
+        self.body_view.set_text_pretty(text, kind);
+        self.request.body.text = self.body_view.text();
+        self.set_req_tab(2);
+    }
+
+    fn body_drop_question(&mut self, ctx: &egui::Context, s: &Services, theme: &Theme) {
+        if self.body_drop.is_none() {
+            return;
+        }
+        match hs_ui::dialog::confirm(
+            ctx,
+            theme,
+            "api-body-replace",
+            &s.t("api-body-replace-title"),
+            &s.t("api-body-replace"),
+            &s.t("api-body-replace-ok"),
+            &s.t("cancel"),
+            true,
+        ) {
+            hs_ui::dialog::DialogResult::Ok => {
+                if let Some((text, json)) = self.body_drop.take() {
+                    self.use_as_body(&text, json);
+                }
+            }
+            hs_ui::dialog::DialogResult::Cancel => self.body_drop = None,
+            hs_ui::dialog::DialogResult::Open => {}
         }
     }
 
@@ -1391,6 +1453,7 @@ impl Tool for ApiTool {
         let (mut main_ui, panel) =
             hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open);
         ui::main(self, &mut main_ui, cx, &theme);
+        self.body_drop_question(main_ui.ctx(), cx.services, &theme);
         if let Some(panel) = panel {
             let s = cx.services;
             let location = match (&self.state.collection, &self.state.request_id) {
@@ -1678,24 +1741,6 @@ impl Tool for ApiTool {
         }
     }
 
-    fn quick_open_items(&self) -> Vec<QuickOpenItem> {
-        self.collections
-            .iter()
-            .flat_map(|c| {
-                c.requests()
-                    .into_iter()
-                    .map(move |(path, r)| QuickOpenItem {
-                        id: format!("api://{}/{}", c.id, r.id),
-                        title: format!("{} {}", r.method, r.name),
-                        subtitle: std::iter::once(c.name.clone())
-                            .chain(path)
-                            .collect::<Vec<_>>()
-                            .join(" / "),
-                    })
-            })
-            .collect()
-    }
-
     /// The request, collection or library this tab shows, so deleting it
     /// closes the tab; a collection's key holds its requests' (BUG-0139).
     fn saved_item(&self) -> Option<String> {
@@ -1737,6 +1782,27 @@ impl Tool for ApiTool {
         // matched before affinity is asked, so reopening a request focuses
         // the tab that has it. Owner's requirement, 2026-10-17.
         (self.state.request_id.is_none() && !self.is_dirty()).then_some(50)
+    }
+
+    /// A result becomes the body of an ordinary request; a GraphQL one's
+    /// body is its query, and a WebSocket has none.
+    fn drop_hint(&self, item: &DragItem, services: &Services) -> Option<String> {
+        let takes = matches!(item, DragItem::Text { .. })
+            && self.state.mode == TabMode::Request
+            && self.request.body.kind != BodyKind::GraphQl
+            && !self.is_ws(services, &self.scopes(services));
+        takes.then(|| services.t("drop-body-hint"))
+    }
+
+    fn take_drop(&mut self, item: DragItem, _cx: &mut ToolContext) {
+        let DragItem::Text { body, json } = item else {
+            return;
+        };
+        if self.request.body.kind == BodyKind::None || self.body_view.text().trim().is_empty() {
+            self.use_as_body(&body, json);
+        } else {
+            self.body_drop = Some((body, json));
+        }
     }
 
     fn open(&mut self, item: OpenRequest, cx: &mut ToolContext) -> bool {

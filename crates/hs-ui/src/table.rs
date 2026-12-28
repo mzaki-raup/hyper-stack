@@ -58,6 +58,8 @@ pub struct TableState {
     pub sort: Option<(usize, bool)>, // column, ascending
     pub filter: String,
     pub selected: Option<usize>, // row index in the original data
+    /// Rows can be dragged to another tool; set by the owner of the table.
+    pub draggable: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -69,6 +71,8 @@ pub struct TableResponse {
     /// Right-clicked row, for a caller that draws its own menu
     /// (`built_in_menu: false`).
     pub secondary: Option<usize>,
+    /// The row a drag started on, when `TableState::draggable`.
+    pub dragged: Option<usize>,
 }
 
 /// A numeric column's cell as a number, even when the cell is written
@@ -279,7 +283,11 @@ impl DataTable<'_> {
                     // its pane has (BUG-0078).
                     .min_scrolled_height(self.row_height * 3.0)
                     .cell_layout(cell_layout())
-                    .sense(egui::Sense::click());
+                    .sense(if state.draggable {
+                        egui::Sense::click_and_drag()
+                    } else {
+                        egui::Sense::click()
+                    });
                 for c in self.columns {
                     builder =
                         builder.column(Column::initial(c.width).at_least(MIN_COLUMN).clip(true));
@@ -387,6 +395,9 @@ impl DataTable<'_> {
                             }
                             if r.double_clicked() {
                                 resp.double_clicked = Some(data_idx);
+                            }
+                            if r.drag_started() {
+                                resp.dragged = Some(data_idx);
                             }
                             if r.secondary_clicked() {
                                 resp.secondary = Some(data_idx);

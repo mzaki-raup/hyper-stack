@@ -115,6 +115,18 @@ pub struct State {
     pub selected: Option<usize>,
     /// A Delete waiting for its confirmation, by index (CR-0067).
     pub confirm_remove: Option<usize>,
+    /// A snippet to select once the list is read, by name.
+    pub reveal: Option<String>,
+}
+
+impl State {
+    /// Select the snippet `name`, from a list read again: it may have been
+    /// added in another tab.
+    pub fn show(&mut self, name: &str) {
+        self.reveal = Some(name.to_string());
+        self.loaded = false;
+        self.search.clear();
+    }
 }
 
 /// The snippet with its `{{placeholders}}` filled in.
@@ -133,6 +145,10 @@ pub fn ui(state: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
     if !state.loaded {
         state.items = load(&dir);
         state.loaded = true;
+        if let Some(name) = state.reveal.take() {
+            state.selected = state.items.iter().position(|sn| sn.name == name);
+            state.fills.clear();
+        }
     }
     crate::util::page_title(ui, s, theme, "dt-snippets", Some("dt-snippets-sub"));
     form::section(ui, theme, &s.t("dt-snippets"), |ui| {

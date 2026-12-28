@@ -788,3 +788,10 @@ option that starts off.
   created is there to be seen.
 - *Out of this cut:* owner, encoding, collation, template and tablespace
   options on create; moving objects between schemas.
+
+## Addendum (2026-12-28): dragging a result (FEAT-0223)
+
+A cell, a row (by its number) or every row shown (by the `#`) can be
+dragged onto an API request, where it becomes the body: the cell's value,
+a JSON object, a JSON list. The values are those the server returned, as
+Copy Cell gives them, not an edit that is still pending (docs/04).

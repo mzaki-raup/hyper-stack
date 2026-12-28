@@ -496,13 +496,27 @@ MongoDB, …) are drawn muted, are not clickable, and say so in their tooltip.
   requests, hosts, buckets, snippets, recent files. Prefix filters: `>`
   commands, `@` connections, `#` saved queries, `:` go to line (editor).
 - **Shift, Shift** (and Ctrl+Alt+A, `palette.everywhere`) — Search
-  Everywhere: the same overlay with **All / Files / Actions** tabs above
-  the field, turned with Tab and Shift+Tab; files and saved connections
-  from quick-open, actions from the command list
+  Everywhere: the same overlay with **All / Files / Saved / Actions** tabs
+  above the field, turned with Tab and Shift+Tab; files, saved items and
+  connections from quick-open, actions from the command list
   (docs/tools/editor.md §18.3, FEAT-0182).
+- **Saved items are found with their tool closed** (FEAT-0224). A tool
+  lists them through `ToolFactory::saved_items`: the factories are the
+  registry, so a tool adds nothing at start-up. Database lists every
+  connection's saved queries, API Client the requests of every collection,
+  Devtools the snippets, Scratchpad the notes, Logs the saved sources. SSH
+  hosts and S3 stores are connections, which the shell lists itself; a
+  bucket is not saved, so it is not listed. Each row has its name, where it
+  is kept, and its kind's mark. A pick opens the item in its tool, in the
+  tab that already shows it where the tool can tell.
+- The workspace is read again each time the overlay opens, off the UI
+  thread, and forgotten when it closes: what was deleted, or belongs to
+  another workspace, is never offered. An open tab lists only what it alone
+  knows (`Tool::quick_open_items`): a project's files.
+- The list is ranked when the query or the list changes, not on every
+  frame, and ten thousand items rank within one frame.
 - Both share one fuzzy ranker (`hs-core::fuzzy`: subsequence match with
-  bonuses for word starts, camel humps and recency) and one renderer, with a
-  provider trait so tools register their own item sources.
+  bonuses for word starts, camel humps and recency) and one renderer.
 
 ### 1.1 Panel order (2026-10-25)
 
@@ -1747,3 +1761,66 @@ mark, as Scratchpad's Folders and Notes already did:
 The box is measured from what is drawn (a picture is the glyph's size),
 so the boxes of a row stay one width. `stats_pictured` is gone: the
 picture is a field of the figure.
+
+## Addendum (2026-12-28): files dropped on the window (FEAT-0222)
+
+Files and folders dragged from the system's file manager can be let go
+anywhere on the window.
+
+- **Who takes them.** Windows does not tell the app where over the window
+  they are, so a drop belongs to the **tab in front**, not to the pane
+  under the pointer. A tab takes files when `Tool::drop_hint` answers: S3
+  with a bucket's listing open uploads into the prefix on screen, SSH with
+  a connected host into the remote folder on screen. Anything else opens
+  them: a picture in Graphics, a folder as a project and any other file in
+  the Editor - in the Editor's own tab when that is in front.
+- **The outline.** While files hover, the area that takes them is outlined
+  in the accent with a card that says what letting go does: "Drop to
+  upload to `bucket/prefix`" over the work pane, "Drop to open in
+  HyperStack" over the whole window.
+- **An upload asks first**, on every environment: it sends files out of
+  this machine and replaces what has the same name. The question names the
+  first three items, counts the rest, and names the place. A protected
+  environment refuses the drop before the question, as it does Upload;
+  the files are not opened instead.
+- **Several at once.** All go into one question. A folder keeps its shape;
+  one with no files is an error on S3, which has no folders of its own.
+  At most 20 are opened at once, and a toast says so when there were more.
+- **Nothing takes a drop behind a dialog**, the palette, or a native file
+  dialog. A page in the Browser is a window of its own and takes its own
+  drops, as a page's upload field needs.
+- `take_drop` is a call of its own and never `OpenRequest::File`: Search
+  Everywhere and the command line send that, and a file opened must never
+  become a file uploaded.
+
+## Addendum (2026-12-28): dragging between tools (FEAT-0223)
+
+An item can be dragged out of one tool's tab and let go on another's.
+
+| Dragged from | Carries (`DragItem`) | Goes to |
+|---|---|---|
+| a file or folder of the Editor's project tree | `Files` | an S3 listing or an SSH host's folder: uploads, as a drop from the file manager does, question and guards included |
+| an S3 object or a file of an SSH host's listing | `Remote` | an Editor tab: opens for editing, as the tool's own Edit does, so a save goes back |
+| a Database result: a cell, a row by its number, every row shown by the `#` | `Text` | an API request's body: a cell as its value, a row as a JSON object, the rows as a JSON list |
+
+- **Reaching the other tab.** The strip shows one activity's tabs, so a
+  drag rests on the rail to open an activity and on a tab to bring it
+  forward; both come forward after 0.6 s. An inner row of tabs (a query,
+  an open file) does the same.
+- **The outline** appears on the work pane only when the tab in front takes
+  the item, with the same card as a dropped file ("Drop to use as the
+  request body"). The item's name follows the pointer all the way.
+- **Where it does nothing:** on the tab it came from, on a dashboard, on a
+  tab that does not take it, behind a dialog, and outside the work pane.
+  Escape ends the drag.
+- **A request that has a body asks** before it is replaced. A GraphQL
+  request and a WebSocket take none: the first one's body is its query, the
+  second has none.
+- **A remote file is fetched by the tool that listed it** (`drag_open`):
+  only that tool can read it, and it is the one that uploads the save. Its
+  tab is behind the Editor by then, so `Tool::background` hands the fetched
+  file over; what a hidden S3 or SSH tab has to say now shows at once too,
+  not when the tab is next looked at.
+- A tool never names another: it says what it carries and what it takes,
+  and the shell joins the two. A remote file is not dragged to another
+  remote place; the transfer queue does that (docs/tools/s3.md).

@@ -104,6 +104,19 @@ pub enum OpenRequest {
     },
 }
 
+/// Something dragged onto a tab: from the system's file manager, or from
+/// another tool (docs/04, FEAT-0222, FEAT-0223).
+#[derive(Debug, Clone, PartialEq)]
+pub enum DragItem {
+    /// Files and folders of this machine.
+    Files(Vec<std::path::PathBuf>),
+    /// A file only the tool it is dragged from can read; `id` is that
+    /// tool's own name for it, handed back to its [`Tool::drag_open`].
+    Remote { id: String },
+    /// A value or rows of a result.
+    Text { body: String, json: bool },
+}
+
 /// A file-like item a tool contributes to Ctrl+P. `id` is handed back to the
 /// tool as `OpenRequest::File { uri: id }` when chosen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -506,6 +519,29 @@ pub trait Tool: Send {
         None
     }
 
+    /// What this tab, as it stands, would do with `item` let go on it, as
+    /// the outline says it while it hovers ("Drop to upload to …").
+    /// `None`, the default: it does not take it (docs/04, FEAT-0222,
+    /// FEAT-0223).
+    fn drop_hint(&self, _item: &DragItem, _services: &Services) -> Option<String> {
+        None
+    }
+
+    /// Take what was dropped; called only when [`Tool::drop_hint`]
+    /// answers. Never an `OpenRequest::File`: Search Everywhere and the
+    /// command line send that too, and a file opened must not be a file
+    /// uploaded.
+    fn take_drop(&mut self, _item: DragItem, _cx: &mut ToolContext) {}
+
+    /// Open the [`DragItem::Remote`] this tool started in the Editor, as
+    /// its own Edit does: it was let go on an Editor tab.
+    fn drag_open(&mut self, _id: &str, _cx: &mut ToolContext) {}
+
+    /// Called every frame the tab is **not** in front, for what a job of
+    /// it finished meanwhile and the user is waiting for elsewhere. Keep
+    /// it to taking a finished result.
+    fn background(&mut self, _cx: &mut ToolContext) {}
+
     /// A colour for the tab's glyph: the product's own, for a connection
     /// kind with no logo to draw (CR-0036). `None` keeps the strip's.
     fn tab_icon_colour(&self) -> Option<egui::Color32> {
@@ -657,7 +693,9 @@ pub trait Tool: Send {
         1
     }
 
-    /// Items for the quick-open palette (project files, saved queries, …).
+    /// What only the open tab knows, for the quick-open palette: a
+    /// project's files. What a tool saves in the workspace is listed by
+    /// [`ToolFactory::saved_items`], whether a tab is open or not.
     fn quick_open_items(&self) -> Vec<QuickOpenItem> {
         Vec::new()
     }
@@ -698,4 +736,28 @@ pub trait Tool: Send {
 pub trait ToolFactory: Send + Sync {
     fn descriptor(&self) -> &ToolDescriptor;
     fn create(&self, services: &Services, restore: Option<serde_json::Value>) -> Box<dyn Tool>;
+
+    /// What reads this tool's saved items for Search Everywhere, so they
+    /// are found with the tool closed (docs/04 §4, FEAT-0224). `None`, the
+    /// default: it saves nothing of its own - a connection is listed by the
+    /// shell. The work it returns reads files and runs off the UI thread;
+    /// this call only takes what it needs from `services`.
+    fn saved_items(&self, _services: &Services) -> Option<SavedReader> {
+        None
+    }
+}
+
+/// Reads a tool's saved items from the workspace.
+pub type SavedReader = Box<dyn FnOnce() -> Vec<SavedItem> + Send>;
+
+/// One saved thing of a tool, as Search Everywhere lists and opens it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedItem {
+    pub title: String,
+    pub subtitle: String,
+    /// Its glyph, and a file name of its kind for the Material picture.
+    pub icon: &'static str,
+    pub like: &'static str,
+    /// What the tool is asked to open.
+    pub request: OpenRequest,
 }

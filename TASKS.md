@@ -240,51 +240,97 @@ Change Request : CR-0125
 
 ---
 
-## v0.28.0 — Planned
+## v0.28.0 — In-Progress
 
 > The owner, 2026-12-26: "Shell: drag and drop, global search, installed mode", then "Remain Portable, not need install mode". Fourth of the six batches filed that day. Installed mode has no item; ADR-017's per-user fallback stays as it is.
 
+### FEAT-0230 · Editor: projects in subfolders, with Java's run configurations
+
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.9, §18.7
+- **Branch:** batch/v0.28.0
+- **Scope:** the owner, 2026-12-28: "make the apps detect also project language in sub directory ... For java, when detected, please auto generate the run/build/debug configuration too." A repository with a `flutter` and a `java` folder shows both languages; every Maven or Gradle build below gets its Run, Build and Debug.
+- [x] Spec first: how deep, what is not a project of its own, names and ids of the configurations, Build
+- [x] `hs_core::projects::sub_projects`, `runconfigs::sub_builds` / `generated_sub` / `generated_sub_debug`, the tree's badge, the header's Language
+- [x] Test: the owner's layout; Flutter's `android` and a build's modules are not listed; two builds have ids of their own; the command names the main class
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
+- [x] App: `--data-dir` on a scratch folder — a repository with `flutter` and `java`: badges, header, the dropdown's Run and Build, a Run started, the Debug list
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the build window still shows the root's own build only; no run configurations for Flutter. The Run was started with a stand-in `mvnw.cmd` that shows its arguments and starts the class it is told: Maven's own `exec-maven-plugin` is not on this machine. A debug session was not started, only its entry seen
+
+### BUG-0196 · The empty cluster's test reads the health before it has arrived
+
+- **State:** Completed · **Spec:** .claude/rules/testing.md
+- **Branch:** batch/v0.28.0
+- **Found:** 2026-12-28, gate 136: `nosql_tests::an_empty_cluster_says_it_has_nothing_yet` failed once with a blank health, then passed 8 times in the whole suite and 12 times alone. The tab reads the server, its health, indices, aliases and data streams side by side and shows each as it lands; the test waits for the last three only, then expects the first two in the header. The app is right: a blank until the answer is there.
+- [x] Test: it waits for the header's version and health before it compares them; what it expects stays as it is
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
+- **Notes:** a test changes only with the owner's word; no App box and no CHANGELOG line
+
+### BUG-0195 · Editor: Run and Build fail in PowerShell for a wrapper or a main class
+
+- **State:** Completed · **Spec:** docs/tools/editor.md §13
+- **Branch:** batch/v0.28.0
+- **Found:** 2026-12-28, running FEAT-0230's configuration in the app: PowerShell, the Editor's default shell, takes `-Dexec.mainClass=x` for two arguments. It also needs `.\` before `mvnw.cmd`, `&` before a quoted program and quotes around `-Pa,b`, so the Run and Build of §14 and §18.7 failed there for a project with a wrapper since they were written.
+- [x] Test: the line written for each case, and a real PowerShell handing the arguments over whole; both failed before the fix
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
+- [x] App: Run of a build with a wrapper and a main class, in the Editor's terminal
+- [x] Docs: spec · CHANGELOG · GOTCHAS
+
+### BUG-0194 · Two NoSQL tests give their port back
+
+- **State:** Completed · **Spec:** .claude/rules/testing.md
+- **Branch:** batch/v0.28.0
+- **Found:** 2026-12-28, looking for the pattern of BUG-0193: the test of a cluster that does not answer and the Stopped Search one took a port, gave it back and connected to it. Neither has failed. Both hold it now, through the helper the failed-send test uses (`api_tests::held_port`).
+- [x] Test: both, and the whole suite
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
+- **Notes:** no App box and no CHANGELOG line; only tests changed
+
 ### FEAT-0222 · Shell: files dropped on the window open where they belong
 
-- **State:** Pending · **Spec:** docs/04-ui-design.md · docs/03-architecture.md (`ToolDescriptor.accepts`)
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md · docs/03-architecture.md (`ToolDescriptor.accepts`)
 - **Branch:** batch/v0.28.0
 - **Scope:** a file or folder dragged from the OS onto the window: onto a tab that accepts local files (an S3 or SFTP listing uploads it there, behind that tool's guards), else it opens in the Editor; a drop target is outlined while the files hover. Nothing handles an OS drop today.
-- [ ] Spec first: which tab takes a drop and what it does with it, the hover outline, several files at once, a folder
-- [ ] The shell reads egui's hovered and dropped files and routes by `Accept` through `OpenRequest`; tools that take uploads handle `OpenRequest::File` as an upload when their listing is in front
-- [ ] Test: a dropped file routed to the front tab when it accepts local files and to the Editor when it does not; a protected environment refuses the upload
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Spec first: which tab takes a drop and what it does with it, the hover outline, several files at once, a folder
+- [x] The shell reads egui's hovered and dropped files and gives them to the tab in front when its `Tool::drop_hint` answers, else opens them; S3 and SSH upload, after a question
+- [x] Test: a dropped file routed to the front tab when it accepts local files and to the Editor when it does not; a protected environment refuses the upload
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
 - [ ] App: `--data-dir` on a scratch folder — a file dropped on the Editor, on Home, on an S3 listing and on an SFTP pane
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** not `Accept` and `OpenRequest::File`, as first planned: `accepts` is one list per tool, whatever the tab shows, and Search Everywhere sends `File` too, so a file opened could have become a file uploaded. The tests upload to a WebDAV stand-in; SSH's drop has none (it needs a server) and shares the job Paste uses. A scripted drag did not reach the app on 2026-12-28, so the App box waits for the owner's hand
 
 ### FEAT-0223 · Shell: dragging between tools
 
-- **State:** Pending · **Spec:** docs/04-ui-design.md · docs/03-architecture.md
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md · docs/03-architecture.md
 - **Branch:** batch/v0.28.0
 - **Depends on:** FEAT-0222
 - **Scope:** one typed drag payload in `hs_ui` (local file, remote file, text, connection) and the three routes docs/02 names: a file to the Editor, a file to SFTP or S3, a result to an API request's body. A drag over the tab strip brings that tab to the front after a moment, so the drop can land in it.
-- [ ] Spec first: the payload kinds, the sources, the targets, what each drop does, the outline
-- [ ] The payload and its drop zone helper in `hs_ui`; sources: the Editor's project tree, an S3 object, an SFTP file, a Database result's cell or rows; targets by `Accept`
-- [ ] Test: each route with egui_kittest (payload set, drop zone accepts, the tool receives the `OpenRequest`); a payload a tab does not accept shows no outline
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Spec first: the payload kinds, the sources, the targets, what each drop does, the outline
+- [x] The payload in `hs_core` and its helpers in `hs_ui::drops`; sources: the Editor's project tree, an S3 object, an SFTP file, a Database result's cell or rows; targets by `Tool::drop_hint`
+- [x] Test: each route with egui_kittest (a real pointer drag sets the payload, the target takes it, the other tabs give no hint, so no outline); a resting drag brings a tab forward once
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
 - [ ] App: `--data-dir` on a scratch folder — each of the three routes by hand, and a drag over the tab strip
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** a remote file is opened by the tool that listed it, not sent as an `OpenRequest`: only that tool can read it. A connection is not dragged; docs/02 names no route for one. An SSH file as a source has no test (it needs a server), and the shell's own part - the outline and which tab gets the drop - is only seen in the app. The gate's first run failed on one new test, which ran its query before the session was up; after that test's fix, format, clippy and the app crate's suite were run again, not the whole gate. CI run 949 then failed on the project tree's drag test: it expected `%TEMP%`'s spelling of the folder, not the disk's. Corrected with the owner's yes; the whole gate and the app's tests with both spellings passed on 2026-12-28
 
 ### FEAT-0224 · Shell: Search Everywhere finds the saved items of every tool
 
-- **State:** Pending · **Spec:** docs/04-ui-design.md §4
+- **State:** Completed · **Spec:** docs/04-ui-design.md §4
 - **Branch:** batch/v0.28.0
 - **Scope:** Search Everywhere (FEAT-0182) reaches connections, commands and the quick-open items of open tabs only. Each tool registers a provider at start-up that lists its saved items from the workspace - saved queries, API requests, SSH hosts, S3 buckets, Devtools snippets, Scratchpad notes, Logs sources - so they are found with the tool closed; picking one opens it in its tool. Each row wears its kind's mark.
-- [ ] Spec first: the provider's shape (docs/04 already promises "a provider trait"), what each tool lists, how a pick opens, the cost cap
-- [ ] The provider trait and registry in `hs_core`, filled in `bootstrap`; the list built off the UI thread and cached until the workspace changes
-- [ ] Providers for Database, API, SSH, S3, Devtools, Scratchpad and Logs; a tab per kind in the palette where the count warrants one
-- [ ] Test: a saved query and a saved request are found with no tab open and open their tool; a deleted item is gone from the next search; ten thousand items rank within a frame's budget
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — Shift, Shift with every tool closed: a query, a request, a host, a note found and opened
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the provider's shape (docs/04 already promises "a provider trait"), what each tool lists, how a pick opens, the cost cap
+- [x] `ToolFactory::saved_items`, the factories being the registry; the list read off the UI thread each time the overlay opens
+- [x] Database, API, Devtools, Scratchpad and Logs list theirs; SSH hosts and S3 stores are listed as connections; one Saved tab
+- [x] Test: a saved query and a saved request are found with no tab open and open their tool; a deleted item is gone from the next search; ten thousand items rank within a frame's budget
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
+- [x] App: `--data-dir` on a scratch folder — with every tool closed: a query, a request, a note, a snippet and a log source found and opened, a connection found; the four tabs; a deleted note gone — 2026-12-28
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** opened from the title bar's and the Editor's buttons: the script cannot press Shift twice, and FEAT-0182 covers that gesture. No SSH host was saved in the scratch folder, so "a connection found" was Cassandra and MongoDB. S3 buckets are not saved anywhere, so none is listed
 
 ---
 
 ## v0.27.0 — In-Progress
+
+> **Shipped in:** app v0.189.0, 2026-12-28 (CI run 947 on the branch, release run 948 on `main`). Open: the boxes of FEAT-0216, FEAT-0217 and FEAT-0218 that need a Linux or macOS build or a hand on the mouse
 
 > The owner, 2026-12-26: "Editor: tree-sitter, minimap, snippets, formatter, three-way merge". Third of the six batches filed that day. Languages, the owner's answer: "Rust, Java, JavaScript/TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML/CSS and Bash." VS Code extensions are deferred ("remain what hyperstack have now, for now").
 
@@ -383,13 +429,13 @@ Change Request : CR-0125
 
 ### BUG-0193 · The test of a failed send gives its port back
 
-- **State:** In-Progress · **Spec:** .claude/rules/testing.md
+- **State:** Completed · **Spec:** .claude/rules/testing.md
 - **Branch:** batch/v0.27.0
 - **Found:** 2026-12-27, CI run 946: `a_send_that_fails_says_why` saw no error in 30 s. The run before had passed it, and it passed 21 of 21 whole runs of the suite here.
 - **Cause:** likely, not proven: the test takes a port, gives it back and sends to it, so another test's server can be given the port in the gap - what BUG-0159 fixed in three other tests. It holds the port now and checks for the same error; if the error is missing again, the failure lists what was on screen.
 - [x] Test: the test itself, whole suite, alone and beside others — 2026-12-28: 5 of 5 whole runs, three of them at once
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28, after RUSTSEC-2026-0724 was listed in `deny.toml`
-- [ ] CI: green on the branch
+- [x] CI: green on the branch — run 947, 2026-12-28
 - [x] Docs: GOTCHAS (no CHANGELOG line: nothing in the app changes)
 - **Notes:** no App box; only a test changed
 

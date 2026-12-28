@@ -118,6 +118,9 @@ type ModelRead = (
     crate::runconfigs::Found,
     // The debug configurations the folder's own files imply.
     Vec<hs_dap::adapters::LaunchConfig>,
+    // The projects in the folders below, and the Java builds among them.
+    Vec<hs_core::projects::SubProject>,
+    Vec<crate::runconfigs::SubBuild>,
 );
 
 /// The state of the tool windows of one editor tab.
@@ -160,6 +163,11 @@ impl ToolWindows {
         self.model.as_ref()
     }
 
+    /// The folder the build and the projects below it were read for.
+    pub(crate) fn model_root(&self) -> Option<&Path> {
+        self.model_root.as_deref()
+    }
+
     /// The project folder is a Maven or Gradle build.
     pub(crate) fn has_build(&self) -> bool {
         self.model.is_some()
@@ -199,6 +207,13 @@ pub(crate) fn decorate_modules(
                     Some(name) => format!("{} {name}", ph::PACKAGE),
                     None => ph::PACKAGE.to_string(),
                 });
+            }
+            Some(Mark::Project(language)) if n.badge.is_none() => {
+                n.badge = Some(format!(
+                    "{} {}",
+                    hs_ui::icons::language_icon(language),
+                    hs_core::projects::language_name(language)
+                ));
             }
             Some(Mark::Root(kind)) if n.tint.is_none() => {
                 n.tint = Some(match kind {
@@ -683,12 +698,24 @@ impl EditorTool {
             self.rb.facts.clear();
             self.rb.root_launches.clear();
             self.rb.found = Default::default();
+            self.rb.subs.clear();
+            self.sub_langs.clear();
             self.rb.model_gen += 1;
         }
-        if let Some((model, marks, facts, found, launches)) =
+        if let Some((model, marks, facts, found, launches, projects, subs)) =
             self.tw.model_job.as_ref().and_then(Offload::take)
         {
             self.tw.model_job = None;
+            self.rb.subs = subs;
+            self.sub_langs.clear();
+            for p in &projects {
+                if !self.sub_langs.contains(&p.language) {
+                    self.sub_langs.push(p.language);
+                }
+            }
+            if let Some(root) = &root {
+                self.name_language(s, root);
+            }
             self.rb.root_launches = launches;
             self.rb.facts = facts;
             self.rb.found = found;
@@ -712,21 +739,55 @@ impl EditorTool {
             self.tw.model_dirty = false;
             self.tw.model_job = Some(s.runtime.offload(move || {
                 let model = modules::read(&root);
-                let marks = model
+                let projects = hs_core::projects::sub_projects(&root);
+                let subs = crate::runconfigs::sub_builds(&projects, model.as_ref());
+                let mut marks = model
                     .as_ref()
                     .map(modules::Model::marks)
                     .unwrap_or_default();
+                // Of two marks for one folder the later one is kept: a
+                // project's language over its build's module mark.
+                marks.extend(subs.iter().flat_map(|b| b.model.marks()));
+                marks.extend(
+                    projects
+                        .iter()
+                        .map(|p| (p.dir.clone(), Mark::Project(p.language))),
+                );
                 let facts = model
                     .as_ref()
                     .map(crate::runconfigs::facts)
                     .unwrap_or_default();
-                let found = model
+                let mut found = model
                     .as_ref()
                     .map(crate::runconfigs::found)
                     .unwrap_or_default();
+                for b in &subs {
+                    found.add(crate::runconfigs::found(&b.model));
+                }
                 let launches = hs_dap::adapters::generated(&root, None);
-                (model, marks, facts, found, launches)
+                (model, marks, facts, found, launches, projects, subs)
             }));
+        }
+    }
+
+    /// A saved project whose own folder names no language takes the first
+    /// one found in the folders below, for its icon in the lists. The one
+    /// the user picked in Settings is never changed.
+    fn name_language(&self, s: &Services, root: &Path) {
+        let Some(first) = self.sub_langs.first() else {
+            return;
+        };
+        let entry = s
+            .projects
+            .read()
+            .by_root(root)
+            .filter(|e| e.language.is_empty())
+            .cloned();
+        if let Some(mut e) = entry {
+            e.language = (*first).to_string();
+            if let Err(err) = s.projects.write().upsert(e) {
+                tracing::warn!("the project's language was not saved: {err}");
+            }
         }
     }
 

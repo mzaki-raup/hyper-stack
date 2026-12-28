@@ -421,6 +421,22 @@ fn send_and_wait(h: &mut egui_kittest::Harness<'_, ApiTab<'_>>) {
     }
 }
 
+/// A port nothing listens on, held for as long as the socket lives: bound
+/// but never listening, so a connection is refused and no other test's
+/// server is given the port meanwhile (BUG-0159, BUG-0193).
+pub(crate) fn held_port() -> (socket2::Socket, u16) {
+    let held = socket2::Socket::new(
+        socket2::Domain::IPV4,
+        socket2::Type::STREAM,
+        Some(socket2::Protocol::TCP),
+    )
+    .unwrap();
+    held.bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
+        .unwrap();
+    let port = held.local_addr().unwrap().as_socket().unwrap().port();
+    (held, port)
+}
+
 /// BUG-0185: a send that fails says why. The text was dropped on its way
 /// to the pane, which then drew the error icon with nothing beside it.
 #[test]
@@ -431,18 +447,7 @@ fn a_send_that_fails_says_why() {
     let tmp = std::env::temp_dir().join(format!("hs-api-failed-{}", hs_core::new_id()));
     let paths = DataDir::resolve(Some(&tmp)).unwrap();
     let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
-    // A port nothing listens on, held until the test is done: bound but
-    // never listening, so the connection is refused and no other test's
-    // server is given the port meanwhile (BUG-0159, BUG-0193).
-    let held = socket2::Socket::new(
-        socket2::Domain::IPV4,
-        socket2::Type::STREAM,
-        Some(socket2::Protocol::TCP),
-    )
-    .unwrap();
-    held.bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
-        .unwrap();
-    let port = held.local_addr().unwrap().as_socket().unwrap().port();
+    let (_held, port) = held_port();
     let mut h = open_tab(&boot.services, &format!("http://127.0.0.1:{port}/"));
     {
         let st = h.state_mut();
@@ -475,7 +480,6 @@ fn a_send_that_fails_says_why() {
         shown.contains("error sending request"),
         "the pane says why the send failed, not only that it did: {shown:?}"
     );
-    drop(held);
     drop(h);
     let _ = std::fs::remove_dir_all(&tmp);
 }

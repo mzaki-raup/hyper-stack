@@ -37,8 +37,9 @@ use std::time::Duration;
 use hs_core::Services;
 use hs_core::events::Event;
 use hs_core::tool::{
-    Accept, Action, CloseDecision, CommandDescriptor, GRAPHICS_MIME, OpenRequest, QuickOpenItem,
-    ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
+    Accept, Action, CloseDecision, CommandDescriptor, DragItem, GRAPHICS_MIME, OpenRequest,
+    SavedItem, SavedReader, ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor,
+    ToolFactory,
 };
 use hs_editor::buffer::EditKind;
 use hs_editor::view::EditorTheme;
@@ -55,7 +56,7 @@ use tokio::sync::mpsc;
 use crate::driver::{ConnectConfig, Engine, ObjectKind, Scope, Value};
 use crate::edit::Edits;
 use crate::export::Format;
-use crate::grid::{GridMenu, GridState};
+use crate::grid::{GridDrag, GridMenu, GridState};
 use crate::profile::{DbFields, ProfileError};
 use crate::runner::{Cmd, Load, ResultSet, RunStmt, Shared, Status};
 use crate::sql::Class;
@@ -91,6 +92,43 @@ impl ToolFactory for DbFactory {
             .unwrap_or_default();
         Box::new(DbTool::new(services, state))
     }
+    /// The saved queries of every connection.
+    fn saved_items(&self, s: &Services) -> Option<SavedReader> {
+        let root = s.workspace.read().root().to_path_buf();
+        let names: std::collections::HashMap<String, String> = s
+            .connections
+            .read()
+            .all()
+            .iter()
+            .map(|c| (c.id.clone(), c.name.clone()))
+            .collect();
+        let tool = s.t(DESCRIPTOR.title_key);
+        Some(Box::new(move || {
+            read_saved_queries(&root.join("queries"), None)
+                .into_iter()
+                .map(|q| SavedItem {
+                    title: format!("# {}", q.name),
+                    subtitle: names.get(&q.connection).unwrap_or(&tool).clone(),
+                    icon: ph::FILE_SQL,
+                    like: "query.sql",
+                    request: OpenRequest::File {
+                        uri: format!("{QUERY_URI}{}", relative_to(&root, &q.path)),
+                        line: None,
+                    },
+                })
+                .collect()
+        }))
+    }
+}
+
+/// The address of a saved query: this, and its path under the workspace.
+const QUERY_URI: &str = "db-query://";
+
+fn relative_to(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -155,8 +193,8 @@ fn schema_tree_is_current(
 }
 
 /// The saved queries of `conn` (and those tied to no connection) under
-/// `dir`, by name.
-fn read_saved_queries(dir: &Path, conn: &str) -> Vec<SavedQuery> {
+/// `dir`, by name; every one when `conn` is `None`.
+fn read_saved_queries(dir: &Path, conn: Option<&str>) -> Vec<SavedQuery> {
     let mut out = Vec::new();
     if let Ok(folders) = std::fs::read_dir(dir) {
         for folder in folders.flatten().filter(|e| e.path().is_dir()) {
@@ -167,7 +205,7 @@ fn read_saved_queries(dir: &Path, conn: &str) -> Vec<SavedQuery> {
                 let p = f.path();
                 if p.extension().is_some_and(|e| e == "sql")
                     && let Some((h, _)) = read_saved(&p)
-                    && (h.connection.is_empty() || h.connection == conn)
+                    && (h.connection.is_empty() || conn.is_none_or(|c| h.connection == c))
                 {
                     let name = if h.name.is_empty() {
                         p.file_stem()
@@ -1123,7 +1161,10 @@ impl DbTool {
     fn reload_saved(&mut self, s: &Services) {
         let dir = s.workspace.read().root().join("queries");
         let conn = self.state.conn_id.clone().unwrap_or_default();
-        self.saved_reading = Some(s.runtime.offload(move || read_saved_queries(&dir, &conn)));
+        self.saved_reading = Some(
+            s.runtime
+                .offload(move || read_saved_queries(&dir, Some(&conn))),
+        );
     }
 
     fn open_saved(&mut self, s: &Services, path: &Path) -> bool {
@@ -1133,11 +1174,7 @@ impl DbTool {
         let name = saved_name(path, Some(h.clone()));
         self.query_name = Some(name.clone());
         let root = s.workspace.read().root().to_path_buf();
-        let rel = path
-            .strip_prefix(&root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let rel = relative_to(&root, path);
         // The saved query opens in front of any Design tab (BUG-0047).
         self.active_designer = None;
         let d = self.doc_mut();
@@ -2127,6 +2164,7 @@ impl DbTool {
         let mut menu = None;
         let mut open_cell = None;
         let mut edit_cell = None;
+        let mut dragged = None;
         let shown;
         let total;
         {
@@ -2152,7 +2190,11 @@ impl DbTool {
                 menu = resp.menu;
                 open_cell = resp.open_cell;
                 edit_cell = resp.edit_cell;
+                dragged = resp.dragged;
             });
+        }
+        if let Some((label, item)) = dragged.and_then(|d| self.drag_item(i, d, s)) {
+            hs_ui::drops::start(ui.ctx(), label, item);
         }
         if let Some((row, col)) = open_cell {
             // A double-click on an editable result opens the cell for
@@ -2274,6 +2316,49 @@ impl DbTool {
         let rows: Vec<&driver::Row> = order.iter().map(|&k| &r.rows[k]).collect();
         let table = export::source_table(&r.sql, self.engine).unwrap_or_else(|| "exported".into());
         export::render(f, &r.columns, &rows, self.engine, &table)
+    }
+
+    /// What a drag out of result `i` carries, and its name: a cell's
+    /// value, a row as a JSON object, or the rows shown as a JSON list.
+    fn drag_item(&self, i: usize, what: GridDrag, s: &Services) -> Option<(String, DragItem)> {
+        if what == GridDrag::All {
+            let body = self.render_result(i, Format::Json);
+            return Some((s.t("db-drag-rows"), DragItem::Text { body, json: true }));
+        }
+        let sh = self.shared.lock();
+        let r = sh.results.get(i)?;
+        match what {
+            GridDrag::Cell(row, col) => {
+                let body = match r.rows.get(row)?.get(col)? {
+                    Value::Null => String::new(),
+                    v => v.display(),
+                };
+                let json = body.trim_start().starts_with(['{', '['])
+                    && serde_json::from_str::<serde_json::Value>(&body).is_ok();
+                let label = r.columns.get(col)?.name.clone();
+                Some((label, DragItem::Text { body, json }))
+            }
+            GridDrag::Row(row) => {
+                let list = export::render(
+                    Format::Json,
+                    &r.columns,
+                    &[r.rows.get(row)?],
+                    self.engine,
+                    "",
+                );
+                // One row is an object, not a list of one.
+                let body = list
+                    .trim()
+                    .strip_prefix('[')
+                    .and_then(|x| x.strip_suffix(']'))
+                    .map(|x| x.trim().to_string())?;
+                let label = s
+                    .i18n
+                    .t_args("db-drag-row", &[("n", &(row + 1).to_string())]);
+                Some((label, DragItem::Text { body, json: true }))
+            }
+            GridDrag::All => None,
+        }
     }
 
     fn open_cell(&mut self, i: usize, row: usize, col: usize, s: &Services) {
@@ -5425,18 +5510,7 @@ impl Tool for DbTool {
         self.state
             .query_file
             .as_ref()
-            .map(|f| format!("db-query://{f}"))
-    }
-
-    fn quick_open_items(&self) -> Vec<QuickOpenItem> {
-        self.saved
-            .iter()
-            .map(|q| QuickOpenItem {
-                id: q.path.to_string_lossy().to_string(),
-                title: format!("# {}", q.name),
-                subtitle: self.conn_name.clone(),
-            })
-            .collect()
+            .map(|f| format!("{QUERY_URI}{f}"))
     }
 
     fn on_close(&mut self) -> CloseDecision {
@@ -5477,7 +5551,12 @@ impl Tool for DbTool {
                 true
             }
             OpenRequest::File { uri, .. } if uri.ends_with(".sql") => {
-                let path = PathBuf::from(uri.strip_prefix("file://").unwrap_or(&uri));
+                let path = match uri.strip_prefix(QUERY_URI) {
+                    // Already in this tab, with whatever was typed since.
+                    Some(rel) if self.state.query_file.as_deref() == Some(rel) => return true,
+                    Some(rel) => cx.services.workspace.read().root().join(rel),
+                    None => PathBuf::from(uri.strip_prefix("file://").unwrap_or(&uri)),
+                };
                 if self.state.conn_id.is_none() && self.doc().buf.text().trim().is_empty()
                     || self.state.query_file.is_none() && self.doc().buf.text().trim().is_empty()
                 {
@@ -6816,9 +6895,13 @@ select 1
         write("b.sql", "Zebra", "c1");
         write("a.sql", "apple", "");
         write("c.sql", "Other", "c2");
-        let got = read_saved_queries(dir.path(), "c1");
+        let got = read_saved_queries(dir.path(), Some("c1"));
         let names: Vec<&str> = got.iter().map(|q| q.name.as_str()).collect();
         assert_eq!(names, ["apple", "Zebra"]);
+        // Search Everywhere asks for every connection's (FEAT-0224).
+        let all = read_saved_queries(dir.path(), None);
+        let names: Vec<&str> = all.iter().map(|q| q.name.as_str()).collect();
+        assert_eq!(names, ["apple", "Other", "Zebra"]);
     }
 
     fn tabs(v: &[(bool, &str)]) -> Vec<(bool, String)> {

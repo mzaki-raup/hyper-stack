@@ -14,7 +14,7 @@ use hs_core::logging::Logging;
 use hs_core::paths::DataDir;
 use hs_core::runtime::EguiWaker;
 use hs_core::secrets::KdfParams;
-use hs_core::tool::{Action, OpenRequest, ToastLevel, ToolContext, ToolFactory};
+use hs_core::tool::{Action, DragItem, OpenRequest, ToastLevel, ToolContext, ToolFactory};
 use hs_core::workspace::Registry;
 use hs_ui::dialog::{self, DialogResult, PasswordDialogState, PasswordLabels};
 use hs_ui::env_banner::EnvBanner;
@@ -359,6 +359,11 @@ pub struct HyperStackApp {
     /// built when the palette opens and once a second while it stays
     /// open, not on every frame (BUG-0093).
     palette_list: Option<(PaletteMode, Instant, Vec<PaletteItem>)>,
+    /// What every tool has saved, for Quick Open and Search Everywhere
+    /// (FEAT-0224): the list last read, and the reading the palette's
+    /// opening started.
+    saved: Vec<crate::saved::Saved>,
+    saved_reading: Option<hs_core::runtime::Offload<Vec<crate::saved::Saved>>>,
     toasts: Toasts,
     /// What a background command (a registry sign-in, a `helm repo
     /// add`) said. Filled on a worker and drained into `toasts` at
@@ -436,6 +441,9 @@ pub struct HyperStackApp {
     portable: PortableDialog,
     /// Where the active tab's content was drawn this frame, for Snip.
     main_rect: egui::Rect,
+    /// The tab the drag that is on came from, kept while other tabs are
+    /// brought to the front under it (FEAT-0223).
+    drag_from: Option<Option<u64>>,
     /// A URL to open in the browser at the end of the frame (Print…).
     pending_open_url: Option<String>,
     browser_hub: tool_browser::SharedBrowser,
@@ -568,6 +576,8 @@ impl HyperStackApp {
             palette: PaletteState::default(),
             double_shift: Default::default(),
             palette_list: None,
+            saved: Vec::new(),
+            saved_reading: None,
             toasts: Toasts::default(),
             background_said: Default::default(),
             file_ask: Default::default(),
@@ -605,6 +615,7 @@ impl HyperStackApp {
             tts: hs_core::tts::Tts::new(),
             portable: PortableDialog::None,
             main_rect: egui::Rect::NOTHING,
+            drag_from: None,
             pending_open_url: None,
             browser_hub,
             browser_host: crate::browser_host::BrowserHost::default(),
@@ -626,11 +637,7 @@ impl HyperStackApp {
         // pictures in the graphics tool, as the editor itself sends them
         // (BUG-0057).
         for p in open {
-            let tool = if hs_core::sniff::is_image_path(&p) {
-                "graphics"
-            } else {
-                "editor"
-            };
+            let tool = crate::drops::opener(&p);
             let uri = p.to_string_lossy().to_string();
             app.open_tool(tool, Some(OpenRequest::File { uri, line: None }));
         }
@@ -1964,6 +1971,11 @@ impl HyperStackApp {
                     }
                 } else if let Some(tool) = other.strip_prefix("open:") {
                     self.open_tool(tool, None);
+                } else if let Some(i) = other.strip_prefix("saved:") {
+                    if let Some(saved) = i.parse().ok().and_then(|i: usize| self.saved.get(i)) {
+                        let (tool, request) = (saved.tool, saved.item.request.clone());
+                        self.open_tool(tool, Some(request));
+                    }
                 } else if let Some(rest) = other.strip_prefix("qo:")
                     && let Some((tab, item)) = rest.split_once(':')
                     && let Ok(tab) = tab.parse::<u64>()
@@ -2042,19 +2054,19 @@ impl HyperStackApp {
         let material = |id: &str| s.settings.read().appearance.material_icons(id);
         match mode {
             // Search Everywhere is the other two lists in one, narrowed
-            // by its tab: All, Files, Actions (FEAT-0182).
+            // by its tab: All, Files, Saved, Actions (FEAT-0182, FEAT-0224).
             PaletteMode::Everywhere => {
                 let tab = self.palette.tab;
-                if tab != 2 {
+                let file = |id: &str| id.starts_with("qo:");
+                let saved = |id: &str| id.starts_with("saved:") || id.starts_with("conn:");
+                if tab != 3 {
                     items.extend(
                         self.palette_items_for(PaletteMode::QuickOpen)
                             .into_iter()
-                            .filter(|i| {
-                                i.id.starts_with("qo:") || (tab == 0 && i.id.starts_with("conn:"))
-                            }),
+                            .filter(|i| (tab != 2 && file(&i.id)) || (tab != 1 && saved(&i.id))),
                     );
                 }
-                if tab != 1 {
+                if tab == 0 || tab == 3 {
                     items.extend(self.palette_items_for(PaletteMode::Commands));
                 }
             }
@@ -2273,6 +2285,18 @@ impl HyperStackApp {
                             colour: tint(&t.factory_id),
                         });
                     }
+                }
+                for (i, saved) in self.saved.iter().enumerate() {
+                    let item = &saved.item;
+                    items.push(PaletteItem {
+                        id: format!("saved:{i}"),
+                        title: item.title.clone(),
+                        subtitle: Some(item.subtitle.clone()),
+                        icon: Some(item.icon.into()),
+                        shortcut: None,
+                        image: material(saved.tool).then(|| hs_ui::fileicons::for_file(item.like)),
+                        colour: tint(saved.tool),
+                    });
                 }
             }
         }
@@ -3906,12 +3930,13 @@ impl HyperStackApp {
             } else {
                 title.clone()
             };
-            if rail_item(
+            let r = rail_item(
                 ui, &theme, id, icon, title, active, coloured, outlined, label_h,
             )
-            .tip(tip)
-            .clicked()
-            {
+            .tip(tip);
+            // A drag that rests on an activity opens it, as a click does
+            // (FEAT-0223).
+            if r.clicked() || hs_ui::drops::spring(ui.ctx(), r.id, r.rect) {
                 this.select_group(id);
                 // The strip and main area change next frame; make sure it comes.
                 ui.ctx().request_repaint();
@@ -4053,6 +4078,162 @@ impl HyperStackApp {
         }
         if let Some(col) = protected {
             hs_ui::env_banner::protected_frame(ui, rect, col);
+        }
+        self.pending_actions.extend(actions);
+    }
+
+    /// Files dragged over the window from the system's file manager, and
+    /// let go on it (docs/04, FEAT-0222). The system does not say where
+    /// over the window they are, so they are the front tab's or the app's.
+    fn file_drops(&mut self, ctx: &egui::Context) {
+        let (hovering, dropped) = ctx.input(|i| {
+            let paths: Vec<std::path::PathBuf> = i
+                .raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect();
+            (!i.raw.hovered_files.is_empty(), paths)
+        });
+        if !hovering && dropped.is_empty() {
+            return;
+        }
+        // Behind a dialog nothing takes a file: the dialog is answered first.
+        if self.palette.open || ctx.memory(|m| m.top_modal_layer().is_some()) {
+            return;
+        }
+        let services = self.services.clone();
+        let front = self.tabs.active;
+        if dropped.is_empty() {
+            let hint = front
+                .and_then(|id| self.tabs.get_mut(id))
+                .filter(|t| !t.home)
+                .and_then(|t| {
+                    let item = DragItem::Files(Vec::new());
+                    t.tool.drop_hint(&item, &services)
+                });
+            let (rect, text) = match hint {
+                Some(text) => (self.main_rect, text),
+                None => (ctx.content_rect(), services.t("drop-open-hint")),
+            };
+            hs_ui::drops::outline(ctx, &self.theme, rect, &text);
+            return;
+        }
+        let env = services.environments.read().active.clone();
+        let mut actions = Vec::new();
+        let tab = front.and_then(|id| self.tabs.get_mut(id));
+        // The editor in front keeps the files dropped on it, in its own tab.
+        let editor = tab
+            .as_ref()
+            .filter(|t| t.factory_id == "editor" && !t.home)
+            .map(|t| t.id);
+        let mut cx = ToolContext {
+            services: &services,
+            tab_id: front.unwrap_or_default(),
+            env_id: env.as_deref(),
+            actions: &mut actions,
+            is_home: tab.as_ref().is_some_and(|t| t.home),
+        };
+        let tool = tab.map(|t| &mut *t.tool as &mut dyn hs_core::tool::Tool);
+        let left = crate::drops::give(tool, DragItem::Files(dropped), &mut cx);
+        self.pending_actions.extend(actions);
+        let Some(DragItem::Files(left)) = left else {
+            return;
+        };
+        let max = crate::drops::MAX_OPENED;
+        if left.len() > max {
+            self.toasts.push(
+                ToastLevel::Warning,
+                services.i18n.t_args(
+                    "drop-too-many",
+                    &[("n", &left.len().to_string()), ("max", &max.to_string())],
+                ),
+            );
+        }
+        for p in left.into_iter().take(max) {
+            let tool = crate::drops::opener(&p);
+            let uri = p.to_string_lossy().to_string();
+            let request = Some(OpenRequest::File { uri, line: None });
+            match editor {
+                Some(id) if tool == "editor" && p.is_file() => {
+                    self.focus_and_open(id, tool, request)
+                }
+                _ => self.open_tool(tool, request),
+            }
+        }
+    }
+
+    /// Something dragged out of one tool: its name at the pointer, the
+    /// outline on a tab that takes it, and the drop (docs/04, FEAT-0223).
+    /// The strip and the rail bring a tab forward by themselves.
+    fn tool_drags(&mut self, ctx: &egui::Context) {
+        let Some(dragged) = hs_ui::drops::dragged(ctx) else {
+            self.drag_from = None;
+            return;
+        };
+        // A drag starts in the tab in front; dropped there it does nothing.
+        let from = *self.drag_from.get_or_insert(self.tabs.active);
+        hs_ui::drops::ghost(ctx, &self.theme, &dragged.label);
+        let over = ctx
+            .pointer_latest_pos()
+            .is_some_and(|p| self.main_rect.contains(p));
+        let front = self.tabs.active;
+        if !over || front == from || ctx.memory(|m| m.top_modal_layer().is_some()) {
+            return;
+        }
+        let services = self.services.clone();
+        let Some(tab) = front.and_then(|id| self.tabs.get_mut(id)) else {
+            return;
+        };
+        let hint = (!tab.home)
+            .then(|| tab.tool.drop_hint(&dragged.item, &services))
+            .flatten();
+        let Some(hint) = hint else {
+            return;
+        };
+        if !ctx.input(|i| i.pointer.any_released()) {
+            hs_ui::drops::outline(ctx, &self.theme, self.main_rect, &hint);
+            return;
+        }
+        // A remote file is fetched by the tool that listed it.
+        let (id, remote) = match (&dragged.item, from) {
+            (DragItem::Remote { id }, Some(source)) => (source, Some(id.clone())),
+            _ => (tab.id, None),
+        };
+        let env = services.environments.read().active.clone();
+        let mut actions = Vec::new();
+        let mut cx = ToolContext {
+            services: &services,
+            tab_id: id,
+            env_id: env.as_deref(),
+            actions: &mut actions,
+            is_home: false,
+        };
+        if let Some(t) = self.tabs.get_mut(id) {
+            match remote {
+                Some(file) => t.tool.drag_open(&file, &mut cx),
+                None => {
+                    crate::drops::give(Some(t.tool.as_mut()), dragged.item.clone(), &mut cx);
+                }
+            }
+        }
+        self.pending_actions.extend(actions);
+    }
+
+    /// The tabs behind the one in front hand over what they finished.
+    fn background_tabs(&mut self) {
+        let services = self.services.clone();
+        let env = services.environments.read().active.clone();
+        let mut actions = Vec::new();
+        let front = self.tabs.active;
+        for t in self.tabs.tabs.iter_mut().filter(|t| Some(t.id) != front) {
+            t.tool.background(&mut ToolContext {
+                services: &services,
+                tab_id: t.id,
+                env_id: env.as_deref(),
+                actions: &mut actions,
+                is_home: t.home,
+            });
         }
         self.pending_actions.extend(actions);
     }
@@ -5037,6 +5218,8 @@ impl eframe::App for HyperStackApp {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         if hs_core::file_dialog::is_open() {
             raw_input.events.retain(dialog_lets_through);
+            raw_input.hovered_files.clear();
+            raw_input.dropped_files.clear();
         }
     }
 
@@ -5398,6 +5581,9 @@ impl eframe::App for HyperStackApp {
             self.handle_home_request(r);
         }
         self.portable_dialogs(ctx);
+        self.file_drops(ctx);
+        self.tool_drags(ctx);
+        self.background_tabs();
         if let Some(url) = self.pending_open_url.take() {
             ctx.open_url(egui::OpenUrl::new_tab(url));
         }
@@ -5438,13 +5624,27 @@ impl eframe::App for HyperStackApp {
             everywhere_tabs: vec![
                 self.services.t("search-everywhere-all"),
                 self.services.t("search-everywhere-files"),
+                self.services.t("search-everywhere-saved"),
                 self.services.t("search-everywhere-actions"),
             ],
             no_results: self.services.t("palette-no-results"),
         };
         if !self.palette.open {
             self.palette_list = None;
+            // Read again at the next opening, so what was deleted since, or
+            // belongs to another workspace, is never offered.
+            self.saved.clear();
+            self.saved_reading = None;
         } else {
+            if self.palette_list.is_none() && self.saved_reading.is_none() {
+                let read = crate::saved::reader(&self.factories, &self.services);
+                self.saved_reading = Some(self.services.runtime.offload(read));
+            }
+            // The list on screen stays until the new one is there.
+            if let Some(read) = self.saved_reading.as_ref().and_then(|r| r.take()) {
+                self.saved = read;
+                self.palette_list = None;
+            }
             let now = Instant::now();
             let built = self.palette_list.as_ref().map(|(mode, at, _)| (*mode, *at));
             if palette_list_is_stale(built, self.palette.mode, now) {

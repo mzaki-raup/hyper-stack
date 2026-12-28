@@ -92,7 +92,15 @@ pub fn detect(root: &Path) -> Option<Project> {
             wrapper: wrapper("mvnw", "mvnw.cmd"),
         });
     }
-    if has(root, "build.gradle") || has(root, "build.gradle.kts") || has(root, "settings.gradle") {
+    if [
+        "build.gradle",
+        "build.gradle.kts",
+        "settings.gradle",
+        "settings.gradle.kts",
+    ]
+    .iter()
+    .any(|n| has(root, n))
+    {
         let build = read(root, "build.gradle")
             .or_else(|| read(root, "build.gradle.kts"))
             .unwrap_or_default();

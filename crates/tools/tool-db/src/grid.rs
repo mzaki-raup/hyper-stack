@@ -29,8 +29,19 @@ pub struct GridState {
     wanted_width: f32,
 }
 
+/// The part of a result a drag takes along (FEAT-0223).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GridDrag {
+    Cell(usize, usize),
+    Row(usize),
+    /// Every row shown, in the order shown.
+    All,
+}
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct GridResponse {
+    /// What a drag started on this frame.
+    pub dragged: Option<GridDrag>,
     /// Double-clicked cell: open the cell viewer.
     pub open_cell: Option<(usize, usize)>,
     /// A context-menu choice: (what, row, column).
@@ -243,6 +254,20 @@ pub fn show(
         );
     }
     paint_gutter(ui, gutter, theme, state, &row_tops);
+    // The row numbers are dragged for their rows, the `#` for all of them.
+    let handle = ui.interact(gutter, id.with("gutter"), egui::Sense::drag());
+    if handle.drag_started()
+        && let Some(at) = ui.input(|i| i.pointer.press_origin())
+    {
+        resp.dragged = if at.y < gutter.top() + HEADER_HEIGHT {
+            Some(GridDrag::All)
+        } else {
+            row_tops
+                .iter()
+                .find(|(_, top)| (*top..*top + ROW_HEIGHT).contains(&at.y))
+                .map(|(row, _)| GridDrag::Row(*row))
+        };
+    }
     if let Some(s) = new_sort {
         state.sort = s;
     }
@@ -351,7 +376,7 @@ fn grid_table(
                         cell = Some(ui.interact(
                             ui.max_rect(),
                             id.with(("cell", data_idx, ci)),
-                            egui::Sense::click(),
+                            egui::Sense::click_and_drag(),
                         ));
                         // A pending edit is tinted; a row marked for
                         // deletion is washed in the error colour.
@@ -402,6 +427,9 @@ fn grid_table(
                     let Some(cell) = cell else { continue };
                     if cell.clicked() || cell.secondary_clicked() {
                         state.selected = Some((data_idx, ci));
+                    }
+                    if cell.drag_started() {
+                        resp.dragged = Some(GridDrag::Cell(data_idx, ci));
                     }
                     if cell.double_clicked() {
                         resp.open_cell = Some((data_idx, ci));

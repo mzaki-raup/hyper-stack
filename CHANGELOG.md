@@ -11,7 +11,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Editor: **projects in subfolders** are found. A repository with a `flutter` and a `java` folder shows both languages in the project tree and the header, and each Maven or Gradle build below gets its Run, Build and Debug configurations by itself, run in its own folder (FEAT-0230)
+- Editor: Run for a Maven project of one module names the main class found in its sources, so `exec:java` works without one in the POM (FEAT-0230)
+- Editor: Run and Build work in PowerShell, the default shell, for a project with a Maven or Gradle wrapper, for a main class (`-Dexec.mainClass`), for several build profiles and for a build tool set with a path that has spaces. PowerShell refused or split those commands (BUG-0195)
+- Shell: **Search Everywhere and Quick Open find saved items with their tools closed**: every connection's saved queries, API requests, notes, snippets and log sources, each with its kind's mark. Search Everywhere has a Saved tab for them and the connections. A long list no longer slows typing: it is ranked about eight times faster, and only when it changes (FEAT-0224)
+- Shell: **dragging between tools**. A file of the Editor's project tree goes to an S3 listing or an SSH folder, a remote file to the Editor, and a Database cell, row (by its number) or whole result (by the `#`) to an API request's body, which asks before it replaces one. Resting on an activity or a tab brings it forward under the drag (FEAT-0223)
+- Shell: files and folders **dropped on the window** from the file manager are taken. With an S3 listing or a connected SSH host in front they upload into the folder on screen, after a question that names them and the place; a protected environment refuses them. Anywhere else they open in the Editor, pictures in Graphics. An outline says which while they hover (FEAT-0222)
 
 ## 0.189.0 — 2026-12-28
 

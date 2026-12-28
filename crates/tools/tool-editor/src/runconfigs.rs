@@ -81,6 +81,20 @@ pub fn facts(model: &Model) -> Vec<(PathBuf, Facts)> {
         .collect()
 }
 
+impl Found {
+    /// Add what another build's files name.
+    pub fn add(&mut self, other: Found) {
+        for (list, more) in [
+            (&mut self.build_profiles, other.build_profiles),
+            (&mut self.spring_profiles, other.spring_profiles),
+        ] {
+            list.extend(more);
+            list.sort();
+            list.dedup();
+        }
+    }
+}
+
 /// The profiles a build's own files name, for the fields that take them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Found {
@@ -122,6 +136,107 @@ pub fn found(model: &Model) -> Found {
     out.build_profiles.sort();
     out.spring_profiles.sort();
     out
+}
+
+/// A Maven or Gradle build in a folder below the project's (FEAT-0230):
+/// what its own folder says, as if it had been opened by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubBuild {
+    pub dir: PathBuf,
+    pub project: Project,
+    pub model: Model,
+    pub facts: Vec<(PathBuf, Facts)>,
+}
+
+impl SubBuild {
+    /// The folder's path below `root`, with `/` between its parts.
+    pub fn rel(&self, root: &Path) -> String {
+        self.dir
+            .strip_prefix(root)
+            .unwrap_or(&self.dir)
+            .to_string_lossy()
+            .replace('\\', "/")
+    }
+}
+
+/// The Maven and Gradle builds among the projects found below a folder,
+/// leaving out the modules of the folder's own build `own`. Reads build
+/// files and sources: blocking pool only.
+pub fn sub_builds(subs: &[hs_core::projects::SubProject], own: Option<&Model>) -> Vec<SubBuild> {
+    let is_module = |dir: &Path| own.is_some_and(|m| m.modules().iter().any(|x| x.dir == dir));
+    subs.iter()
+        .filter(|s| !is_module(&s.dir))
+        .filter_map(|s| {
+            let project =
+                project::detect(&s.dir).filter(|p| matches!(p.kind, Kind::Maven | Kind::Gradle))?;
+            let model = crate::modules::read(&s.dir)?;
+            Some(SubBuild {
+                dir: s.dir.clone(),
+                project,
+                facts: facts(&model),
+                model,
+            })
+        })
+        .collect()
+}
+
+/// The name a configuration of `sub` has in the lists of the project at
+/// `root`: a build of one module is its folder; a module keeps its name,
+/// with the build's folder after it when there are `several` builds.
+fn sub_name(root: &Path, sub: &SubBuild, several: bool, name: &str) -> String {
+    if sub.model.root.children.is_empty() {
+        sub.rel(root)
+    } else if several {
+        format!("{name} ({})", sub.rel(root))
+    } else {
+        name.to_string()
+    }
+}
+
+/// The configurations the build in a folder below `root` implies: the
+/// ones it has when it is opened by itself, run in its own folder.
+pub fn generated_sub(
+    root: &Path,
+    sub: &SubBuild,
+    several: bool,
+    settings: &EditorSettings,
+    run: &RunConfig,
+) -> Vec<Config> {
+    let mut out = generated(
+        &sub.dir,
+        &sub.project,
+        Some(&sub.model),
+        &sub.facts,
+        settings,
+        run,
+    );
+    let at = sub.rel(root);
+    for c in &mut out {
+        c.name = sub_name(root, sub, several, &c.name);
+        // `gen:run:web` of the build in `java` is `gen:run:java/web`.
+        if let Some((kind, module)) = c.id.rsplit_once(':') {
+            c.id = format!("{kind}:{at}/{module}").trim_end_matches('/').into();
+        }
+    }
+    out
+}
+
+/// The Debug configurations of the build in a folder below `root`.
+pub fn generated_sub_debug(root: &Path, sub: &SubBuild, several: bool) -> Vec<LaunchConfig> {
+    generated_debug(
+        &sub.dir,
+        Some(&sub.project),
+        Some(&sub.model),
+        &sub.facts,
+        &[],
+        None,
+    )
+    .into_iter()
+    .map(|(c, mut launch)| {
+        launch.label = format!("Debug {}", sub_name(root, sub, several, &c.name));
+        launch
+    })
+    .collect()
 }
 
 /// The profile an `application-<profile>.properties` (or `.yml`, `.yaml`)
@@ -295,6 +410,25 @@ pub fn generated(
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
+    // Maven's exec:java has to be told the class unless the POM names it.
+    let own_main = facts
+        .iter()
+        .find(|(d, _)| d == root)
+        .and_then(|(_, f)| f.main_class.as_ref())
+        .filter(|_| {
+            project.kind == Kind::Maven && !project.spring_boot && run.goal.trim().is_empty()
+        });
+    let run_whole = || match own_main {
+        Some(class) => project::with_run_settings(
+            project.kind,
+            format!(
+                "{} -Dexec.mainClass={class}",
+                project::run_command(project, settings)
+            ),
+            run,
+        ),
+        None => project::run_command_with(project, settings, run),
+    };
     let whole = |kind: ConfigKind, name: &str| Config {
         id: match kind {
             ConfigKind::Run => "gen:run:".into(),
@@ -304,7 +438,7 @@ pub fn generated(
         kind,
         cwd: root.to_path_buf(),
         command: match kind {
-            ConfigKind::Run => project::run_command_with(project, settings, run),
+            ConfigKind::Run => run_whole(),
             ConfigKind::Build | ConfigKind::Debug => project::build_command(project, settings),
         },
         env: match kind {
@@ -580,6 +714,99 @@ pub fn copy_of(root: &Path, from: Option<&Config>, name: String) -> SavedConfig 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const APP: &str =
+        "package shop;\npublic class App {\n  public static void main(String[] a) {}\n}\n";
+
+    /// FEAT-0230: a Java build in a folder of a repository that is no
+    /// project itself has the Run, Build and Debug it has when it is
+    /// opened by itself, run in its own folder.
+    #[test]
+    fn a_java_folder_below_has_its_run_build_and_debug() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write(&root.join("flutter/pubspec.yaml"), "name: app");
+        write(&root.join("flutter/android/build.gradle"), "");
+        write(&root.join("java/pom.xml"), &pom("shop", "jar", &[]));
+        write(&root.join("java/src/main/java/shop/App.java"), APP);
+        let found = hs_core::projects::sub_projects(root);
+        let subs = sub_builds(&found, None);
+        assert_eq!(subs.len(), 1, "Flutter is no Java build");
+        let (settings, run) = (EditorSettings::default(), RunConfig::default());
+        let got = generated_sub(root, &subs[0], false, &settings, &run);
+        assert_eq!(
+            lines(&got),
+            [
+                "Run java | mvn -q compile exec:java -Dexec.mainClass=shop.App",
+                "Build java | mvn package -DskipTests",
+            ]
+        );
+        assert!(got.iter().all(|c| c.cwd == root.join("java")));
+        assert_eq!(got[0].id, "gen:run:java");
+        assert_eq!(got[1].id, "gen:build:java");
+        let debug = generated_sub_debug(root, &subs[0], false);
+        assert_eq!(debug.len(), 1);
+        assert_eq!(debug[0].label, "Debug java");
+        assert_eq!(debug[0].adapter, "java-debug");
+        assert_eq!(debug[0].arguments["mainClass"], "shop.App");
+        assert_eq!(debug[0].cwd, root.join("java"));
+    }
+
+    /// Two builds below one folder: every id is its own, and a module
+    /// says which build it is of.
+    #[test]
+    fn two_builds_below_are_told_apart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write(&root.join("java/pom.xml"), &pom("shop", "pom", &["web"]));
+        write(&root.join("java/web/pom.xml"), &pom("web", "jar", &[]));
+        write(&root.join("java/web/src/main/java/shop/App.java"), APP);
+        write(&root.join("old/settings.gradle"), "include 'web'");
+        write(
+            &root.join("old/web/build.gradle"),
+            "plugins { id 'application' }",
+        );
+        let subs = sub_builds(&hs_core::projects::sub_projects(root), None);
+        let (settings, run) = (EditorSettings::default(), RunConfig::default());
+        let got: Vec<Config> = subs
+            .iter()
+            .flat_map(|b| generated_sub(root, b, true, &settings, &run))
+            .collect();
+        assert_eq!(
+            got.iter()
+                .map(|c| format!("{} {}", c.id, c.name))
+                .collect::<Vec<_>>(),
+            [
+                "gen:run:java/web web (java)",
+                "gen:build:java shop (java)",
+                "gen:build:java/web web (java)",
+                "gen:run:old/web :web (old)",
+                "gen:build:old old (old)",
+                "gen:build:old/web :web (old)",
+            ]
+        );
+        assert!(got[0].command.starts_with("mvn -q -f web/pom.xml compile"));
+        assert_eq!(got[0].cwd, root.join("java"));
+        assert_eq!(got[3].command, "gradle :web:run");
+        assert_eq!(got[3].cwd, root.join("old"));
+    }
+
+    /// A module of the folder's own build is not a build beside it, in
+    /// whatever language its build file is written.
+    #[test]
+    fn a_module_of_the_builds_own_is_not_listed_twice() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write(&root.join("settings.gradle"), "include 'api'");
+        write(&root.join("api/build.gradle.kts"), "");
+        write(&root.join("tool/build.gradle.kts"), "");
+        let own = crate::modules::read(root).unwrap();
+        let subs = sub_builds(&hs_core::projects::sub_projects(root), Some(&own));
+        assert_eq!(
+            subs.iter().map(|b| b.rel(root)).collect::<Vec<_>>(),
+            ["tool"]
+        );
+    }
 
     fn write(path: &Path, body: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

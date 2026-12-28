@@ -53,7 +53,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **`wry::WebView::open_devtools`** exists only with `debug_assertions` or the `devtools` feature. Debug builds, clippy, and tests pass without it. Only the CI release build fails (run 61). The binary enables `features = ["devtools"]`. Check with `cargo build --release --locked -p hyperstack` before pushing.
 - **Renaming a running exe** is allowed on the same volume. Overwriting it is not. The updater renames old → moves new → relaunches, so keep `HyperStackData/update/` on the same volume as the exe.
 - **Updater downloads the zip.** The bare exe is over the forge edge's 100 MB limit, so the updater downloads the release zip and extracts the exe from it.
-- **Runner `%TEMP%` is upper case.** The runner service uses `C:\WINDOWS\SystemTemp` (LocalSystem), but `canonicalize` returns `C:\Windows\…`. Build expected paths from the canonical folder, or compare case-insensitively (see `crates/hyperstack/src/editor_tests.rs`).
+- **Runner `%TEMP%` is upper case.** The runner service uses `C:\WINDOWS\SystemTemp` (LocalSystem), but `canonicalize` returns `C:\Windows\…`. Build expected paths from the canonical folder, or compare case-insensitively (see `crates/hyperstack/src/editor_tests.rs`). It happened again with `C:\windows` in the drag test of FEAT-0223, green here and red in CI run 949 (2026-12-28). To see it before CI does, run the built test program with `TEMP` and `TMP` set to an existing folder in another case.
 - **Tag and mirror.** The release job's last step fast-forwards GitHub to the version commit (never forced), pushes the tag, and dispatches GitHub's workflow. Never set a Forgejo push mirror while GitHub is writable.
 - **Changes made on GitHub** come back with `scripts/sync-from-github.ps1` (fast-forward only).
 - **A restored rust-cache can break libduckdb-sys's build script.** It unpacks DuckDB's sources into `target/duckdb-sources/<key>` and skips that only when the folder holds `.complete`; otherwise it renames a staging folder onto it, which fails on a non-empty folder with `DirectoryNotEmpty (145)`. On GitHub a cache restored from an older key brought the folder back without the marker, and once a build-dependency bump (serde_json, 3639f18) made the script run again, every run from 2026-12-07 failed in Clippy - and a failing run never saves a fresh cache, so it never healed. Both `.github/` workflows now delete such folders after `Swatinem/rust-cache` (BUG-0119). Found 2026-12-09. **The folder is per target directory, not one per workspace:** it sits one level above the profile folder, so a `--target` build (the packaging step) uses `target/<triple>/duckdb-sources`, which the first fix did not clean - Release run 48484975656 passed Clippy and Tests and then failed the same way in the packaging build. Read the build script for where a cache lives before cleaning one path (BUG-0123, 2026-12-10).
@@ -726,6 +726,8 @@ Known mistakes and their fixes. Read the section for your area before starting w
   `scratchpad.pins` event, not from the rescan timer. Found in the
   running app, 2026-11-03 (CR-0041).
 
+- **A list kept by an open tab goes stale; the workspace does not.** Search Everywhere first showed both the tabs' own lists and the saved items read from disk, and a note deleted meanwhile was still offered by the open Scratchpad tab. Only what no file holds is listed by a tab (`quick_open_items`, the Editor's project files); what is saved comes from `ToolFactory::saved_items`, read at each opening (2026-12-28, FEAT-0224).
+- **`or_else(|| return None)` does not stop a chain of fallbacks.** It leaves that closure only, and the next `or_else` still runs: an early exit put in the first fallback of `fuzzy::rank` saved nothing until the chain became a `match`. Time the change, not the idea (2026-12-28, FEAT-0224).
 - **Ctrl+P hands a choice to the tab that listed it, not to the tab that should show it.** `quick_open_items` results come back as `OpenRequest::File` to the contributing tab directly (`qo:<tab>:<id>` in `app.rs`), bypassing `uri_affinity` routing. A tool whose tabs each hold one document must not just load whatever it is handed: the Scratchpad's `open` passes a note it does not hold back to the shell with `cx.open`, or a pick would overwrite another note's tab, unsaved edits included. This cannot loop, because the shell never routes a document to a tab whose affinity is `None` for it, nor to a dashboard home tab.
 - **Don't remember where a note's file is; look it up.** With folders a note can move while a tab has it open - another tab's sidebar drag does it. Saving to a cached path would write a second copy where the note used to be. `save` calls `find_note` every time; a cached path is only a hint for the header's timestamps.
 - **`download::safe_name("")` returns `"download"`.** Reused for a folder name, an empty name would silently create a folder called *download*. Check for an empty name before cleaning it.
@@ -954,6 +956,8 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Headless and GUI Testing
 
+- **`current_connection()` does not mean connected.** A Database tab answers it from its saved state, before the session is up, and `db.run_script` sent then does nothing, as Run is disabled. A test that waited for it passed alone and failed in a full run ("no result"). Wait for an enabled Run Script button, and check `is_disabled()`: a disabled button is found by its label too. To prove such a wait, delay `driver::connect` in `runner.rs` by 700 ms for one run: the old wait fails every time (2026-12-28, FEAT-0223).
+
 - **`wait_for` one thing, then count many, is a race.** An egui_kittest test that waits until a text is on screen once and then asserts how many places show it passes on a quiet machine and fails on a busy runner, when each place is its own read landing on its own time: `a_cluster_that_does_not_answer_is_an_error_state_with_a_way_back` saw 1, 2 and 3 of its 4 sentences in three CI runs, and kept v0.173.1 off GitHub. Step until the count you assert is reached (with a deadline), then assert it (BUG-0121, 2026-12-10).
 
 - **A counter cannot be seeded twice.** `UPDATE … SET views = views + n` adds again on every run, so an "idempotent" seed doubles the figures; the bench seed runs its counter file only while `shop.page_views` is empty. Ordinary rows are fine because every key is fixed - which also means `now()` and `uuid()` have no place in a seed: the `timeuuid` clustering values are written out (FEAT-0172, 2026-12-03).
@@ -1082,6 +1086,15 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Logs and subprocesses
 
+- **A command line typed into PowerShell is not one for `cmd` (BUG-0195,
+  2026-12-28).** `mvnw.cmd x` in the folder that holds it is "not
+  recognized" without `.\`; `"C:\a b\mvn" x` is a parse error without
+  `&`; `-Dexec.mainClass=x` reaches the program as `-Dexec` and
+  `.mainClass=x`; `-Pa,b` does not parse. The tests compared the command
+  as text and never ran it, so the Editor's Run was wrong in its default
+  shell from the first wrapper on. `tool-editor::terminal::for_powershell`
+  rewrites a line on its way to the shell, and one test runs a real
+  PowerShell: a command that is built as text needs one such test.
 - **A PowerShell script handed to `powershell -Command "..."` through
   `cmd /C` is printed, not run.** `cmd` passes the quotes on, PowerShell
   sees one double-quoted string expression and echoes it with `$vars`

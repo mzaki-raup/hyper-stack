@@ -15,51 +15,65 @@ pub fn score(query: &str, text: &str) -> Option<(i32, Vec<usize>)> {
         return Some((0, Vec::new()));
     }
     let q: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
-    let t: Vec<(usize, char)> = text.char_indices().collect();
     let mut qi = 0;
     let mut score = 0i32;
     let mut positions = Vec::with_capacity(q.len());
     let mut prev_matched = false;
-    for (i, (byte, ch)) in t.iter().enumerate() {
+    let mut before: Option<char> = None;
+    // No allocation per character: this runs over every item of a list of
+    // thousands on each frame the palette is open (FEAT-0224).
+    for (byte, ch) in text.char_indices() {
         if qi >= q.len() {
             break;
         }
-        let lower: Vec<char> = ch.to_lowercase().collect();
-        if lower.first() == Some(&q[qi]) {
+        if ch.to_lowercase().next() == Some(q[qi]) {
             let mut s = 10;
-            if i == 0 {
-                s += 20; // prefix
-            } else {
-                let prev = t[i - 1].1;
+            if let Some(prev) = before {
                 if !prev.is_alphanumeric() {
                     s += 15; // word start after separator
                 } else if ch.is_uppercase() && prev.is_lowercase() {
                     s += 12; // camel hump
                 }
+            } else {
+                s += 20; // prefix
             }
             if prev_matched {
                 s += 8; // consecutive
             }
             score += s;
-            positions.push(*byte);
+            positions.push(byte);
             qi += 1;
             prev_matched = true;
         } else {
             prev_matched = false;
             score -= 1; // gap penalty
         }
+        before = Some(ch);
     }
     if qi == q.len() {
         // Shorter texts rank higher on ties.
-        score -= (t.len() as i32 - q.len() as i32).max(0) / 4;
+        score -= (text.chars().count() as i32 - q.len() as i32).max(0) / 4;
         Some((score, positions))
     } else {
         None
     }
 }
 
+/// Whether every char of `wanted` (lower case) appears in `text`, in order.
+fn in_order(wanted: &[char], text: impl Iterator<Item = char>) -> bool {
+    let mut left = wanted.iter();
+    let mut next = left.next();
+    for ch in text {
+        if next.is_some_and(|w| ch.to_lowercase().next() == Some(*w)) {
+            next = left.next();
+        }
+    }
+    next.is_none()
+}
+
 /// Rank `items` (title, optional subtitle) for `query`, best first.
 pub fn rank(query: &str, items: &[(&str, Option<&str>)]) -> Vec<Match> {
+    let wanted: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
     let mut out: Vec<Match> = items
         .iter()
         .enumerate()
@@ -67,17 +81,22 @@ pub fn rank(query: &str, items: &[(&str, Option<&str>)]) -> Vec<Match> {
             // Title first, then the subtitle alone, then "subtitle/title" so a
             // path-style query ("tools/editor.md") finds a file shown as
             // title "editor.md" + subtitle "docs/tools".
-            let best = score(query, title)
-                .or_else(|| {
-                    subtitle
-                        .and_then(|st| score(query, st))
-                        .map(|(s, _)| (s - 30, Vec::new()))
-                })
-                .or_else(|| {
-                    subtitle
-                        .and_then(|st| score(query, &format!("{st}/{title}")))
-                        .map(|(s, _)| (s - 40, Vec::new()))
-                })?;
+            let best = match score(query, title) {
+                Some(best) => best,
+                None => {
+                    let st = (*subtitle)?;
+                    // Neither of the two matches what the joined text does
+                    // not, and most items of a long list end here.
+                    let joined = st.chars().chain(['/']).chain(title.chars());
+                    if !in_order(&wanted, joined) {
+                        return None;
+                    }
+                    let (s, _) = score(query, st).map(|(s, p)| (s - 30, p)).or_else(|| {
+                        score(query, &format!("{st}/{title}")).map(|(s, p)| (s - 40, p))
+                    })?;
+                    (s, Vec::new())
+                }
+            };
             Some(Match {
                 index,
                 score: best.0,

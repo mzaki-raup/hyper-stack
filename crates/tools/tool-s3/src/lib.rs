@@ -25,8 +25,8 @@ use hs_core::objstore::s3::{Bucket, Head, Object, ObjectVersion, S3Client, Versi
 use hs_core::objstore::store::{Backend, Caps, ObjectStore};
 use hs_core::objstore::webdav::WebdavClient;
 use hs_core::tool::{
-    Accept, Action, CommandDescriptor, OpenRequest, ToastLevel, Tool, ToolCategory, ToolContext,
-    ToolDescriptor, ToolFactory,
+    Accept, Action, CommandDescriptor, DragItem, OpenRequest, ToastLevel, Tool, ToolCategory,
+    ToolContext, ToolDescriptor, ToolFactory,
 };
 use hs_ui::form;
 use hs_ui::icons::ph;
@@ -314,6 +314,9 @@ pub struct S3Tool {
     state: State,
     /// The file dialog asked for and what it was for (BUG-0098).
     file_ask: hs_core::file_dialog::FileAsk<S3Ask>,
+    /// Dropped files that wait for the upload question, with their bucket
+    /// and prefix (FEAT-0222).
+    drop_ask: hs_ui::drops::DropAsk<(String, String)>,
     shared: Arc<Mutex<Shared>>,
     /// Whatever store this profile opens: a bucket, a DAV share or a
     /// Nexus repository. The pane is the same browser for all three and
@@ -454,6 +457,7 @@ impl S3Tool {
         let mut t = Self {
             state,
             file_ask: Default::default(),
+            drop_ask: Default::default(),
             shared: Arc::new(Mutex::new(Shared::default())),
             client: None,
             tab_mark: None,
@@ -1049,6 +1053,17 @@ impl S3Tool {
         });
     }
 
+    /// The bucket and prefix whose listing is in front, and what they are
+    /// called together; `None` when there is none to upload into.
+    fn drop_place(&self) -> Option<(String, String, String)> {
+        self.client.as_ref()?;
+        let bucket = self.state.bucket.clone()?;
+        let prefix = self.state.prefix.clone();
+        // A WebDAV share is one bucket, called `/`.
+        let place = format!("{}/{prefix}", bucket.trim_end_matches('/'));
+        Some((bucket, prefix, place))
+    }
+
     fn upload(&mut self, services: &Services) {
         if self.refuse_write(services) {
             return;
@@ -1065,7 +1080,10 @@ impl S3Tool {
     /// (BUG-0098): taken at the start of a frame.
     fn take_file_answer(&mut self, services: &Services) {
         match self.file_ask.take_many() {
-            Some((S3Ask::Upload(bucket), files)) => self.upload_files(services, bucket, files),
+            Some((S3Ask::Upload(bucket), files)) => {
+                let prefix = self.state.prefix.clone();
+                self.upload_files(services, bucket, prefix, files)
+            }
             Some((S3Ask::Download(bucket, obj), paths)) => {
                 if let Some(dest) = paths.into_iter().next() {
                     self.download_to(services, bucket, obj, dest);
@@ -1075,7 +1093,14 @@ impl S3Tool {
         }
     }
 
-    fn upload_files(&mut self, services: &Services, bucket: String, files: Vec<PathBuf>) {
+    /// Files - and folders, when they were dropped - into `prefix`.
+    fn upload_files(
+        &mut self,
+        services: &Services,
+        bucket: String,
+        prefix: String,
+        files: Vec<PathBuf>,
+    ) {
         // Asked again: the environment may have changed under the dialog.
         if self.refuse_write(services) {
             return;
@@ -1085,13 +1110,21 @@ impl S3Tool {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
-            let key = format!("{}{name}", self.state.prefix);
+            let key = format!("{prefix}{name}");
             let bucket = bucket.clone();
             let ok = services.i18n.t_args("s3-uploaded", &[("name", &name)]);
+            let empty = services
+                .i18n
+                .t_args("s3-upload-empty-folder", &[("name", &name)]);
             self.job(
                 services,
                 format!("Upload s3://{bucket}/{key}"),
                 move |client, h| async move {
+                    if tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir()) {
+                        return upload_folder(client, h, bucket, key, path, empty)
+                            .await
+                            .map(|_| ok);
+                    }
                     let h2 = h.clone();
                     client
                         .upload_file(
@@ -1194,6 +1227,29 @@ impl S3Tool {
                 Ok(String::new())
             },
         );
+    }
+
+    /// What the jobs said, and the files they fetched for the Editor.
+    fn hand_over(&self, cx: &mut ToolContext) {
+        let (toasts, open) = {
+            let mut sh = self.shared.lock();
+            (
+                std::mem::take(&mut sh.toasts),
+                std::mem::take(&mut sh.open_in_editor),
+            )
+        };
+        for (level, text) in toasts {
+            cx.toast(level, text);
+        }
+        for local in open {
+            cx.open(
+                "editor",
+                Some(OpenRequest::File {
+                    uri: local.to_string_lossy().to_string(),
+                    line: None,
+                }),
+            );
+        }
     }
 
     fn put_back(&mut self, services: &Services, local: PathBuf, bucket: String, key: String) {
@@ -2801,6 +2857,7 @@ impl S3Tool {
         let copy_label = s.t("table-copy-row");
         let footer_h = 30.0 + form::PANE_GAP;
         let table_h = (ui.available_height() - footer_h).max(80.0);
+        self.table.draggable = true;
         let r = ui
             .allocate_ui(egui::vec2(ui.available_width(), table_h), |ui| {
                 DataTable {
@@ -2817,6 +2874,11 @@ impl S3Tool {
                 .show(ui, &mut self.table)
             })
             .inner;
+        if let Some(Row::Object(o)) = r.dragged.and_then(|i| listing.rows.get(i)) {
+            let name = o.key.rsplit('/').next().unwrap_or(&o.key);
+            let id = o.key.clone();
+            hs_ui::drops::start(ui.ctx(), name, DragItem::Remote { id });
+        }
         if let Some(i) = r.double_clicked {
             match listing.rows.get(i).cloned() {
                 Some(Row::Folder(p)) => self.navigate(s, p),
@@ -3023,6 +3085,12 @@ impl Tool for S3Tool {
             }
         }
         self.allow_writes_question(ui.ctx(), s);
+        let asked = self
+            .drop_ask
+            .show(ui.ctx(), &theme, &s.i18n, "s3-drop-upload");
+        if let Some(((bucket, prefix), files)) = asked {
+            self.upload_files(s, bucket, prefix, files);
+        }
         hs_ui::toolbar::hard_right(ui, |ui| {
             // The assistant is the same control in every tool, so it sits in
             // the same place: hard right of the toolbar.
@@ -3193,26 +3261,8 @@ impl Tool for S3Tool {
         if self.waiting_for_vault && !s.secrets.is_locked() {
             self.connect(s);
         }
-        let (toasts, open, refresh) = {
-            let mut sh = self.shared.lock();
-            (
-                std::mem::take(&mut sh.toasts),
-                std::mem::take(&mut sh.open_in_editor),
-                std::mem::take(&mut sh.refresh),
-            )
-        };
-        for (level, text) in toasts {
-            cx.toast(level, text);
-        }
-        for local in open {
-            cx.open(
-                "editor",
-                Some(OpenRequest::File {
-                    uri: local.to_string_lossy().to_string(),
-                    line: None,
-                }),
-            );
-        }
+        self.hand_over(cx);
+        let refresh = std::mem::take(&mut self.shared.lock().refresh);
         if refresh {
             self.folders.forget();
             self.load_objects(s, None);
@@ -3442,6 +3492,43 @@ impl Tool for S3Tool {
         self.state.conn_id.as_ref().map(|id| format!("s3://{id}"))
     }
 
+    fn drop_hint(&self, item: &DragItem, services: &Services) -> Option<String> {
+        if !matches!(item, DragItem::Files(_)) {
+            return None;
+        }
+        self.drop_place().map(|(_, _, place)| {
+            services
+                .i18n
+                .t_args("drop-upload-hint", &[("place", &place)])
+        })
+    }
+
+    fn take_drop(&mut self, item: DragItem, cx: &mut ToolContext) {
+        let DragItem::Files(paths) = item else {
+            return;
+        };
+        if self.refuse_write(cx.services) {
+            return;
+        }
+        if let Some((bucket, prefix, place)) = self.drop_place() {
+            self.drop_ask.ask((bucket, prefix), place, paths);
+        }
+    }
+
+    fn drag_open(&mut self, id: &str, cx: &mut ToolContext) {
+        let found = match &self.shared.lock().objects {
+            Load::Ready((objects, ..)) => objects.iter().find(|o| o.key == id).cloned(),
+            _ => None,
+        };
+        if let Some(o) = found {
+            self.open_in_editor(cx.services, o);
+        }
+    }
+
+    fn background(&mut self, cx: &mut ToolContext) {
+        self.hand_over(cx);
+    }
+
     fn open(&mut self, item: OpenRequest, cx: &mut ToolContext) -> bool {
         match item {
             OpenRequest::Connection { id } => {
@@ -3566,6 +3653,50 @@ fn host_of(url: &str) -> String {
 /// the CR-0091 column tests; the height version is BUG-0051).
 fn fill_column(ui: &mut egui::Ui) {
     ui.set_min_width(ui.available_width().floor());
+}
+
+/// Upload the files under `folder` as `key/…`, keeping its shape. A store
+/// has no folders of its own, so an empty one is an error (`empty`), not a
+/// success that left nothing.
+async fn upload_folder(
+    client: Arc<dyn ObjectStore>,
+    h: hs_core::jobs::JobHandle,
+    bucket: String,
+    key: String,
+    folder: PathBuf,
+    empty: String,
+) -> Result<(), String> {
+    let files = tokio::task::spawn_blocking(move || sync::walk_local(&folder))
+        .await
+        .map_err(|e| e.to_string())?;
+    if files.is_empty() {
+        return Err(empty);
+    }
+    let total: u64 = files.iter().map(|f| f.size).sum();
+    let mut before = 0;
+    for f in files {
+        if h.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        let h2 = h.clone();
+        client
+            .upload_file(
+                &bucket,
+                &format!("{key}/{}", f.rel),
+                &f.path,
+                Arc::new(move |done, _| {
+                    h2.set_progress(Progress::Bytes {
+                        done: before + done,
+                        total: Some(total),
+                    })
+                }),
+                h.cancel_token(),
+            )
+            .await
+            .map_err(|e| format!("{}: {e}", f.rel))?;
+        before += f.size;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

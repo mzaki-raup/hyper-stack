@@ -9,7 +9,7 @@
 //! again only when something it is made from changes.
 
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hs_core::Services;
@@ -22,7 +22,7 @@ use hs_ui::theme::Theme;
 use hs_ui::tip::TipExt as _;
 
 use crate::EditorTool;
-use crate::runconfigs::{self, CURRENT_FILE, Config, Facts, Found};
+use crate::runconfigs::{self, CURRENT_FILE, Config, Facts, Found, SubBuild};
 use crate::toolwindows::Side;
 
 /// The state of one editor tab's run toolbar.
@@ -46,9 +46,19 @@ pub(crate) struct RunBar {
     pub(crate) debug_dialog: Option<crate::debugconfigs::Dialog>,
     /// The profiles the build's files name.
     pub found: Found,
+    /// The Java builds in the folders below the project's (FEAT-0230).
+    pub subs: Vec<SubBuild>,
     /// Bumped when the build's modules are read again.
     pub model_gen: u64,
     dialog: Option<Dialog>,
+}
+
+impl RunBar {
+    /// The build below the project's folder that `path` is in.
+    pub(crate) fn sub_of(&self, path: Option<&Path>) -> Option<&SubBuild> {
+        let path = path?;
+        self.subs.iter().find(|b| path.starts_with(&b.dir))
+    }
 }
 
 /// Edit Configurations: the saved list as it is being changed.
@@ -232,11 +242,17 @@ impl EditorTool {
         let st = s.settings.read();
         let mut out = Vec::new();
         let mut launches = Vec::new();
+        // The project the file is of: the build below that holds it, else
+        // the folder itself.
+        let (own_root, own_project) = match self.rb.sub_of(file.as_deref()) {
+            Some(b) => (Some(b.dir.as_path()), Some(&b.project)),
+            None => (root.as_deref(), project.as_ref()),
+        };
         if let Some(path) = &file
             && let Some((cwd, command)) =
-                crate::run_plan_with(path, root.as_deref(), project.as_ref(), &st.editor)
+                crate::run_plan_with(path, own_root, own_project, &st.editor)
             // A file the project owns runs as the project, below.
-            && !(project.is_some() && root.as_deref() == Some(cwd.as_path()))
+            && !(own_project.is_some() && own_root == Some(cwd.as_path()))
         {
             out.push(Config {
                 id: CURRENT_FILE.into(),
@@ -254,11 +270,11 @@ impl EditorTool {
         }
         if let Some(r) = &root {
             if let Some(e) = &entry {
-                out.extend(
-                    e.configs
-                        .iter()
-                        .map(|c| runconfigs::from_saved(r, project.as_ref(), c)),
-                );
+                out.extend(e.configs.iter().map(|c| {
+                    let sub = self.rb.sub_of(Some(&r.join(c.folder.trim())));
+                    let of = sub.map(|b| &b.project).or(project.as_ref());
+                    runconfigs::from_saved(r, of, c)
+                }));
             }
             let order = entry
                 .as_ref()
@@ -269,13 +285,13 @@ impl EditorTool {
                 .map(|e| e.debug_order.clone())
                 .unwrap_or_default();
             let first_generated = out.len();
+            let run = entry.map(|e| e.run).unwrap_or_default();
             if let Some(p) = &project {
                 let model = self
                     .tw
                     .model()
                     .filter(|m| m.root.dir == *r)
                     .map(|m| m.as_ref());
-                let run = entry.map(|e| e.run).unwrap_or_default();
                 out.extend(runconfigs::generated(
                     r,
                     p,
@@ -284,6 +300,10 @@ impl EditorTool {
                     &st.editor,
                     &run,
                 ));
+            }
+            let several = self.rb.subs.len() > 1;
+            for b in &self.rb.subs {
+                out.extend(runconfigs::generated_sub(r, b, several, &st.editor, &run));
             }
             // A folder that is no project still debugs the file in front.
             let model = self
@@ -304,6 +324,9 @@ impl EditorTool {
                 .into_iter()
                 .map(|(_, launch)| launch),
             );
+            for b in &self.rb.subs {
+                launches.extend(runconfigs::generated_sub_debug(r, b, several));
+            }
             // The order the user dragged them into (FEAT-0196).
             runconfigs::in_order(&mut out[first_generated..], &order);
             crate::debugconfigs::in_order(&mut launches, &debug_order);
@@ -361,12 +384,13 @@ impl EditorTool {
         let selected = self.selected_config(s);
         let mut pick: Option<String> = None;
         let mut edit = false;
-        let grouped = self.project().is_some_and(|p| {
-            matches!(
-                p.kind,
-                crate::project::Kind::Maven | crate::project::Kind::Gradle
-            )
-        });
+        let grouped = !self.rb.subs.is_empty()
+            || self.project().is_some_and(|p| {
+                matches!(
+                    p.kind,
+                    crate::project::Kind::Maven | crate::project::Kind::Gradle
+                )
+            });
         if let Some(sel) = &selected {
             // A dropdown never moves to the next row of a wrapping
             // toolbar on its own; its caption does, and takes it along.
@@ -465,7 +489,7 @@ impl EditorTool {
         }
         // Build, for a folder that is a project: the command says which
         // build tool was found. Owner's requirement, 2026-10-17.
-        if let Some(p) = self.project() {
+        if let Some((_, p)) = self.build_target() {
             let cmd = crate::project::build_command(&p, &s.settings.read().editor);
             if hs_ui::toolbar::btn(ui, &theme, ph::HAMMER, &s.t("editor-build"))
                 .tip(s.i18n.t_args(
@@ -520,15 +544,14 @@ impl EditorTool {
             .tw
             .model()
             .filter(|m| m.root.dir == root)
-            .map(|m| {
-                m.modules()
-                    .into_iter()
-                    .filter_map(|module| module.dir.strip_prefix(&root).ok())
-                    .map(|p| p.to_string_lossy().replace('\\', "/"))
-                    .filter(|p| !p.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default();
+            .map(|m| m.as_ref())
+            .into_iter()
+            .chain(self.rb.subs.iter().map(|b| &b.model))
+            .flat_map(|m| m.modules())
+            .filter_map(|module| module.dir.strip_prefix(&root).ok())
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .filter(|p| !p.is_empty())
+            .collect();
         let mut generated: Vec<Config> = self
             .configs(s)
             .iter()

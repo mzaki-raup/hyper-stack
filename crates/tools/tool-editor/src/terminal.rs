@@ -44,6 +44,80 @@ pub fn pick_profile<'a>(
         .or_else(|| profiles.first())
 }
 
+/// `command` as PowerShell has to be given it to mean what it means to
+/// `cmd` and `sh`, which is how every command here is written (BUG-0195):
+///
+/// - a script of the folder itself (`mvnw.cmd`) is not looked for there
+///   without `.\`;
+/// - a quoted program is a string until `&` calls it;
+/// - `-Dexec.mainClass=x` is split at the dot and `-Pa,b` does not parse,
+///   unless they are quoted.
+///
+/// A word the user quoted, or that uses PowerShell's own syntax, is left
+/// as it is.
+fn for_powershell(command: &str, cwd: &Path) -> String {
+    let mut out = String::with_capacity(command.len() + 8);
+    // The next word is a program, not an argument.
+    let mut program = true;
+    let mut rest = command;
+    while !rest.is_empty() {
+        let blank = rest.len() - rest.trim_start().len();
+        out.push_str(&rest[..blank]);
+        rest = &rest[blank..];
+        // To the next blank that is not inside quotes.
+        let mut quote = None;
+        let end = rest
+            .find(|c: char| {
+                match quote {
+                    Some(q) if c == q => quote = None,
+                    None if c == '"' || c == '\'' => quote = Some(c),
+                    _ => {}
+                }
+                quote.is_none() && c.is_whitespace()
+            })
+            .unwrap_or(rest.len());
+        let word = &rest[..end];
+        rest = &rest[end..];
+        if matches!(word, "&&" | "||" | "|" | ";") {
+            program = true;
+            out.push_str(word);
+            continue;
+        }
+        if program && word.starts_with('"') {
+            out.push_str("& ");
+        } else if program && is_script_of(cwd, word) {
+            out.push_str(".\\");
+        }
+        let split = word.starts_with('-') && word.contains(['.', ',']);
+        if split && !word.contains(['"', '\'', '$', '`', '(', '{', ';', '|']) {
+            out.push_str(&format!("\"{word}\""));
+        } else {
+            out.push_str(word);
+        }
+        program = false;
+    }
+    out
+}
+
+/// Whether `word` names a script or a program that is in `cwd` itself,
+/// with its extension or, for a script, without.
+fn is_script_of(cwd: &Path, word: &str) -> bool {
+    if word.is_empty() || word.contains(['/', '\\', '"', '\'']) {
+        return false;
+    }
+    let lower = word.to_ascii_lowercase();
+    let named = [".cmd", ".bat", ".exe", ".ps1"]
+        .iter()
+        .any(|x| lower.ends_with(x));
+    if named {
+        cwd.join(word).is_file()
+    } else {
+        ["cmd", "bat"]
+            .iter()
+            .any(|x| cwd.join(format!("{word}.{x}")).is_file())
+    }
+}
+
 /// One shell in the panel.
 struct Shell {
     session: Session,
@@ -242,6 +316,9 @@ impl TerminalPanel {
                     continue;
                 };
                 let ask = &mut self.asks[i];
+                if matches!(profile.id.as_str(), "pwsh" | "powershell") {
+                    ask.pending = ask.pending.take().map(|c| for_powershell(&c, &ask.cwd));
+                }
                 profile.env.extend(ask.env.iter().cloned());
                 let waker = s.runtime.waker();
                 let waker: Arc<dyn Fn() + Send + Sync> = Arc::new(move || waker.request_repaint());
@@ -463,6 +540,65 @@ mod tests {
 
     fn p(id: &str) -> ShellProfile {
         ShellProfile::new(id, id, "", format!("{id}.exe"), &[])
+    }
+
+    /// BUG-0195: what the run configurations write, as PowerShell needs it.
+    #[test]
+    fn a_command_is_written_for_powershell() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("mvnw.cmd"), "").unwrap();
+        std::fs::write(tmp.path().join("gradlew.bat"), "").unwrap();
+        let ps = |c: &str| for_powershell(c, tmp.path());
+        assert_eq!(
+            ps("mvnw.cmd -q -f web/pom.xml compile exec:java -Dexec.mainClass=shop.App"),
+            ".\\mvnw.cmd -q -f web/pom.xml compile exec:java \"-Dexec.mainClass=shop.App\""
+        );
+        assert_eq!(ps("gradlew :web:run"), ".\\gradlew :web:run");
+        assert_eq!(
+            ps("mvn package -DskipTests -Pdev,qa"),
+            "mvn package -DskipTests \"-Pdev,qa\""
+        );
+        assert_eq!(
+            ps("\"C:/Program Files/mvn/mvn.cmd\" package"),
+            "& \"C:/Program Files/mvn/mvn.cmd\" package"
+        );
+        // A second command of the line is a command too.
+        assert_eq!(
+            ps("rustc \"a b.rs\" -o \"a b.exe\" && \"a b.exe\""),
+            "rustc \"a b.rs\" -o \"a b.exe\" && & \"a b.exe\""
+        );
+        // Written for PowerShell already, or nothing to do.
+        for same in [
+            ".\\mvnw.cmd \"-Dserver.port=9090\"",
+            "& \"C:/x y/mvn\" -Dname=\"a.b\"",
+            "mvn -Dhome=$HOME.x",
+            "npm run dev",
+            "",
+        ] {
+            assert_eq!(ps(same), same);
+        }
+    }
+
+    /// The same through a real PowerShell, where there is one: the program
+    /// gets the arguments as they were written.
+    #[cfg(windows)]
+    #[test]
+    fn powershell_hands_the_arguments_over_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("mvnw.cmd"), "@echo got %*\r\n").unwrap();
+        let command = for_powershell(
+            "mvnw.cmd exec:java -Dexec.mainClass=shop.App -DskipTests",
+            tmp.path(),
+        );
+        let out = hs_core::paths::background_command("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &command])
+            .current_dir(tmp.path())
+            .output()
+            .expect("Windows PowerShell is part of Windows");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "got exec:java -Dexec.mainClass=shop.App -DskipTests"
+        );
     }
 
     #[test]

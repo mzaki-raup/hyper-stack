@@ -252,7 +252,7 @@ store that already exists.
 | Git: log graph, blame, merge/rebase/cherry-pick, conflicts | Completed | The Git activity, 2026-10-29/30 (phases 2 and 3 in the Git activity section) |
 | SSH: port-forward UI, broadcast, server monitor | Completed | Depth programme phase E, 2026-10-30 |
 | S3: metadata/tags/versions, sync, policy viewer | Completed | Depth programme phase F, 2026-10-30 |
-| Shell: drag and drop, global search, installed mode | Pending | Drag and drop and global search filed 2026-12-26 as task batch v0.28.0 (FEAT-0222 to FEAT-0224). Installed mode is not wanted: the app stays portable (owner, 2026-12-26: "Remain Portable, not need install mode") |
+| Shell: drag and drop, global search, installed mode | In-Progress | Drag and drop and global search filed 2026-12-26 as task batch v0.28.0 (FEAT-0222 to FEAT-0224). Installed mode is not wanted: the app stays portable (owner, 2026-12-26: "Remain Portable, not need install mode") |
 | Delivery: Linux x64 via `cargo-zigbuild`, beta channel, mirror source | Pending | On hold (owner, 2026-12-26: "For linux and MacOS release, hold on first") |
 | Devtools: network tools, process viewer, snippets, `.env` editor, scratchpad | Completed | Network Check, Listening Ports, Snippets and the .env editor as depth programme phase G (2026-10-30); the scratchpad is its own activity |
 
@@ -862,9 +862,11 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Shell: files dropped on the window (FEAT-0222) | Pending | |
-| Shell: dragging between tools (FEAT-0223) | Pending | |
-| Shell: Search Everywhere finds saved items of every tool (FEAT-0224) | Pending | |
+| Editor: projects in subfolders, with Java's run configurations (FEAT-0230) | Completed | The owner, 2026-12-28 |
+| Editor: Run and Build in PowerShell (BUG-0195) | Completed | Wrappers, `-Dexec.mainClass`, several profiles, a program path with spaces |
+| Shell: files dropped on the window (FEAT-0222) | In-Progress | Built and tested; a real drag from the file manager is still to be tried |
+| Shell: dragging between tools (FEAT-0223) | In-Progress | Built and tested; the drags are still to be tried by hand in the app |
+| Shell: Search Everywhere finds saved items of every tool (FEAT-0224) | Completed | Queries, requests, notes, snippets and log sources, seen in the app with their tools closed |
 
 ### v0.29.0 — API reach (`batch/v0.29.0`)
 

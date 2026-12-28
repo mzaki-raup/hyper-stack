@@ -16,6 +16,9 @@ mod credentials;
 #[cfg(test)]
 mod db_tests;
 mod dock;
+mod drops;
+#[cfg(test)]
+mod drops_tests;
 #[cfg(test)]
 mod editor_tests;
 #[cfg(test)]
@@ -27,6 +30,9 @@ mod launcher;
 mod logs_tests;
 #[cfg(test)]
 mod nosql_tests;
+mod saved;
+#[cfg(test)]
+mod saved_tests;
 mod saver;
 mod self_test;
 mod settings_ai;

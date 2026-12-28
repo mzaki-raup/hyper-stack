@@ -53,6 +53,8 @@ pub enum Mark {
     /// A module, with its name when that differs from the folder's.
     Module(Option<String>),
     Root(RootKind),
+    /// A project in a folder of its own, by its language's id (FEAT-0230).
+    Project(&'static str),
 }
 
 /// A build and its modules, the root first.

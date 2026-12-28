@@ -11,20 +11,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Editor: Rust, Java, JavaScript, TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML, CSS and Bash are coloured from a syntax tree (tree-sitter): calls, types, fields and keys are told apart, `.tsx` has a grammar of its own, and scripts and styles in HTML have their own colours; a large file is parsed beside the frames. The app is about 20 MB larger (FEAT-0216)
-- Editor: **folding**. An arrow beside the line number, or Fold, Unfold, Fold All and Unfold All (Ctrl+Shift+[ and ], Ctrl+Alt+[ and ]), hides a function, a block, an object or a tag, and in a file without a syntax tree the deeper indented lines. A search hit or a go-to inside opens the fold, and the folds come back with the tab (FEAT-0217)
-- Editor: a **minimap** at the right edge shows the file in small, in the text's colours, with the part in sight marked; click or drag in it to scroll. On by default: Settings → Editor → Show Minimap, or Alt+Shift+M (FEAT-0218)
-- Editor: **snippets** with tab stops. A language server's snippet goes in with its places to fill in, where it was plain text before: Tab goes to the next one, Shift+Tab back, a name used in several places is typed once, Escape ends it. Your own are made in Settings → Editor → Snippets, for one language each, and are offered in completion, with a server or without (FEAT-0219)
-- Editor: a **formatter command per language** (rustfmt, prettier, black, gofmt, sqlfluff and others, or your own) in Settings → Editor → Formatters, off until you switch it on. Format Document uses it before the language server, changes only the lines that differ, and shows its errors in Problems. **Format on Save**, off by default, does the same before a save (FEAT-0220)
-- Editor: Format Document on a JSON file asks its language server first, when there is one; the built-in layout is for JSON without a server (FEAT-0220)
-- Settings → Editor: the Install buttons of the language servers and debug adapters sit on their row's middle line (FEAT-0220)
-- Editor and Git: a **three-way merge editor** for a conflicted file, in the place of the block-by-block picker: ours, base and theirs over a result you can edit. Changes of one side are already in; each conflict takes Ours, Theirs, Both, Base or your own text, stepped through by key. Save keeps Git's markers for what is still open; Save and Mark Resolved stages the file (FEAT-0221)
-- Git: a conflict where one side deleted the file can be resolved: keep it or delete it. Keep Ours and Keep Theirs failed on such a file (FEAT-0221)
-- Editor: the rule under a diff's, the history's or a conflict's header no longer runs through the commit box of the Source Control column beside it (BUG-0192)
+- (nothing yet)
 
-### Security
+## 0.189.0 — 2026-12-28
 
-- List RUSTSEC-2026-0724 (zbus, a denial of service) in `deny.toml` with its reason: only the Linux accessibility bridge uses it, no Windows build contains it, and accesskit does not take the fixed version yet. To be checked again before a Linux release
+### Added
+
+- Resolve a conflict in a three-way merge editor (990081e6)
+- Format with a command per language, and on save (32dbdeef)
+- Fill in snippets stop by stop (c22b977e)
+- Show the file in small at the editor's edge (b0857a91)
+- Fold functions, blocks and indented lines (e793d354)
+- Highlight thirteen languages from a syntax tree (ef4aa4ee)
+
+### Fixed
+
+- Keep a header's rule out of the column beside it (38171634)
 
 ## 0.188.0 — 2026-12-27
 

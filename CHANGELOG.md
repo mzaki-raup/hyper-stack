@@ -22,6 +22,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Git: a conflict where one side deleted the file can be resolved: keep it or delete it. Keep Ours and Keep Theirs failed on such a file (FEAT-0221)
 - Editor: the rule under a diff's, the history's or a conflict's header no longer runs through the commit box of the Source Control column beside it (BUG-0192)
 
+### Security
+
+- List RUSTSEC-2026-0724 (zbus, a denial of service) in `deny.toml` with its reason: only the Linux accessibility bridge uses it, no Windows build contains it, and accesskit does not take the fixed version yet. To be checked again before a Linux release
+
 ## 0.188.0 — 2026-12-27
 
 ### Added

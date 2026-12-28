@@ -35,6 +35,15 @@ ignore = [
   { id = "RUSTSEC-2026-0370", reason = "zvariant folded into zbus 6.0; transitive via accesskit_unix/atspi" },
   { id = "RUSTSEC-2026-0371", reason = "zbus_names folded into zbus 6.0; transitive via accesskit_unix/atspi" },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive folded into zbus 6.0; transitive via accesskit_unix/atspi" },
+  # zbus before 6.9.0 stops reading from D-Bus at a header field it does not
+  # know: a denial of service by another local user. This one is a
+  # vulnerability, not a notice. It reaches us only through accesskit_unix ->
+  # atspi, the **Linux** accessibility bridge; no Windows build contains it.
+  # No version we can take has the fix: accesskit_unix 0.24.2, the newest on
+  # 2026-12-28, still requires zbus 5. Accepted by the owner on 2026-12-28
+  # while Linux releases are on hold. Check it again **before a Linux build
+  # is released**, and on the next egui/accesskit upgrade.
+  { id = "RUSTSEC-2026-0724", reason = "zbus 5 denial of service, Linux only via accesskit_unix/atspi; fixed in zbus 6.9.0, which accesskit does not take yet" },
   # rustybuzz is declared unmaintained upstream. It reaches us through
   # usvg -> resvg: egui_extras' SVG preview and hs-diagram's PNG export. No
   # fixed version exists; the renderer processes local SVG only, never remote

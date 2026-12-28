@@ -14,8 +14,15 @@ mod cookies_tab;
 pub mod env_export;
 mod gql_tab;
 pub mod graphql;
+pub mod grpc;
+mod grpc_tab;
+#[cfg(feature = "testserver")]
+pub mod grpc_testserver;
 pub mod importers;
+pub mod mock;
+mod mock_tab;
 pub mod model;
+pub mod openapi_export;
 pub(crate) mod plan;
 pub mod postman;
 pub mod runner;
@@ -119,6 +126,15 @@ struct State {
     /// What this tab shows: a request (the default), a package library
     /// editor, or a collection's management page.
     mode: TabMode,
+    /// The port of this tab's mock server, once it is not the usual one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mock_port: Option<u16>,
+}
+
+impl State {
+    fn mock_port(&self) -> u16 {
+        self.mock_port.unwrap_or(mock::DEFAULT_PORT)
+    }
 }
 
 /// Where a background text fetch lands (a library's URL import).
@@ -130,8 +146,15 @@ pub(crate) type FetchSlot = Arc<Mutex<Option<Result<String, String>>>>;
 pub(crate) enum ApiAsk {
     /// Where to write this collection's Postman export.
     Export(String),
+    /// Where to write this collection, or its folder, as OpenAPI.
+    ExportOpenApi {
+        collection: String,
+        folder: Option<String>,
+    },
     /// A collection file to import.
     Import,
+    /// An OpenAPI file to serve.
+    MockFile,
     /// A run's data file.
     RunData,
     /// Where to write a run's report as a page.
@@ -151,7 +174,13 @@ pub(crate) type ImportSlot = Arc<Mutex<Option<ImportDone>>>;
 /// A library file being read off the UI thread: its path and text, or why
 /// not (BUG-0164).
 pub(crate) type LibraryRead = hs_core::runtime::Offload<Result<(PathBuf, String), String>>;
-pub(crate) type ExportSlot = Arc<Mutex<Option<Result<PathBuf, String>>>>;
+/// A file written, and what of the collection it could not hold as it is.
+pub(crate) struct Exported {
+    path: PathBuf,
+    left_out: usize,
+    merged: usize,
+}
+pub(crate) type ExportSlot = Arc<Mutex<Option<Result<Exported, String>>>>;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -167,6 +196,8 @@ pub(crate) enum TabMode {
     },
     /// The cookie jar's manager.
     Cookies,
+    /// The mock server of a collection or an OpenAPI file.
+    Mock(mock_tab::MockSource),
 }
 
 /// The outcome of a send: the exchange or the error, plus what the scripts
@@ -229,8 +260,10 @@ pub struct ApiTool {
     /// A collection or environment import being read and parsed off the UI
     /// thread; `poll` applies it.
     pub(crate) import_pending: Option<ImportSlot>,
-    /// A Postman export being written off the UI thread.
+    /// An export being written off the UI thread.
     pub(crate) export_pending: Option<ExportSlot>,
+    /// The saved example open under the Examples table.
+    pub(crate) example_open: usize,
     /// The file dialog asked for and what it was for; `poll` takes the
     /// answer (BUG-0098).
     pub(crate) file_ask: hs_core::file_dialog::FileAsk<ApiAsk>,
@@ -242,6 +275,8 @@ pub struct ApiTool {
     pub(crate) ws: ws_tab::WsView,
     /// The Body tab's schema explorer.
     pub(crate) gql: gql_tab::GqlView,
+    /// A gRPC request's services (FEAT-0227).
+    pub(crate) grpc: grpc_tab::GrpcView,
     pub(crate) body_view: ui::BodyEditor,
     /// A dropped body that waits for the question, because the request has
     /// one already (FEAT-0223).
@@ -279,6 +314,8 @@ pub struct ApiTool {
     /// A Runner tab's options, run and results.
     pub(crate) runner: runner_tab::RunnerView,
     pub(crate) cookies: cookies_tab::CookiesView,
+    /// A Mock tab's routes, server and log.
+    pub(crate) mock: mock_tab::MockView,
 }
 
 /// Cheap fingerprint of everything the assistant context is built from.
@@ -358,6 +395,7 @@ impl ApiTool {
             library_reading: None,
             import_pending: None,
             export_pending: None,
+            example_open: 0,
             file_ask: Default::default(),
             api_dir,
             filter: String::new(),
@@ -365,6 +403,7 @@ impl ApiTool {
             last: None,
             ws: Default::default(),
             gql: Default::default(),
+            grpc: Default::default(),
             body_view: ui::BodyEditor::new(s),
             body_drop: None,
             resp_view: ui::ResponseView::new(s),
@@ -386,6 +425,7 @@ impl ApiTool {
             manage_page: ui::ManagePage::General,
             runner: Default::default(),
             cookies: Default::default(),
+            mock: Default::default(),
             state,
         };
         // Reopen the saved request, else the draft.
@@ -424,6 +464,7 @@ impl ApiTool {
         self.libraries = PackageLibrary::load_all(&self.libraries_dir());
         self.refresh_globals();
         self.history = model::load_history(&self.api_dir.join("history.jsonl"), 200);
+        self.mock.fresh.set(false);
     }
 
     pub(crate) fn save_library(&self, id: &str, cx: &mut ToolContext) {
@@ -598,6 +639,17 @@ impl ApiTool {
             ))
     }
 
+    /// Whether Send makes a gRPC call: as [`Self::is_ws`].
+    fn is_grpc(&self, s: &Services, scopes: &Scopes) -> bool {
+        self.request.method == model::GRPC
+            || grpc::is_grpc(&plan::resolve(
+                s,
+                scopes,
+                &self.request.url,
+                &mut Vec::new(),
+            ))
+    }
+
     /// Write every collection's place back, after a drag has moved one.
     pub(crate) fn save_order(&mut self, cx: &mut ToolContext) {
         let dir = self.collections_dir();
@@ -626,6 +678,7 @@ impl ApiTool {
     /// opened, so a request written from one tab was invisible in another
     /// until the workspace was switched. Owner's report, 2026-10-17.
     pub(crate) fn announce(&self, cx: &mut ToolContext) {
+        self.mock.fresh.set(false);
         cx.services.events.publish(hs_core::events::Event::Custom {
             topic: COLLECTIONS_CHANGED.into(),
             // The tab that wrote them already has them; the payload lets it
@@ -827,6 +880,16 @@ impl ApiTool {
         }
     }
 
+    /// The collection this tab is about, whatever the tab shows.
+    fn current_collection(&self) -> Option<String> {
+        match &self.state.mode {
+            TabMode::Manage(c)
+            | TabMode::Runner { collection: c, .. }
+            | TabMode::Mock(mock_tab::MockSource::Collection(c)) => Some(c.clone()),
+            _ => self.state.collection.clone(),
+        }
+    }
+
     /// Ask where to put the export, then serialise and write it off the UI
     /// thread; `poll` reports the outcome.
     pub(crate) fn export_postman(&mut self, collection: &str) {
@@ -852,17 +915,95 @@ impl ApiTool {
             return;
         };
         let c = c.clone();
+        self.write_export(cx, move || {
+            std::fs::write(&path, postman::export_collection(&c)).map_err(|e| e.to_string())?;
+            Ok(Exported {
+                path,
+                left_out: 0,
+                merged: 0,
+            })
+        });
+    }
+
+    /// The collection's OpenAPI export, or one folder's: ask where to.
+    pub(crate) fn export_openapi(&mut self, collection: &str, folder: Option<&str>) {
+        let Some(c) = self.collections.iter().find(|c| c.id == collection) else {
+            return;
+        };
+        let title = folder.and_then(|f| c.folder_name(f)).unwrap_or(&c.name);
+        let name = format!("{}.openapi.yaml", hs_core::storage::slug(title));
+        let ask = ApiAsk::ExportOpenApi {
+            collection: collection.to_string(),
+            folder: folder.map(str::to_string),
+        };
+        self.file_ask.ask(ask, || {
+            hs_core::file_dialog::Dialog::new()
+                .set_file_name(name)
+                .add_filter("OpenAPI YAML", &["yaml", "yml"])
+                .add_filter("OpenAPI JSON", &["json"])
+                .save_file()
+        });
+    }
+
+    /// The OpenAPI export, once its place is picked.
+    fn export_openapi_to(
+        &mut self,
+        collection: &str,
+        folder: Option<String>,
+        path: PathBuf,
+        cx: &mut ToolContext,
+    ) {
+        let Some(c) = self.collections.iter().find(|c| c.id == collection) else {
+            return;
+        };
+        let c = c.clone();
+        self.write_export(cx, move || {
+            let e = openapi_export::export(&c, folder.as_deref());
+            std::fs::write(&path, e.text(&path)?).map_err(|e| e.to_string())?;
+            Ok(Exported {
+                path,
+                left_out: e.left_out,
+                merged: e.merged,
+            })
+        });
+    }
+
+    /// Keep the response on screen with the request (FEAT-0225); Save
+    /// writes it, as it does every other field.
+    pub(crate) fn save_example(&mut self, s: &Services) {
+        let answer = self.last.as_ref().and_then(|o| o.exchange.as_ref().ok());
+        let toast = match answer {
+            None => (ToastLevel::Info, "api-example-none"),
+            Some(ex) => {
+                let status = format!("{} {}", ex.status, ex.status_text);
+                let name = unique_example_name(status.trim(), &self.request.examples);
+                match model::Example::of(&name, ex.status, &ex.headers, &ex.body) {
+                    Some(e) => {
+                        self.example_open = self.request.examples.len();
+                        self.request.examples.push(e);
+                        self.set_req_tab(ui::EXAMPLES_TAB);
+                        (ToastLevel::Success, "api-example-saved")
+                    }
+                    None => (ToastLevel::Warning, "api-example-refused"),
+                }
+            }
+        };
+        self.copy_pending_toast = Some((toast.0, s.t(toast.1)));
+    }
+
+    /// Write an export off the UI thread; `poll` reports the outcome.
+    fn write_export(
+        &mut self,
+        cx: &mut ToolContext,
+        write: impl FnOnce() -> Result<Exported, String> + Send + 'static,
+    ) {
         let slot: ExportSlot = Arc::new(Mutex::new(None));
         let out = slot.clone();
         let waker = cx.services.runtime.waker();
         cx.services.runtime.spawn(async move {
-            let r = tokio::task::spawn_blocking(move || {
-                std::fs::write(&path, postman::export_collection(&c))
-                    .map(|()| path)
-                    .map_err(|e| e.to_string())
-            })
-            .await
-            .unwrap_or_else(|e| Err(e.to_string()));
+            let r = tokio::task::spawn_blocking(write)
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
             *out.lock() = Some(r);
             waker.request_repaint();
         });
@@ -927,6 +1068,10 @@ impl ApiTool {
         let mut scopes = self.scopes(s);
         if self.is_ws(s, &scopes) {
             self.ws_connect(s, &scopes);
+            return;
+        }
+        if self.is_grpc(s, &scopes) {
+            self.grpc_call(s, &scopes);
             return;
         }
         let mut logs = Vec::new();
@@ -1133,7 +1278,14 @@ impl ApiTool {
             Some((ApiAsk::Export(collection), path)) => {
                 self.export_postman_to(&collection, path, cx)
             }
+            Some((ApiAsk::ExportOpenApi { collection, folder }, path)) => {
+                self.export_openapi_to(&collection, folder, path, cx)
+            }
             Some((ApiAsk::Import, path)) => self.import_postman_file(&path, cx),
+            Some((ApiAsk::MockFile, path)) => {
+                self.mock.clear();
+                self.state.mode = TabMode::Mock(mock_tab::MockSource::File(path));
+            }
             Some((ApiAsk::RunData, path)) => self.runner.read_data(path, cx),
             Some((ApiAsk::RunReport, path)) => self.runner.export(path, cx),
             None => {}
@@ -1149,12 +1301,21 @@ impl ApiTool {
         if let Some(r) = exported {
             self.export_pending = None;
             match r {
-                Ok(path) => cx.toast(
-                    ToastLevel::Success,
-                    cx.services
-                        .i18n
-                        .t_args("api-exported", &[("path", &path.display().to_string())]),
-                ),
+                Ok(e) => {
+                    let i18n = &cx.services.i18n;
+                    let path = e.path.display().to_string();
+                    let mut text = i18n.t_args("api-exported", &[("path", &path)]);
+                    for (key, n) in [
+                        ("api-export-left-out", e.left_out),
+                        ("api-export-merged", e.merged),
+                    ] {
+                        if n > 0 {
+                            text.push(' ');
+                            text.push_str(&i18n.t_args(key, &[("n", &n.to_string())]));
+                        }
+                    }
+                    cx.toast(ToastLevel::Success, text)
+                }
                 Err(e) => cx.toast(ToastLevel::Error, e),
             }
         }
@@ -1349,6 +1510,7 @@ impl Tool for ApiTool {
                     .unwrap_or(Cow::Borrowed("Run Collection"));
             }
             TabMode::Cookies => return Cow::Borrowed("Cookies"),
+            TabMode::Mock(source) => return Cow::Owned(mock_tab::title(self, source)),
             TabMode::Request => {}
         }
         if self.request.name.is_empty() {
@@ -1388,6 +1550,7 @@ impl Tool for ApiTool {
             TabMode::Library(_) => Some(hs_ui::icons::ph::PACKAGE),
             TabMode::Runner { .. } => Some(hs_ui::icons::ph::PLAY),
             TabMode::Cookies => Some(hs_ui::icons::ph::COOKIE),
+            TabMode::Mock(_) => Some(mock_tab::ICON),
             TabMode::Request => None,
         }
     }
@@ -1444,6 +1607,10 @@ impl Tool for ApiTool {
             }
             TabMode::Cookies => {
                 cookies_tab::show(self, ui, cx, &theme);
+                return;
+            }
+            TabMode::Mock(source) => {
+                mock_tab::show(self, &source, ui, cx, &theme);
                 return;
             }
             TabMode::Request => {}
@@ -1618,6 +1785,10 @@ impl Tool for ApiTool {
             c("file.save", "API: Save Request", Some("file.save")),
             c("api.new", "API: New Request", None),
             c("api.new_ws", "API: New WebSocket Request", None),
+            c("api.new_grpc", "API: New gRPC Request", None),
+            c("api.grpc_services", "API: Load gRPC Services", None),
+            c("api.grpc_fill", "API: Fill gRPC Example Message", None),
+            c("api.grpc_cancel", "API: Cancel gRPC Call", None),
             c("api.ws_disconnect", "API: Disconnect WebSocket", None),
             c("api.sse_stop", "API: Stop Event Stream", None),
             c("api.fetch_schema", "API: Fetch GraphQL Schema", None),
@@ -1632,6 +1803,22 @@ impl Tool for ApiTool {
                 "api.run_collection",
                 "API: Run Collection",
                 Some("api.run_collection"),
+            ),
+            c(
+                "api.export_openapi",
+                "API: Export Collection as OpenAPI…",
+                Some("api.export_openapi"),
+            ),
+            c(
+                "api.save_example",
+                "API: Save Response as Example",
+                Some("api.save_example"),
+            ),
+            c("api.mock", "API: Mock Server", Some("api.mock")),
+            c(
+                "api.mock_toggle",
+                "API: Start or Stop the Mock Server",
+                Some("api.mock_toggle"),
             ),
             c("api.cookies", "API: Manage Cookies", None),
             c("api.ai", "AI: Toggle Assistant", None),
@@ -1656,6 +1843,30 @@ impl Tool for ApiTool {
                 self.new_request();
                 self.request.method = model::WS.into();
                 self.request.url = "wss://".into();
+                true
+            }
+            "api.new_grpc" => {
+                self.new_request();
+                self.request.method = model::GRPC.into();
+                self.request.url = "grpcs://".into();
+                true
+            }
+            "api.grpc_services" | "api.grpc_fill" if self.request.method != model::GRPC => {
+                cx.toast(ToastLevel::Info, cx.services.t("api-grpc-open-first"));
+                true
+            }
+            "api.grpc_services" => {
+                self.load_services(cx.services);
+                true
+            }
+            "api.grpc_fill" => {
+                self.grpc_fill(cx.services);
+                true
+            }
+            "api.grpc_cancel" => {
+                if self.ws.is_calling() {
+                    self.ws.disconnect();
+                }
                 true
             }
             "api.ws_disconnect" => {
@@ -1703,13 +1914,40 @@ impl Tool for ApiTool {
                 );
                 true
             }
-            "api.run_collection" => {
-                // The collection this tab is about, whatever the tab shows.
-                let collection = match &self.state.mode {
-                    TabMode::Manage(c) | TabMode::Runner { collection: c, .. } => Some(c.clone()),
-                    _ => self.state.collection.clone(),
+            "api.mock" => {
+                let source = match self.current_collection() {
+                    Some(c) => mock_tab::MockSource::Collection(c),
+                    None => mock_tab::MockSource::None,
                 };
-                match collection {
+                cx.open(
+                    "api",
+                    Some(OpenRequest::File {
+                        uri: source.uri(),
+                        line: None,
+                    }),
+                );
+                true
+            }
+            "api.mock_toggle" => {
+                match self.state.mode {
+                    TabMode::Mock(_) => mock_tab::toggle(self, cx),
+                    _ => cx.toast(ToastLevel::Info, cx.services.t("api-mock-open-first")),
+                }
+                true
+            }
+            "api.export_openapi" => {
+                match self.current_collection() {
+                    Some(c) => self.export_openapi(&c, None),
+                    None => cx.toast(ToastLevel::Info, cx.services.t("api-export-pick")),
+                }
+                true
+            }
+            "api.save_example" => {
+                self.save_example(cx.services);
+                true
+            }
+            "api.run_collection" => {
+                match self.current_collection() {
                     Some(c) => cx.open(
                         "api",
                         Some(OpenRequest::File {
@@ -1748,7 +1986,8 @@ impl Tool for ApiTool {
             TabMode::Library(id) => Some(library_item(id)),
             TabMode::Manage(cid) => Some(collection_item(cid)),
             TabMode::Runner { collection, .. } => Some(collection_item(collection)),
-            TabMode::Cookies => None,
+            TabMode::Mock(mock_tab::MockSource::Collection(c)) => Some(collection_item(c)),
+            TabMode::Cookies | TabMode::Mock(_) => None,
             TabMode::Request => match (&self.state.collection, &self.state.request_id) {
                 (Some(c), Some(r)) => Some(request_item(c, r)),
                 _ => None,
@@ -1764,6 +2003,7 @@ impl Tool for ApiTool {
                 return Some(run_uri(collection, folder.as_deref()));
             }
             TabMode::Cookies => return Some(COOKIES_URI.to_string()),
+            TabMode::Mock(source) => return Some(source.uri()),
             TabMode::Request => {}
         }
         match (&self.state.collection, &self.state.request_id) {
@@ -1814,6 +2054,11 @@ impl Tool for ApiTool {
                 // mistaken for a collection id.
                 if rest == "cookies" {
                     self.state.mode = TabMode::Cookies;
+                    return true;
+                }
+                if let Some(source) = mock_tab::MockSource::of(rest) {
+                    self.mock.clear();
+                    self.state.mode = TabMode::Mock(source);
                     return true;
                 }
                 if let Some(id) = rest.strip_prefix("library/") {
@@ -1910,6 +2155,7 @@ impl Tool for ApiTool {
             req_tab: self.state.req_tab,
             resp_tab: self.state.resp_tab,
             mode: TabMode::Request,
+            mock_port: None,
         };
         serde_json::to_value(st).unwrap_or(serde_json::Value::Null)
     }
@@ -1934,6 +2180,7 @@ impl Tool for ApiTool {
                 // Only the collections: the request being edited in this
                 // tab is this tab's business and must not be replaced.
                 self.collections = Collection::load_all(&self.collections_dir());
+                self.mock.fresh.set(false);
                 // And the package libraries, or a library made or renamed in
                 // another tab is missing from this tab's sidebar (BUG-0113).
                 let editing = match &self.state.mode {
@@ -2023,10 +2270,12 @@ impl ApiTool {
             .active_env()
             .filter(|e| e.protected)
             .map(|e| e.name.clone());
-        // Anything can be sent over an open WebSocket, so opening one asks.
+        // Anything can be sent over an open WebSocket, so opening one asks;
+        // and a gRPC method does not say whether it writes.
         if let Some(env) = protected
             && (!matches!(self.request.method.as_str(), "GET" | "HEAD" | "OPTIONS")
-                || self.is_ws(cx.services, &self.scopes(cx.services)))
+                || self.is_ws(cx.services, &self.scopes(cx.services))
+                || self.is_grpc(cx.services, &self.scopes(cx.services)))
         {
             self.confirm_send = Some(env);
             return;
@@ -2096,6 +2345,17 @@ fn request_item(c: &str, r: &str) -> String {
 /// The saved-item key of a package library's tab.
 fn library_item(id: &str) -> String {
     format!("api://library/{id}")
+}
+
+/// `200 OK`, then `200 OK 2`: the export's examples go by their names.
+fn unique_example_name(name: &str, taken: &[model::Example]) -> String {
+    let mut out = name.to_string();
+    let mut n = 2;
+    while taken.iter().any(|e| e.name == out) {
+        out = format!("{name} {n}");
+        n += 1;
+    }
+    out
 }
 
 #[cfg(test)]

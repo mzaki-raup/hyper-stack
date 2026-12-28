@@ -56,6 +56,9 @@ pub struct ClientSpec {
     /// HTTP/1.1 only, for a WebSocket: its upgrade is not in HTTP/2, which
     /// a TLS server would otherwise be asked for.
     pub http1: bool,
+    /// HTTP/2 only, for gRPC: spoken from the first byte to a plain
+    /// server, which has no other way to be asked for it.
+    pub http2: bool,
 }
 
 /// Why a client could not be made. [`ClientError::key`] and
@@ -210,6 +213,11 @@ fn build(spec: &ClientSpec) -> Result<reqwest::Client, ClientError> {
     if spec.http1 {
         builder = builder.http1_only();
     }
+    if spec.http2 {
+        // A stream may say nothing for hours.
+        let long = std::time::Duration::from_secs(365 * 24 * 3600);
+        builder = builder.http2_prior_knowledge().read_timeout(long);
+    }
     match proxy_of(&spec.proxy)? {
         Some(proxy) => builder = builder.proxy(proxy),
         None if spec.proxy == ProxySpec::None => builder = builder.no_proxy(),
@@ -261,6 +269,7 @@ mod tests {
             cookies: None,
             tls: None,
             http1: false,
+            http2: false,
         }
     }
 

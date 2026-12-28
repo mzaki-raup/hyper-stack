@@ -261,7 +261,7 @@ store that already exists.
 | Item | State | Notes |
 |---|---|---|
 | Kubernetes | Completed | In the Container activity, 2026-10-24: contexts, namespaces, workloads, pod logs/exec/port-forward, describe, apply with a dry-run diff |
-| gRPC, mock server, OpenAPI export | Pending | Filed 2026-12-26 as task batch v0.29.0 (FEAT-0225 to FEAT-0227) |
+| gRPC, mock server, OpenAPI export | Completed | Task batch v0.29.0, 2026-12-28: OpenAPI export (FEAT-0225), the mock server (FEAT-0226) and gRPC (FEAT-0227: reflection and proto files, unary and server-streaming calls; client and two-way streaming are not built) |
 | SQL: ER diagram, DDL, schema/data compare, ClickHouse/DuckDB | Completed | ER diagram, DDL and the compares in phase H (2026-10-31); ClickHouse and DuckDB with FEAT-0068 (2026-11-01), verified by `tests/engines.rs` and on screen |
 | NoSQL: Cassandra/ScyllaDB | Completed | Depth phase I (FEAT-0172 to FEAT-0174), 2026-12-04: the connection, keyspaces → tables → rows with paging by state and reviewed writes, the CQL console; Cassandra 5.0.9 on the bench; ScyllaDB untested (none on the bench); Address Translation for nodes advertised at an address this machine cannot reach (FEAT-0175, seen on screen); the gate green, released in v0.163.0 and v0.164.0; the on-screen check finished 2026-12-18 (FEAT-0173, FEAT-0174 Completed). ScyllaDB 6.2.3 tried 2026-12-23 (phase I row) |
 | Forge integration (GitHub/GitLab/Forgejo) | Completed | Project listing, clone and avatars done (Git activity phase 4, 2026-10-29); a tab per host with its repositories, the Files view, shallow clones and clone into a picked folder (FEAT-0100 to FEAT-0102, CR-0053, 2026-11-05); PRs, issues and CI status built 2026-12-03 (depth phase J, FEAT-0162 to FEAT-0166), the gate green, released in v0.161.0; the on-screen checks were seen in the 2026-12-18 and 2026-12-19 rounds, and every item is Completed (2026-12-20) |
@@ -833,7 +833,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 |---|---|---|
 | NoSQL: create and drop an index (FEAT-0207) | Completed | MongoDB, CouchDB and Cassandra; Qdrant's stay read-only |
 | NoSQL: a MongoDB error is the server's sentence (BUG-0187) | Completed | Found by FEAT-0207 |
-| NoSQL: Qdrant's Next Page is always empty (BUG-0188) | In-Progress | Fixed against a mocked scroll; no Qdrant server here to see it in the app |
+| NoSQL: Qdrant's Next Page is always empty (BUG-0188) | Completed | Fixed against a mocked scroll; seen in the app on Qdrant 1.18.3, 2026-12-28 |
 | Explain's Ctrl+Shift+X never fires (BUG-0189) | In-Progress | Database and NoSQL: Ctrl+Shift+Q |
 | NoSQL: Explain, with the plan as a tree (FEAT-0208) | Completed | MongoDB and CouchDB; Cassandra and Qdrant have no such answer |
 | NoSQL: schema inference from a sample (FEAT-0209) | Completed | Every store; at random on MongoDB |
@@ -872,7 +872,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| API: export a collection as OpenAPI 3 (FEAT-0225) | Pending | |
+| API: export a collection as OpenAPI 3 (FEAT-0225) | Completed | With saved examples; exported both ways and read back in the app |
 | API: the mock server (FEAT-0226) | Pending | |
 | API: gRPC (FEAT-0227) | Pending | |
 

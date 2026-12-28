@@ -37,6 +37,15 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-28: saved examples (FEAT-0225, batch v0.29.0)
+
+- `api-examples.png` - the debug build on a scratch `--data-dir`: a request
+  to a small local server, its response kept twice with Save as Example,
+  the Examples tab in front.
+- `api-mock.png` - new (FEAT-0226): the Mock tab serving that collection,
+  its Requests view after four calls, one of them with a token in the
+  query.
+
 ## 2026-12-27: folding, the minimap, snippets, formatters and the merge editor (FEAT-0217 to FEAT-0221, batch v0.27.0)
 
 - `editor-formatters.png` - new: Settings → Editor → Formatters with two
@@ -1302,3 +1311,10 @@ stopped when these were taken).
 1736x900, quantised with `magick -colors 256 -depth 8`. The project is a
 sample made for the picture: a `flutter` folder with a `pubspec.yaml` and
 a `java` folder with a one-module Maven build.
+
+## 2026-12-28: a gRPC request (FEAT-0227)
+
+`api-grpc.png`, from the debug build of `batch/v0.29.0` on a scratch
+`--data-dir` at 1736x900, quantised with `magick -colors 256 -depth 8`.
+The server is the crate's own example (`grpc_server`, bench/README.md) on
+the loopback address; the order is its sample.

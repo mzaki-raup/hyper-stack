@@ -378,7 +378,7 @@ impl Environments {
         if let Some(v) = self.globals.get(name) {
             return Some(v.clone());
         }
-        builtin(name)
+        generated_value(name)
     }
 
     /// Substitute every `{{name}}` in `input`. Unresolved names are returned
@@ -500,7 +500,7 @@ impl AllowWritesAsk {
 
 /// `{{$uuid}}`, `{{$ulid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`,
 /// `{{$randomInt(min,max)}}`, `{{$env:NAME}}`.
-fn builtin(name: &str) -> Option<String> {
+pub fn generated_value(name: &str) -> Option<String> {
     let n = name.strip_prefix('$')?;
     if n == "uuid" {
         return Some(uuid_v4());

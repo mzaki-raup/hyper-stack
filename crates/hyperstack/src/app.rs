@@ -4276,6 +4276,10 @@ impl HyperStackApp {
                             loading_text(&s.i18n, &running)
                         )));
                     }
+                    if let Some(title) = s.jobs.serving() {
+                        ui.separator();
+                        ui.label(text(format!("{} {title}", hs_ui::icons::ph::HARD_DRIVES)));
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 12.0;
                         ui.label(muted(format!("v{}", s.version.version)));

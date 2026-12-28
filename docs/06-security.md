@@ -256,7 +256,8 @@ fresh each time the setting is switched on, and `--remote-allow-origins`
 is limited to the front end's own origin, but while it is on **any process
 running as this user can speak the DevTools protocol to the browser tabs**
 and read or drive what is in them. The setting is therefore off by
-default; nothing else in HyperStack opens a listening port.
+default. The other ports HyperStack opens are the ones the user asks for:
+SSH and Kubernetes port forwards, and the mock server (its addendum).
 
 ## Addendum (2026-10-17): the credentials table
 
@@ -411,3 +412,24 @@ built with it, for as long as the client is kept (sixteen at most,
 until the app closes). `TlsSpec`'s `Debug` leaves the passphrase out. A
 test sends through a server that demands a certificate and then searches
 every file of the data folder for the passphrase.
+
+## Addendum (2026-12-28): the mock server listens (FEAT-0226)
+
+The API Client's mock server (docs/tools/api-client.md §13) answers HTTP
+requests from saved examples while it is started. What bounds it:
+
+- It listens on 127.0.0.1. *Let Other Computers Connect* listens on every
+  address, only after a question that says there is no sign-in and no
+  encryption, and the choice is not kept.
+- It serves examples only: no file, no other route. Tokens were masked in
+  a JSON example when it was saved (FEAT-0225).
+- A template in an example is filled from the request and from generated
+  values. The workspace's variables, the vault and `{{$env:NAME}}` are
+  never read: an OpenAPI file someone else wrote must not be able to send
+  them out.
+- The log is in memory, without headers and bodies, and a secret's value
+  in a query is masked.
+- A body is read up to 10 MB, headers for at most 30 s, 256 connections at
+  once. No CORS header is sent, so a web page of another origin cannot
+  read an answer.
+- It ends with its tab, and does not start by itself with the app.

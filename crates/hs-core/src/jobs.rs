@@ -17,7 +17,13 @@ pub struct JobId(pub u64);
 pub enum Progress {
     Indeterminate,
     Fraction(f32),
-    Bytes { done: u64, total: Option<u64> },
+    Bytes {
+        done: u64,
+        total: Option<u64>,
+    },
+    /// Up until it is stopped (a mock server): it is not under way to an
+    /// end, so the status bar names it without calling it loading.
+    Serving,
 }
 
 impl Progress {
@@ -25,7 +31,7 @@ impl Progress {
     /// a known total. `None` for a job that cannot tell.
     pub fn percent(&self) -> Option<u8> {
         let part = match *self {
-            Self::Indeterminate => return None,
+            Self::Indeterminate | Self::Serving => return None,
             Self::Fraction(f) if f.is_finite() => f64::from(f),
             Self::Fraction(_) => return None,
             Self::Bytes { total: None, .. } | Self::Bytes { total: Some(0), .. } => return None,
@@ -203,7 +209,7 @@ impl Jobs {
         // is the newest.
         for job in jobs.iter().rev() {
             let info = job.info.lock();
-            if info.status != JobStatus::Running {
+            if info.status != JobStatus::Running || info.progress == Progress::Serving {
                 continue;
             }
             running += 1;
@@ -218,6 +224,16 @@ impl Jobs {
         front.map(|f| Running {
             others: running - 1,
             ..f
+        })
+    }
+
+    /// The title of the newest job that is up until it is stopped.
+    pub fn serving(&self) -> Option<String> {
+        let jobs = self.jobs.lock();
+        jobs.iter().rev().find_map(|j| {
+            let info = j.info.lock();
+            let up = info.status == JobStatus::Running && info.progress == Progress::Serving;
+            up.then(|| info.title.clone())
         })
     }
 
@@ -310,6 +326,34 @@ mod tests {
         }
         assert_eq!(jobs.front().expect("one runs").title, "Reading the project");
         jobs.cancel(first.id());
+    }
+
+    #[test]
+    fn a_job_that_serves_is_named_apart_from_the_work_under_way() {
+        let rt = AppRuntime::new(Arc::new(NoopWaker)).unwrap();
+        let jobs = Jobs::new(rt.clone());
+        let wait = |h: JobHandle| async move {
+            h.cancel_token().cancelled().await;
+            Ok(())
+        };
+        let work = jobs.spawn("Reading the project", "test", wait);
+        let server = jobs.spawn("Mock server", "test", wait);
+        server.set_progress(Progress::Serving);
+        let front = jobs.front().expect("the work");
+        assert_eq!(
+            (front.title.as_str(), front.others),
+            ("Reading the project", 0)
+        );
+        assert_eq!(jobs.serving().as_deref(), Some("Mock server"));
+        assert_eq!(jobs.running_count(), 2);
+        jobs.cancel(server.id());
+        let start = Instant::now();
+        while jobs.running_count() > 1 {
+            assert!(start.elapsed().as_secs() < 5);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(jobs.serving(), None);
+        jobs.cancel(work.id());
     }
 
     #[test]

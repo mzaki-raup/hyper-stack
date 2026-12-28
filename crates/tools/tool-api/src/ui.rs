@@ -15,7 +15,9 @@ use hs_ui::kv_editor::{KvEditor, KvRow};
 use hs_ui::theme::Theme;
 
 use crate::ApiTool;
-use crate::model::{Auth, AuthKind, BodyKind, Collection, Folder, Item, Kv, METHODS, Request, WS};
+use crate::model::{
+    Auth, AuthKind, BodyKind, Collection, Folder, GRPC, Item, Kv, METHODS, Request, WS,
+};
 use crate::send::Exchange;
 use hs_ui::tip::TipExt;
 
@@ -271,6 +273,8 @@ impl ResponseView {
         for uri in self.stale.drain(..) {
             ui.ctx().forget_image(&uri);
         }
+        // Beside a table of messages the actions have a row of their own.
+        let narrow = ui.available_width() < 480.0;
         ui.horizontal(|ui| {
             hs_ui::form::selectable_value(
                 ui,
@@ -292,43 +296,15 @@ impl ResponseView {
                         .color(theme.text_muted),
                 );
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button(format!("{} {}", ph::COPY, s.t("api-copy-body")))
-                    .clicked()
-                {
-                    // What Pretty shows: the text laid out again, or the
-                    // text as it came, its line ends included.
-                    let text = if self.raw_buf.is_none() {
-                        String::from_utf8_lossy(&self.raw).into_owned()
-                    } else if self.buf.eol == hs_editor::buffer::Eol::CrLf {
-                        self.buf.text().replace('\n', "\r\n")
-                    } else {
-                        self.buf.text()
-                    };
-                    ui.ctx().copy_text(text);
-                }
-                let save = ui
-                    .small_button(format!("{} {}", ph::FLOPPY_DISK, s.t("api-save-body")))
-                    .clicked();
-                if let Some(sn) = &self.sniffed
-                    && let Some(p) = hs_core::file_dialog::one("api-save-body", save, || {
-                        hs_core::file_dialog::Dialog::new()
-                            .set_file_name(format!("response.{}", sn.ext))
-                            .save_file()
-                    })
-                {
-                    // Written off the UI thread: a response can be large
-                    // (BUG-0164).
-                    let raw = self.raw.clone();
-                    s.runtime.spawn_blocking(move || {
-                        if let Err(e) = std::fs::write(&p, &*raw) {
-                            tracing::warn!("save response body: {e}");
-                        }
-                    });
-                }
-            });
+            if !narrow {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.actions(ui, s);
+                });
+            }
         });
+        if narrow {
+            ui.horizontal(|ui| self.actions(ui, s));
+        }
         ui.add_space(4.0);
         match self.mode {
             BodyMode::Pretty => {
@@ -379,6 +355,44 @@ impl ResponseView {
             }
         }
     }
+
+    /// Copy and Save.
+    fn actions(&self, ui: &mut egui::Ui, s: &Services) {
+        if ui
+            .small_button(format!("{} {}", ph::COPY, s.t("api-copy-body")))
+            .clicked()
+        {
+            // What Pretty shows: the text laid out again, or the
+            // text as it came, its line ends included.
+            let text = if self.raw_buf.is_none() {
+                String::from_utf8_lossy(&self.raw).into_owned()
+            } else if self.buf.eol == hs_editor::buffer::Eol::CrLf {
+                self.buf.text().replace('\n', "\r\n")
+            } else {
+                self.buf.text()
+            };
+            ui.ctx().copy_text(text);
+        }
+        let save = ui
+            .small_button(format!("{} {}", ph::FLOPPY_DISK, s.t("api-save-body")))
+            .clicked();
+        if let Some(sn) = &self.sniffed
+            && let Some(p) = hs_core::file_dialog::one("api-save-body", save, || {
+                hs_core::file_dialog::Dialog::new()
+                    .set_file_name(format!("response.{}", sn.ext))
+                    .save_file()
+            })
+        {
+            // Written off the UI thread: a response can be large
+            // (BUG-0164).
+            let raw = self.raw.clone();
+            s.runtime.spawn_blocking(move || {
+                if let Err(e) = std::fs::write(&p, &*raw) {
+                    tracing::warn!("save response body: {e}");
+                }
+            });
+        }
+    }
 }
 
 /// `n` with its thousands set apart: 20,000.
@@ -416,6 +430,7 @@ pub fn method_rgb(method: &str) -> Option<egui::Color32> {
         "PATCH" => egui::Color32::from_rgb(0xA8, 0x55, 0xF7),
         "DELETE" => egui::Color32::from_rgb(0xEF, 0x44, 0x44),
         crate::model::WS => egui::Color32::from_rgb(0x14, 0xB8, 0xA6),
+        crate::model::GRPC => egui::Color32::from_rgb(0xEC, 0x48, 0x99),
         // HEAD, OPTIONS and TRACE have no colour of their own: they are
         // rare enough that one would be noise.
         _ => return None,
@@ -488,6 +503,10 @@ pub(crate) enum SideAction {
     /// A whole collection copied beside itself, with everything in it.
     DuplicateCollection(String),
     Export(String),
+    /// A collection, or one of its folders, as OpenAPI.
+    ExportOpenApi(String, Option<String>),
+    /// Open the Mock tab of this collection, or an empty one.
+    Mock(Option<String>),
     Import,
     NewCollection,
     LoadHistory(usize),
@@ -574,6 +593,12 @@ pub fn sidebar(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: 
             .clicked()
         {
             actions.push(SideAction::Cookies);
+        }
+        if form::button(ui, theme, crate::mock_tab::ICON, &s.t("api-mock"))
+            .tip(s.t("api-mock-tip"))
+            .clicked()
+        {
+            actions.push(SideAction::Mock(None));
         }
     });
     ui.add(
@@ -696,12 +721,30 @@ pub fn sidebar(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: 
                         actions.push(SideAction::Export(c.id.clone()));
                         ui.close();
                     }
+                    if ui
+                        .button(format!("{} {}", ph::EXPORT, s.t("api-export-openapi")))
+                        .clicked()
+                    {
+                        actions.push(SideAction::ExportOpenApi(c.id.clone(), None));
+                        ui.close();
+                    }
                     ui.separator();
                     if ui
                         .button(format!("{} {}", ph::PLAY, s.t("api-run-menu")))
                         .clicked()
                     {
                         actions.push(SideAction::Run(c.id.clone(), None));
+                        ui.close();
+                    }
+                    if ui
+                        .button(format!(
+                            "{} {}",
+                            crate::mock_tab::ICON,
+                            s.t("api-mock-menu")
+                        ))
+                        .clicked()
+                    {
+                        actions.push(SideAction::Mock(Some(c.id.clone())));
                         ui.close();
                     }
                     if ui
@@ -931,6 +974,17 @@ pub(crate) fn apply_side_actions(t: &mut ApiTool, actions: Vec<SideAction>, cx: 
                     line: None,
                 }),
             ),
+            SideAction::Mock(c) => {
+                use crate::mock_tab::MockSource;
+                let source = c.map_or(MockSource::None, MockSource::Collection);
+                cx.open(
+                    "api",
+                    Some(hs_core::tool::OpenRequest::File {
+                        uri: source.uri(),
+                        line: None,
+                    }),
+                );
+            }
             SideAction::Run(c, folder) => cx.open(
                 "api",
                 Some(hs_core::tool::OpenRequest::File {
@@ -1029,6 +1083,7 @@ pub(crate) fn apply_side_actions(t: &mut ApiTool, actions: Vec<SideAction>, cx: 
                 }
             }
             SideAction::Export(c) => t.export_postman(&c),
+            SideAction::ExportOpenApi(c, folder) => t.export_openapi(&c, folder.as_deref()),
             SideAction::Import => {
                 t.file_ask.ask(crate::ApiAsk::Import, || {
                     hs_core::file_dialog::Dialog::new()
@@ -1183,6 +1238,16 @@ fn items_ui(
                         .clicked()
                     {
                         actions.push(SideAction::Run(collection.into(), Some(f.id.clone())));
+                        ui.close();
+                    }
+                    if ui
+                        .button(format!("{} {}", ph::EXPORT, s.t("api-export-openapi")))
+                        .clicked()
+                    {
+                        actions.push(SideAction::ExportOpenApi(
+                            collection.into(),
+                            Some(f.id.clone()),
+                        ));
                         ui.close();
                     }
                     if ui
@@ -1460,7 +1525,7 @@ fn from_scope(scope: &str) -> (String, Option<String>) {
     }
 }
 
-fn status_colour(theme: &Theme, status: u16) -> egui::Color32 {
+pub(crate) fn status_colour(theme: &Theme, status: u16) -> egui::Color32 {
     match status {
         200..=299 => theme.success,
         300..=399 => theme.secondary,
@@ -1663,12 +1728,18 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
                         .color(method_colour(theme, &t.request.method)),
                 )
                 .show_ui(ui, |ui| {
-                    for m in METHODS.into_iter().chain([WS]) {
+                    for m in METHODS.into_iter().chain([WS, GRPC]) {
                         if hs_ui::form::selectable_label(ui, t.request.method == m, m).clicked()
                             && t.request.method != m
                         {
-                            if t.request.method == WS || m == WS {
-                                t.request.url = crate::ws::with_scheme(&t.request.url, m == WS);
+                            let own = |m: &str| m == WS || m == GRPC;
+                            if own(&t.request.method) || own(m) {
+                                let http = plain_scheme(&t.request.url);
+                                t.request.url = match m {
+                                    WS => crate::ws::with_scheme(&http, true),
+                                    GRPC => crate::grpc::with_scheme(&http, true),
+                                    _ => http,
+                                };
                                 t.ws = Default::default();
                             }
                             t.request.method = m.into();
@@ -1676,7 +1747,11 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
                     }
                 });
         });
-        let w = (ui.available_width() - 330.0).max(200.0);
+        // Room for the buttons after it, and for a spinner while one turns.
+        let connecting = t.ws.is_live() && !t.ws.is_open();
+        let busy = connecting || t.ws.is_calling() || t.pending.is_some();
+        let after = if busy { 410.0 } else { 330.0 };
+        let w = (ui.available_width() - after).max(200.0);
         let out = hs_ui::varfield::var_field_width(
             ui,
             theme,
@@ -1692,7 +1767,9 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
             let url = t.request.url.trim_start();
             if crate::ws::is_ws(url) {
                 t.request.method = WS.into();
-            } else if t.request.method == WS
+            } else if crate::grpc::is_grpc(url) {
+                t.request.method = GRPC.into();
+            } else if matches!(t.request.method.as_str(), WS | GRPC)
                 && (url.starts_with("http://") || url.starts_with("https://"))
             {
                 t.request.method = "GET".into();
@@ -1726,6 +1803,14 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
             .clicked()
             {
                 send = true;
+            }
+        } else if t.ws.is_calling() {
+            ui.spinner();
+            if ui
+                .button(format!("{} {}", ph::X, s.t("api-cancel")))
+                .clicked()
+            {
+                t.ws.disconnect();
             }
         } else if t.ws.is_following() {
             if ui
@@ -1810,7 +1895,7 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
         .default_size(resp_h)
         .size_range(80.0..=(total - 120.0).max(80.0))
         .show(ui, |ui| {
-            if t.request.method == WS || t.ws.has_events() {
+            if matches!(t.request.method.as_str(), WS | GRPC) || t.ws.has_events() {
                 crate::ws_tab::conversation(t, ui, s, theme);
             } else {
                 response_panel(t, ui, s, theme);
@@ -1825,7 +1910,10 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
     }
 }
 
-/// The Body tab's number, which a WebSocket request's Message tab takes.
+/// The Params tab's number.
+const PARAMS_TAB: usize = 0;
+/// The Body tab's number, which a WebSocket's and a gRPC request's Message
+/// tab takes.
 const MESSAGE_TAB: usize = 2;
 /// The Scripts tab's.
 const SCRIPTS_TAB: usize = 4;
@@ -1833,6 +1921,103 @@ const SCRIPTS_TAB: usize = 4;
 const ASSERTIONS_TAB: usize = 6;
 /// The Settings tab's.
 const SETTINGS_TAB: usize = 7;
+
+/// The Examples tab's.
+pub(crate) const EXAMPLES_TAB: usize = 8;
+
+/// The request's saved examples (FEAT-0225): their table, and under it the
+/// headers and the body of the open one.
+fn examples_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+    use crate::model::Example;
+    use hs_ui::table::{EditColumn, edit_table};
+
+    form::hint(ui, theme, &s.t("api-example-hint"));
+    ui.add_space(form::ROW_GAP);
+    let (h_name, h_status, h_size) = (
+        s.t("api-example-col-name"),
+        s.t("api-example-col-status"),
+        s.t("api-example-col-size"),
+    );
+    let columns = [
+        EditColumn::new(&h_name, 240.0),
+        EditColumn::new(&h_status, 90.0),
+        EditColumn::new(&h_size, 90.0),
+        EditColumn::new("", 0.0),
+    ];
+    let empty = s.t("api-example-empty");
+    let (edit_tip, remove_tip) = (s.t("api-example-edit"), s.t("api-example-remove"));
+    let mut open = t.example_open;
+    let rows = &mut t.request.examples;
+    let n = rows.len();
+    let mut remove = None;
+    edit_table(
+        ui,
+        theme,
+        "api-examples",
+        &columns,
+        n,
+        Some(&empty),
+        |ui, i, col| {
+            let e = &mut rows[i];
+            match col {
+                0 => {
+                    let w = ui.available_width() - 6.0;
+                    ui.add(form::line_edit(&mut e.name).desired_width(w));
+                }
+                1 => {
+                    ui.add(egui::DragValue::new(&mut e.status).range(100..=599));
+                }
+                2 => {
+                    ui.label(human_size(e.body.len()));
+                }
+                _ => {
+                    if form::icon_button(ui, theme, ph::PENCIL_SIMPLE, 14.0, open == i)
+                        .tip(&edit_tip)
+                        .clicked()
+                    {
+                        open = i;
+                    }
+                    if form::icon_button(ui, theme, ph::TRASH, 14.0, false)
+                        .tip(&remove_tip)
+                        .clicked()
+                    {
+                        remove = Some(i);
+                    }
+                }
+            }
+        },
+    );
+    if let Some(i) = remove {
+        rows.remove(i);
+        if open > i {
+            open -= 1;
+        }
+    }
+    ui.add_space(form::ROW_GAP);
+    if form::button(ui, theme, ph::PLUS, &s.t("api-example-add")).clicked() {
+        rows.push(Example {
+            name: crate::unique_example_name(&s.t("api-example-new"), rows),
+            ..Default::default()
+        });
+        open = rows.len() - 1;
+    }
+    if let Some(e) = rows.get_mut(open) {
+        ui.add_space(form::PANE_GAP);
+        ui.separator();
+        ui.add_space(form::PANE_GAP);
+        form::subsection(ui, theme, &e.name);
+        ui.add_space(form::ROW_GAP);
+        ui.push_id(("api-example", open), |ui| {
+            kv_table(ui, theme, s, &mut e.headers, "example-headers");
+            ui.add_space(form::ROW_GAP);
+            ui.label(s.t("api-resp-body"));
+            ui.add_space(form::ROW_GAP);
+            let width = ui.available_width() - form::PANE_MARGIN;
+            form::code_field_width(ui, &mut e.body, 8, width);
+        });
+    }
+    t.example_open = open;
+}
 
 /// The request's Assertions table (§8): what to check, how, and against
 /// what, run on the response with no script written.
@@ -1964,9 +2149,25 @@ fn source_mark(source: crate::assertions::Source) -> form::Mark {
     form::Mark::glyph(glyph, Some(hs_ui::palette8::by_index(place)))
 }
 
+/// `url` with the HTTP scheme behind a WebSocket's or a gRPC one's.
+fn plain_scheme(url: &str) -> String {
+    crate::grpc::with_scheme(&crate::ws::with_scheme(url, false), false)
+}
+
+/// Whether a request of `method` has the tab: scripts, assertions and
+/// examples are about an HTTP answer, and a gRPC call has no query.
+fn has_tab(method: &str, tab: usize) -> bool {
+    match tab {
+        SCRIPTS_TAB | ASSERTIONS_TAB | EXAMPLES_TAB => method != WS && method != GRPC,
+        PARAMS_TAB => method != GRPC,
+        _ => true,
+    }
+}
+
 fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {
     let s = cx.services;
     let ws = t.request.method == WS;
+    let grpc = t.request.method == GRPC;
     let counts = [
         t.request
             .params
@@ -1990,11 +2191,16 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
         usize::from(!t.request.docs.trim().is_empty()),
         t.request.assertions.iter().filter(|a| a.enabled).count(),
         usize::from(!t.request.settings.is_default()),
+        t.request.examples.len(),
     ];
     let labels = [
         (ph::SLIDERS_HORIZONTAL, "api-tab-params"),
-        (ph::LIST_BULLETS, "api-tab-headers"),
-        if ws {
+        if grpc {
+            (ph::LIST_BULLETS, "api-grpc-metadata")
+        } else {
+            (ph::LIST_BULLETS, "api-tab-headers")
+        },
+        if ws || grpc {
             (ph::CHAT_TEXT, "api-tab-message")
         } else {
             (ph::BRACKETS_CURLY, "api-tab-body")
@@ -2004,21 +2210,21 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
         (ph::BOOK_OPEN, "api-tab-docs"),
         (ph::LIST_CHECKS, "api-tab-assertions"),
         (ph::GEAR, "api-tab-settings"),
+        (ph::BOOKMARK_SIMPLE, "api-tab-examples"),
     ];
-    // Scripts and assertions read an answer; a WebSocket has none.
-    let open = match t.req_tab() {
-        SCRIPTS_TAB | ASSERTIONS_TAB if ws => MESSAGE_TAB,
-        i => i,
-    };
+    let open = Some(t.req_tab())
+        .filter(|i| has_tab(&t.request.method, *i))
+        .unwrap_or(MESSAGE_TAB);
     hs_ui::toolbar::sub_strip(ui, |ui| {
         // Assertions sits beside Scripts; it is last in the lists because
         // the open tab is saved by its number, and Docs keeps its own.
-        for i in [0, 1, 2, 3, 4, ASSERTIONS_TAB, 5, SETTINGS_TAB] {
-            if ws && matches!(i, SCRIPTS_TAB | ASSERTIONS_TAB) {
+        for i in [0, 1, 2, 3, 4, ASSERTIONS_TAB, EXAMPLES_TAB, 5, SETTINGS_TAB] {
+            if !has_tab(&t.request.method, i) {
                 continue;
             }
             let (icon, key) = &labels[i];
-            let counted = matches!(i, 0 | 1 | ASSERTIONS_TAB) || (ws && i == MESSAGE_TAB);
+            let counted =
+                matches!(i, 0 | 1 | ASSERTIONS_TAB | EXAMPLES_TAB) || (ws && i == MESSAGE_TAB);
             let text = if counts[i] > 0 && counted {
                 format!("{} ({})", s.t(key), counts[i])
             } else if counts[i] > 0 {
@@ -2037,12 +2243,14 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
         .auto_shrink([false, false])
         .show(ui, |ui| match open {
             MESSAGE_TAB if ws => crate::ws_tab::composer(t, ui, cx, theme),
+            MESSAGE_TAB if grpc => crate::grpc_tab::body(t, ui, s, theme),
             0 => kv_table(ui, theme, s, &mut t.request.params, "params"),
             1 => kv_table(ui, theme, s, &mut t.request.headers, "headers"),
             2 => body_tab(t, ui, s, theme),
             3 => auth_tab(t, ui, s, theme),
             4 => scripts_tab(t, ui, s, theme),
             ASSERTIONS_TAB => assertions_tab(t, ui, s, theme),
+            EXAMPLES_TAB => examples_tab(t, ui, s, theme),
             SETTINGS_TAB => settings_tab(t, ui, s, theme),
             _ => {
                 ui.add(
@@ -2498,6 +2706,7 @@ fn insert_library_directive(target: &mut String, name: &str) {
 fn response_panel(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
     let resp_tab = t.state.resp_tab;
     let mut new_tab = None;
+    let mut keep = false;
     let Some(last) = &t.last else {
         if t.pending.is_some() {
             ui.horizontal(|ui| {
@@ -2520,7 +2729,7 @@ fn response_panel(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Them
             }
         }
         Ok(ex) => {
-            ui.horizontal(|ui| {
+            form::centred_row_wrapped(ui, |ui| {
                 ui.label(
                     egui::RichText::new(format!("{} {}", ex.status, ex.status_text))
                         .strong()
@@ -2563,6 +2772,9 @@ fn response_panel(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Them
                 if last.script_error.is_some() {
                     ui.colored_label(theme.error, s.t("api-script-error"));
                 }
+                keep = form::button(ui, theme, ph::BOOKMARK_SIMPLE, &s.t("api-save-example"))
+                    .tip(s.t("api-save-example-tip"))
+                    .clicked();
             });
             // A GraphQL server answers its errors with a 200.
             if !last.gql_errors.is_empty() {
@@ -2690,6 +2902,9 @@ fn response_panel(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Them
     }
     if let Some(i) = new_tab {
         t.state.resp_tab = i;
+    }
+    if keep {
+        t.save_example(s);
     }
 }
 

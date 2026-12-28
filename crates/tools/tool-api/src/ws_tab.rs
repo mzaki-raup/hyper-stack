@@ -41,6 +41,9 @@ pub(crate) struct WsView {
     picked: Option<usize>,
     reading: Option<Offload<BodyShown>>,
     detail: Option<ResponseView>,
+    /// A call that is under way: its only answer is shown whole when it
+    /// has ended.
+    show_answer: bool,
     confirm_delete: Option<usize>,
 }
 
@@ -53,7 +56,8 @@ struct Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        if self.talk.lock().events {
+        let talk = self.talk.lock();
+        if talk.events || talk.call {
             self.task.abort();
         }
     }
@@ -99,6 +103,37 @@ impl WsView {
         self.session = Some(session);
     }
 
+    /// The conversation on show is a gRPC call's.
+    pub fn has_call(&self) -> bool {
+        self.talk.lock().call
+    }
+
+    pub fn is_calling(&self) -> bool {
+        self.stream.is_some()
+            && self.has_call()
+            && matches!(self.state(), State::Connecting | State::Open(_))
+    }
+
+    pub fn call(&mut self, s: &Services, call: crate::grpc::Call) {
+        let talk = Arc::new(Mutex::new(Talk {
+            state: State::Connecting,
+            call: true,
+            ..Talk::default()
+        }));
+        let tell = ws::Tell::new(s, talk.clone());
+        let task = s
+            .runtime
+            .spawn(crate::grpc::run(call, tell, s.i18n.clone()));
+        self.expect(talk, task.abort_handle());
+        self.show_answer = true;
+    }
+
+    /// The call could not be prepared.
+    pub fn fail_call(&mut self, why: String) {
+        self.fail(why);
+        self.talk.lock().call = true;
+    }
+
     /// The handshake could not be prepared.
     pub fn fail(&mut self, why: String) {
         self.session = None;
@@ -124,13 +159,14 @@ impl WsView {
             self.stream = None;
             // Its task may have been writing: what it writes from here on
             // is in a conversation nobody shows.
-            let (events, log) = {
+            let (events, call, log) = {
                 let mut talk = self.talk.lock();
-                (talk.events, std::mem::take(&mut talk.log))
+                (talk.events, talk.call, std::mem::take(&mut talk.log))
             };
             self.talk = Arc::new(Mutex::new(Talk {
                 state: State::Closed,
                 events,
+                call,
                 log,
             }));
         }
@@ -179,6 +215,9 @@ fn what_key(what: What) -> &'static str {
         What::Pong => "api-ws-pong",
         What::Close => "api-ws-close",
         What::Event => "api-sse-col-event",
+        What::Message => "api-ws-col-message",
+        What::Metadata => "api-grpc-metadata",
+        What::Status => "api-grpc-status",
     }
 }
 
@@ -338,9 +377,16 @@ fn saved(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme
 pub(crate) fn conversation(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
     let v = &mut t.ws;
     let state = v.state();
-    let (events, kept, dropped) = {
+    let grpc = t.request.method == crate::model::GRPC;
+    let (events, kept, dropped, ended) = {
         let talk = v.talk.lock();
-        (talk.events, talk.log.entries().len(), talk.log.dropped())
+        let last = talk.log.entries().back();
+        (
+            talk.events,
+            talk.log.entries().len(),
+            talk.log.dropped(),
+            last.is_some_and(|e| e.what == What::Status),
+        )
     };
     // The panel keeps its height rather than shrink to a few rows.
     ui.set_min_height(ui.available_height());
@@ -366,6 +412,29 @@ pub(crate) fn conversation(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, the
                     "api-sse-state-waiting",
                     &[("seconds", &wait.as_secs_f32().to_string())],
                 ),
+            ),
+            State::Closed if grpc && ended => (
+                hs_ui::icons::CHECK,
+                theme.success,
+                s.t("api-grpc-state-done"),
+            ),
+            State::Closed if grpc => {
+                let key = if kept > 0 {
+                    "api-grpc-state-cancelled"
+                } else {
+                    "api-grpc-state-idle"
+                };
+                (ph::PLUGS, theme.text_muted, s.t(key))
+            }
+            State::Connecting | State::Open(_) if grpc => (
+                ph::PLUGS_CONNECTED,
+                theme.warning,
+                s.t("api-grpc-state-calling"),
+            ),
+            State::Failed(_) if grpc => (
+                hs_ui::icons::ERROR,
+                theme.error,
+                s.t("api-grpc-state-failed"),
             ),
             State::Closed => (ph::PLUGS, theme.text_muted, s.t("api-ws-state-closed")),
             State::Connecting => (ph::PLUGS, theme.warning, s.t("api-ws-state-connecting")),
@@ -420,6 +489,13 @@ pub(crate) fn conversation(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, the
     }
     ui.add_space(form::PANE_GAP);
     rows(v, s, events);
+    if v.show_answer && matches!(state, State::Closed | State::Failed(_)) {
+        v.show_answer = false;
+        if let Some(row) = only_answer(v) {
+            v.table.selected = Some(row);
+            pick(v, s, row);
+        }
+    }
     // Beside the table once a message is picked.
     if v.picked.is_some() {
         let wide = ui.available_width();
@@ -445,6 +521,8 @@ pub(crate) fn conversation(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, the
     ];
     let empty = s.t(if events {
         "api-sse-empty"
+    } else if grpc {
+        "api-grpc-empty"
     } else {
         "api-ws-empty"
     });
@@ -463,6 +541,17 @@ pub(crate) fn conversation(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, the
     if let Some(row) = resp.clicked {
         pick(v, s, row);
     }
+}
+
+/// The row of a call's one answer; `None` when it had several, or none.
+fn only_answer(v: &WsView) -> Option<usize> {
+    let talk = v.talk.lock();
+    let mut rows = talk.log.entries().iter().enumerate();
+    let mut answers = rows
+        .by_ref()
+        .filter(|(_, e)| e.what == What::Message && e.way == Way::Received);
+    let (row, _) = answers.next()?;
+    answers.next().is_none().then_some(row)
 }
 
 /// The cells of the log, made when it changed.
@@ -492,7 +581,12 @@ fn rows(v: &mut WsView, s: &Services, events: bool) {
                 },
                 e.at.clone(),
                 s.t(what_key(e.what)),
-                e.size.to_string(),
+                // A status is no message: it has no size of its own.
+                if e.what == What::Status {
+                    String::new()
+                } else {
+                    e.size.to_string()
+                },
                 ws::preview(&e.text, 200),
             ]
         })
@@ -534,6 +628,8 @@ fn message(v: &mut WsView, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
         v.reading = None;
     }
     if v.reading.is_some() {
+        // The pane keeps its width: it shrinks to what is drawn in it.
+        ui.set_min_width(ui.available_width());
         ui.spinner();
         return;
     }

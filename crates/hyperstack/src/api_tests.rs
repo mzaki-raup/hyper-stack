@@ -574,6 +574,102 @@ fn a_websocket_request_asks_connects_and_keeps_its_talk_off_the_disk() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// FEAT-0227: a gRPC request reads the server's services, is filled in
+/// with the picked method's message, asks in a protected environment, and
+/// shows the answer without a word of it reaching the disk.
+#[test]
+fn a_grpc_request_is_picked_filled_called_and_kept_off_the_disk() {
+    use egui_kittest::kittest::Queryable;
+    use hs_core::tool::Tool;
+    use std::time::{Duration, Instant};
+    use tool_api::grpc_testserver::{Reflection, serve};
+
+    let tmp = std::env::temp_dir().join(format!("hs-api-grpc-{}", hs_core::new_id()));
+    let paths = DataDir::resolve(Some(&tmp)).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+    let (at, _) = s
+        .runtime
+        .handle()
+        .block_on(serve(([127, 0, 0, 1], 0).into(), Reflection::V1))
+        .unwrap();
+    let mut env = hs_core::environments::Environment {
+        name: "Workbench".into(),
+        ..Default::default()
+    };
+    {
+        let mut envs = s.environments.write();
+        envs.upsert(env.clone()).unwrap();
+        envs.active = Some(env.id.clone());
+        envs.set_var(None, "shop", &format!("grpc://{at}")).unwrap();
+        env = envs.by_id(&env.id).cloned().unwrap();
+    }
+    let mut h = open_tab(s, "{{shop}}");
+    let run = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>, id: &str| {
+        let st = h.state_mut();
+        let mut cx = ToolContext {
+            services: st.services,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut st.actions,
+            is_home: false,
+        };
+        assert!(st.tool.run_command(id, &mut cx));
+    };
+    let until = |h: &mut egui_kittest::Harness<'_, ApiTab<'_>>, wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            h.step();
+            let texts = painted_texts(h);
+            if texts.iter().any(|t| t.contains(wanted)) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "no {wanted:?}: {texts:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    // The variable's grpc:// makes it one, and nothing is picked yet.
+    run(&mut h, "api.send");
+    until(&mut h, &s.t("api-grpc-pick"));
+    assert_eq!(h.state().tool.request().method, tool_api::model::GRPC);
+    run(&mut h, "api.grpc_services");
+    let method = "GetOrder";
+    until(&mut h, method);
+    h.get_by_label_contains(method).click();
+    until(&mut h, "orderId");
+    let g = &h.state().tool.request().grpc;
+    assert_eq!(
+        (g.service.as_str(), g.method.as_str()),
+        ("shop.v1.Orders", "GetOrder")
+    );
+
+    env.protected = true;
+    s.environments.write().upsert(env.clone()).unwrap();
+    run(&mut h, "api.send");
+    until(&mut h, &s.t("api-protected-title"));
+    env.protected = false;
+    s.environments.write().upsert(env).unwrap();
+    run(&mut h, "api.send");
+    until(&mut h, &s.t("api-grpc-state-done"));
+    // The one answer is shown whole beside the table.
+    until(&mut h, "4200");
+
+    run(&mut h, "file.save");
+    let kept: String = crate::settings_tests::files_under(&tmp)
+        .iter()
+        .filter_map(|p| std::fs::read(p).ok())
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .collect();
+    assert!(
+        kept.contains(r#""service": "shop.v1.Orders""#),
+        "saved with its method"
+    );
+    assert!(!kept.contains("4200"), "the answer is not");
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// FEAT-0205: an answer that is an event stream is shown as its events
 /// come, Stop hangs up, and nothing of them reaches the disk.
 #[test]
@@ -988,4 +1084,54 @@ fn every_view_of_a_large_response_is_drawn_without_holding_the_frame() {
         }
     }
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// FEAT-0225: Save as Example keeps the response on screen with the
+/// request, Save writes it, and a token in it reaches no file.
+#[test]
+fn a_response_is_kept_as_an_example_without_its_token() {
+    use egui_kittest::kittest::Queryable;
+    use hs_core::tool::Tool;
+
+    const KEY: &str = "t-83ab20c4-not-for-disk";
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+    let body = format!(r#"{{"id": 7, "access_token": "{KEY}"}}"#);
+    let url = serve(body.into_bytes(), "application/json");
+    let mut h = open_tab(s, &url);
+    send_and_wait(&mut h);
+
+    h.get_by_label_contains(&s.t("api-save-example")).click();
+    for _ in 0..4 {
+        h.step();
+    }
+    assert_eq!(h.state().tool.request().examples.len(), 1);
+    // The Examples tab came to the front with the new one open.
+    assert!(h.query_by_label_contains("Examples (1)").is_some());
+    // Its name over its headers and body, beside the response's own line.
+    assert_eq!(h.query_all_by_label("200 OK").count(), 2);
+    let st = h.state_mut();
+    let mut cx = ToolContext {
+        services: st.services,
+        tab_id: 1,
+        env_id: None,
+        actions: &mut st.actions,
+        is_home: false,
+    };
+    assert!(st.tool.run_command("file.save", &mut cx));
+
+    let mut all = vec![tmp.path().to_path_buf()];
+    let mut kept = false;
+    while let Some(p) = all.pop() {
+        if p.is_dir() {
+            all.extend(std::fs::read_dir(&p).unwrap().flatten().map(|e| e.path()));
+        } else if let Ok(bytes) = std::fs::read(&p) {
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(!text.contains(KEY), "the token is in {}", p.display());
+            kept |= text.contains("\"examples\"") && text.contains("access_token");
+        }
+    }
+    assert!(kept, "the example is in the collection's file");
 }

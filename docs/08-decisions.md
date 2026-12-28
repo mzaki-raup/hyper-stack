@@ -1812,3 +1812,68 @@ linking. The owner asked for SQL by name, so it stays; leaving it to
 `tree-sitter-language`, `streaming-iterator` and the thirteen grammars. A
 grammar's update can rename its nodes or captures: the tests open every
 query and look at the colours of a keyword, a string and a comment.
+
+## ADR-044 · The API Client's mock server: `hyper` used directly
+
+**Date** 2026-12-28 · **Status** accepted · **Ledger** FEAT-0226 ·
+**Spec** `docs/tools/api-client.md` §13.
+
+**Context.** The mock server answers any path from a table that is made
+while the app runs, over plain HTTP/1.1, on the app's own runtime, and has
+to stop when it is told to.
+
+**Options.**
+
+| Option | For | Against |
+|---|---|---|
+| **`hyper` 1 with `hyper-util` and `http-body-util`** | all three are in the lock file through `reqwest`, at the same versions; the accept loop is ours, so Stop drops the listener and every connection | the accept loop, the body limit and the matching are written here |
+| `axum` | routing, extractors, limits | its router is built from routes known when it is compiled; ours are data, ranked by rules of our own, so the router would be bypassed |
+| Our own HTTP over `tokio` | no feature added | parsing HTTP by hand for a server other programs talk to |
+
+**Decision.** `tool_api::mock` uses `hyper`'s HTTP/1 server with the tokio
+adapter of `hyper-util`, and `http-body-util` for the body and its limit.
+HTTP/2 and TLS are left out.
+
+**Checked.** `cargo deny check` ok (2026-12-28). New in the
+lock file: `httpdate`, which writes the `Date` header (MIT or Apache-2.0).
+
+**Consequences.** The app listens on one more port, only while a mock is
+started and on 127.0.0.1 unless the user says otherwise (docs/06).
+
+## ADR-045 · gRPC: `prost-reflect` and `protox` over the app's `reqwest`
+
+**Date** 2026-12-28 · **Status** accepted · **Ledger** FEAT-0227 ·
+**Spec** `docs/tools/api-client.md` §12.
+
+**Context.** The API Client calls services it learns of while it runs, so
+no code can be generated for their messages. A call has to use what the
+other requests use: the host's client certificate and authority, the
+authentication, the proxy rules. `.proto` files have to be read on a
+machine without `protoc`.
+
+**Options for the call.**
+
+| Option | For | Against |
+|---|---|---|
+| **The app's `reqwest` client**, with the five-byte frames and the status read here | nothing new for the transport; certificates, sign-in and the client cache apply as they are; its response body hands over the trailers | about 150 lines of framing and status here; no client streaming yet |
+| `tonic` | the known client; streaming both ways, compression | a second HTTP stack with its own TLS setup, to which certificates, authorities and proxies would have to be carried over a second time; a codec of our own is still needed for messages without generated code |
+
+**Options for the messages.** `prost-reflect` has descriptors, dynamic
+messages and protobuf's JSON mapping, and `protox` compiles `.proto` files
+to the same descriptors in Rust. `protobuf` with `protobuf-json-mapping`
+does the first; its parser is meant for build scripts. Calling `protoc`
+would need it installed.
+
+**Decision.** `tool_api::grpc` sends over `reqwest` with HTTP/2 only
+(`ClientSpec::http2`), and uses `prost`, `prost-reflect` (feature `serde`)
+and `protox`.
+
+**Checked.** `cargo deny check` ok (2026-12-28). All are MIT or Apache-2.0
+and pure Rust, so the build stays static on MSVC and needs nothing on
+Linux and macOS, where it has not been built here.
+
+**Consequences.** New in the lock file: `prost`, `prost-derive`,
+`prost-types`, `prost-reflect`, `protox`, `protox-parse`, `logos` with its
+two macro crates, `miette` with its own, and a second `unicode-width`.
+Client streaming, when it is asked for, needs a request body that is
+written as it goes, which `reqwest` has.

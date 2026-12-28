@@ -92,7 +92,9 @@ Regions, top to bottom:
    with **· 42%** when the job reports how far along it is (a fraction,
    or bytes of a known total - `Progress::percent`) and **+2 more** when
    others run beside it (`status-loading`, `status-loading-percent`,
-   `status-loading-more`). It is the job started last; the Jobs button on
+   `status-loading-more`). A job that is up until it is stopped, a mock
+   server, is named beside that without the word Loading
+   (`Progress::Serving`, FEAT-0226). It is the job started last; the Jobs button on
    the right still counts them all and opens the list. A title is cut at
    60 characters so the right-hand segments keep their place, and the bar
    is drawn again four times a second while a job runs so the figure

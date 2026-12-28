@@ -211,7 +211,8 @@ variables block Send with an inline fix.
   HAR (P1), curl (single). Postman JavaScript tests and pre-request scripts
   are kept as they are and run on the `pm` shim (ADR-020); nothing is
   translated.
-- Export: Postman v2.1, OpenAPI 3 (P2), curl per request, Markdown docs.
+- Export: Postman v2.1, OpenAPI 3 (FEAT-0225; see its addendum), curl per
+  request, Markdown docs.
 
 ## 8. Tests and scripts (P1)
 
@@ -336,16 +337,159 @@ explorer tree to build queries by ticking fields, subscriptions over WebSocket
 
 ## 12. gRPC (P2)
 
-`tonic` with server reflection or imported `.proto` files; service/method
-tree; request editor as JSON mapped to protobuf; unary and server streaming;
-metadata as headers; TLS.
+Built 2026-12-28 (FEAT-0227, ADR-045): unary and server-streaming calls to
+a server whose services are read by reflection or from `.proto` files.
+
+**What makes one.** Its method is **GRPC**, chosen in the method dropdown
+or by typing a `grpc://` (plain) or `grpcs://` (TLS) URL; a URL whose
+variable holds one becomes one at Send. As with WebSocket there is no
+second kind of file: it is saved, moved, duplicated and searched like any
+other request. The URL is the server's, with no path and no query. New
+gRPC Request (Ctrl+Shift+F7) starts one with `grpcs://`.
+
+**Its tabs** are Message, Metadata, Auth, Docs and Settings. Metadata is
+the request's headers; the value of a `-bin` key is typed as Base64. Auth
+applies as metadata, OAuth 2.0 included; an API key in the query is
+refused, there being none.
+
+**Saved with it:** `grpc`, `{service, method, protos, imports}`, left out
+of the file while empty. The message is the JSON body.
+
+**Services.** *Load Services* (Ctrl+Alt+F8) reads them, as a Job that can
+be cancelled, and a first Send does so by itself:
+
+- **Reflection**, when the request names no `.proto` file:
+  `grpc.reflection.v1`, then `v1alpha` when the server has not the first.
+  A file the server leaves out is asked for by name; Google's own are
+  known. The questions have 60 seconds together.
+- **Proto files**, added with *Add Proto File…*, read without `protoc`.
+  Imports are looked for in the folders of *Add Import Folder…*, then
+  beside each file.
+
+What was read is kept until the app closes, by environment and URL as
+written, or by the files; *Reload Services* reads it again. The column at
+the left lists the services with their methods, each method's messages
+beside its name where they fit and on hover where not, and can be filtered
+and hidden. Service and Method are also fields, filled from the list and open
+to typing.
+
+**The message** is written as protobuf's JSON, `{{variables}}` included:
+64-bit numbers as text, bytes as Base64, a timestamp as `2026-01-01T00:00:00Z`.
+A field the message has not, or a value of the wrong type, is refused by
+name before anything is sent. *Fill Example* (Ctrl+Alt+Shift+F7) puts in
+one with every field: one item in a list, the first choice of a oneof, and
+a type inside itself left out. Picking a method does the same while the
+editor is empty or holds an example that was not touched.
+
+**The call.** Send makes it and Cancel (Ctrl+Alt+Shift+F6) ends it at the
+server too. The lower half is the conversation of a WebSocket: the message
+sent, the metadata, each message received, and the status with the
+trailers (`5 NOT_FOUND: no such order`). Fields at their default are shown,
+though proto3 does not send them. A single answer is opened beside the
+table when the call ends. The same caps hold: 1,000 rows, 16 MB, and 16 MB
+for one message. A unary call has the 60 seconds any request has; a stream
+has no limit. Nothing of it is written to disk or to History.
+
+**The connection** is the app's own HTTP client over HTTP/2, so a host's
+client certificate and authority (Settings → API Client) apply. An
+encrypted call goes through a proxy's tunnel. A plain one speaks HTTP/2
+from its first byte, which an HTTP proxy does not pass on: it goes past
+the system's proxy, and is refused when a proxy was set by hand.
+
+**Protected environments.** Send asks first, whatever the method: its name
+does not say whether it writes. Loading the services does not ask.
+
+**Not run elsewhere.** The collection runner and Copy as cURL say so; the
+OpenAPI export and the mock server leave it out.
+
+**Not built:** client and two-way streaming, compression, deadlines of
+one's own, the details of a rich error (`grpc-status-details-bin` is shown
+as it came), gRPC-Web, scripts and assertions.
 
 ## 13. Mock server (P2)
 
-Start a local HTTP server from a collection or OpenAPI spec: returns saved
-example responses, supports simple matching rules and templated responses
-(`{{$uuid}}`, request echo), request log tab. Runs as a Job with a stop
-button; port shown in status bar.
+Built 2026-12-28 (FEAT-0226, ADR-044). A local HTTP server that answers
+with saved examples (the FEAT-0225 addendum), so a client can be written
+before its API is there.
+
+**Where it is.** *Mock Server* in the sidebar, in a collection's
+right-click menu (*Mock Server…*) and in the palette (Ctrl+Shift+F6: the
+collection of the request in front) opens a **Mock** tab. Its **Source** is
+a collection of the workspace, or an OpenAPI file, which is read without
+being imported. The tab has the port (4010 until changed, kept with the
+tab), Start or Stop (also Ctrl+Alt+F6), the address to copy, and two
+views: **Routes**, what is served, and **Requests**, the log.
+
+**Routes.** Every request of the source is a route: its method and its
+path, folders included. The host is left out, and so is a path that is
+inside a variable: `{{base}}/orders` is `/orders` whatever `base` holds. A
+collection's change is served at once; a file is read again by *Reload*.
+WebSocket requests are not routes.
+
+**Matching**, in this order:
+
+1. The path, a segment at a time from the left: a written segment beats
+   one that is part parameter (`{{id}}.json`), which beats a parameter
+   (`{{id}}`, `{id}`, `:id`). A parameter takes one whole, non-empty
+   segment. A trailing slash is ignored.
+2. The method. `HEAD` is answered by the `GET` route, without the body.
+3. Among routes of the same path and method, one whose enabled query
+   parameters are all there beats one that misses any; then the one with
+   more of them; then the one with more of its enabled headers there. A
+   value holding a `{{variable}}` matches any value. Neither is required:
+   the best route answers.
+4. Still equal: the first in the sidebar.
+
+No path matches: `404`. The path matches and the method does not: `405`
+with `Allow`. The route has no example: `501`. Each says why in a JSON
+`error`, and each is in the log.
+
+**Which example.** The first with a 2xx status, else the first. The
+caller picks another with the `Prefer` header: `Prefer: example=Sold Out`
+or `Prefer: code=404`; one that is not there is a `404` that says so.
+
+**Templates** in an example's body and header values:
+
+| Written | Becomes |
+|---|---|
+| `{{$uuid}}`, `{{$ulid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt(1,9)}}` | a new value, as in a request |
+| `{{request.path.id}}` | the path's parameter `id` |
+| `{{request.query.page}}`, `{{request.header.X-Trace}}` | the query parameter or header, the header's name in any case |
+| `{{request.body}}`, `{{request.body.customer.name}}`, `{{request.body.items.0.sku}}` | the body, or a value in a JSON body |
+| `{{request.method}}`, `{{request.url}}` | the method; the path with its query |
+
+In a JSON example a value inside a string is escaped, and one outside is
+written as JSON (`{"id": {{request.path.id}}}` gives `{"id": 7}`). What the
+request did not send is empty (`null` outside a string). Any other
+`{{name}}` stays as it is written: the workspace's variables are not
+filled in, for they may hold secrets, and neither is `{{$env:NAME}}`,
+which would let a file someone else wrote send out this computer's
+environment.
+
+**Who can reach it.** 127.0.0.1, this computer only. *Let Other Computers
+Connect* listens on every address (0.0.0.0) instead, after a question that
+says what it means: there is no sign-in and no encryption. It is off again
+in every new tab, and is not kept. There are no CORS headers, so a web
+page of another origin cannot read the answers.
+
+**The log** keeps the last 500 requests, in memory only: the time, the
+method, the path and query, the status, the route and example that
+answered, and how long it took. A query value under a secret's name
+(`token`, `api_key`) is `***`. Headers and bodies are not kept.
+
+**Running** it is a Job named with its address, which the status bar
+shows for as long as it is up; Stop, Cancel in the Jobs list and closing the tab all end it, close
+its connections and free the port. A port in use is an error that names
+it. A request body over 10 MB is `413`. After a restart of the app the tab
+is there and the server is not started.
+
+**An OpenAPI file's answers** are its responses' examples. A response that
+has only a schema gets one made from it - `example`, `default`, the first
+of `enum`, else a plain value of its type - with `$ref` followed inside
+the file. The importer does the same.
+
+Not built: HTTPS, delays, answers that differ by the request's body, and
+recording from a real server.
 
 ## 14. Connections
 
@@ -365,6 +509,14 @@ environment's default `api` connection applies.
 | Ctrl+Alt+E | set variable from selected response value |
 | Ctrl+Shift+D | duplicate request |
 | Alt+1…6 | request sub-tabs |
+| Ctrl+Alt+Shift+O | export the collection as OpenAPI |
+| Ctrl+Alt+Shift+G | save the response as an example |
+| Ctrl+Shift+F6 | the mock server of the collection |
+| Ctrl+Shift+F7 | a new gRPC request |
+| Ctrl+Alt+F8 | load the gRPC services |
+| Ctrl+Alt+Shift+F7 | fill in an example gRPC message |
+| Ctrl+Alt+Shift+F6 | cancel the gRPC call |
+| Ctrl+Alt+F6 | start or stop the mock server |
 | Ctrl+F6 | run collection (runner). Ctrl+Shift+R, first written here, is Database's Refresh Schema, and no two defaults share a key |
 
 ## 16. Tests
@@ -841,3 +993,71 @@ than a pixel, so the cursor can sit a few pixels off its character.
 A Database result let go on a request becomes its body, as JSON or as
 text, and the Body tab opens. A request that has a body asks first. A
 GraphQL request and a WebSocket do not take one (docs/04).
+
+## Addendum (2026-12-28): saved examples and the OpenAPI export (FEAT-0225)
+
+### Saved examples
+
+A request keeps **examples**: responses to show in the export and for the
+mock server (§13) to answer with. One is a name, a status, headers and a
+text body, in the request's `examples` (left out of the file while there
+are none).
+
+- **Save as Example** in the response panel keeps the response on screen,
+  named after its status; the request's **Examples** tab lists them, adds
+  one by hand and edits or removes them. Like every other field, they are
+  written by Save.
+- Headers that belong to one exchange are not kept (`Date`,
+  `Content-Length`, `Content-Encoding`, `Transfer-Encoding`, `Connection`,
+  `Server`, `Set-Cookie`). In a JSON body, a text value whose key names a secret
+  (`hs_core::secrets::looks_secret`) is kept as `***`: the collection's
+  file is plain text. Other bodies are kept as they came.
+- A body that is not text, or is over 1 MB, is refused with a message.
+- Postman's saved responses (`response` of an item) are read into examples
+  and written back.
+
+### Export as OpenAPI
+
+**Export as OpenAPI…** is in a collection's and a folder's menu, beside
+the Postman export, and in the palette (`api.export_openapi`). The file's
+extension picks the format: `.json`, else YAML. The document is OpenAPI
+3.0.3, which more tools read than 3.1.
+
+| The collection's | In the document |
+|---|---|
+| name, docs | `info.title`, `info.description`; the version is `1.0.0` |
+| the base most requests start with | `servers[0]`; a request with another base has its own `servers` |
+| `{{variable}}` in a base | its value in the collection; one without a value there stays a server variable |
+| folder path | the operation's tag, `Orders / Refunds`; its docs are the tag's |
+| request | one operation: `summary`, `description`, an `operationId` made from the name, unique in the document |
+| `{{id}}`, `:id` in the path | a path parameter `{id}` |
+| query rows | query parameters; an unticked row is not `required` |
+| ticked header rows | header parameters, without `Accept`, `Authorization`, `Content-Type` and `Cookie`, which OpenAPI says elsewhere |
+| body | `requestBody` with the media type, a schema read from the example, and the example |
+| saved examples | `responses` by status, with their headers and bodies; `default` when there are none |
+| Basic, Bearer, API key, OAuth 2.0 | `components.securitySchemes` and `security`, resolved through the folders |
+
+- **Two requests with one method and path** are one operation, since a
+  document holds only one: the first gives its name, the others add their
+  parameters, bodies and responses as further named examples, and a host of
+  their own as a further server.
+- **Left out**, having no place in OpenAPI: scripts, assertions, package
+  libraries, a request's Settings, AWS signing, WebSocket requests and
+  methods OpenAPI does not know. The message after the export says how many
+  requests were left out or put together.
+- **No secret goes out.** A credential is never written, only its scheme.
+  A parameter or JSON value whose key names a secret goes out without its
+  value, unless that is a `{{variable}}`. The active environment's values
+  are not used either: an internal host is not put in a shared file.
+
+### The importer reads back what the export writes
+
+- YAML is read by `serde_norway`, as in Devtools and Automation; the small
+  reader of 2026-10-18 misread quoted keys and flow mappings.
+- `{id}` in a path becomes `{{id}}`, which a send fills in; its example
+  becomes the collection's variable when there is none of that name.
+- Form and multipart examples become rows; response examples become saved
+  examples; `security` becomes the auth kind, its credentials empty.
+- An exported collection comes back with the same requests. What changes:
+  the base variable is called `baseUrl`, a nested folder is one folder
+  named by its path, and what the table above leaves out.

@@ -3361,6 +3361,73 @@ api-tab-assertions = Assertions
 api-tab-settings = Settings
 api-tab-message = Message
 
+# Saved examples and the OpenAPI export (FEAT-0225)
+api-tab-examples = Examples
+api-save-example = Save as Example
+api-save-example-tip = Keep this response with the request, for the OpenAPI export. Secrets in a JSON body are masked
+api-example-saved = Kept with the request. Save the request to write it.
+api-example-none = Send the request first; its response is what is kept.
+api-example-refused = This response cannot be kept: its body is not text, or is over 1 MB.
+api-example-hint = Responses kept with this request. The OpenAPI export writes them as the operation's responses.
+api-example-empty = This request has no examples yet.
+api-example-add = Add Example
+api-example-new = New Example
+api-example-edit = Edit this example's headers and body
+api-example-remove = Remove this example
+api-example-col-name = Name
+api-example-col-status = Status
+api-example-col-size = Body
+api-export-openapi = Export as OpenAPI…
+api-export-pick = Open a request of the collection to export first.
+api-export-left-out = { $n ->
+    [one] 1 request was left out: OpenAPI has no place for it.
+   *[other] { $n } requests were left out: OpenAPI has no place for them.
+}
+api-export-merged = { $n ->
+    [one] 1 request was put together with another of the same method and path.
+   *[other] { $n } requests were put together with others of the same method and path.
+}
+
+# The mock server (FEAT-0226)
+api-mock = Mock Server
+api-mock-tip = Answer requests on this computer with the examples saved in a collection
+api-mock-menu = Mock Server…
+api-mock-hint = Answers on this computer with the examples saved in a collection, or with those of an OpenAPI file, so a client can be tried before its API is there.
+api-mock-source = Source
+api-mock-pick = Pick a Collection
+api-mock-file = OpenAPI File…
+api-mock-reload = Reload
+api-mock-port = Port
+api-mock-everyone = Let Other Computers Connect
+api-mock-everyone-tip = Listens on every network address of this computer instead of only its own. It is off again in every new tab.
+api-mock-everyone-title = Let other computers connect?
+api-mock-everyone-body = Every computer that can reach port { $port } on this one can read the examples served here. There is no sign-in and no encryption. Windows may ask to let the app through its firewall.
+api-mock-start = Start
+api-mock-stop = Stop
+api-mock-copy = Copy Address
+api-mock-stopped = Not running.
+api-mock-running = Running at { $url }
+api-mock-running-everyone = Running at { $url }, and on every network address of this computer
+api-mock-job = Mock server on { $address }
+api-mock-failed = The mock server could not start on { $error }
+api-mock-routes = Routes
+api-mock-log = Requests
+api-mock-clear = Clear Log
+api-mock-no-example = 501 · No Example
+api-mock-no-routes = This source has no requests to answer.
+api-mock-empty-source = Pick a collection or an OpenAPI file to see what it would answer.
+api-mock-log-empty = No requests yet. Start the server and send one to its address.
+api-mock-open-first = Open the Mock Server tab first.
+api-mock-col-method = Method
+api-mock-col-path = Path
+api-mock-col-request = Request
+api-mock-col-answer = Answers With
+api-mock-col-examples = Examples
+api-mock-col-time = Time
+api-mock-col-status = Status
+api-mock-col-by = Answered By
+api-mock-col-took = Took
+
 # WebSocket requests (FEAT-0204)
 api-ws-connect = Connect
 api-ws-disconnect = Disconnect
@@ -3415,6 +3482,48 @@ api-sse-col-data = Data
 api-sse-not-a-stream = Asked for the stream again and got { $status }, which is not an event stream.
 api-sse-not-here = The answer is an event stream, which does not end: open the request and send it there to follow it.
 api-send-timeout = No complete answer came within { $seconds } seconds.
+api-grpc-metadata = Metadata
+api-grpc-status = Status
+api-grpc-services = Services
+api-grpc-service = Service
+api-grpc-method = Method
+api-grpc-load = Load Services
+api-grpc-reload = Reload Services
+api-grpc-load-cancelled = Loading the services was cancelled.
+api-grpc-fill = Fill Example
+api-grpc-fill-tip = Replace the message with one that has every field of the method's request.
+api-grpc-add-proto = Add Proto File…
+api-grpc-add-import = Add Import Folder…
+api-grpc-add-import-tip = A folder the proto files' imports are looked for in. The folder of each file is searched already.
+api-grpc-reflection-hint = The server is asked for its services (reflection). For a server that does not answer that, add its proto files.
+api-grpc-no-services = Load the services to see what this server can be asked.
+api-grpc-none = There is no service here.
+api-grpc-filter = Filter services and methods
+api-grpc-no-match = No service or method matches the filter.
+api-grpc-state-idle = Not called yet
+api-grpc-state-calling = Calling…
+api-grpc-state-done = The call is done
+api-grpc-state-cancelled = The call was cancelled
+api-grpc-state-failed = The call failed
+api-grpc-empty = No messages yet. What is sent and received is listed here.
+api-grpc-open-first = Open a gRPC request first.
+api-grpc-pick = Pick a service and a method to call.
+api-grpc-no-method = There is no { $name } in the services that were read. Reload them, or pick another method.
+api-grpc-client-stream = { $name } takes a stream of messages, which cannot be sent from here yet.
+api-grpc-bad-message = The message does not fit the method, so nothing was sent: { $detail }
+api-grpc-no-reflection = The server does not list its services (no reflection). Add its proto files instead.
+api-grpc-no-file = The server did not send { $name }, which its services need. Add its proto files instead.
+api-grpc-not-grpc = The server answered HTTP { $status }, which is not a gRPC answer.
+api-grpc-hung-up = The server ended the connection. It may not speak HTTP/2, which gRPC needs, or it may want grpcs:// instead of grpc://. { $detail }
+api-grpc-no-status = The server ended the call without a status.
+api-grpc-no-answer = The server ended the call without an answer.
+api-grpc-cut = The answer stopped in the middle of a message.
+api-grpc-too-big = A message of { $size } MB is over the limit of 16 MB.
+api-grpc-compressed = The server sent a compressed message, though it was told not to.
+api-grpc-no-query = A gRPC address has no query. An API key goes in the metadata: set Add To to Header.
+api-grpc-proxy = A plain grpc:// call cannot go through an HTTP proxy. Use grpcs://, or choose No Proxy in the request's Settings.
+api-grpc-not-here = This is a gRPC request: open it and press Send. It cannot be run in a collection or copied as cURL.
+
 api-gql-schema = Schema
 api-gql-fetch = Fetch Schema
 api-gql-refresh = Refresh Schema

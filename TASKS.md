@@ -193,50 +193,54 @@ Change Request : CR-0125
 
 ---
 
-## v0.29.0 — Planned
+## v0.29.0 — In-Progress
 
 > The owner, 2026-12-26: "Phase 3 - Reach … gRPC, mock server, OpenAPI export". Fifth of the six batches filed that day. "New dependencies: gRPC (B3) … Carry on."
 
 ### FEAT-0225 · API: export a collection as OpenAPI 3
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §7
+- **State:** Completed · **Spec:** docs/tools/api-client.md §7
 - **Branch:** batch/v0.29.0
 - **Scope:** a collection (or folder) written as an OpenAPI 3 document, JSON or YAML: one operation per request, `servers` from the base URL variable, parameters, request body and saved examples. Export beside the Postman export in Manage Collection.
-- [ ] Spec first: what maps to what, and what a collection holds that OpenAPI cannot say (scripts, auth helpers) and is left out
-- [ ] `exporters::openapi` with JSON and YAML writers; the Export menu entry, a palette command
-- [ ] Test: a collection exported and read back by the existing importer gives the same requests; two requests on one path with different methods share a path item; a name that is not a valid `operationId` is made one
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — export a collection both ways, import the file again
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: what maps to what, and what a collection holds that OpenAPI cannot say (scripts, auth helpers) and is left out
+- [x] `openapi_export` with JSON and YAML writers; the Export menu entry, a palette command
+- [x] Saved examples on a request (moved here from FEAT-0226): the model, Save as Example, the Examples tab, Postman both ways
+- [x] Test: a collection exported and read back by the existing importer gives the same requests; two requests on one path with different methods share a path item; a name that is not a valid `operationId` is made one
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
+- [x] App: `--data-dir` on a scratch folder — export a collection both ways, import the file again — 2026-12-28
+- [x] Docs: spec · README (text and a screenshot) · CHANGELOG · CHECKLIST
+- **Notes:** the entry is in the collection's and the folder's menu, where the Postman export is; Manage Collection has no export. No OpenAPI validator is on this machine: the document was read by PyYAML and by the importer, not checked against the official schema. No new mistake for GOTCHAS
 
 ### FEAT-0226 · API: the mock server
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §13
+- **State:** Completed · **Spec:** docs/tools/api-client.md §13
 - **Branch:** batch/v0.29.0
 - **Depends on:** FEAT-0225
 - **Scope:** a local HTTP server made from a collection's saved examples or an OpenAPI file: matching by method and path (path parameters, then query and header rules), templated values (`{{$uuid}}` and the request's own parts), a request log, run as a Job with Stop. Bound to 127.0.0.1 unless the user chooses another address, behind a warning.
-- [ ] Spec first: where an example is saved, the matching order, the templates, what the log keeps, the bind address rule
-- [ ] ADR for the server crate (`hyper` is already in the tree through `reqwest`); `cargo deny check`
-- [ ] Saved examples on a request, if the model has none yet
-- [ ] The server on the runtime, the Mock tab (port, Start / Stop, the routes, the log as a `DataTable`), palette commands
-- [ ] Test: over a real socket — a route matched by method and path parameter, the most specific rule wins, a templated body, an unmatched request answered 404 and logged, Stop frees the port
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a mock started from a collection and from an OpenAPI file, called from a request tab; the log; Stop; the tab through *Checking a screen*
-- [ ] Docs: spec · ADR · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: where an example is saved, the matching order, the templates, what the log keeps, the bind address rule
+- [x] ADR-044 for the server crate (`hyper`; new in the lock file: `httpdate`); `cargo deny check`
+- [x] Saved examples on a request: done in FEAT-0225
+- [x] The server on the runtime, the Mock tab (port, Start / Stop, the routes, the log as a `DataTable`), palette commands
+- [x] Test: over a real socket — a route matched by method and path parameter, the most specific rule wins, a templated body, an unmatched request answered 404 and logged, Stop frees the port
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-28, 102 test binaries)
+- [x] App (2026-12-28): `--data-dir` on a scratch folder — a mock started from a collection and from an OpenAPI file, called from a request tab; the log; Stop; the tab through *Checking a screen*
+- [x] Docs: spec · ADR · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS (nothing new to record)
+- **Notes:** the right-click menu's item is checked by a screen test (`a_collections_menu_opens_its_mock_server`), not by hand: the script that clicks the app cannot open a context menu. Let Other Computers Connect was seen up to its question; no other computer has connected. The app's window cannot be made narrower than it was tested at. `$ref` and schema-only responses in OpenAPI files came with this item, for the importer too.
 
 ### FEAT-0227 · API: gRPC
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §12
+- **State:** Completed · **Spec:** docs/tools/api-client.md §12
 - **Branch:** batch/v0.29.0
 - **Scope:** a gRPC request kind: the services of a server read by reflection or from imported `.proto` files, a service tree, a message written as JSON, unary and server-streaming calls, metadata, TLS and the client certificate of FEAT-0203, cancel.
-- [ ] Spec first: the request's saved shape, reflection and proto import, what streaming shows, errors as status and message
-- [ ] ADR for the crate family (`tonic`, a dynamic-message crate, a proto compiler that needs no `protoc`); `cargo deny check`; the build stays static on MSVC and compiles on Linux and macOS
-- [ ] Reflection client and proto import into one descriptor pool, cached per endpoint
-- [ ] The request tab: service and method `pick_field`s, the message editor with a skeleton from the descriptor, metadata `KvEditor`, the response and the stream's messages
-- [ ] Test: against an in-process server — reflection lists its services, a unary call round-trips a message with every scalar kind, a server stream is read to its end and cancelled midway, a bad field name is refused before the call
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a bench gRPC server with reflection: tree, unary, stream, cancel, an error status
-- [ ] Docs: spec · ADR · bench/README · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the request's saved shape, reflection and proto import, what streaming shows, errors as status and message
+- [x] ADR-045: `prost`, `prost-reflect` and `protox` (no `protoc`); no `tonic`, the call goes over the app's `reqwest`
+- [x] Reflection client and proto import into one descriptor pool, cached per endpoint
+- [x] The request tab: service and method `pick_field`s, the message editor with a skeleton from the descriptor, metadata `KvEditor`, the response and the stream's messages
+- [x] Test: against an in-process server, TLS with a client certificate included — reflection lists its services, a unary call round-trips a message with every scalar kind, a server stream is read to its end and cancelled midway, a bad field name is refused before the call
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
+- [x] App: `--data-dir` on a scratch folder — a bench gRPC server with reflection: tree, unary, stream, cancel, an error status; a proto file; the question before a protected environment — 2026-12-28
+- [x] Docs: spec · ADR · bench/README · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** tried against the crate's own test server and, for reflection, a refused field and a unary call, a real one: Qdrant 1.18.3, 2026-12-28. Compiling on Linux and macOS was not checked here: CI builds Windows only, and Linux/macOS delivery is on hold. Client and two-way streaming are not built (spec §12).
 
 ---
 
@@ -473,16 +477,16 @@ Change Request : CR-0125
 
 ### BUG-0188 · NoSQL: Qdrant's Next Page is always empty
 
-- **State:** In-Progress · **Spec:** docs/tools/nosql.md
+- **State:** Completed · **Spec:** docs/tools/nosql.md
 - **Branch:** batch/v0.26.0
 - **Scope:** found by reading `qdrant.rs` for FEAT-0209. `find` asked for `limit` points and then left `skip` of them out, so every page after the first was empty while Next Page stayed on offer.
 - [x] Reproduce: `the_next_page_has_the_next_points`, against a mocked scroll, gave no points from the third on — 2026-12-27
 - [x] Fix: scroll past the points before the page, without their payloads, and read from the id that gives
 - [x] Test: the same, over the first, middle, last and a page past the end
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
-- [ ] App: `--data-dir` on a scratch folder — Next Page on a Qdrant collection
+- [x] App: `--data-dir` on a scratch folder — Next Page on a Qdrant 1.18.3 collection of 120 points: 1 to 50, 51 to 100, then the last 20 without "There is more" — 2026-12-28
 - [x] Docs: CHANGELOG · CHECKLIST
-- **Notes:** no Qdrant server is on this machine, so the App box stays open; the mocked test pages as Qdrant's documented scroll does.
+- **Notes:** the App box waited until 2026-12-28 for want of a server; a throwaway container of an image already on this machine did it. The mocked test pages as Qdrant's documented scroll does.
 
 ### BUG-0189 · Explain's Ctrl+Shift+X never fires
 

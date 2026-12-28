@@ -71,6 +71,8 @@ hs-diagram = { workspace = true }
 rustls = { workspace = true }
 # And its WebSocket requests against a server of their own (FEAT-0204).
 tokio-tungstenite = { workspace = true }
+# Its gRPC requests go to the server the crate's own tests use (FEAT-0227).
+tool-api = { workspace = true, features = ["testserver"] }
 # A port held without listening, for the send that must fail (BUG-0193).
 socket2 = { workspace = true }
 

@@ -6,6 +6,7 @@
 //! a summary of itself. Owner's requirement, 2026-10-17.
 
 use hs_core::open_tabs::TabInfo;
+use hs_core::presentation::shown;
 
 use crate::theme::Theme;
 
@@ -412,13 +413,13 @@ fn item_button_art(
     let text_width = (rect.right() - PAD - x).max(16.0);
     painter.galley(
         egui::pos2(x, top - 8.0),
-        one_line(ui, title, 14.0, theme.text, text_width),
+        one_line(ui, &shown(title), 14.0, theme.text, text_width),
         theme.text,
     );
     if !subtitle.is_empty() {
         painter.galley(
             egui::pos2(x, rect.top() + 28.0 + shift),
-            one_line(ui, subtitle, 11.5, theme.text_muted, text_width),
+            one_line(ui, &shown(subtitle), 11.5, theme.text_muted, text_width),
             theme.text_muted,
         );
     }
@@ -432,7 +433,7 @@ fn item_button_art(
         );
         let text = one_line(
             ui,
-            &status.text,
+            &shown(&status.text),
             11.5,
             theme.text_muted,
             (text_width - 3.0 * DOT).max(16.0),
@@ -904,7 +905,7 @@ fn card(ui: &mut egui::Ui, theme: &Theme, t: &TabInfo, labels: &DashboardLabels<
         egui::Align2::LEFT_CENTER,
         elide(
             ui,
-            &t.title,
+            &shown(&t.title),
             &font,
             (rect.right() - 8.0 - title_left).max(0.0),
         ),
@@ -915,7 +916,7 @@ fn card(ui: &mut egui::Ui, theme: &Theme, t: &TabInfo, labels: &DashboardLabels<
         painter.text(
             egui::pos2(text_left, sub_y),
             egui::Align2::LEFT_CENTER,
-            elide(ui, &t.subtitle, &small, room),
+            elide(ui, &shown(&t.subtitle), &small, room),
             small,
             theme.text_muted,
         );

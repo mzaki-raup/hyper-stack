@@ -14,6 +14,9 @@ use tracing_subscriber::util::SubscriberInitExt;
 #[derive(Clone, Default)]
 pub struct Redactor {
     values: Arc<RwLock<Vec<String>>>,
+    /// Another redactor whose values are replaced too: the log starts
+    /// before the vault that knows the secrets does.
+    also: Arc<RwLock<Option<Box<Redactor>>>>,
 }
 
 impl Redactor {
@@ -21,15 +24,26 @@ impl Redactor {
         if value.len() >= 4 {
             let mut v = self.values.write();
             if !v.iter().any(|x| x == value) {
-                v.push(value.to_string());
+                // Longest first: a secret that starts with another one is
+                // replaced whole, not down to its tail.
+                let at = v.partition_point(|x| x.len() >= value.len());
+                v.insert(at, value.to_string());
             }
         }
     }
     pub fn clear(&self) {
         self.values.write().clear();
     }
+    /// Replace what `other` knows as well, now and later.
+    pub fn follow(&self, other: &Redactor) {
+        *self.also.write() = Some(Box::new(other.clone()));
+    }
     pub fn apply(&self, text: &str) -> String {
-        crate::secrets::redact(text, &self.values.read())
+        let out = crate::secrets::redact(text, &self.values.read());
+        match self.also.read().as_ref() {
+            Some(other) => other.apply(&out),
+            None => out,
+        }
     }
 }
 
@@ -254,5 +268,57 @@ mod tests {
         r.add("hunter22");
         r.add("ab"); // too short, ignored
         assert_eq!(r.apply("password=hunter22 user=ab"), "password=*** user=ab");
+        r.add("hunter22-too");
+        assert_eq!(r.apply("hunter22-too, hunter22"), "***, ***");
+    }
+
+    #[test]
+    fn a_redactor_that_follows_another_knows_what_it_learns_later() {
+        let (log, vault) = (Redactor::default(), Redactor::default());
+        log.follow(&vault);
+        vault.add("hunter22");
+        assert_eq!(log.apply("password=hunter22"), "password=***");
+        assert_eq!(vault.apply("hunter22"), "***");
+    }
+
+    /// BUG-0197: no code told the redactor a secret, so one in a log line
+    /// was written as it is. The vault does now, on a write and on a read.
+    #[test]
+    fn a_secret_of_the_vault_is_masked_in_the_log_file() {
+        use crate::secrets::{KdfParams, SecretStore, VaultStore};
+        use secrecy::SecretString;
+        let tmp = tempfile::tempdir().expect("a folder");
+        let path = tmp.path().join("vault.hsv");
+        let master = SecretString::from("correct horse".to_string());
+        let vault = VaultStore::new(&path, KdfParams::FAST);
+        vault.initialize(&master).expect("a vault");
+        let secret = SecretString::from("hunter22-long".to_string());
+        let kept = vault.create("db password", &secret).expect("kept");
+        // Another start of the app: this one only reads it.
+        let again = VaultStore::new(&path, KdfParams::FAST);
+        again.unlock(&master).expect("unlocked");
+        again.get(&kept).expect("read");
+
+        for (name, vault) in [("wrote.log", &vault), ("read.log", &again)] {
+            let redactor = Redactor::default();
+            redactor.follow(vault.redactor());
+            let at = tmp.path().join(name);
+            let file = std::fs::File::create(&at).expect("a log");
+            let (file, guard) = tracing_appender::non_blocking(file);
+            let maker = TeeMaker {
+                file: Some(file),
+                buffer: LogBuffer::default(),
+                redactor,
+            };
+            maker
+                .make_writer()
+                .write_all(b"connect ana:hunter22-long@db failed\n")
+                .expect("a line");
+            drop(guard);
+            let text = std::fs::read_to_string(at).expect("the log");
+            assert_eq!(text, "connect ana:***@db failed\n");
+            let shown = maker.buffer.snapshot_counted().0;
+            assert!(!shown[0].contains("hunter22"), "the dock's list too");
+        }
     }
 }

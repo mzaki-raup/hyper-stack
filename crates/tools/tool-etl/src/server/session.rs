@@ -269,7 +269,13 @@ impl Session {
     /// runs the server holds, sends the call, and meanwhile asks the
     /// status until a run appears that was not there: that one is shown,
     /// and Cancel sends the server its stop.
-    pub fn run(&self, jobs: &Jobs, request: RunRequest, title: String) -> JobHandle {
+    pub fn run(
+        &self,
+        jobs: &Jobs,
+        request: RunRequest,
+        title: String,
+        audit: hs_core::audit::Scope,
+    ) -> JobHandle {
         let me = self.clone();
         jobs.spawn(title, "etl", move |h| async move {
             let kind = request.kind;
@@ -289,6 +295,9 @@ impl Session {
                 .map(|r| r.id)
                 .collect();
             let token = h.cancel_token();
+            // Recorded when it is sent: how the run ends is the server's
+            // story, and a long one may outlive this app.
+            audit.done("run", &request.file, "", &Ok::<_, String>(()));
             let exec = client.exec(&request);
             tokio::pin!(exec);
             let mut found: Option<Run> = None;
@@ -372,11 +381,18 @@ impl Session {
 
     /// Stop a run as a Job: the server is told, then asked until it says
     /// the run has ended. Cancelling the Job stops the waiting only.
-    pub fn stop(&self, jobs: &Jobs, run: Run, title: String) -> JobHandle {
+    pub fn stop(
+        &self,
+        jobs: &Jobs,
+        run: Run,
+        title: String,
+        audit: hs_core::audit::Scope,
+    ) -> JobHandle {
         let me = self.clone();
         jobs.spawn(title, "etl", move |h| async move {
             let client = me.client().await.map_err(|e| e.to_string())?;
-            me.stop_and_wait(&client, &run, &h.cancel_token()).await
+            let r = me.stop_and_wait(&client, &run, &h.cancel_token()).await;
+            audit.through("stop", &run.name, "", r)
         })
     }
 

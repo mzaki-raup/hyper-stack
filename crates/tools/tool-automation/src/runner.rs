@@ -92,6 +92,7 @@ pub fn spawn(
     config: ConnectConfig,
     shared: Arc<Mutex<Shared>>,
     log_max: usize,
+    audit: hs_core::audit::Scope,
 ) -> mpsc::Sender<Cmd> {
     let (tx, mut rx) = mpsc::channel::<Cmd>(16);
     let waker = runtime.waker();
@@ -119,7 +120,7 @@ pub fn spawn(
         {
             shared.lock().busy = Some(busy_key(&cmd));
             waker.request_repaint();
-            serve(cmd, d.as_mut(), &shared, &config, log_max).await;
+            serve(cmd, d.as_mut(), &shared, &config, log_max, &audit).await;
             shared.lock().busy = None;
             waker.request_repaint();
         }
@@ -139,12 +140,26 @@ fn busy_key(cmd: &Cmd) -> &'static str {
     }
 }
 
+/// Run a job and record it: its parameters by name, as a value may be a
+/// secret.
+async fn trigger(
+    d: &mut dyn driver::Driver,
+    job: &Job,
+    values: &[(String, String)],
+    audit: &hs_core::audit::Scope,
+) -> driver::Result<String> {
+    let r = d.trigger(job, values).await;
+    let names: Vec<&str> = values.iter().map(|(k, _)| k.as_str()).collect();
+    audit.through("run", &job.name, &names.join(", "), r)
+}
+
 async fn serve(
     cmd: Cmd,
     d: &mut dyn driver::Driver,
     shared: &Arc<Mutex<Shared>>,
     cfg: &ConnectConfig,
     log_max: usize,
+    audit: &hs_core::audit::Scope,
 ) {
     let toast = |ok: bool, text: String| shared.lock().toasts.push((ok, text));
     match cmd {
@@ -173,7 +188,7 @@ async fn serve(
                 result: r,
             });
         }
-        Cmd::Trigger(job, values) => match d.trigger(&job, &values).await {
+        Cmd::Trigger(job, values) => match trigger(d, &job, &values, audit).await {
             Ok(said) => {
                 // Never the values: a parameter may be a secret.
                 tracing::info!("automation: ran {} on {}", job.name, cfg.kind);
@@ -187,7 +202,12 @@ async fn serve(
             }
             Err(e) => toast(false, e),
         },
-        Cmd::Cancel(job, run) => match d.cancel(&job, &run).await {
+        Cmd::Cancel(job, run) => match audit.through(
+            "cancel",
+            &job.name,
+            &run.number.to_string(),
+            d.cancel(&job, &run).await,
+        ) {
             Ok(said) => {
                 tracing::info!(
                     "automation: cancelled {} {} on {}",

@@ -1371,6 +1371,16 @@ impl DbTool {
                     ("env", &self.env_name),
                 ],
             );
+            let audit = self.audit(s);
+            for st in stmts.iter().filter(|st| !st.class.is_read_only()) {
+                let target = sql::classify(&st.sql, self.engine).target;
+                audit.statement_refused(
+                    &st.sql,
+                    self.engine.quotes_names(),
+                    &target.unwrap_or_default(),
+                    &msg,
+                );
+            }
             let mut sh = self.shared.lock();
             sh.run_id += 1;
             sh.results = vec![ResultSet {
@@ -1449,6 +1459,11 @@ impl DbTool {
         self.results_doc = front;
     }
 
+    /// What this tab's writes are recorded with (docs/06, the audit log).
+    fn audit(&self, s: &Services) -> hs_core::audit::Scope {
+        s.audit_scope("db", self.state.conn_id.as_deref().unwrap_or_default())
+    }
+
     fn start_run(&mut self, stmts: Vec<RunStmt>, limit: Option<usize>, s: &Services) {
         // The run belongs to the tab it was started from (FEAT-0096);
         // whatever the panel held before is that tab's old run, replaced.
@@ -1480,6 +1495,7 @@ impl DbTool {
                 limit,
                 timeout,
                 begin_first,
+                audit: self.audit(s),
             },
             s,
         ) {
@@ -1499,7 +1515,7 @@ impl DbTool {
             return;
         }
         self.shared.lock().running = true;
-        if !self.send(Cmd::Control(sql.into()), s) {
+        if !self.send(Cmd::Control(sql.into(), self.audit(s)), s) {
             self.shared.lock().running = false;
         }
     }
@@ -4807,6 +4823,8 @@ impl DbTool {
                     ("env", &self.env_name),
                 ],
             );
+            self.audit(s)
+                .refused("import", &format!("{schema}.{name}"), "", &msg);
             self.shared.lock().messages.push((false, msg));
             return;
         }
@@ -4883,6 +4901,7 @@ impl DbTool {
             st.path.file_name().unwrap_or_default().to_string_lossy()
         );
         let (path, table, mapping, opts) = (st.path, st.table, st.mapping, st.opts);
+        let (audit, label) = (self.audit(s), st.label);
         s.jobs.spawn(title, "db", move |h| async move {
             let cfg = cfg.await?;
             let h2 = h.clone();
@@ -4890,7 +4909,12 @@ impl DbTool {
                 h2.set_message(format!("{n} rows"));
                 !h2.is_cancelled()
             })
-            .await?;
+            .await;
+            let rows = out
+                .as_ref()
+                .map_or(String::new(), |o| format!("{} rows", o.rows));
+            audit.done("import", &label, &rows, &out);
+            let out = out?;
             shared
                 .lock()
                 .messages

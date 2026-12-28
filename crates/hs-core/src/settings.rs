@@ -778,6 +778,8 @@ pub struct Security {
     pub relock_after_minutes: u32,
     pub clear_clipboard_after_seconds: u32,
     pub remember_master_password_on_this_pc: bool,
+    /// How many months the audit log keeps; 0 keeps every one.
+    pub audit_months: u32,
 }
 
 impl Default for Settings {
@@ -1189,6 +1191,7 @@ impl Default for Security {
             relock_after_minutes: 15,
             clear_clipboard_after_seconds: 30,
             remember_master_password_on_this_pc: false,
+            audit_months: 12,
         }
     }
 }

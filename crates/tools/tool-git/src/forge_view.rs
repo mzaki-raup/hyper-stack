@@ -576,6 +576,8 @@ pub struct ForgeView {
     default_slot: Slot<Result<String, String>>,
     /// A create to send on the next frame, and whether one is on its way.
     send: Option<Create>,
+    /// What a create is recorded with, once there is one.
+    audit: Option<hs_core::audit::Scope>,
     creating: bool,
     create_slot: Slot<Notice>,
     /// How the last create ended, until the pane has said it.
@@ -719,6 +721,11 @@ impl ForgeView {
     /// Open the Create Pull Request panel on the next frame drawn.
     pub fn open_create_pull(&mut self) {
         self.pulls_view.opening = !self.pulls_view.draft.open;
+    }
+
+    /// What the creates are recorded with (docs/06, the audit log).
+    pub fn logged(&mut self, audit: hs_core::audit::Scope) {
+        self.audit = Some(audit);
     }
 
     /// Create on the server, on the next frame: one at a time.
@@ -966,13 +973,26 @@ impl ForgeView {
             });
         }
         if let Some(create) = self.send.take() {
+            let audit = self.audit.clone();
             let slot = self.create_slot.clone();
             let (kept, cred, token, place) = made(&self.client);
             runtime.spawn(async move {
+                let (verb, detail) = match &create {
+                    Create::Pull(new) => ("create pull request", format!("onto {}", new.base)),
+                    Create::Issue { .. } => ("create issue", String::new()),
+                };
                 let notice = match client(&kept, &cred, &token, place) {
                     Ok(forge) => create.send(&forge).await,
                     Err(e) => Notice::Failed(e),
                 };
+                if let Some(audit) = audit {
+                    let made = match &notice {
+                        Notice::Pull(n) | Notice::Issue(n) => Ok(format!("#{n}")),
+                        Notice::Failed(e) => Err(e),
+                    };
+                    let target = made.as_deref().unwrap_or_default();
+                    audit.done(verb, target, &detail, &made);
+                }
                 *slot.lock() = Some(notice);
             });
         }

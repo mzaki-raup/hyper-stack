@@ -12,6 +12,7 @@
 //! cannot drift apart between activities.
 
 use egui::{Color32, CornerRadius, Margin, RichText, Stroke};
+use hs_core::presentation::shown;
 
 use crate::theme::Theme;
 
@@ -74,7 +75,7 @@ pub fn work_header(ui: &mut egui::Ui, theme: &Theme, header: &hs_core::tool::Too
                     ui.add_space(8.0);
                 }
                 ui.label(
-                    RichText::new(&header.name)
+                    RichText::new(shown(&header.name))
                         .size(NAME_SIZE)
                         .strong()
                         .color(theme.text),
@@ -91,8 +92,9 @@ pub fn work_header(ui: &mut egui::Ui, theme: &Theme, header: &hs_core::tool::Too
                     ui.add_space(PAD);
                     // A fact with no label is just its value - a path, or
                     // a method and a request name.
+                    let value = shown(value);
                     let text = if label.is_empty() {
-                        value.clone()
+                        value.to_string()
                     } else {
                         format!("{label} : {value}")
                     };

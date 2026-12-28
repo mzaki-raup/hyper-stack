@@ -1318,3 +1318,10 @@ a `java` folder with a one-module Maven build.
 `--data-dir` at 1736x900, quantised with `magick -colors 256 -depth 8`.
 The server is the crate's own example (`grpc_server`, bench/README.md) on
 the loopback address; the order is its sample.
+
+## 2026-12-28: the audit log and presentation mode (FEAT-0228, FEAT-0229)
+
+`settings-audit.png` and `shell-presentation.png`, from the debug build of
+`batch/v0.30.0` on a scratch `--data-dir` at 1736x900, quantised with
+`magick -colors 256 -depth 8`. The audit records are samples written for the
+picture; the two SSH hosts are `example.com` names, never connected.

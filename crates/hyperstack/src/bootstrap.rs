@@ -65,6 +65,7 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
     );
     hs_core::globals::Globals::load(&paths.globals_file()).apply_to(&mut environments);
     let secrets = Arc::new(VaultStore::new(&paths.vault_file(), kdf));
+    let audit = hs_core::audit::Audit::new(paths.audit_dir(), secrets.redactor().clone());
     let paths = Arc::new(paths);
     let version = VersionInfo::current();
     let updater = Updater::new(runtime.clone(), paths.clone(), version.clone());
@@ -98,6 +99,7 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
         version,
         updater,
         tunnels,
+        audit,
     };
     // Who can answer "have you seen this token?" (docs/tools/logs.md
     // §15.3). Registered here rather than inside the tools, because a

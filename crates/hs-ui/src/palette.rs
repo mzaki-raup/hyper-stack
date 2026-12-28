@@ -2,6 +2,7 @@
 //! items from any provider, keyboard-driven.
 
 use egui::{Align2, Color32, CornerRadius, Key, Vec2};
+use hs_core::presentation::shown;
 
 use crate::theme::Theme;
 
@@ -310,8 +311,11 @@ pub fn show(
                             x += 24.0;
                             // Title with matched characters highlighted.
                             let mut job = egui::text::LayoutJob::default();
-                            for (byte, ch) in item.title.char_indices() {
-                                let hit = positions.contains(&byte);
+                            let title = shown(&item.title);
+                            for (byte, ch) in title.char_indices() {
+                                // The matched places are those of the title
+                                // as it is, not as it is masked.
+                                let hit = title == item.title && positions.contains(&byte);
                                 job.append(
                                     &ch.to_string(),
                                     0.0,
@@ -331,7 +335,7 @@ pub fn show(
                                 ui.painter().text(
                                     egui::pos2(x, rect.center().y),
                                     Align2::LEFT_CENTER,
-                                    sub,
+                                    shown(sub),
                                     egui::FontId::proportional(12.0),
                                     theme.text_muted,
                                 );

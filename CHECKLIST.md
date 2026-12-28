@@ -880,5 +880,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Shell: the audit log of writes and destructive commands (FEAT-0228) | Pending | |
-| Shell: presentation mode (FEAT-0229) | Pending | |
+| Shell: the audit log of writes and destructive commands (FEAT-0228) | Completed | Built 2026-12-28; the gate green and seen in the app |
+| Shell: the log redactor is told the vault's secrets (BUG-0197) | Completed | Built 2026-12-28; the gate green and seen in the app |
+| Git: a host's version has a time limit of its own (BUG-0198) | Completed | Built 2026-12-28; the gate green and seen in the app |
+| Shell: presentation mode (FEAT-0229) | Completed | Built 2026-12-28; the gate green and seen in the app |

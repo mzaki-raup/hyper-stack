@@ -695,6 +695,7 @@ impl ContainersTool {
     ) {
         let fields = ContainerFields::from_table(&profile.fields);
         let namespace = self.state.namespace.clone();
+        let audit = s.audit_scope("containers", &profile.id);
         self.loading = true;
         let waker = s.runtime.waker();
         let slot: ClusterActPending = std::sync::Arc::new(parking_lot::Mutex::new(None));
@@ -703,8 +704,11 @@ impl ContainersTool {
         s.runtime.spawn(async move {
             // The verb and the re-read in one task, so what comes back
             // is the cluster *after* the verb rather than before it.
-            let did = cluster::act(&fields, &target, verb)
-                .await
+            let (word, detail) = verb.words();
+            let place = format!("{}/{}/{}", target.namespace, target.kind, target.name);
+            let did = cluster::act(&fields, &target, verb).await;
+            let did = audit
+                .through(word, &place, &detail, did)
                 .map(|what| (what, false));
             let inv = cluster::read(&fields, &namespace).await;
             *out.lock() = Some((did, inv));
@@ -736,6 +740,7 @@ impl ContainersTool {
             return;
         }
         self.loading = true;
+        let audit = s.audit_scope("containers", &profile.id);
         let slot: ClusterActPending = std::sync::Arc::new(parking_lot::Mutex::new(None));
         let out = slot.clone();
         self.cluster_act_pending = Some(slot);
@@ -743,13 +748,16 @@ impl ContainersTool {
             let did = cluster::apply(&fields, &yaml, &namespace, false)
                 .await
                 .map(|applied| {
-                    let what = applied
+                    applied
                         .iter()
                         .map(|a| a.what.clone())
                         .collect::<Vec<_>>()
-                        .join(", ");
-                    (what, true)
+                        .join(", ")
                 });
+            let what = did.as_deref().unwrap_or_default().to_string();
+            let did = audit
+                .through("apply", &namespace, &what, did)
+                .map(|what| (what, true));
             let inv = cluster::read(&fields, &namespace).await;
             *out.lock() = Some((did, inv));
             waker.request_repaint();
@@ -2298,6 +2306,17 @@ impl ContainersTool {
 
     /// Carry out a confirmed action through the ordinary paths.
     fn run_action(&mut self, s: &Services, profile: &ConnectionProfile, what: action::Action) {
+        // Asked again: the host may have been protected since the answer
+        // offered it. An image change is only previewed here.
+        if let Some(refusal) = docker::guard(s, profile)
+            && let Some((verb, target)) = what.written()
+        {
+            let why = docker::refusal_text(s, &refusal);
+            s.audit_scope("containers", &profile.id)
+                .refused(verb, &target, "", &why);
+            self.last_output = Some(why);
+            return;
+        }
         // The namespace the block named, or the one the tab is on: an
         // answer about the open list need not repeat it.
         let namespace = if what.namespace().is_empty() {
@@ -2841,6 +2860,7 @@ impl ContainersTool {
         let fields = ContainerFields::from_table(&profile.fields);
         let engine = hs_container::Engine::new(&profile.kind, fields);
         let id = id.to_string();
+        let audit = s.audit_scope("containers", &profile.id);
         let waker = s.runtime.waker();
         let slot: Pending = std::sync::Arc::new(parking_lot::Mutex::new(None));
         let out = slot.clone();
@@ -2849,7 +2869,9 @@ impl ContainersTool {
         s.runtime.spawn_blocking(move || {
             // The verb and the re-read on one thread, so what comes back
             // is the list *after* the verb rather than before it.
-            let result = match hs_container::run::act(&engine, verb, &id) {
+            let did = hs_container::run::act(&engine, verb, &id);
+            audit.done(verb.as_str(), &id, "", &did);
+            let result = match did {
                 Ok(()) => read_inventory(&engine),
                 Err(e) => Err(e.to_string()),
             };
@@ -3095,6 +3117,7 @@ impl ContainersTool {
         let engine = hs_container::Engine::new(&profile.kind, fields);
         let name = p.name.clone();
         let files = p.config_files.clone();
+        let audit = s.audit_scope("containers", &profile.id);
         let waker = s.runtime.waker();
         let slot: ComposePending = std::sync::Arc::new(parking_lot::Mutex::new(None));
         let out = slot.clone();
@@ -3104,6 +3127,10 @@ impl ContainersTool {
             // The verb and the re-read on one thread, so what comes
             // back is the state *after* it rather than before.
             let said = hs_container::run::compose(&engine, &name, &files, verb);
+            // `config` only renders the files.
+            if verb != hs_container::ComposeVerb::Config {
+                audit.done(&format!("compose {}", verb.as_str()), &name, "", &said);
+            }
             let inv = read_inventory(&engine);
             *out.lock() = Some((said.map_err(|e| e.to_string()), inv));
             waker.request_repaint();

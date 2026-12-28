@@ -1026,7 +1026,7 @@ impl NoSqlTool {
             }
         };
         tracing::info!("nosql: connecting {} ({})", self.conn_name, fields.kind);
-        let (tx, cancel) = runner::spawn(&s.runtime, opener, self.shared.clone());
+        let (tx, cancel) = runner::spawn(&s.runtime, opener, self.shared.clone(), self.audit(s));
         self.cmd = Some(tx);
         self.cancel = Some(cancel);
     }
@@ -1163,9 +1163,21 @@ impl NoSqlTool {
             .map(|key| s.i18n.t_args(key, &[("env", &self.env_name)]))
     }
 
+    /// What this tab's writes are recorded with (docs/06, the audit log).
+    fn audit(&self, s: &Services) -> hs_core::audit::Scope {
+        s.audit_scope("nosql", self.state.conn_id.as_deref().unwrap_or_default())
+    }
+
+    fn note_refused(&self, s: &Services, cmd: &Cmd, why: &str) {
+        if let Some(w) = runner::written(cmd) {
+            self.audit(s).refused(w.verb, &w.target, &w.detail, why);
+        }
+    }
+
     /// Ask before a write the guards cover, or run it now.
     fn guarded(&mut self, cx: &mut ToolContext, cmd: Cmd) {
         if let Some(why) = self.refusal_text(cx.services) {
+            self.note_refused(cx.services, &cmd, &why);
             cx.toast(ToastLevel::Error, why);
             return;
         }
@@ -2201,10 +2213,14 @@ impl NoSqlTool {
                 self.console_page();
             }
             Decision::Refuse(key) => {
-                cx.toast(
-                    ToastLevel::Error,
-                    s.i18n.t_args(key, &[("env", &self.env_name)]),
+                let why = s.i18n.t_args(key, &[("env", &self.env_name)]);
+                self.audit(s).statement_refused(
+                    &statement,
+                    true,
+                    c.target.as_deref().unwrap_or_default(),
+                    &why,
                 );
+                cx.toast(ToastLevel::Error, why);
             }
             Decision::Ask => {
                 let need = match c.class {
@@ -3090,15 +3106,17 @@ impl NoSqlTool {
                 Ok(json) if self.kind.is_some_and(StoreKind::reviews_writes) => {
                     // The statement first, in a review; the editor stays
                     // open until it has run (nosql.md, *Cassandra*).
-                    if let Some(why) = self.refusal_text(cx.services) {
-                        cx.toast(ToastLevel::Error, why);
-                    } else if let Some(c) = self.container() {
+                    if let Some(c) = self.container() {
                         let edited = Document::new(json, doc.id.clone(), None);
-                        self.send(Cmd::Plan {
-                            container: c,
-                            original: (!self.inserting).then(|| doc.clone()),
-                            edited,
-                        });
+                        let original = (!self.inserting).then(|| doc.clone());
+                        self.guarded(
+                            cx,
+                            Cmd::Plan {
+                                container: c,
+                                original,
+                                edited,
+                            },
+                        );
                     }
                 }
                 Ok(json) => {
@@ -3135,10 +3153,8 @@ impl NoSqlTool {
             if self.kind.is_some_and(StoreKind::reviews_writes) {
                 // The DELETE statement, in a review that is its
                 // confirmation.
-                if let Some(why) = self.refusal_text(cx.services) {
-                    cx.toast(ToastLevel::Error, why);
-                } else if let Some(c) = self.container() {
-                    self.send(Cmd::PlanDelete { container: c, doc });
+                if let Some(c) = self.container() {
+                    self.guarded(cx, Cmd::PlanDelete { container: c, doc });
                 }
             } else {
                 self.popup = Some(Popup::Delete { doc });
@@ -3452,6 +3468,9 @@ impl NoSqlTool {
     /// anything is picked where a write would be.
     fn ask_import(&mut self, cx: &mut ToolContext) {
         if let Some(why) = self.refusal_text(cx.services) {
+            let name = self.container().map(|c| c.display());
+            self.audit(cx.services)
+                .refused("import", &name.unwrap_or_default(), "", &why);
             return cx.toast(ToastLevel::Error, why);
         }
         let (Some(c), Some(kind)) = (self.container(), self.kind) else {
@@ -3473,6 +3492,8 @@ impl NoSqlTool {
         if !ask.dry_run
             && let Some(why) = self.refusal_text(s)
         {
+            let name = form.target().display();
+            self.audit(s).refused("import", &name, "", &why);
             return cx.toast(ToastLevel::Error, why);
         }
         let open = match self.second_session(s) {
@@ -3482,6 +3503,7 @@ impl NoSqlTool {
         let (c, new) = (form.target(), form.is_new_target());
         let (i18n, shared) = (s.i18n.clone(), self.shared.clone());
         let title = s.i18n.t_args("nosql-import-job", &[("name", &c.display())]);
+        let audit = (!ask.dry_run).then(|| self.audit(s));
         s.jobs.spawn(title, "nosql", move |h| async move {
             let run = async {
                 let mut store = open.await?;
@@ -3492,6 +3514,10 @@ impl NoSqlTool {
                 crate::transfer::import(store.as_mut(), &c, &ask, &h).await
             };
             let r = run.await;
+            if let Some(audit) = audit {
+                let n = r.as_ref().map_or(String::new(), |o| o.done.to_string());
+                audit.done("import", &c.display(), &n, &r);
+            }
             let mut sh = shared.lock();
             // A failure may have come after whole batches were written.
             sh.imported = (!ask.dry_run).then_some(new);
@@ -3568,6 +3594,8 @@ impl NoSqlTool {
         let (i18n, shared) = (s.i18n.clone(), self.shared.clone());
         let name = format!("{} · {}", profile.name, ask.to.display());
         let title = s.i18n.t_args("nosql-copy-job", &[("name", &name)]);
+        // The connection that is written to, which may be another one.
+        let audit = s.audit_scope("nosql", &profile.id);
         s.jobs.spawn(title, "nosql", move |h| async move {
             let run = async {
                 let (mut from, mut to) = (from.await?, to.await?);
@@ -3582,6 +3610,9 @@ impl NoSqlTool {
                 error: Some(e),
                 ..Default::default()
             });
+            let r = end.error.as_ref().map_or(Ok(()), Err);
+            let detail = format!("{} from {}", end.outcome.done, ask.from.display());
+            audit.done("copy", &ask.to.display(), &detail, &r);
             for bad in &end.outcome.bad {
                 h.log(&bad.why);
             }
@@ -3997,10 +4028,14 @@ impl NoSqlTool {
                     Answer::Open => {}
                     Answer::Cancel => keep = None,
                     Answer::Create => {
-                        if let Some(why) = self.refusal_text(s) {
-                            f.failed(why);
-                        } else if let Some(cmd) = f.command(&designs) {
-                            self.ask_couch(cmd);
+                        if let Some(cmd) = f.command(&designs) {
+                            match self.refusal_text(s) {
+                                Some(why) => {
+                                    self.note_refused(s, &Cmd::Couch(cmd), &why);
+                                    f.failed(why);
+                                }
+                                None => self.ask_couch(cmd),
+                            }
                         }
                     }
                 }
@@ -4009,13 +4044,13 @@ impl NoSqlTool {
                 Answer::Open => {}
                 Answer::Cancel => keep = None,
                 Answer::Create => {
-                    if let Some(why) = self.refusal_text(s) {
-                        cx.toast(ToastLevel::Error, why);
-                    } else {
-                        match ask.command() {
-                            Ok(cmd) => self.ask_couch(cmd),
-                            Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
+                    match (ask.command(), self.refusal_text(s)) {
+                        (Ok(cmd), Some(why)) => {
+                            self.note_refused(s, &Cmd::Couch(cmd), &why);
+                            cx.toast(ToastLevel::Error, why);
                         }
+                        (Ok(cmd), None) => self.ask_couch(cmd),
+                        (Err(e), _) => cx.toast(ToastLevel::Error, e.to_string()),
                     }
                     keep = None;
                 }
@@ -4036,10 +4071,14 @@ impl NoSqlTool {
                     Answer::Open => {}
                     Answer::Cancel => keep = None,
                     Answer::Create => {
-                        if let Some(why) = self.refusal_text(s) {
-                            f.failed(why);
-                        } else if let Some(cmd) = f.command(s) {
-                            self.ask_couch(cmd);
+                        if let Some(cmd) = f.command(s) {
+                            match self.refusal_text(s) {
+                                Some(why) => {
+                                    self.note_refused(s, &Cmd::Couch(cmd), &why);
+                                    f.failed(why);
+                                }
+                                None => self.ask_couch(cmd),
+                            }
                         }
                     }
                 }
@@ -4048,11 +4087,13 @@ impl NoSqlTool {
                 Answer::Open => {}
                 Answer::Cancel => keep = None,
                 Answer::Create => {
+                    let doc_id = r.0.doc_id.clone();
+                    let cmd = CouchCmd::StopReplication { doc_id };
                     if let Some(why) = self.refusal_text(s) {
+                        self.note_refused(s, &Cmd::Couch(cmd), &why);
                         cx.toast(ToastLevel::Error, why);
                     } else {
-                        let doc_id = r.0.doc_id.clone();
-                        self.ask_couch(CouchCmd::StopReplication { doc_id });
+                        self.ask_couch(cmd);
                     }
                     keep = None;
                 }
@@ -4243,10 +4284,11 @@ impl NoSqlTool {
                         self.protected,
                         self.writes_unlocked,
                     ) {
-                        Decision::Refuse(key) => cx.toast(
-                            ToastLevel::Error,
-                            s.i18n.t_args(key, &[("env", &self.env_name)]),
-                        ),
+                        Decision::Refuse(key) => {
+                            let why = s.i18n.t_args(key, &[("env", &self.env_name)]);
+                            self.audit(s).statement_refused(&statement, true, "", &why);
+                            cx.toast(ToastLevel::Error, why);
+                        }
                         _ => {
                             self.send(Cmd::Console {
                                 statement,

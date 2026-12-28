@@ -12,6 +12,7 @@ use hs_core::Services;
 use hs_core::events::Event;
 use hs_core::logging::Logging;
 use hs_core::paths::DataDir;
+use hs_core::presentation::{self, shown};
 use hs_core::runtime::EguiWaker;
 use hs_core::secrets::KdfParams;
 use hs_core::tool::{Action, DragItem, OpenRequest, ToastLevel, ToolContext, ToolFactory};
@@ -351,6 +352,8 @@ pub struct HyperStackApp {
     group: Option<String>,
     window_state: crate::window_state::WindowState,
     window_poll: Instant,
+    /// When presentation mode last looked at the connections' names.
+    names_learned: Instant,
     launcher: LauncherState,
     palette: PaletteState,
     /// Shift pressed twice on its own opens Search Everywhere (FEAT-0182).
@@ -505,6 +508,16 @@ impl HyperStackApp {
             }
         };
         let services = boot.services;
+        logging.redactor.follow(services.audit.redactor());
+        {
+            let audit = services.audit.clone();
+            let keep = services.settings.read().security.audit_months;
+            services.runtime.handle().spawn_blocking(move || {
+                if let Err(e) = audit.prune(keep) {
+                    tracing::warn!("old audit records not removed: {e}");
+                }
+            });
+        }
         hs_core::file_dialog::install(services.runtime.clone());
         hs_ui::theme::sync_system(&cc.egui_ctx);
         let theme = Theme::from_settings(&services.settings.read().appearance);
@@ -572,6 +585,7 @@ impl HyperStackApp {
             group: None,
             window_state: crate::window_state::WindowState::default(),
             window_poll: Instant::now(),
+            names_learned: Instant::now(),
             launcher: LauncherState::default(),
             palette: PaletteState::default(),
             double_shift: Default::default(),
@@ -1683,6 +1697,8 @@ impl HyperStackApp {
             },
             "terminal.new" => self.open_tool("terminal", None),
             "app.settings" => self.open_settings(None),
+            "app.presentation" => self.toggle_presentation(),
+            "app.audit" => self.open_settings(Some(settings_ui::Page::Audit)),
             "home.show" => self.select_group("home"),
             "tts.stop" => self.tts.stop(),
             "snip.tab" => self.request_snip(Snip::Tab),
@@ -2113,6 +2129,16 @@ impl HyperStackApp {
                         hs_ui::icons::MAXIMIZE,
                     ),
                     ("app.settings", "cmd-settings", hs_ui::icons::ph::GEAR),
+                    (
+                        "app.presentation",
+                        "cmd-presentation",
+                        hs_ui::icons::ph::PRESENTATION,
+                    ),
+                    (
+                        "app.audit",
+                        "cmd-audit",
+                        hs_ui::icons::ph::LIST_MAGNIFYING_GLASS,
+                    ),
                     ("app.shortcuts", "cmd-shortcuts", hs_ui::icons::ph::KEYBOARD),
                     (
                         "layout.save",
@@ -3314,6 +3340,7 @@ impl HyperStackApp {
                                 self.tts_menu(ui);
                             }
                             self.snip_menu(ui);
+                            self.presentation_mark(ui);
                             return;
                         }
                         if hs_ui::form::icon_button(ui, &theme, hs_ui::icons::SETTINGS, 20.0, false)
@@ -3356,6 +3383,7 @@ impl HyperStackApp {
                             self.tts_menu(ui);
                         }
                         self.snip_menu(ui);
+                        self.presentation_mark(ui);
                         if hs_ui::form::icon_button(ui, &theme, hs_ui::icons::BELL, 20.0, false)
                             .tip(s.t("notifications"))
                             .clicked()
@@ -4238,6 +4266,41 @@ impl HyperStackApp {
         self.pending_actions.extend(actions);
     }
 
+    /// Turn presentation mode on or off (docs/06-security.md §7).
+    fn toggle_presentation(&mut self) {
+        let on = !presentation::on();
+        if on {
+            self.learn_names();
+        }
+        presentation::set(on);
+        let text = if on {
+            "presentation-on"
+        } else {
+            "presentation-off"
+        };
+        self.toasts.push(ToastLevel::Info, self.services.t(text));
+    }
+
+    fn learn_names(&mut self) {
+        presentation::learn(self.services.connections.read().all());
+        self.names_learned = Instant::now();
+    }
+
+    /// The title bar's mark while presentation mode is on: a click ends it.
+    fn presentation_mark(&mut self, ui: &mut egui::Ui) {
+        if !presentation::on() {
+            return;
+        }
+        let theme = self.theme.clone();
+        let icon = hs_ui::icons::ph::PRESENTATION;
+        if hs_ui::form::icon_button(ui, &theme, icon, 20.0, true)
+            .tip(self.services.t("presentation-tip"))
+            .clicked()
+        {
+            self.toggle_presentation();
+        }
+    }
+
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let s = self.services.clone();
         let theme = self.theme.clone();
@@ -4260,7 +4323,7 @@ impl HyperStackApp {
                     {
                         self.dock_open = !self.dock_open;
                     }
-                    ui.label(text(self.status.clone()));
+                    ui.label(text(shown(&self.status).into_owned()));
                     // What is under way: the newest running job, with its
                     // percentage when it reports one. A glyph, not a
                     // spinner: egui's spinner asks for a repaint on every
@@ -4273,12 +4336,16 @@ impl HyperStackApp {
                         ui.label(text(format!(
                             "{} {}",
                             hs_ui::icons::ph::CIRCLE_NOTCH,
-                            loading_text(&s.i18n, &running)
+                            shown(&loading_text(&s.i18n, &running))
                         )));
                     }
                     if let Some(title) = s.jobs.serving() {
                         ui.separator();
-                        ui.label(text(format!("{} {title}", hs_ui::icons::ph::HARD_DRIVES)));
+                        ui.label(text(format!(
+                            "{} {}",
+                            hs_ui::icons::ph::HARD_DRIVES,
+                            shown(&title)
+                        )));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 12.0;
@@ -5132,7 +5199,8 @@ impl HyperStackApp {
                                         let row = ui.horizontal_top(|ui| {
                                             ui.colored_label(colour, icon);
                                             ui.vertical(|ui| {
-                                                ui.add(egui::Label::new(&item.text).wrap());
+                                                let text = hs_core::presentation::shown(&item.text);
+                                                ui.add(egui::Label::new(text).wrap());
                                                 let elapsed =
                                                     item.at.elapsed().as_secs().to_string();
                                                 let relative = self.services.i18n.t_args(
@@ -5211,6 +5279,7 @@ impl eframe::App for HyperStackApp {
         hs_core::runtime::begin_shutdown();
         self.tabs.tabs.clear();
         self.parked.clear();
+        self.services.audit.flush(std::time::Duration::from_secs(3));
         // The process leaves through `std::process::exit`, which runs no
         // destructors: flush the log here or its last lines are lost.
         self.logging.flush();
@@ -5237,6 +5306,12 @@ impl eframe::App for HyperStackApp {
             self.toasts.push(level, text);
         }
         self.take_file_answer(ctx);
+        // The names presentation mode hides follow the saved connections:
+        // looked at again each second, as a workspace, an import or an
+        // edit can each change them.
+        if presentation::on() && self.names_learned.elapsed() >= Duration::from_secs(1) {
+            self.learn_names();
+        }
         // A workspace picked on an earlier frame, now that the frame
         // saying so has been shown.
         if let Some((name, true)) = self.switching.clone() {

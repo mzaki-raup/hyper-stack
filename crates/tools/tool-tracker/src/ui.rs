@@ -559,7 +559,12 @@ impl TrackerTool {
             kind,
             self.address
         );
-        self.cmd = Some(runner::spawn(&s.runtime, cfg, self.shared.clone()));
+        self.cmd = Some(runner::spawn(
+            &s.runtime,
+            cfg,
+            self.shared.clone(),
+            self.audit(s),
+        ));
         // The first search waits for the driver's default query, unless
         // the tab was restored with one of its own.
         if !self.state.query.is_empty() {
@@ -637,16 +642,24 @@ impl TrackerTool {
         }
     }
 
-    fn guard(&self, cx: &mut ToolContext) -> bool {
+    /// What this tab's writes are recorded with (docs/06, the audit log).
+    fn audit(&self, s: &Services) -> hs_core::audit::Scope {
+        s.audit_scope("tracker", self.state.conn_id.as_deref().unwrap_or_default())
+    }
+
+    fn guard(&self, cx: &mut ToolContext, verb: &str, target: &str) -> bool {
         if self.read_only() {
-            cx.toast(ToastLevel::Error, self.refusal(cx.services));
+            let why = self.refusal(cx.services);
+            self.audit(cx.services).refused(verb, target, "", &why);
+            cx.toast(ToastLevel::Error, why);
             return false;
         }
         true
     }
 
     fn open_status(&mut self, cx: &mut ToolContext) {
-        if !self.guard(cx) || !self.shared.lock().caps.transition {
+        let item = self.state.item.as_deref().unwrap_or_default();
+        if !self.guard(cx, "change status", item) || !self.shared.lock().caps.transition {
             return;
         }
         let Some(key) = self.state.item.clone() else {
@@ -658,7 +671,12 @@ impl TrackerTool {
     }
 
     fn open_edit(&mut self, cx: &mut ToolContext) {
-        if !self.guard(cx) {
+        let open = if self.is_pages() {
+            &self.state.page
+        } else {
+            &self.state.item
+        };
+        if !self.guard(cx, "edit", open.as_deref().unwrap_or_default()) {
             return;
         }
         if self.is_pages() {
@@ -709,7 +727,7 @@ impl TrackerTool {
 
     fn open_new(&mut self, cx: &mut ToolContext) {
         let caps = self.shared.lock().caps;
-        if !caps.create || !self.guard(cx) {
+        if !caps.create || !self.guard(cx, "create", "") {
             return;
         }
         let project = self.profile_project(cx.services);
@@ -951,7 +969,8 @@ impl Tool for TrackerTool {
                 true
             }
             "tracker.comment" => {
-                if self.guard(cx) {
+                let item = self.state.item.as_deref().unwrap_or_default();
+                if self.guard(cx, "comment", item) {
                     self.pane = Pane::View;
                     self.focus_comment = true;
                 }
@@ -2375,7 +2394,7 @@ impl TrackerTool {
             )
             .tip(s.t("tracker-comment-tip"))
             .clicked()
-            && self.guard(cx)
+            && self.guard(cx, "comment", key)
         {
             let body = std::mem::take(&mut self.comment);
             self.send(Cmd::Comment(key.to_string(), body));
@@ -2455,7 +2474,7 @@ impl TrackerTool {
             });
         });
         if let Some(t) = go
-            && self.guard(cx)
+            && self.guard(cx, "change status", &key)
         {
             self.send(Cmd::Transition(key, t));
             self.pane = Pane::View;
@@ -2611,7 +2630,7 @@ impl TrackerTool {
             self.edit = None;
             self.pane = Pane::View;
         }
-        if save && self.guard(cx) {
+        if save && self.guard(cx, "edit", &key) {
             self.send(Cmd::Edit(key, edit));
             self.edit = None;
             self.pane = Pane::View;
@@ -2739,7 +2758,7 @@ impl TrackerTool {
             self.new = None;
             self.pane = Pane::View;
         }
-        if create && self.guard(cx) {
+        if create && self.guard(cx, "create", &item.project) {
             self.send(Cmd::Create(item));
         }
     }
@@ -2831,7 +2850,7 @@ impl TrackerTool {
             if back {
                 self.page_edit = None;
             }
-            if publish && self.guard(cx) {
+            if publish && self.guard(cx, "publish page", &page.id) {
                 self.send(Cmd::Publish(page, body));
                 self.page_edit = None;
             }

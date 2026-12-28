@@ -98,6 +98,9 @@ pub(crate) struct Ops {
     pub stash_message: String,
     /// The interactive rebase panel, while it is open.
     pub rebase_ui: Option<RebaseUi>,
+    /// The verb, repository and detail the next operation is recorded
+    /// with; `None` for one that is not a write.
+    note: Option<(&'static str, String, String)>,
 }
 
 /// The state of the Interactive Rebase panel: the base the user typed, the
@@ -176,6 +179,7 @@ impl Default for Ops {
             cherry_pick_commit: String::new(),
             stash_message: String::new(),
             rebase_ui: None,
+            note: None,
         }
     }
 }
@@ -265,7 +269,80 @@ pub(crate) enum Request {
     },
 }
 
+impl Request {
+    /// The verb and what it is about, for the audit log; `None` for what
+    /// only moves files in and out of the index, and for a fetch.
+    fn written(&self) -> Option<(&'static str, String)> {
+        let files = |p: &[String]| match p {
+            [one] => one.clone(),
+            many => format!("{} files", many.len()),
+        };
+        Some(match self {
+            Request::Stage(_)
+            | Request::StageAll
+            | Request::Unstage(_)
+            | Request::UnstageAll
+            | Request::Fetch => return None,
+            Request::Hunk { op, .. } if *op != write::HunkOp::Discard => return None,
+            Request::Hunk { path, .. } => ("discard hunk", path.clone()),
+            Request::Discard(p) => ("discard", files(p)),
+            Request::Delete(p) => ("delete files", files(p)),
+            Request::Commit { push: true } => ("commit and push", String::new()),
+            Request::Commit { .. } => ("commit", String::new()),
+            Request::Pull => ("pull", String::new()),
+            Request::Push => ("push", String::new()),
+            Request::StashPush => ("stash", String::new()),
+            Request::StashApply(n) => ("apply stash", n.clone()),
+            Request::StashPop(n) => ("pop stash", n.clone()),
+            Request::StashDrop(n) => ("drop stash", n.clone()),
+            Request::Checkout(b) => ("checkout", b.clone()),
+            Request::CreateBranch(b) => ("create branch", b.clone()),
+            Request::RenameBranch { old, new } => ("rename branch", format!("{old} to {new}")),
+            Request::DeleteBranch { name, .. } => ("delete branch", name.clone()),
+            Request::SetUpstream { remote, branch } => {
+                ("set upstream", format!("{remote}/{branch}"))
+            }
+            // Never the address: it may hold a password.
+            Request::AddRemote { name, .. } => ("add remote", name.clone()),
+            Request::SetRemoteUrl { name, .. } => ("change remote", name.clone()),
+            Request::RemoveRemote(n) => ("remove remote", n.clone()),
+            Request::CreateTag { name, .. } => ("create tag", name.clone()),
+            Request::DeleteTag(n) => ("delete tag", n.clone()),
+            Request::PushTag { remote, tag } => ("push tag", format!("{remote} {tag}")),
+            Request::Merge { source, .. } => ("merge", source.clone()),
+            Request::MergeContinue => ("continue merge", String::new()),
+            Request::MergeAbort => ("abort merge", String::new()),
+            Request::Rebase(b) => ("rebase", b.clone()),
+            Request::RebaseInteractive { base, .. } => ("rebase", base.clone()),
+            Request::RebaseContinue => ("continue rebase", String::new()),
+            Request::RebaseAbort => ("abort rebase", String::new()),
+            Request::CherryPick(c) => ("cherry-pick", c.clone()),
+            Request::CherryPickContinue => ("continue cherry-pick", String::new()),
+            Request::CherryPickAbort => ("abort cherry-pick", String::new()),
+            Request::CherryPickSkip => ("skip cherry-pick", String::new()),
+            Request::ResolveConflict { path, .. } => ("resolve conflict", path.clone()),
+        })
+    }
+}
+
 impl Ops {
+    /// `f`, recording its end in the audit log when it is a write.
+    fn noted(
+        &mut self,
+        s: &Services,
+        f: impl FnOnce() -> OpResult + Send + 'static,
+    ) -> impl FnOnce() -> OpResult + Send + 'static {
+        let note = self.note.take();
+        let audit = s.audit_scope("editor", "");
+        move || {
+            let out = f();
+            if let Some((verb, target, detail)) = note {
+                audit.done(verb, &target, &detail, &out);
+            }
+            out
+        }
+    }
+
     /// Start `f` on the blocking pool; `label` names it while it runs.
     pub fn start(
         &mut self,
@@ -280,6 +357,7 @@ impl Ops {
         let (tx, rx) = mpsc::channel();
         self.busy = Some(label.clone());
         self.result = Some(rx);
+        let f = self.noted(s, f);
         s.runtime.spawn_blocking(move || {
             let _ = tx.send((label, f()));
         });
@@ -300,6 +378,7 @@ impl Ops {
         let (tx, rx) = mpsc::channel();
         self.busy = Some(label.clone());
         self.result = Some(rx);
+        let f = self.noted(s, f);
         let waker = s.runtime.waker();
         s.jobs.spawn(tool_label, "git", move |h| async move {
             let out = tokio::task::spawn_blocking(f)
@@ -423,6 +502,9 @@ impl Ops {
 pub(crate) fn run(ops: &mut Ops, s: &Services, root: &Path, status: &hs_git::Status, req: Request) {
     let root: PathBuf = root.to_path_buf();
     let settings = s.settings.read().git.clone();
+    ops.note = req
+        .written()
+        .map(|(verb, detail)| (verb, root.display().to_string(), detail));
     let done = |key: &str| s.t(key);
     let index_only = matches!(
         req,

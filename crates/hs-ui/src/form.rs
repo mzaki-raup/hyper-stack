@@ -1200,6 +1200,9 @@ fn list_row_art(
     title: &str,
     subtitle: Option<&str>,
 ) -> egui::Response {
+    let title = &*hs_core::presentation::shown(title);
+    let subtitle = subtitle.map(hs_core::presentation::shown);
+    let subtitle = subtitle.as_deref();
     let height = if subtitle.is_some() {
         44.0
     } else {

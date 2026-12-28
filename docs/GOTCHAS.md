@@ -907,6 +907,12 @@ Known mistakes and their fixes. Read the section for your area before starting w
   index has no stage 2 to check out. Look at `git ls-files -u` first and
   `git rm` for a side that is not there (`hs_git::conflict::keep`,
   FEAT-0221).
+- **A nicety asked before the work holds the work up (BUG-0198).** A host's
+  version was awaited before its repositories, with a client that gives a
+  silent connection two minutes. Give a request nobody waits for its own
+  short `.timeout(..)`. It showed when Windows' Simple TCP/IP Services
+  (`simptcp`) was on: port 9 then takes a connection and never answers,
+  and `127.0.0.1:9` in a test is no longer "nothing listens there".
 
 ## Tool-Specific: NoSQL (tool-nosql)
 
@@ -1078,6 +1084,12 @@ Known mistakes and their fixes. Read the section for your area before starting w
   `KEY`) and substrings only for unambiguous ones (`PASSWORD`,
   `SECRET`, `TOKEN`); test with both lists (owner's report, 2026-11-07).
 - **A rule written for one kind of connection is a rule missing from the others.** Use Saved Credential read a credential's kind (password, token, API key) for Elasticsearch only, where the review had found it; every other connection's token read as a password, was offered to every form and was saved as a password with no user (BUG-0169, found on the bench when a Forgejo token was copied). When a fix names one kind, look for every other kind that keeps the same field - here every profile with a `service_auth::Credential`, the Queue's own `auth`, and a cluster's token. A check against a server that answers without a sign-in proves nothing about a credential: the bench Forgejo and Redmine serve their demo data anonymously, so read the server's own log for who signed in, or use one that refuses (the bench Jenkins).
+- **A redactor that nobody feeds redacts nothing (BUG-0197).** The log had
+  a `Redactor` from the start, its test passed, and section 9 of the
+  security document promised no secret in a log - but no code called its
+  `add`. The test gave it the value by hand, which is the step that was
+  missing. Test such a guard from the far end: put a secret in the vault,
+  write a line that holds it, and read the file.
 
 ## Cross-Platform
 

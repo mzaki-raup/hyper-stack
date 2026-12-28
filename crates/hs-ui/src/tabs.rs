@@ -131,6 +131,11 @@ pub trait TabItem {
     }
 }
 
+/// A tab's title as it is drawn: masked in presentation mode.
+fn drawn_title(tab: &impl TabItem) -> String {
+    hs_core::presentation::shown(&tab.title()).into_owned()
+}
+
 /// How wide a pinned tab's slot is.
 pub fn pinned_slot_width(icon_only: bool) -> f32 {
     if icon_only {
@@ -548,7 +553,7 @@ impl TabStrip<'_> {
                         .x
                 };
                 let prefix = t.title_prefix().map(|(p, _)| text(p) + 6.0).unwrap_or(0.0);
-                let w = 16.0 + m.icon + prefix + text(t.title()) + 12.0;
+                let w = 16.0 + m.icon + prefix + text(drawn_title(t)) + 12.0;
                 // A pinned note's title can be long; a fixed tab's name
                 // is an activity's or a workspace's, and is shown whole.
                 if t.permanent() {
@@ -568,7 +573,7 @@ impl TabStrip<'_> {
             .map(|t| {
                 let title = ui
                     .painter()
-                    .layout_no_wrap(t.title(), font.clone(), Color32::WHITE)
+                    .layout_no_wrap(drawn_title(t), font.clone(), Color32::WHITE)
                     .size()
                     .x;
                 16.0 + m.icon + title + 8.0 + m.close_box * 1.28 + 4.0
@@ -699,7 +704,7 @@ impl TabStrip<'_> {
                 egui::WidgetType::Button,
                 true,
                 self.active == Some(tab.id()),
-                tab.title(),
+                drawn_title(tab),
             )
         });
         let is_active = self.active == Some(tab.id());
@@ -823,7 +828,7 @@ impl TabStrip<'_> {
             // measured rather than estimated, and is clipped there too, so
             // it never runs under the cross (owner, 2026-11-06).
             let avail = (text_right - text_left).max(0.0);
-            let shown = fit_title(painter, &tab.title(), &font, avail);
+            let shown = fit_title(painter, &drawn_title(tab), &font, avail);
             let title_clip =
                 Rect::from_x_y_ranges(text_left..=text_right.max(text_left), rect.y_range())
                     .intersect(painter.clip_rect());
@@ -849,7 +854,7 @@ impl TabStrip<'_> {
                     egui::WidgetInfo::labeled(
                         egui::WidgetType::Button,
                         true,
-                        format!("{} {}", self.labels.close, tab.title()),
+                        format!("{} {}", self.labels.close, drawn_title(tab)),
                     )
                 });
                 if tab.dirty() && !cr.hovered() {

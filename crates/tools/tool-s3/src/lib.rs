@@ -153,6 +153,14 @@ enum Row {
     Object(Object),
 }
 
+/// A row's key, or its prefix.
+fn row_key(row: &Row) -> &str {
+    match row {
+        Row::Folder(prefix) => prefix,
+        Row::Object(o) => &o.key,
+    }
+}
+
 /// The object list as it is drawn: the rows, each row's cells and, with
 /// Material icons on, each row's picture.
 ///
@@ -885,18 +893,28 @@ impl S3Tool {
             .map(str::to_string)
     }
 
-    /// Refuse a write on a protected environment, with the reason as a
-    /// toast; `true` when it was refused.
-    fn refuse_write(&self, services: &Services) -> bool {
+    /// What this tab's writes are recorded with (docs/06, the audit log).
+    fn audit(&self, services: &Services) -> hs_core::audit::Scope {
+        services.audit_scope("s3", self.state.conn_id.as_deref().unwrap_or_default())
+    }
+
+    /// `bucket/key` in the open bucket, as the audit log names it.
+    fn place(&self, key: &str) -> String {
+        let bucket = self.state.bucket.as_deref().unwrap_or_default();
+        format!("{}/{key}", bucket.trim_end_matches('/'))
+    }
+
+    /// Refuse the write `verb` to `target` on a protected environment,
+    /// with the reason as a toast; `true` when it was refused.
+    fn refuse_write(&self, services: &Services, verb: &str, target: &str) -> bool {
         let Some(env) = self.write_lock(services) else {
             return false;
         };
-        self.shared.lock().toasts.push((
-            ToastLevel::Error,
-            services
-                .i18n
-                .t_args("s3-refused-protected", &[("env", &env)]),
-        ));
+        let why = services
+            .i18n
+            .t_args("s3-refused-protected", &[("env", &env)]);
+        self.audit(services).refused(verb, target, "", &why);
+        self.shared.lock().toasts.push((ToastLevel::Error, why));
         true
     }
 
@@ -1029,13 +1047,45 @@ impl S3Tool {
         F: FnOnce(Arc<dyn ObjectStore>, hs_core::jobs::JobHandle) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<String, String>> + Send + 'static,
     {
+        self.job_noted(services, title, None, f);
+    }
+
+    /// A Job that writes: its verb and target go in the audit log.
+    fn write_job<F, Fut>(
+        &self,
+        services: &Services,
+        title: String,
+        verb: &'static str,
+        target: String,
+        f: F,
+    ) where
+        F: FnOnce(Arc<dyn ObjectStore>, hs_core::jobs::JobHandle) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<String, String>> + Send + 'static,
+    {
+        self.job_noted(services, title, Some((verb, target)), f);
+    }
+
+    fn job_noted<F, Fut>(
+        &self,
+        services: &Services,
+        title: String,
+        write: Option<(&'static str, String)>,
+        f: F,
+    ) where
+        F: FnOnce(Arc<dyn ObjectStore>, hs_core::jobs::JobHandle) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<String, String>> + Send + 'static,
+    {
         let Some(client) = self.client.clone() else {
             return;
         };
         let shared = self.shared.clone();
         let waker = services.runtime.waker();
+        let audit = self.audit(services);
         services.jobs.spawn(title, "s3", move |h| async move {
             let r = f(client, h).await;
+            if let Some((verb, target)) = &write {
+                audit.done(verb, target, "", &r);
+            }
             {
                 let mut sh = shared.lock();
                 match &r {
@@ -1065,7 +1115,7 @@ impl S3Tool {
     }
 
     fn upload(&mut self, services: &Services) {
-        if self.refuse_write(services) {
+        if self.refuse_write(services, "upload", &self.place(&self.state.prefix)) {
             return;
         }
         let Some(bucket) = self.state.bucket.clone() else {
@@ -1102,7 +1152,8 @@ impl S3Tool {
         files: Vec<PathBuf>,
     ) {
         // Asked again: the environment may have changed under the dialog.
-        if self.refuse_write(services) {
+        let into = format!("{}/{prefix}", bucket.trim_end_matches('/'));
+        if self.refuse_write(services, "upload", &into) {
             return;
         }
         for path in files {
@@ -1116,9 +1167,11 @@ impl S3Tool {
             let empty = services
                 .i18n
                 .t_args("s3-upload-empty-folder", &[("name", &name)]);
-            self.job(
+            self.write_job(
                 services,
                 format!("Upload s3://{bucket}/{key}"),
+                "upload",
+                format!("{into}{name}"),
                 move |client, h| async move {
                     if tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir()) {
                         return upload_folder(client, h, bucket, key, path, empty)
@@ -1253,13 +1306,16 @@ impl S3Tool {
     }
 
     fn put_back(&mut self, services: &Services, local: PathBuf, bucket: String, key: String) {
-        if self.refuse_write(services) {
+        let place = format!("{}/{key}", bucket.trim_end_matches('/'));
+        if self.refuse_write(services, "save", &place) {
             return;
         }
         let ok = services.i18n.t_args("s3-saved", &[("name", &key)]);
-        self.job(
+        self.write_job(
             services,
             format!("Save s3://{bucket}/{key}"),
+            "save",
+            place,
             move |client, _h| async move {
                 let bytes = std::fs::read(&local).map_err(|e| e.to_string())?;
                 let ct = hs_core::objstore::s3::content_type_for(&key);
@@ -1273,15 +1329,12 @@ impl S3Tool {
     }
 
     fn ask_new_folder(&mut self, services: &Services) {
-        if !self.refuse_write(services) {
+        if !self.refuse_write(services, "create folder", &self.place(&self.state.prefix)) {
             self.dialog = Some(DialogState::NewFolder(String::new()));
         }
     }
 
     fn create_folder(&mut self, services: &Services, name: &str) {
-        if self.refuse_write(services) {
-            return;
-        }
         let Some(bucket) = self.state.bucket.clone() else {
             return;
         };
@@ -1290,10 +1343,16 @@ impl S3Tool {
             return;
         }
         let key = format!("{}{name}/", self.state.prefix);
+        let place = self.place(&key);
+        if self.refuse_write(services, "create folder", &place) {
+            return;
+        }
         let ok = services.t("s3-folder-created");
-        self.job(
+        self.write_job(
             services,
             format!("New folder s3://{bucket}/{key}"),
+            "create folder",
+            place,
             move |client, _h| async move {
                 client
                     .put_bytes(&bucket, &key, Vec::new(), "")
@@ -1305,8 +1364,9 @@ impl S3Tool {
     }
 
     fn delete(&mut self, services: &Services, target: Row) {
+        let place = self.place(row_key(&target));
         // The typed confirmation is on top of the lock, not instead of it.
-        if self.refuse_write(services) {
+        if self.refuse_write(services, "delete", &place) {
             return;
         }
         let Some(bucket) = self.state.bucket.clone() else {
@@ -1314,9 +1374,11 @@ impl S3Tool {
         };
         let ok = services.t("s3-deleted");
         match target {
-            Row::Object(o) => self.job(
+            Row::Object(o) => self.write_job(
                 services,
                 format!("Delete s3://{bucket}/{}", o.key),
+                "delete",
+                place,
                 move |client, _h| async move {
                     client
                         .delete(&bucket, &o.key)
@@ -1325,9 +1387,11 @@ impl S3Tool {
                         .map_err(|e| e.to_string())
                 },
             ),
-            Row::Folder(prefix) => self.job(
+            Row::Folder(prefix) => self.write_job(
                 services,
                 format!("Delete s3://{bucket}/{prefix}"),
+                "delete",
+                place,
                 move |client, h| async move {
                     h.set_message("Listing keys…");
                     let keys = client
@@ -1355,12 +1419,12 @@ impl S3Tool {
     }
 
     fn ask_delete(&mut self, services: &Services) {
-        if self.refuse_write(services) {
-            return;
-        }
         let Some(target) = self.selected_row() else {
             return;
         };
+        if self.refuse_write(services, "delete", &self.place(row_key(&target))) {
+            return;
+        }
         // Guarded (type the bucket name): any prefix, or anything on a
         // protected environment (docs/tools/s3.md §9).
         let guarded = matches!(target, Row::Folder(_)) || self.is_protected(services);
@@ -1513,7 +1577,8 @@ impl S3Tool {
 
     /// Write the tag draft back (docs/tools/s3.md §7).
     fn save_tags(&mut self, s: &Services, key: String, tags: Vec<(String, String)>) {
-        if self.refuse_write(s) {
+        let place = self.place(&key);
+        if self.refuse_write(s, "save tags", &place) {
             return;
         }
         let Some(client) = self.s3() else { return };
@@ -1523,8 +1588,10 @@ impl S3Tool {
         let shared = self.shared.clone();
         let waker = s.runtime.waker();
         let done = s.t("s3-tags-saved");
+        let audit = self.audit(s);
         s.runtime.spawn(async move {
             let r = client.put_tags(&bucket, &key, &tags).await;
+            audit.done("save tags", &place, "", &r);
             let mut sh = shared.lock();
             match r {
                 Ok(()) => sh.toasts.push((ToastLevel::Success, done)),
@@ -1537,7 +1604,13 @@ impl S3Tool {
 
     /// Restore an old version over the key, or delete one for good.
     fn version_action(&mut self, s: &Services, key: String, version: String, restore: bool) {
-        if self.refuse_write(s) {
+        let verb = if restore {
+            "restore version"
+        } else {
+            "delete version"
+        };
+        let place = self.place(&key);
+        if self.refuse_write(s, verb, &place) {
             return;
         }
         let Some(client) = self.s3() else { return };
@@ -1551,12 +1624,14 @@ impl S3Tool {
         } else {
             "s3-version-deleted"
         });
+        let audit = self.audit(s);
         s.runtime.spawn(async move {
             let r = if restore {
                 client.restore_version(&bucket, &key, &version).await
             } else {
                 client.delete_version(&bucket, &key, &version).await
             };
+            audit.done(verb, &place, &version, &r);
             let mut sh = shared.lock();
             match r {
                 Ok(()) => {
@@ -1673,9 +1748,12 @@ impl S3Tool {
     ) {
         // A sync that uploads writes to the store; one that downloads
         // writes only here.
-        if direction == sync::Direction::Up && self.refuse_write(s) {
+        let place = self.place(&self.state.prefix);
+        let up = direction == sync::Direction::Up;
+        if up && self.refuse_write(s, "sync", &place) {
             return;
         }
+        let audit = self.audit(s);
         let Some(client) = self.client.clone() else {
             return;
         };
@@ -1689,6 +1767,7 @@ impl S3Tool {
         let done_msg = s.t("s3-sync-done");
         s.jobs.spawn(title, "s3", move |h| async move {
             let mut moved = 0usize;
+            let mut failed = None;
             for (i, d) in diffs.iter().enumerate() {
                 if h.is_cancelled() {
                     break;
@@ -1737,11 +1816,15 @@ impl S3Tool {
                 match r {
                     Ok(()) => moved += 1,
                     Err(e) => {
-                        let mut sh = shared.lock();
-                        sh.toasts
-                            .push((ToastLevel::Error, format!("{}: {e}", d.rel)));
+                        let text = format!("{}: {e}", d.rel);
+                        shared.lock().toasts.push((ToastLevel::Error, text.clone()));
+                        failed.get_or_insert(text);
                     }
                 }
+            }
+            if up {
+                let detail = format!("{moved} of {total} objects");
+                audit.done("sync", &place, &detail, &failed.map_or(Ok(()), Err));
             }
             let mut sh = shared.lock();
             sh.toasts.push((
@@ -3507,10 +3590,9 @@ impl Tool for S3Tool {
         let DragItem::Files(paths) = item else {
             return;
         };
-        if self.refuse_write(cx.services) {
-            return;
-        }
-        if let Some((bucket, prefix, place)) = self.drop_place() {
+        if let Some((bucket, prefix, place)) = self.drop_place()
+            && !self.refuse_write(cx.services, "upload", &place)
+        {
             self.drop_ask.ask((bucket, prefix), place, paths);
         }
     }

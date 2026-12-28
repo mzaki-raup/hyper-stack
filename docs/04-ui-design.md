@@ -686,6 +686,8 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Ctrl+` | quick terminal in dock |
 | Ctrl+Shift+E | switch environment |
 | Ctrl+, | settings |
+| Ctrl+Alt+Shift+A | Settings → Audit Log ([06](06-security.md)) |
+| Ctrl+Alt+Shift+P | presentation mode on or off ([06](06-security.md) §7) |
 | F1 | shortcuts page |
 | Ctrl+S | save (editor, request, query) |
 | Ctrl+Enter / F5 | run (query, request) |
@@ -847,7 +849,8 @@ import/export) · Appearance (theme mode and the dark and light schemes,
 clickable swatches, interface font, tabs, activity rail order and labels)
 · Accessibility (Read Aloud through the OS voice, speech rate, reduce
 motion) · Workspace (name, logo, folder, environment compare and sync with
-another workspace) · Environments · Security · Terminal · Connections ·
+another workspace) · Environments · Security · Audit Log (what this app
+changed, and how long it is kept) · Terminal · Connections ·
 Editor · Browser (home page, blocking and script defaults, extra blocked
 hosts) · AI Assistant (providers, models, Cascade rounds; ADR-019) ·
 Shortcuts · About, which also holds **Updates** (installed version with sha/date/channel, channel, automatic

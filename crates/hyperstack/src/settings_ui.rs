@@ -37,6 +37,7 @@ pub enum Page {
     Api,
     Email,
     Security,
+    Audit,
     Terminal,
     Editor,
     Git,
@@ -89,7 +90,7 @@ fn take_named_focus(ui: &egui::Ui, state: &mut SettingsState, which: FocusSectio
 }
 
 impl Page {
-    pub fn all() -> [(Page, &'static str); 23] {
+    pub fn all() -> [(Page, &'static str); 24] {
         [
             (Page::General, "settings-general"),
             (Page::Appearance, "settings-appearance"),
@@ -97,6 +98,7 @@ impl Page {
             (Page::Workspace, "settings-workspace"),
             (Page::Environments, "settings-environments"),
             (Page::Security, "settings-security"),
+            (Page::Audit, "settings-audit"),
             (Page::Terminal, "settings-terminal"),
             (Page::Connections, "settings-connections"),
             (Page::Containers, "settings-containers"),
@@ -137,6 +139,7 @@ impl Page {
             Page::Etl => ph::SHUFFLE,
             Page::Api => ph::PAPER_PLANE_TILT,
             Page::Security => ph::LOCK_KEY,
+            Page::Audit => ph::LIST_MAGNIFYING_GLASS,
             Page::Terminal => ph::TERMINAL_WINDOW,
             Page::Editor => ph::CODE,
             Page::Git => ph::GIT_BRANCH,
@@ -233,6 +236,8 @@ type Slot<T> = std::sync::Arc<parking_lot::Mutex<Option<T>>>;
 #[derive(Default)]
 pub struct SettingsState {
     pub page: Page,
+    /// Settings → Audit Log: its records, filters and dialogs.
+    pub audit: crate::settings_audit::AuditPageState,
     pub env_selected: Option<String>,
     pub env_draft: Option<(Environment, Vec<KvRow>)>,
     pub env_copy: Option<EnvCopyState>,
@@ -664,6 +669,14 @@ fn page_inner(
         Page::Etl => etl(ui, theme, services, state, effects),
         Page::Api => api(ui, theme, services, state, effects),
         Page::Security => security(ui, theme, services, state, effects),
+        Page::Audit => crate::settings_audit::page(
+            ui,
+            theme,
+            services,
+            &state.ai.activity_icons,
+            &mut state.audit,
+            effects,
+        ),
         Page::Terminal => terminal(ui, theme, services, state, effects),
         Page::Editor => editor(ui, theme, services, state, effects),
         Page::Git => git(ui, theme, services, state, effects),

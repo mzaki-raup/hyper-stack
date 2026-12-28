@@ -94,6 +94,7 @@ pub fn spawn(
     runtime: &hs_core::runtime::AppRuntime,
     config: ConnectConfig,
     shared: Arc<Mutex<Shared>>,
+    audit: hs_core::audit::Scope,
 ) -> mpsc::Sender<Cmd> {
     let (tx, mut rx) = mpsc::channel::<Cmd>(16);
     let waker = runtime.waker();
@@ -123,7 +124,7 @@ pub fn spawn(
         {
             shared.lock().busy = Some(busy_key(&cmd));
             waker.request_repaint();
-            serve(cmd, d.as_mut(), &shared, &config).await;
+            serve(cmd, d.as_mut(), &shared, &config, &audit).await;
             shared.lock().busy = None;
             waker.request_repaint();
         }
@@ -179,11 +180,24 @@ async fn reread(d: &mut dyn driver::Driver, shared: &Arc<Mutex<Shared>>, key: St
     shared.lock().detail = Some(For { key, result: r });
 }
 
+/// Create an item and record it: its new key, else the project it was
+/// meant for.
+async fn create(
+    d: &mut dyn driver::Driver,
+    item: &NewItem,
+    audit: &hs_core::audit::Scope,
+) -> driver::Result<String> {
+    let r = d.create(item).await;
+    let target = r.as_ref().unwrap_or(&item.project).clone();
+    audit.through("create", &target, &item.kind, r)
+}
+
 async fn serve(
     cmd: Cmd,
     d: &mut dyn driver::Driver,
     shared: &Arc<Mutex<Shared>>,
     cfg: &ConnectConfig,
+    audit: &hs_core::audit::Scope,
 ) {
     let toast = |ok: bool, text: String| shared.lock().toasts.push((ok, text));
     let query = || shared.lock().query.clone();
@@ -222,7 +236,12 @@ async fn serve(
             let r = d.transitions(&key).await;
             shared.lock().transitions = Some(For { key, result: r });
         }
-        Cmd::Transition(key, to) => match d.transition(&key, &to).await {
+        Cmd::Transition(key, to) => match audit.through(
+            "change status",
+            &key,
+            &to.name,
+            d.transition(&key, &to).await,
+        ) {
             Ok(said) => {
                 tracing::info!("tracker: {key} to {} on {}", to.name, cfg.kind);
                 toast(true, said);
@@ -231,7 +250,7 @@ async fn serve(
             }
             Err(e) => toast(false, e),
         },
-        Cmd::Edit(key, edit) => match d.edit(&key, &edit).await {
+        Cmd::Edit(key, edit) => match audit.through("edit", &key, "", d.edit(&key, &edit).await) {
             Ok(said) => {
                 tracing::info!("tracker: edited {key} on {}", cfg.kind);
                 toast(true, said);
@@ -240,19 +259,21 @@ async fn serve(
             }
             Err(e) => toast(false, e),
         },
-        Cmd::Comment(key, body) => match d.comment(&key, &body).await {
-            Ok(said) => {
-                tracing::info!("tracker: commented on {key} on {}", cfg.kind);
-                toast(true, said);
-                if d.caps().pages {
-                    let r = d.page(&key).await;
-                    shared.lock().page = Some(For { key, result: r });
-                } else {
-                    reread(d, shared, key).await;
+        Cmd::Comment(key, body) => {
+            match audit.through("comment", &key, "", d.comment(&key, &body).await) {
+                Ok(said) => {
+                    tracing::info!("tracker: commented on {key} on {}", cfg.kind);
+                    toast(true, said);
+                    if d.caps().pages {
+                        let r = d.page(&key).await;
+                        shared.lock().page = Some(For { key, result: r });
+                    } else {
+                        reread(d, shared, key).await;
+                    }
                 }
+                Err(e) => toast(false, e),
             }
-            Err(e) => toast(false, e),
-        },
+        }
         Cmd::Fields(project) => {
             let r = d.fields(&project).await;
             shared.lock().form = Some(r);
@@ -274,7 +295,7 @@ async fn serve(
                 search(d, shared, q).await;
             }
         }
-        Cmd::Create(item) => match d.create(&item).await {
+        Cmd::Create(item) => match create(d, &item, audit).await {
             Ok(key) => {
                 tracing::info!("tracker: created {key} on {}", cfg.kind);
                 toast(true, format!("{key} created"));
@@ -299,17 +320,19 @@ async fn serve(
             let r = d.page(&id).await;
             shared.lock().page = Some(For { key: id, result: r });
         }
-        Cmd::Publish(page, body) => match d.publish(&page, &body).await {
-            Ok(said) => {
-                tracing::info!("tracker: published page {} on {}", page.id, cfg.kind);
-                toast(true, said);
-                let r = d.page(&page.id).await;
-                shared.lock().page = Some(For {
-                    key: page.id,
-                    result: r,
-                });
+        Cmd::Publish(page, body) => {
+            match audit.through("publish page", &page.id, "", d.publish(&page, &body).await) {
+                Ok(said) => {
+                    tracing::info!("tracker: published page {} on {}", page.id, cfg.kind);
+                    toast(true, said);
+                    let r = d.page(&page.id).await;
+                    shared.lock().page = Some(For {
+                        key: page.id,
+                        result: r,
+                    });
+                }
+                Err(e) => toast(false, e),
             }
-            Err(e) => toast(false, e),
-        },
+        }
     }
 }

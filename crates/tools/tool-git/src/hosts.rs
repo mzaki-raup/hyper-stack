@@ -10,6 +10,9 @@
 use hs_core::git_hosts::{GitCredential, HostKind};
 use serde_json::Value;
 
+/// How long a host may take to say its version.
+const VERSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// One repository a host lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Project {
@@ -151,11 +154,16 @@ pub fn parse_version(kind: HostKind, body: &Value) -> String {
 
 /// The version the host runs, or empty when it has none to give or
 /// refuses: the header then shows no version, never an error.
+///
+/// The list of repositories waits for this, and the client only gives up
+/// on a silent connection after two minutes, so the request has its own
+/// limit (BUG-0198).
 pub async fn version(http: &reqwest::Client, cred: &GitCredential, token: &str) -> String {
     let Some(url) = version_url(cred) else {
         return String::new();
     };
-    let Ok(resp) = request(http, &url, cred, token).send().await else {
+    let asked = request(http, &url, cred, token).timeout(VERSION_TIMEOUT);
+    let Ok(resp) = asked.send().await else {
         return String::new();
     };
     if !resp.status().is_success() {

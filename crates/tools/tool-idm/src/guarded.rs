@@ -214,6 +214,8 @@ pub struct Guarded {
     gate: Arc<WriteGate>,
     audit: Option<Arc<AuditLog>>,
     ctx: AuditContext,
+    /// The app's audit log, beside Identity's own.
+    log: Option<hs_core::audit::Scope>,
 }
 
 impl Guarded {
@@ -228,6 +230,15 @@ impl Guarded {
             gate,
             audit,
             ctx,
+            log: None,
+        }
+    }
+
+    /// Record in the app's audit log too (docs/06, the audit log).
+    pub fn logged(self, log: hs_core::audit::Scope) -> Guarded {
+        Guarded {
+            log: Some(log),
+            ..self
         }
     }
 
@@ -235,9 +246,15 @@ impl Guarded {
         &self.gate
     }
 
-    fn allow(&self) -> Result<()> {
+    fn allow(&self, verb: &str) -> Result<()> {
         match self.gate.refusal() {
-            Some(why) => Err(IdmError::ReadOnly(why)),
+            Some(why) => {
+                let e = IdmError::ReadOnly(why);
+                if let Some(log) = &self.log {
+                    log.refused(verb, "", "", &e.to_string());
+                }
+                Err(e)
+            }
             None => Ok(()),
         }
     }
@@ -254,6 +271,11 @@ impl Guarded {
         fields: Vec<String>,
         r: &Result<T>,
     ) {
+        if let Some(log) = &self.log {
+            let what = if name.is_empty() { id } else { name };
+            let target = format!("{realm}/{object}/{what}");
+            log.done(verb, target.trim_matches('/'), &fields.join(", "), r);
+        }
         let Some(log) = &self.audit else { return };
         let entry = AuditEntry {
             connection: self.ctx.connection.clone(),
@@ -365,7 +387,7 @@ impl IdmProvider for Guarded {
         self.inner.user_offline_sessions(realm, id, client).await
     }
     async fn create_user(&self, realm: &str, user: &NewUser) -> Result<String> {
-        self.allow()?;
+        self.allow("create user")?;
         let r = self.inner.create_user(realm, user).await;
         let id = r.as_ref().map(String::as_str).unwrap_or_default();
         let mut fields = vec!["username".to_string()];
@@ -385,20 +407,20 @@ impl IdmProvider for Guarded {
         r
     }
     async fn update_user(&self, realm: &str, user: &ObjRef, change: &Change) -> Result<()> {
-        self.allow()?;
+        self.allow("update user")?;
         let r = self.inner.update_user(realm, user, change).await;
         self.record_obj(realm, "user", user, "update", change.names(), &r);
         r
     }
     async fn set_user_enabled(&self, realm: &str, user: &ObjRef, enabled: bool) -> Result<()> {
-        self.allow()?;
+        self.allow("set user enabled")?;
         let r = self.inner.set_user_enabled(realm, user, enabled).await;
         let verb = if enabled { "enable" } else { "disable" };
         self.record_obj(realm, "user", user, verb, vec!["enabled".into()], &r);
         r
     }
     async fn unlock_user(&self, realm: &str, user: &ObjRef) -> Result<()> {
-        self.allow()?;
+        self.allow("unlock user")?;
         let r = self.inner.unlock_user(realm, user).await;
         self.record_obj(
             realm,
@@ -417,7 +439,7 @@ impl IdmProvider for Guarded {
         password: SecretString,
         temporary: bool,
     ) -> Result<()> {
-        self.allow()?;
+        self.allow("reset password")?;
         let r = self
             .inner
             .reset_password(realm, user, password, temporary)
@@ -433,13 +455,13 @@ impl IdmProvider for Guarded {
         r
     }
     async fn delete_user(&self, realm: &str, user: &ObjRef) -> Result<()> {
-        self.allow()?;
+        self.allow("delete user")?;
         let r = self.inner.delete_user(realm, user).await;
         self.record_obj(realm, "user", user, "delete", Vec::new(), &r);
         r
     }
     async fn join_group(&self, realm: &str, user: &ObjRef, group: &ObjRef) -> Result<()> {
-        self.allow()?;
+        self.allow("join group")?;
         let r = self.inner.join_group(realm, user, group).await;
         self.record_obj(
             realm,
@@ -452,7 +474,7 @@ impl IdmProvider for Guarded {
         r
     }
     async fn leave_group(&self, realm: &str, user: &ObjRef, group: &ObjRef) -> Result<()> {
-        self.allow()?;
+        self.allow("leave group")?;
         let r = self.inner.leave_group(realm, user, group).await;
         self.record_obj(
             realm,
@@ -465,13 +487,13 @@ impl IdmProvider for Guarded {
         r
     }
     async fn logout_user(&self, realm: &str, user: &ObjRef) -> Result<()> {
-        self.allow()?;
+        self.allow("logout user")?;
         let r = self.inner.logout_user(realm, user).await;
         self.record_obj(realm, "user", user, "logout", Vec::new(), &r);
         r
     }
     async fn end_session(&self, realm: &str, session: &ObjRef) -> Result<()> {
-        self.allow()?;
+        self.allow("end session")?;
         let r = self.inner.end_session(realm, session).await;
         self.record_obj(realm, "session", session, "end-session", Vec::new(), &r);
         r
@@ -498,7 +520,7 @@ impl IdmProvider for Guarded {
         parent: Option<&ObjRef>,
         name: &str,
     ) -> Result<String> {
-        self.allow()?;
+        self.allow("create group")?;
         let r = self.inner.create_group(realm, parent, name).await;
         let id = r.as_ref().map(String::as_str).unwrap_or_default();
         let label = match parent {
@@ -517,13 +539,13 @@ impl IdmProvider for Guarded {
         r
     }
     async fn update_group(&self, realm: &str, group: &ObjRef, change: &Change) -> Result<()> {
-        self.allow()?;
+        self.allow("update group")?;
         let r = self.inner.update_group(realm, group, change).await;
         self.record_obj(realm, "group", group, "update", change.names(), &r);
         r
     }
     async fn delete_group(&self, realm: &str, group: &ObjRef) -> Result<()> {
-        self.allow()?;
+        self.allow("delete group")?;
         let r = self.inner.delete_group(realm, group).await;
         self.record_obj(realm, "group", group, "delete", Vec::new(), &r);
         r
@@ -563,14 +585,14 @@ impl IdmProvider for Guarded {
         self.inner.available_client_roles(realm, who, client).await
     }
     async fn add_realm_roles(&self, realm: &str, who: &Subject, roles: &[Role]) -> Result<()> {
-        self.allow()?;
+        self.allow("add realm roles")?;
         let r = self.inner.add_realm_roles(realm, who, roles).await;
         let (kind, id) = subject_kind(who);
         self.record(realm, kind, id, "", "assign-roles", role_names(roles), &r);
         r
     }
     async fn remove_realm_roles(&self, realm: &str, who: &Subject, roles: &[Role]) -> Result<()> {
-        self.allow()?;
+        self.allow("remove realm roles")?;
         let r = self.inner.remove_realm_roles(realm, who, roles).await;
         let (kind, id) = subject_kind(who);
         self.record(realm, kind, id, "", "unassign-roles", role_names(roles), &r);
@@ -583,7 +605,7 @@ impl IdmProvider for Guarded {
         client: &ObjRef,
         roles: &[Role],
     ) -> Result<()> {
-        self.allow()?;
+        self.allow("add client roles")?;
         let r = self.inner.add_client_roles(realm, who, client, roles).await;
         let (kind, id) = subject_kind(who);
         let names = roles
@@ -600,7 +622,7 @@ impl IdmProvider for Guarded {
         client: &ObjRef,
         roles: &[Role],
     ) -> Result<()> {
-        self.allow()?;
+        self.allow("remove client roles")?;
         let r = self
             .inner
             .remove_client_roles(realm, who, client, roles)
@@ -648,7 +670,7 @@ impl IdmProvider for Guarded {
         self.inner.role_groups(realm, scope, name, page).await
     }
     async fn create_role(&self, realm: &str, scope: &RoleScope, role: &NewRole) -> Result<Role> {
-        self.allow()?;
+        self.allow("create role")?;
         let r = self.inner.create_role(realm, scope, role).await;
         let id = r.as_ref().map(|r| r.id.as_str()).unwrap_or_default();
         let mut fields = vec!["name".to_string()];
@@ -659,13 +681,13 @@ impl IdmProvider for Guarded {
         r
     }
     async fn update_role(&self, realm: &str, role: &ObjRef, change: &Change) -> Result<()> {
-        self.allow()?;
+        self.allow("update role")?;
         let r = self.inner.update_role(realm, role, change).await;
         self.record_obj(realm, "role", role, "update", change.names(), &r);
         r
     }
     async fn delete_role(&self, realm: &str, role: &ObjRef) -> Result<()> {
-        self.allow()?;
+        self.allow("delete role")?;
         let r = self.inner.delete_role(realm, role).await;
         self.record_obj(realm, "role", role, "delete", Vec::new(), &r);
         r
@@ -690,7 +712,7 @@ impl IdmProvider for Guarded {
         self.inner.client_session_count(realm, id).await
     }
     async fn create_client(&self, realm: &str, client: &NewClient) -> Result<String> {
-        self.allow()?;
+        self.allow("create client")?;
         let r = self.inner.create_client(realm, client).await;
         let id = r.as_ref().map(String::as_str).unwrap_or_default();
         self.record(
@@ -705,19 +727,19 @@ impl IdmProvider for Guarded {
         r
     }
     async fn update_client(&self, realm: &str, client: &ObjRef, change: &Change) -> Result<()> {
-        self.allow()?;
+        self.allow("update client")?;
         let r = self.inner.update_client(realm, client, change).await;
         self.record_obj(realm, "client", client, "update", change.names(), &r);
         r
     }
     async fn delete_client(&self, realm: &str, client: &ObjRef) -> Result<()> {
-        self.allow()?;
+        self.allow("delete client")?;
         let r = self.inner.delete_client(realm, client).await;
         self.record_obj(realm, "client", client, "delete", Vec::new(), &r);
         r
     }
     async fn regenerate_secret(&self, realm: &str, client: &ObjRef) -> Result<Secret> {
-        self.allow()?;
+        self.allow("regenerate secret")?;
         let r = self.inner.regenerate_secret(realm, client).await;
         self.record_obj(
             realm,
@@ -734,7 +756,7 @@ impl IdmProvider for Guarded {
         self.inner.client_session_stats(realm).await
     }
     async fn logout_all(&self, realm: &str) -> Result<LogoutAll> {
-        self.allow()?;
+        self.allow("logout all")?;
         let r = self.inner.logout_all(realm).await;
         self.record(realm, "realm", "", realm, "logout-all", Vec::new(), &r);
         r
@@ -778,20 +800,20 @@ impl IdmProvider for Guarded {
         entry: &ObjRef,
         attributes: &std::collections::BTreeMap<String, Vec<String>>,
     ) -> Result<()> {
-        self.allow()?;
+        self.allow("dir modify")?;
         let r = self.inner.dir_modify(realm, entry, attributes).await;
         let names = attributes.keys().cloned().collect();
         self.record_obj(realm, "entry", entry, "update", names, &r);
         r
     }
     async fn dir_move(&self, realm: &str, entry: &ObjRef, parent: &str) -> Result<String> {
-        self.allow()?;
+        self.allow("dir move")?;
         let r = self.inner.dir_move(realm, entry, parent).await;
         self.record_obj(realm, "entry", entry, "move", vec![parent.to_string()], &r);
         r
     }
     async fn dir_delete(&self, realm: &str, entry: &ObjRef) -> Result<()> {
-        self.allow()?;
+        self.allow("dir delete")?;
         let r = self.inner.dir_delete(realm, entry).await;
         self.record_obj(realm, "entry", entry, "delete", Vec::new(), &r);
         r

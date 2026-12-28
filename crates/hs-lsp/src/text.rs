@@ -1,4 +1,4 @@
-//! Columns, edits and snippets: the glue between the editor's char
+//! Columns and edits: the glue between the editor's char
 //! offsets and what the protocol sends.
 
 use crate::types::{Position, Range, TextEdit};
@@ -137,103 +137,6 @@ pub fn apply_edits(text: &str, edits: &[TextEdit], enc: Encoding) -> String {
     out.into_iter().collect()
 }
 
-/// A snippet (`insertTextFormat` 2) reduced to plain text: tab stops
-/// vanish, placeholders keep their default, choices keep the first. The
-/// second value is the char offset where `$0` (the final cursor) was, or
-/// where the first tab stop was.
-pub fn strip_snippet(s: &str) -> (String, Option<usize>) {
-    let chars: Vec<char> = s.chars().collect();
-    let mut out = String::new();
-    let mut out_len = 0usize;
-    let mut cursor: Option<usize> = None;
-    let mut first_stop: Option<usize> = None;
-    let mut i = 0;
-    let note_stop =
-        |name: &str, at: usize, cursor: &mut Option<usize>, first: &mut Option<usize>| {
-            if name == "0" {
-                *cursor = Some(at);
-            } else if name.chars().all(|c| c.is_ascii_digit()) && first.is_none() {
-                *first = Some(at);
-            }
-        };
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '\\' && i + 1 < chars.len() {
-            out.push(chars[i + 1]);
-            out_len += 1;
-            i += 2;
-            continue;
-        }
-        if c != '$' {
-            out.push(c);
-            out_len += 1;
-            i += 1;
-            continue;
-        }
-        // `$0`, `$12`, `$name`
-        if i + 1 < chars.len() && chars[i + 1] != '{' {
-            let mut j = i + 1;
-            while j < chars.len() && (chars[j].is_ascii_alphanumeric() || chars[j] == '_') {
-                j += 1;
-            }
-            if j == i + 1 {
-                out.push('$');
-                out_len += 1;
-                i += 1;
-                continue;
-            }
-            let name: String = chars[i + 1..j].iter().collect();
-            note_stop(&name, out_len, &mut cursor, &mut first_stop);
-            i = j;
-            continue;
-        }
-        // `${1:default}`, `${1|a,b|}`, `${name}`
-        if i + 1 < chars.len() && chars[i + 1] == '{' {
-            let mut depth = 0;
-            let mut j = i + 1;
-            while j < chars.len() {
-                match chars[j] {
-                    '{' => depth += 1,
-                    '}' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    '\\' => j += 1,
-                    _ => {}
-                }
-                j += 1;
-            }
-            let inner: String = chars[i + 2..j.min(chars.len())].iter().collect();
-            let (name, rest) = match inner.find([':', '|']) {
-                Some(k) => (&inner[..k], &inner[k..]),
-                None => (inner.as_str(), ""),
-            };
-            note_stop(name, out_len, &mut cursor, &mut first_stop);
-            if let Some(default) = rest.strip_prefix(':') {
-                let (inner_text, _) = strip_snippet(default);
-                out_len += inner_text.chars().count();
-                out.push_str(&inner_text);
-            } else if let Some(choices) = rest.strip_prefix('|') {
-                let first = choices
-                    .trim_end_matches('|')
-                    .split(',')
-                    .next()
-                    .unwrap_or("");
-                out_len += first.chars().count();
-                out.push_str(first);
-            }
-            i = j + 1;
-            continue;
-        }
-        out.push('$');
-        out_len += 1;
-        i += 1;
-    }
-    (out, cursor.or(first_stop))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,18 +187,5 @@ mod tests {
             },
         ];
         assert_eq!(apply_edits(doc, &edits, Encoding::Utf16), "HELLO there");
-    }
-
-    #[test]
-    fn snippets_reduce_to_text_with_a_cursor() {
-        assert_eq!(strip_snippet("foo($1)$0"), ("foo()".into(), Some(5)));
-        assert_eq!(strip_snippet("foo(${1:x})"), ("foo(x)".into(), Some(4)));
-        assert_eq!(strip_snippet("${1|a,b|}"), ("a".into(), Some(0)));
-        assert_eq!(strip_snippet("plain \\$x"), ("plain $x".into(), None));
-        assert_eq!(
-            strip_snippet("if ${1:cond} {\n\t$0\n}"),
-            ("if cond {\n\t\n}".into(), Some(11))
-        );
-        assert_eq!(strip_snippet("cost: 5$"), ("cost: 5$".into(), None));
     }
 }

@@ -2,14 +2,19 @@
 //! runs, selections and cursors; keyboard editing with multi-cursor support;
 //! find/replace and go-to-line bars.
 
+use std::ops::Range;
+
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Vec2};
 use hs_ui::icons::ph;
 use hs_ui::tip::TipExt;
 
 use crate::buffer::{Buffer, Edit, EditKind};
 use crate::cursor::{Cursor, Cursors, Move, char_to_byte};
-use crate::highlight::LineHighlighter;
+use crate::fold;
+use crate::highlight::{self, Colours};
 use crate::languages::Language;
+use crate::minimap::{self, Minimap, Sight};
+use crate::snippet::Snippet;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditorTheme {
@@ -260,6 +265,9 @@ pub struct EditorView {
     /// Change markers at the gutter's left edge, indexed by line (the Git
     /// changes against the last commit). Lines past the end have none.
     pub line_marks: Vec<Option<LineMark>>,
+    /// Lines with a background of their own: a conflict, a change. An empty
+    /// range is a line across the top of the line it is at.
+    pub bands: Vec<(std::ops::Range<usize>, Color32)>,
     /// Screen rectangle of the primary cursor after the last `show`, for
     /// popups anchored at the caret (completion).
     pub cursor_rect: Option<Rect>,
@@ -282,8 +290,17 @@ pub struct EditorView {
     pub impl_marks: Vec<usize>,
     /// The arrow's tooltip.
     pub impl_mark_tip: String,
-    highlighter: LineHighlighter,
+    /// Ranges of lines can be folded (editor.md §4.5): an arrow beside
+    /// each, in a slot left of the text. Off by default.
+    pub folding: bool,
+    /// The file in small at the right edge, where there is room. Off by
+    /// default.
+    pub minimap: bool,
+    map: Minimap,
+    highlighter: Box<dyn Colours>,
     scroll_to_cursor: bool,
+    /// Where that puts the cursor's line; `None` moves as little as it can.
+    scroll_align: Option<egui::Align>,
     last_version: u64,
     dragging: bool,
     blink_start: f64,
@@ -292,10 +309,14 @@ pub struct EditorView {
 const GUTTER_PAD: f32 = 12.0;
 /// The width of the implementations arrows' slot, in character cells.
 const IMPL_SLOT_CELLS: f32 = 2.0;
+/// The width of the folding arrows' slot, in character cells.
+const FOLD_SLOT_CELLS: f32 = 1.6;
+/// The width of the box that stands for what is folded, in cells.
+const FOLD_BOX_CELLS: f32 = 3.0;
 
 impl EditorView {
     pub fn new(id: egui::Id, language: Language, dark: bool, font_size: f32) -> Self {
-        let highlighter = LineHighlighter::new(&language, dark);
+        let highlighter = highlight::colours(&language, dark);
         Self {
             id,
             font_size,
@@ -314,14 +335,19 @@ impl EditorView {
             breakpoints: Vec::new(),
             exec_line: None,
             line_marks: Vec::new(),
+            bands: Vec::new(),
             cursor_rect: None,
             var_tips: false,
             link_hover: false,
             impl_slot: false,
             impl_marks: Vec::new(),
             impl_mark_tip: String::new(),
+            folding: false,
+            minimap: false,
+            map: Minimap::new(id.with("minimap")),
             highlighter,
             scroll_to_cursor: false,
+            scroll_align: None,
             last_version: u64::MAX,
             dragging: false,
             blink_start: 0.0,
@@ -330,7 +356,8 @@ impl EditorView {
 
     pub fn set_language(&mut self, lang: Language) {
         self.tab_inserts_spaces = !lang.use_tabs;
-        self.highlighter.set_language(&lang);
+        // `show` sets the theme before a line is drawn.
+        self.highlighter = highlight::colours(&lang, true);
         self.language = lang;
     }
 
@@ -340,6 +367,12 @@ impl EditorView {
 
     pub fn scroll_to_cursor(&mut self) {
         self.scroll_to_cursor = true;
+    }
+
+    /// Show the cursor's line in the middle, with what is around it.
+    pub fn centre_cursor(&mut self) {
+        self.scroll_to_cursor = true;
+        self.scroll_align = Some(egui::Align::Center);
     }
 
     pub fn open_find(&mut self, replace: bool, seed: Option<String>) {
@@ -378,6 +411,9 @@ impl EditorView {
             self.last_version = buf.version();
         }
         self.highlighter.set_dark(theme.dark);
+        self.highlighter.wake(ui.ctx());
+        // A cursor moved from outside: a go-to, a hit, a restored tab.
+        self.reveal_cursors(buf, cursors);
 
         // Bars above the text.
         self.find_bar(ui, buf, cursors, theme, &mut resp);
@@ -390,35 +426,47 @@ impl EditorView {
         } else {
             0.0
         };
+        let fold_slot = if self.show_gutter && self.folding {
+            FOLD_SLOT_CELLS * cell.x
+        } else {
+            0.0
+        };
         let gutter_w = if self.show_gutter {
             (buf.len_lines().max(1).to_string().len() as f32 + 2.5) * cell.x
                 + GUTTER_PAD
                 + impl_slot
+                + fold_slot
         } else {
             4.0
         };
         let total_lines = buf.len_lines();
+        let rows = buf.rows();
         let max_chars = buf.max_line_chars();
         let content_size = Vec2::new(
             gutter_w + (max_chars as f32 + 4.0) * cell.x,
-            total_lines as f32 * cell.y + cell.y,
+            rows as f32 * cell.y + cell.y,
         );
 
         let outer = ui.available_rect_before_wrap();
         ui.painter()
             .rect_filled(outer, CornerRadius::ZERO, theme.background);
 
+        let map_rect = (self.minimap && outer.width() >= minimap::MIN_EDITOR_WIDTH)
+            .then(|| outer.with_min_x(outer.right() - minimap::WIDTH));
+        let text_rect = map_rect.map_or(outer, |m| outer.with_max_x(m.left()));
+        let mut text_ui = ui.new_child(egui::UiBuilder::new().max_rect(text_rect));
+
         let scroll = egui::ScrollArea::both()
             .id_salt(self.id.with("scroll"))
             .auto_shrink([false, false]);
         let id = self.id;
-        let scroll_out = scroll.show_viewport(ui, |ui, viewport| {
+        let mut scroll_out = scroll.show_viewport(&mut text_ui, |ui, viewport| {
             ui.set_min_size(content_size);
             let origin = ui.min_rect().min;
             let text_x = origin.x + gutter_w;
-            let first =
-                ((viewport.min.y / cell.y).floor() as usize).min(total_lines.saturating_sub(1));
-            let last = (((viewport.max.y / cell.y).ceil() as usize) + 1).min(total_lines);
+            // Rows; the line of each is the buffer's to say.
+            let first = ((viewport.min.y / cell.y).floor() as usize).min(rows.saturating_sub(1));
+            let last = (((viewport.max.y / cell.y).ceil() as usize) + 1).min(rows);
             let visible_rows = ((viewport.height() / cell.y).floor() as usize).max(1);
 
             // Interaction over the whole content.
@@ -433,9 +481,13 @@ impl EditorView {
             let focused = ui.memory(|m| m.has_focus(id));
             resp.focused = focused;
 
+            // The line under a point; none below the text.
+            let line_under = |pos: Pos2| -> Option<usize> {
+                let row = ((pos.y - origin.y) / cell.y).floor().max(0.0) as usize;
+                (row < rows).then(|| buf.line_at(row))
+            };
             let pos_to_char = |pos: Pos2| -> usize {
-                let line = ((pos.y - origin.y) / cell.y).floor().max(0.0) as usize;
-                let line = line.min(total_lines.saturating_sub(1));
+                let line = line_under(pos).unwrap_or(total_lines.saturating_sub(1));
                 let col = (((pos.x - text_x) / cell.x) + 0.5).floor().max(0.0) as usize;
                 buf.line_col_to_char(line, col)
             };
@@ -475,21 +527,58 @@ impl EditorView {
                     .is_some_and(|p| p.x < text_x - GUTTER_PAD / 2.0);
             // The centre of the implementations arrows' slot, and the
             // marked line a point is on the arrow of.
-            let mark_cx = text_x - GUTTER_PAD / 2.0 - impl_slot / 2.0;
+            let mark_cx = text_x - GUTTER_PAD / 2.0 - fold_slot - impl_slot / 2.0;
             let mark_at = |p: Pos2| -> Option<usize> {
-                let line = ((p.y - origin.y) / cell.y).floor().max(0.0) as usize;
+                let line = line_under(p)?;
                 (impl_slot > 0.0
                     && (p.x - mark_cx).abs() <= impl_slot / 2.0
                     && self.impl_marks.contains(&line))
                 .then_some(line)
             };
-            if gutter_click && let Some(p) = response.interact_pointer_pos() {
-                let line = ((p.y - origin.y) / cell.y).floor().max(0.0) as usize;
+            // The folding arrows in sight, and the line a point is on the
+            // arrow of, or on the box after a folded line's text.
+            let fold_cx = text_x - GUTTER_PAD / 2.0 - fold_slot / 2.0;
+            let folded: Vec<usize> = buf.folded().iter().map(|f| f.0).collect();
+            let foldable = if fold_slot > 0.0 && first < last {
+                fold_starts(
+                    self.highlighter.as_mut(),
+                    buf,
+                    buf.line_at(first)..buf.line_at(last - 1) + 1,
+                )
+            } else {
+                Vec::new()
+            };
+            let box_x = |line: usize| text_x + (buf.line_len(line) as f32 + 1.0) * cell.x;
+            let fold_at = |p: Pos2| -> Option<usize> {
+                let line = line_under(p)?;
+                let is_folded = folded.binary_search(&line).is_ok();
+                let on_arrow = fold_slot > 0.0
+                    && (p.x - fold_cx).abs() <= fold_slot / 2.0
+                    && (is_folded || foldable.binary_search(&line).is_ok());
+                let on_box = is_folded
+                    && (box_x(line)..=box_x(line) + FOLD_BOX_CELLS * cell.x).contains(&p.x);
+                (on_arrow || on_box).then_some(line)
+            };
+            let fold_clicked = response
+                .interact_pointer_pos()
+                .filter(|_| response.clicked())
+                .and_then(fold_at);
+            if fold_clicked.is_none()
+                && gutter_click
+                && let Some(p) = response.interact_pointer_pos()
+            {
                 if let Some(marked) = mark_at(p) {
                     resp.impl_mark_clicked = Some(marked);
-                } else if line < total_lines {
-                    resp.gutter_clicked = Some(line);
+                } else {
+                    resp.gutter_clicked = line_under(p);
                 }
+            }
+            if response.hovered()
+                && ui
+                    .input(|i| i.pointer.hover_pos())
+                    .is_some_and(|p| fold_at(p).is_some())
+            {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             if response.hovered()
                 && let Some(p) = ui.input(|i| i.pointer.hover_pos())
@@ -505,6 +594,7 @@ impl EditorView {
             if response.clicked()
                 && !self.dragging
                 && !gutter_click
+                && fold_clicked.is_none()
                 && let Some(p) = response.interact_pointer_pos()
             {
                 let at = pos_to_char(p);
@@ -580,14 +670,15 @@ impl EditorView {
                 resp.hover_pos = Some(p);
                 if self.link_hover && ui.input(|i| i.modifiers.command) {
                     // The cell under the pointer (not the nearest gap).
-                    let line = ((p.y - origin.y) / cell.y).floor().max(0.0) as usize;
                     let col = ((p.x - text_x) / cell.x).floor().max(0.0) as usize;
-                    if line < total_lines && col < buf.line_len(line) {
+                    if let Some(line) = line_under(p)
+                        && col < buf.line_len(line)
+                    {
                         let at = buf.line_col_to_char(line, col);
                         if buf.char_at(at).is_some_and(Buffer::is_word_char) {
                             let (from, to) = (buf.word_start(at), buf.word_end(at));
                             let first = buf.char_to_line_col(from).1;
-                            let y = origin.y + (line + 1) as f32 * cell.y - 1.0;
+                            let y = origin.y + (buf.row_of(line) + 1) as f32 * cell.y - 1.0;
                             ui.painter().hline(
                                 text_x + first as f32 * cell.x
                                     ..=text_x + (first + (to - from)) as f32 * cell.x,
@@ -601,9 +692,10 @@ impl EditorView {
                 }
                 if self.var_tips {
                     // The cell under the pointer (not the nearest gap).
-                    let line = ((p.y - origin.y) / cell.y).floor().max(0.0) as usize;
                     let col = ((p.x - text_x) / cell.x).floor().max(0.0) as usize;
-                    if line < total_lines && col < buf.line_len(line) {
+                    if let Some(line) = line_under(p)
+                        && col < buf.line_len(line)
+                    {
                         let text = buf.line_text(line);
                         if text.contains("{{")
                             && let Some((byte, _)) = text.char_indices().nth(col)
@@ -614,12 +706,20 @@ impl EditorView {
                 }
             }
 
+            if let Some(line) = fold_clicked {
+                self.toggle_fold(buf, cursors, line);
+                ui.ctx().request_repaint();
+            }
+
             // Keyboard.
             if focused {
                 let changed = self.handle_keys(ui, buf, cursors, visible_rows, &mut resp);
                 if changed {
                     resp.changed = true;
                     self.scroll_to_cursor = true;
+                }
+                if self.reveal_cursors(buf, cursors) {
+                    ui.ctx().request_repaint();
                 }
                 ui.memory_mut(|m| {
                     m.set_focus_lock_filter(
@@ -628,13 +728,16 @@ impl EditorView {
                             tab: true,
                             horizontal_arrows: true,
                             vertical_arrows: true,
-                            escape: false,
+                            // It only leaves the snippet.
+                            escape: buf.snippet.is_some(),
                         },
                     )
                 });
             }
 
-            // Render visible lines.
+            // Render visible lines. A key can have changed how many there are.
+            let last = last.min(buf.rows());
+            let first = first.min(last);
             let painter = ui.painter_at(
                 viewport
                     .translate(origin.to_vec2())
@@ -682,7 +785,7 @@ impl EditorView {
                     };
                     (buf.line_start(line) + a, buf.line_start(line) + b)
                 };
-                let (from, to) = (ends(first).0, ends(last - 1).1);
+                let (from, to) = (ends(buf.line_at(first)).0, ends(buf.line_at(last - 1)).1);
                 cursors
                     .list
                     .iter()
@@ -695,8 +798,9 @@ impl EditorView {
             } else {
                 Vec::new()
             };
-            for line in first..last {
-                let y = origin.y + line as f32 * cell.y;
+            for row in first..last {
+                let line = buf.line_at(row);
+                let y = origin.y + row as f32 * cell.y;
                 let line_start = buf.line_start(line);
                 let line_len = buf.line_len(line);
                 // A line too long to highlight (a minified body, a file on
@@ -710,6 +814,25 @@ impl EditorView {
                 };
                 // The columns of such a line that are in sight.
                 let in_sight = long.then(|| columns(line_len));
+                for (lines, colour) in &self.bands {
+                    let height = if lines.contains(&line) {
+                        cell.y
+                    } else if lines.is_empty() && lines.start == line {
+                        2.0
+                    } else {
+                        continue;
+                    };
+                    let width = viewport.width().max(content_size.x);
+                    painter.rect_filled(
+                        Rect::from_min_size(Pos2::new(text_x - 2.0, y), Vec2::new(width, height)),
+                        CornerRadius::ZERO,
+                        if height < cell.y {
+                            colour.to_opaque()
+                        } else {
+                            *colour
+                        },
+                    );
+                }
                 if line == primary_line && focused {
                     painter.rect_filled(
                         Rect::from_min_size(
@@ -882,6 +1005,36 @@ impl EditorView {
                         ink,
                     );
                 }
+                if let Ok(i) = folded.binary_search(&line)
+                    && buf.is_hidden(folded[i] + 1)
+                {
+                    let r = Rect::from_min_size(
+                        Pos2::new(text_x + (line_len as f32 + 1.0) * cell.x, y + cell.y * 0.2),
+                        Vec2::new(FOLD_BOX_CELLS * cell.x, cell.y * 0.6),
+                    );
+                    painter.rect_filled(r, CornerRadius::same(3), theme.selection);
+                    for i in -1i8..=1 {
+                        let at = r.center() + Vec2::new(f32::from(i) * cell.x * 0.7, 0.0);
+                        painter.circle_filled(at, 1.3, theme.text);
+                    }
+                }
+                if fold_slot > 0.0 {
+                    let closed = folded.binary_search(&line).is_ok();
+                    if closed || foldable.binary_search(&line).is_ok() {
+                        let c = Pos2::new(fold_cx, y + cell.y / 2.0);
+                        let (a, b) = (cell.x * 0.45, cell.x * 0.25);
+                        let points = if closed {
+                            [Vec2::new(-b, -a), Vec2::new(b, 0.0), Vec2::new(-b, a)]
+                        } else {
+                            [Vec2::new(-a, -b), Vec2::new(0.0, b), Vec2::new(a, -b)]
+                        };
+                        let ink = if closed { theme.text } else { theme.gutter_fg };
+                        painter.add(egui::Shape::line(
+                            points.map(|p| c + p).to_vec(),
+                            egui::Stroke::new(1.5, ink),
+                        ));
+                    }
+                }
                 // Gutter number.
                 if self.show_gutter {
                     let n = (line + 1).to_string();
@@ -892,7 +1045,7 @@ impl EditorView {
                     };
                     painter.text(
                         Pos2::new(
-                            origin.x + gutter_w - GUTTER_PAD - impl_slot,
+                            origin.x + gutter_w - GUTTER_PAD - impl_slot - fold_slot,
                             y + (cell.y - self.font_size) / 2.0 - 1.0,
                         ),
                         egui::Align2::RIGHT_TOP,
@@ -1014,7 +1167,10 @@ impl EditorView {
             {
                 let (l, c) = buf.char_to_line_col(cursors.primary().head);
                 self.cursor_rect = Some(Rect::from_min_size(
-                    Pos2::new(text_x + c as f32 * cell.x, origin.y + l as f32 * cell.y),
+                    Pos2::new(
+                        text_x + c as f32 * cell.x,
+                        origin.y + buf.row_of(l) as f32 * cell.y,
+                    ),
                     Vec2::new(2.0, cell.y),
                 ));
             }
@@ -1025,15 +1181,118 @@ impl EditorView {
                 let r = Rect::from_min_size(
                     Pos2::new(
                         text_x + c as f32 * cell.x - cell.x,
-                        origin.y + l as f32 * cell.y,
+                        origin.y + buf.row_of(l) as f32 * cell.y,
                     ),
                     Vec2::new(cell.x * 3.0, cell.y),
                 );
-                ui.scroll_to_rect(r, None);
+                ui.scroll_to_rect(r, self.scroll_align.take());
             }
         });
-        let _ = scroll_out;
+        ui.allocate_rect(outer, Sense::hover());
+        if let Some(rect) = map_rect {
+            let sight = Sight {
+                rows: buf.rows() as f32,
+                first: scroll_out.state.offset.y / cell.y,
+                shown: scroll_out.inner_rect.height() / cell.y,
+                fit: (rect.height() / 3.0).floor(),
+            };
+            let colours = self.highlighter.as_mut();
+            if let Some(row) = self.map.show(ui, rect, sight, buf, colours, theme) {
+                scroll_out.state.offset.y = row * cell.y;
+                scroll_out.state.store(ui.ctx(), scroll_out.id);
+                ui.ctx().request_repaint();
+            }
+        }
         resp
+    }
+
+    // ---- folding ------------------------------------------------------------
+
+    /// Open the folds a cursor is in; whether there was one.
+    fn reveal_cursors(&self, buf: &mut Buffer, cursors: &Cursors) -> bool {
+        if buf.rows() == buf.len_lines() {
+            return false;
+        }
+        let mut any = false;
+        for c in &cursors.list {
+            any |= buf.reveal(buf.char_to_line_col(c.head).0);
+        }
+        any
+    }
+
+    /// The ranges that can fold and touch `lines`.
+    fn fold_ranges(&mut self, buf: &Buffer, lines: &Range<usize>) -> Vec<(usize, usize)> {
+        self.highlighter.folds(buf, lines).unwrap_or_else(|| {
+            let mut all = fold::indent_ranges(buf.rope());
+            all.retain(|r| r.0 < lines.end && r.1 >= lines.start);
+            all
+        })
+    }
+
+    /// Fold, and move a cursor that is now out of sight to the end of the
+    /// line that stays.
+    fn fold_lines(&mut self, buf: &mut Buffer, cursors: &mut Cursors, ranges: &[(usize, usize)]) {
+        buf.fold(ranges);
+        for c in &mut cursors.list {
+            let line = buf.char_to_line_col(c.head).0;
+            if buf.is_hidden(line) {
+                let stays = buf.line_at(buf.row_of(line));
+                *c = Cursor::at(buf.line_start(stays) + buf.line_len(stays));
+            }
+        }
+        cursors.normalise(buf.len_chars());
+    }
+
+    fn toggle_fold(&mut self, buf: &mut Buffer, cursors: &mut Cursors, line: usize) {
+        if buf.unfold(line) {
+            return;
+        }
+        let ranges = self.fold_ranges(buf, &(line..line + 1));
+        if let Some(range) = ranges.iter().find(|r| r.0 == line) {
+            self.fold_lines(buf, cursors, &[*range]);
+        }
+    }
+
+    /// Fold the innermost open range around the cursor.
+    pub fn fold_at_cursor(&mut self, buf: &mut Buffer, cursors: &mut Cursors) {
+        let line = buf.char_to_line_col(cursors.primary().head).0;
+        let folded = buf.folded();
+        let inner = self
+            .fold_ranges(buf, &(line..line + 1))
+            .into_iter()
+            .filter(|r| r.0 <= line && line <= r.1 && !folded.iter().any(|f| f.0 == r.0))
+            .max_by_key(|r| r.0);
+        if let Some(range) = inner {
+            self.fold_lines(buf, cursors, &[range]);
+            self.scroll_to_cursor = true;
+        }
+    }
+
+    /// Open the fold on the cursor's line.
+    pub fn unfold_at_cursor(&mut self, buf: &mut Buffer, cursors: &Cursors) {
+        buf.unfold(buf.char_to_line_col(cursors.primary().head).0);
+        self.scroll_to_cursor = true;
+    }
+
+    pub fn fold_all(&mut self, buf: &mut Buffer, cursors: &mut Cursors) {
+        let ranges = self.fold_ranges(buf, &(0..buf.len_lines()));
+        self.fold_lines(buf, cursors, &ranges);
+        self.scroll_to_cursor = true;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn minimap_made(&self) -> usize {
+        self.map.made
+    }
+
+    #[cfg(test)]
+    pub(crate) fn minimap_first(&self) -> f32 {
+        self.map.first
+    }
+
+    pub fn unfold_all(&mut self, buf: &mut Buffer) {
+        buf.unfold_all();
+        self.scroll_to_cursor = true;
     }
 
     // ---- editing ------------------------------------------------------------
@@ -1237,6 +1496,76 @@ impl EditorView {
         }
         self.last_version = buf.version();
         self.scroll_to_cursor = true;
+    }
+
+    /// Put a snippet in the place of `at`, with other edits that come with
+    /// it, and go to its first stop (editor.md §4.3).
+    pub fn insert_snippet(
+        &mut self,
+        buf: &mut Buffer,
+        cursors: &mut Cursors,
+        mut edits: Vec<(usize, usize, String)>,
+        at: (usize, usize),
+        body: &str,
+    ) {
+        if self.read_only {
+            return;
+        }
+        let indent = buf.indent_of(buf.char_to_line_col(at.0).0);
+        let snippet = Snippet::parse(body, &indent, &self.indent_unit());
+        let mut start = at.0;
+        for (s, e, text) in &edits {
+            if *e <= at.0 {
+                start = start + text.chars().count() - (e - s);
+            }
+        }
+        edits.push((at.0, at.1, snippet.text.clone()));
+        edits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+        let (from, to) = snippet.first();
+        self.apply_edits(buf, cursors, &edits, Some(start + to));
+        if let Some(c) = cursors.list.first_mut() {
+            c.anchor = start + from;
+        }
+        // Without stops of its own it is text for the one it is put in.
+        if let Some(visit) = snippet.visit(start) {
+            buf.snippet = Some(visit);
+            self.select_stop(buf, cursors);
+        }
+    }
+
+    /// Every place of the snippet's stop in turn gets a cursor.
+    fn select_stop(&mut self, buf: &mut Buffer, cursors: &mut Cursors) {
+        let Some(visit) = &buf.snippet else {
+            return;
+        };
+        let mut places = visit.places();
+        places.sort_unstable();
+        cursors.list = places
+            .into_iter()
+            .map(|(start, end)| Cursor {
+                head: end,
+                anchor: start,
+                goal_col: None,
+            })
+            .collect();
+        // The last one is where the snippet ends: Tab is Tab again.
+        if visit.is_over() {
+            buf.snippet = None;
+        }
+        self.scroll_to_cursor = true;
+    }
+
+    /// Tab and Shift+Tab in a snippet; whether the cursor was in one.
+    fn step_snippet(&mut self, buf: &mut Buffer, cursors: &mut Cursors, forward: bool) -> bool {
+        let heads = || cursors.list.iter().map(|c| c.head);
+        let Some(visit) = buf.snippet.as_mut().filter(|v| v.holds(heads())) else {
+            buf.snippet = None;
+            return false;
+        };
+        visit.step(forward);
+        buf.break_undo_group();
+        self.select_stop(buf, cursors);
+        true
     }
 
     fn lines_of_selection(buf: &Buffer, c: &Cursor) -> (usize, usize) {
@@ -1490,7 +1819,9 @@ impl EditorView {
                             changed = true;
                         }
                         K::Tab => {
-                            if shift {
+                            if self.step_snippet(buf, cursors, !shift) {
+                                // The cursor moved; the text did not change.
+                            } else if shift {
                                 let unit = self.indent_unit();
                                 self.transform_lines(buf, cursors, |l| {
                                     l.strip_prefix(unit.as_str())
@@ -1528,6 +1859,7 @@ impl EditorView {
                                 self.find.open = false;
                                 self.goto_open = false;
                             } else {
+                                buf.snippet = None;
                                 cursors.collapse_to_primary();
                             }
                         }
@@ -2021,6 +2353,20 @@ fn replace_matches(text: &str, matches: &[(usize, usize)], replacement: &str) ->
     out
 }
 
+/// The lines among `lines` that a range which can fold begins on.
+fn fold_starts(colours: &mut dyn Colours, buf: &Buffer, lines: Range<usize>) -> Vec<usize> {
+    match colours.folds(buf, &lines) {
+        Some(ranges) => ranges
+            .into_iter()
+            .map(|r| r.0)
+            .filter(|l| lines.contains(l))
+            .collect(),
+        None => lines
+            .filter(|&l| fold::indent_begins(buf.rope(), l))
+            .collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2028,6 +2374,112 @@ mod tests {
 
     fn view() -> EditorView {
         EditorView::new(egui::Id::new("t"), languages::detect("a.rs"), true, 13.0)
+    }
+
+    /// Nothing else would wake an idle window when its file is parsed.
+    #[test]
+    fn a_file_is_drawn_again_once_it_is_parsed() {
+        let mut v = view();
+        let mut cursors = Cursors::default();
+        let ctx = egui::Context::default();
+        hs_ui::icons::install_fonts(&ctx);
+        let mut frame = |v: &mut EditorView, buf: &mut Buffer| {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                v.show(ui, buf, &mut cursors, &EditorTheme::dark());
+            });
+        };
+        let (send, asked) = std::sync::mpsc::channel();
+        ctx.set_request_repaint_callback(move |_| {
+            let _ = send.send(());
+        });
+        let mut buf = Buffer::from_text(&"fn f() {}\n".repeat(200_000));
+        // The fonts and the scroll area ask for a few frames of their own.
+        loop {
+            frame(&mut v, &mut buf);
+            if asked.try_iter().count() == 0 {
+                break;
+            }
+        }
+        assert!(
+            v.highlighter.spans(&buf, 0).is_empty(),
+            "still being parsed"
+        );
+        let limit = std::time::Duration::from_secs(60);
+        asked.recv_timeout(limit).expect("no repaint was asked for");
+        assert!(!v.highlighter.spans(&buf, 0).is_empty());
+    }
+
+    #[test]
+    fn a_snippet_is_filled_in_stop_by_stop() {
+        let mut v = view();
+        let mut buf = Buffer::from_text("use a;\n    fo");
+        let mut cursors = Cursors::single(13);
+        // With an edit that comes with it, above.
+        let edits = vec![(6, 6, "\nuse b;".to_string())];
+        let body = "for ${1:i} in $2 {\n\tf($1);\n}$0";
+        v.insert_snippet(&mut buf, &mut cursors, edits, (11, 13), body);
+        let text = "use a;\nuse b;\n    for i in  {\n        f(i);\n    }";
+        assert_eq!(buf.text(), text);
+        assert_eq!(cursors.snapshot(), vec![(23, 22), (41, 40)]);
+        v.insert_at_cursors(&mut buf, &mut cursors, "row", EditKind::Typing);
+        assert!(v.step_snippet(&mut buf, &mut cursors, true));
+        assert_eq!(cursors.snapshot(), vec![(29, 29)]);
+        v.insert_at_cursors(&mut buf, &mut cursors, "rows", EditKind::Typing);
+        // Back to the first, and on to the end from there.
+        assert!(v.step_snippet(&mut buf, &mut cursors, false));
+        assert_eq!(cursors.snapshot(), vec![(25, 22), (49, 46)]);
+        assert!(v.step_snippet(&mut buf, &mut cursors, true));
+        assert!(v.step_snippet(&mut buf, &mut cursors, true));
+        let end = buf.len_chars();
+        assert_eq!(cursors.snapshot(), vec![(end, end)]);
+        assert_eq!(
+            buf.text(),
+            "use a;\nuse b;\n    for row in rows {\n        f(row);\n    }"
+        );
+        assert!(!v.step_snippet(&mut buf, &mut cursors, true), "it is over");
+    }
+
+    #[test]
+    fn a_snippet_ends_with_an_edit_or_a_tab_outside_it() {
+        let start = |v: &mut EditorView, buf: &mut Buffer, cursors: &mut Cursors| {
+            v.insert_snippet(buf, cursors, Vec::new(), (3, 3), "f($1, $2)");
+            assert!(buf.snippet.is_some());
+        };
+        let mut v = view();
+        let mut buf = Buffer::from_text("a\n\n\nb");
+        let mut cursors = Cursors::single(3);
+        start(&mut v, &mut buf, &mut cursors);
+        cursors.set_single(Cursor::at(0));
+        assert!(!v.step_snippet(&mut buf, &mut cursors, true));
+        assert!(buf.snippet.is_none());
+
+        let mut buf = Buffer::from_text("a\n\n\nb");
+        let mut cursors = Cursors::single(3);
+        start(&mut v, &mut buf, &mut cursors);
+        cursors.set_single(Cursor::at(0));
+        v.insert_at_cursors(&mut buf, &mut cursors, "x", EditKind::Typing);
+        assert!(buf.snippet.is_none());
+
+        // Undone, there is nothing to go through.
+        let mut buf = Buffer::from_text("a\n\n\nb");
+        let mut cursors = Cursors::single(3);
+        start(&mut v, &mut buf, &mut cursors);
+        buf.undo();
+        assert_eq!(buf.text(), "a\n\n\nb");
+        assert!(buf.snippet.is_none());
+    }
+
+    /// `println!("{}", ${1:x})`, and `len()$0` chosen for its x.
+    #[test]
+    fn a_snippet_without_stops_leaves_the_one_it_is_put_in() {
+        let mut v = view();
+        let mut buf = Buffer::from_text("");
+        let mut cursors = Cursors::single(0);
+        v.insert_snippet(&mut buf, &mut cursors, Vec::new(), (0, 0), "p(${1:x}, $2)");
+        v.insert_snippet(&mut buf, &mut cursors, Vec::new(), (2, 3), "len()$0");
+        assert_eq!(buf.text(), "p(len(), )");
+        assert!(v.step_snippet(&mut buf, &mut cursors, true));
+        assert_eq!(cursors.snapshot(), vec![(9, 9)]);
     }
 
     #[test]

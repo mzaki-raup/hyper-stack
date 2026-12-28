@@ -53,16 +53,16 @@ suggestion.
 | Feature | Priority | Effort |
 |---|---|---|
 | Rope-based buffer, multi-cursor, undo/redo, large-file safe | P0 | L |
-| Syntax highlighting (syntect) for ~40 languages incl. SQL, YAML, TOML, Dockerfile, HCL, shell, Rust, TS/JS, Python, Go, Java, C# | P0 | M |
+| Syntax highlighting (tree-sitter for thirteen languages, syntect for the rest) for ~40 languages incl. SQL, YAML, TOML, Dockerfile, HCL, shell, Rust, TS/JS, Python, Go, Java, C# | P0 | M |
 | Find / replace with regex, in file and in project | P0 | M |
 | Project tree (local folder) with file watch | P0 | M |
 | Open/save over SFTP and S3 transparently | P0 | M |
 | Auto-indent, bracket matching, comment toggle, line ops, column selection | P0 | M |
 | Encoding and line-ending detection and conversion | P0 | S |
-| Minimap, word wrap, rulers, whitespace rendering | P1 | S |
+| Minimap (done, FEAT-0218), word wrap, rulers, whitespace rendering | P1 | S |
 | Markdown preview with Mermaid flowcharts and sequence diagrams rendered natively | P1 | M |
-| Tree-sitter for folding, structural selection, better highlighting | P1 | L |
-| Snippets, format-on-save via external formatter | P1 | M |
+| Tree-sitter for better highlighting (done, FEAT-0216), folding (done, FEAT-0217), structural selection | P1 | L |
+| Snippets with tab stops, the language server's and one's own (FEAT-0219); an external formatter per language and Format on Save (FEAT-0220) | P1 | M |
 | Diff editor (two-way, and three-way for merges) | P1 | L |
 | LSP client: completion, hover, diagnostics with a Problems panel, go to definition, references, rename, formatting; servers installed by the user, any stdio server configurable per language (done 2026-10-15, `hs-lsp`) | P1 | L |
 | Debugger: DAP client with breakpoints, stepping, variables, call stack and console; CodeLLDB/lldb-dap/GDB, debugpy, delve, netcoredbg installed by the user; `.hyperstack/debug.json` and `.vscode/launch.json` (done 2026-10-16, `hs-dap`) | P1 | L |
@@ -199,7 +199,7 @@ suggestion.
 | Diff viewer (side by side / inline) using the editor engine — done 2026-10-12 (editor); the Git activity draws its own inline diff with per-hunk verbs 2026-10-29 | P0 | M |
 | Branches: create, checkout, rename, delete; stash list — done 2026-10-18 (editor), 2026-10-29 (activity: tree, menus, panels) | P0 | M |
 | Fetch, pull, push with upstream tracking and credential helper integration — done 2026-10-18; the activity hands a vault token to git through a one-command credential helper 2026-10-29 | P0 | M |
-| Merge with conflict list; conflict resolution in the three-way editor — done 2026-10-18 (editor) and 2026-10-29 (activity's conflict editor, Continue / Skip / Abort bar) | P1 | L |
+| Merge with conflict list; conflict resolution in the three-way editor — a block-by-block picker 2026-10-18 (editor) and 2026-10-29 (activity, with the Continue / Skip / Abort bar), the three-way editor in both 2026-12-27 (FEAT-0221) | P1 | L |
 | Log graph with search, blame, file history — done 2026-10-29 in the Git activity (`hs_git::graph` lanes, `hs_git::blame`, File History) | P1 | M |
 | Rebase (interactive list), cherry-pick, revert, tags — rebase, interactive rebase, cherry-pick and tags done 2026-10-18 (editor) / 2026-10-29 (activity); revert pending | P1 | M |
 | **Git activity** (owner's request 2026-10-29, [spec](tools/git-activity.md)): rail entry after Editor, dashboard with figures, saved repositories per workspace with uploaded icons, SourceTree work pane, Git Flow start/finish from plain git, hosts (Fetch Project for GitHub / GitLab / Forgejo / Gitea / Bitbucket, Clone and Save as a Job, credential Test, avatars as icons), AI Assistant with git prompt buttons, a palette command per verb — done in six phases 2026-10-29/30 (v0.98–v0.103) | P0 | L |

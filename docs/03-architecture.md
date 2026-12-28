@@ -98,7 +98,7 @@ hyper-stack/
 │   │   ├── palette.rs              # command palette / quick-open
 │   │   ├── theme.rs                # palette, prebuilt themes, live preview
 │   │   ├── toast.rs, dialog.rs, badge.rs, env_banner.rs, icons.rs
-│   ├── hs-editor/                  # ropey buffer, syntect highlighting, editor widget, diff
+│   ├── hs-editor/                  # ropey buffer, highlighting (tree-sitter, syntect), editor widget, diff, the merge editor (over hs-git)
 │   ├── hs-git/                     # Git read side over the git CLI: status, diffs, log, branches, line changes
 │   ├── hs-lsp/                     # Language Server Protocol client: JSON-RPC over stdio, server registry, position encodings
 │   ├── hs-dap/                     # Debug Adapter Protocol client: adapters over stdio/TCP, launch configurations, breakpoints

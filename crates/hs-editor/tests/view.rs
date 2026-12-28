@@ -123,6 +123,56 @@ fn typing_select_all_right_click_copy_and_undo() {
 }
 
 /// A click at `pos` with `modifiers` held, as the mouse sends it.
+/// Tab, Shift+Tab and Escape as they are pressed.
+#[test]
+fn tab_goes_through_a_snippet_and_indents_after_it() {
+    let mut harness = harness();
+    harness.run();
+    let body = "f(${1:a}, ${2:b})$0";
+    let put_in = |st: &mut State| {
+        st.buf = Buffer::from_text("");
+        let State {
+            view, buf, cursors, ..
+        } = st;
+        view.insert_snippet(buf, cursors, Vec::new(), (0, 0), body);
+    };
+    let centre = harness.ctx.content_rect().center();
+    click_with(&mut harness, centre, egui::Modifiers::NONE);
+    put_in(harness.state_mut());
+    harness.run();
+    let at = |h: &Harness<'_, State>| h.state().cursors.snapshot();
+    assert_eq!(at(&harness), [(3, 2)]);
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    assert_eq!(at(&harness), [(6, 5)]);
+    harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+    harness.run();
+    assert_eq!(at(&harness), [(3, 2)]);
+    for _ in 0..2 {
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+    }
+    assert_eq!(at(&harness), [(7, 7)]);
+    assert_eq!(harness.state().buf.text(), "f(a, b)");
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    assert_eq!(
+        harness.state().buf.text(),
+        "f(a, b) ",
+        "to the next stop of 4"
+    );
+
+    // Escape leaves the snippet and not the editor.
+    put_in(harness.state_mut());
+    harness.run();
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    assert!(harness.state().last.focused);
+    assert_eq!(harness.state().buf.text(), "f(a , b)");
+}
+
 fn click_with(harness: &mut Harness<'_, State>, pos: egui::Pos2, modifiers: egui::Modifiers) {
     harness.event(egui::Event::PointerMoved(pos));
     for pressed in [true, false] {
@@ -466,4 +516,97 @@ fn a_click_on_an_implementations_arrow_is_not_a_breakpoint_click() {
     for &x in &on_arrow {
         assert_eq!(click(&mut harness, x, 0.0).0, None);
     }
+}
+
+/// FEAT-0217: the arrow beside the text folds and opens, the box after a
+/// folded line's text opens, and neither is a breakpoint click. What is
+/// folded is not drawn, and a search hit inside opens it.
+#[test]
+fn a_click_folds_and_a_search_hit_opens() {
+    let mut harness = harness();
+    harness.run();
+    let st = harness.state_mut();
+    st.buf = Buffer::from_text("fn one() {\n    inside();\n}\nfn two() {}\n");
+    st.view.folding = true;
+    harness.run();
+    let rect = harness.get_by_label("editor").rect();
+    let row = |n: f32| rect.top() + 8.0 + n * 20.0;
+    let click = |harness: &mut Harness<'_, State>, x: f32, y: f32| {
+        harness.state_mut().gutter_clicked = None;
+        click_with(harness, egui::pos2(x, y), egui::Modifiers::NONE);
+        (
+            harness.state().buf.folded(),
+            harness.state().gutter_clicked.is_some(),
+        )
+    };
+    let texts = |harness: &Harness<'_, State>| -> String {
+        all_painted(harness)
+            .iter()
+            .map(|t| t.text.as_str())
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    let folded = vec![(0, 1)];
+    // From the left edge: breakpoint clicks, then the arrow.
+    let mut arrow = rect.left() + 1.0;
+    loop {
+        let (folds, breakpoint) = click(&mut harness, arrow, row(0.0));
+        assert!(folds.is_empty() || !breakpoint, "one click, two answers");
+        if !folds.is_empty() {
+            break;
+        }
+        arrow += 2.0;
+        assert!(arrow < rect.left() + 200.0, "no arrow to click");
+    }
+    harness.run();
+    let shown = texts(&harness);
+    assert!(
+        !shown.contains("inside") && shown.contains("two"),
+        "{shown}"
+    );
+    // The same place on a line that cannot fold is the gutter's.
+    let last = harness.state().buf.row_of(3) as f32;
+    assert_eq!(
+        click(&mut harness, arrow, row(last)),
+        (folded.clone(), true)
+    );
+    // The arrow again, and the box: somewhere right of the text.
+    assert_eq!(click(&mut harness, arrow, row(0.0)), (vec![], false));
+    assert_eq!(
+        click(&mut harness, arrow, row(0.0)),
+        (folded.clone(), false)
+    );
+    let mut x = arrow + 60.0;
+    while !click(&mut harness, x, row(0.0)).0.is_empty() {
+        x += 4.0;
+        assert!(x < rect.right(), "no box to click");
+    }
+    harness.state_mut().buf.fold(&folded);
+    let at = harness.state().buf.text().find("inside").unwrap();
+    harness.state_mut().cursors = Cursors::single(at);
+    harness.run();
+    assert!(harness.state().buf.folded().is_empty());
+    assert!(texts(&harness).contains("inside"));
+}
+
+/// Below a fold a row is not a line: a Ctrl+click asks about the line that
+/// is drawn there.
+#[test]
+fn a_ctrl_click_below_a_fold_is_on_the_line_it_shows() {
+    let mut harness = harness();
+    harness.run();
+    let st = harness.state_mut();
+    st.buf = Buffer::from_text("fn one() {\n    inside();\n}\nalpha beta gamma\n");
+    st.view.folding = true;
+    st.buf.fold(&[(0, 1)]);
+    harness.run();
+    let rect = harness.get_by_label("editor").rect();
+    let row = harness.state().buf.row_of(3) as f32;
+    let at = egui::pos2(rect.left() + 100.0, rect.top() + 8.0 + row * 20.0);
+    click_with(&mut harness, at, egui::Modifiers::COMMAND);
+    let state = harness.state();
+    assert!(state.ctrl_clicked);
+    let head = state.cursors.primary().head;
+    assert_eq!(state.buf.char_to_line_col(head).0, 3);
+    assert_eq!(state.buf.folded(), [(0, 1)]);
 }

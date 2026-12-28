@@ -71,6 +71,8 @@ hs-diagram = { workspace = true }
 rustls = { workspace = true }
 # And its WebSocket requests against a server of their own (FEAT-0204).
 tokio-tungstenite = { workspace = true }
+# A port held without listening, for the send that must fail (BUG-0193).
+socket2 = { workspace = true }
 
 # The frame tests time the UI thread's own CPU work (BUG-0168).
 [target.'cfg(windows)'.dev-dependencies]

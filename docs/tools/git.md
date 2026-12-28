@@ -117,7 +117,7 @@ repositories needs it; the table below is that target.
 | Commit, amend, sign-off, GPG/SSH signing, hooks | `git commit` CLI (honours hooks, `commit.gpgsign`, templates) |
 | Fetch, pull, push, remotes | `git` CLI with `--progress --porcelain`, streamed into Jobs; credential helpers and SSH config just work |
 | Branch create/checkout/rename/delete, tags, stash, merge, rebase, cherry-pick, revert, reset, clean | `git` CLI with porcelain parsing |
-| Conflict detection and resolution | `gix` index stages 1/2/3 to feed the three-way editor; `git add` to mark resolved; `git merge --continue/--abort`, `git rebase --continue/--abort` |
+| Conflict detection and resolution | the index stages 1/2/3 (`git ls-files -u`, `git cat-file --filters`) to feed the three-way editor; `git add` to mark resolved; `git merge --continue/--abort`, `git rebase --continue/--abort` |
 
 If `git` is not on `PATH` (or configured path), read-only features work and
 write actions show an install hint with a link. The chosen `git` binary and its
@@ -257,16 +257,12 @@ sidebar under each repository's header:
   in a toast. State lives per repository (`git_ops::Ops`), so two projects
   in one tab do not share a message.
 
-- **Conflict editor** (§9): selecting a conflicted file opens a block-by-block
-  editor in the main area. Context lines are shown read-only; each conflict
-  shows Ours and Theirs under their marker labels, and the user picks
-  **Ours**, **Theirs**, **Both** (ours then theirs) or types a custom result.
-  A conflict with no choice yet is marked; **All Ours** / **All Theirs** fill
-  every block at once. **Save and Mark Resolved** writes the file without
-  markers and stages it (`git add`), then refreshes the status. The parse
-  accepts both two-way markers and `diff3` blocks with a base section; a
-  malformed block is kept as text rather than lost. Binary files keep the
-  whole-file Keep Ours / Keep Theirs actions.
+- **Merge editor** (§9, FEAT-0221): selecting a conflicted file opens the
+  three-way merge editor in the main area
+  ([editor.md §4.7](editor.md#47-modes)): ours, base and theirs over an
+  editable result. It replaced the block-by-block picker, here and in the
+  Git activity. The whole-file Keep Ours / Keep Theirs actions stay on the
+  row; a side that deleted the file deletes it.
 
 - **Per hunk** (§6): a hunk's banner in the diff view carries Stage Hunk
   and Discard Hunk. for a work-tree change, Unstage Hunk for a staged
@@ -277,7 +273,7 @@ sidebar under each repository's header:
 Still to come from §5–§9: signed tags. Source Control runs merge, basic
 rebase, interactive rebase and cherry-pick, then offers Continue / Skip /
 Abort when Git leaves the operation paused; conflicted paths open in the
-block editor above (a conflicted file is never staged by *Stage All*), and
+merge editor above (a conflicted file is never staged by *Stage All*), and
 the whole-file **Keep Ours** / **Keep Theirs** / **Mark as Resolved**
 actions remain on the row for a quick answer. Tags are annotated or
 lightweight; signing is left to the terminal because a pinentry prompt

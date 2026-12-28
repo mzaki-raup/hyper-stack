@@ -12,13 +12,13 @@ use std::sync::Arc;
 
 use hs_core::services::Services;
 use hs_core::tool::{Action, OpenRequest, ToastLevel, ToolContext};
+use hs_editor::merge::{self, MergeEvent, MergePane};
 use hs_git::{ChangedFile, FileDiff, FileStatus, Kind, Side, Status};
 use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
 use parking_lot::Mutex;
 
 use crate::blame::BlameView;
-use crate::conflict::ConflictView;
 use crate::diffview::{self, HunkPick};
 use crate::files::{self, FilesView};
 use crate::forge_lists::{self, Checkout};
@@ -128,7 +128,9 @@ pub struct RepoPane {
     tree: Tree,
     history: HistoryView,
     blame: BlameView,
-    conflict: ConflictView,
+    /// The merge editors that were opened, the one in front last. One stays
+    /// until its file is resolved, with what was decided in it.
+    merges: Vec<MergePane>,
     /// The Files view (FEAT-0101).
     files: FilesView,
     /// The forge behind the repository: the tree's Forge section and its
@@ -184,11 +186,25 @@ impl RepoPane {
         }
     }
 
+    /// Whether a merge has decisions that are not in its file yet.
+    pub fn dirty(&self) -> bool {
+        self.merges.iter().any(MergePane::dirty)
+    }
+
+    /// The merge editor, while it is in front.
+    pub fn merging(&self) -> Option<&MergePane> {
+        let shown = matches!(self.right, Right::Conflict) && self.tree.view == View::Status;
+        self.merges.last().filter(|_| shown)
+    }
+
     /// A palette command (`GitTool::commands`). Returns whether it was one
     /// of ours.
     pub fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
         use crate::verbs::Panel;
         let s = cx.services;
+        if self.merging().is_some() && self.merges.last_mut().is_some_and(|m| m.command(id, s)) {
+            return true;
+        }
         match id {
             "git.tree" => self.hide_tree = !self.hide_tree,
             "git.ai" => {
@@ -546,6 +562,14 @@ impl RepoPane {
                     {
                         self.right = Right::Nothing;
                         self.diff = None;
+                    }
+                    if let Some(root) = &self.root
+                        && merge::keep_conflicted(&mut self.merges, root, |path| {
+                            in_conflict(&st, path)
+                        })
+                        && matches!(self.right, Right::Conflict)
+                    {
+                        self.right = Right::Nothing;
                     }
                     self.status = Some(st);
                     self.status_error = None;
@@ -1322,10 +1346,12 @@ impl RepoPane {
                 }
             }
             Right::Conflict => {
-                if let Some(root) = self.root.clone()
-                    && self.conflict.ui(ui, theme, cx, &root)
-                {
+                let event = self.merges.last_mut().and_then(|m| m.ui(ui, theme, cx));
+                if event == Some(MergeEvent::Resolved) {
+                    self.merges.pop();
                     self.right = Right::Nothing;
+                }
+                if event.is_some() {
                     self.refresh_all(s);
                 }
             }
@@ -1685,7 +1711,7 @@ impl RepoPane {
         if let Some(p) = conflict
             && let Some(root) = self.root.clone()
         {
-            self.conflict.load(s, root, p);
+            merge::open(&mut self.merges, s, &root, &p);
             self.right = Right::Conflict;
         }
         if let Some(p) = blame
@@ -1857,6 +1883,12 @@ fn assistant_context(root: &Path) -> String {
     }
     let log = run(&["log", "--oneline", "-8", "--no-color"]);
     format!("git status --short:\n{status}\nstaged diff:\n{diff}\nrecent commits:\n{log}")
+}
+
+fn in_conflict(st: &Status, path: &str) -> bool {
+    st.files
+        .iter()
+        .any(|f| f.kind == Kind::Conflict && f.path == path)
 }
 
 /// Which lists a file appears in, as the sides a selection may name.

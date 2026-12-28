@@ -1,6 +1,6 @@
 # Tool spec — Code editor
 
-**Crates:** `hs-editor` (engine + widget) and `tool-editor` (tab, project tree, VFS) · **Priority:** P0 · **Status:** v1 implemented in M1 (local files, Markdown preview with native Mermaid flowcharts and sequence diagrams; no VFS/diff/minimap yet)
+**Crates:** `hs-editor` (engine + widget) and `tool-editor` (tab, project tree, VFS) · **Priority:** P0 · **Status:** v1 implemented in M1 (local files, Markdown preview with native Mermaid flowcharts and sequence diagrams; no VFS/diff yet)
 
 ## 0a. Download (2026-10-15)
 
@@ -140,7 +140,28 @@ Auto-indent (keep indent; language rules for `{`, `:`, `then`), bracket and
 quote auto-close with overtype, comment toggle line/block per language, move
 line up/down, duplicate line, delete line, join lines, sort lines, trim
 trailing whitespace, upper/lower/title case, indent/outdent, transpose, insert
-UUID/timestamp (from devtools), snippets with tab stops (P1).
+UUID/timestamp (from devtools), snippets with tab stops.
+
+**Snippets** (FEAT-0219).
+
+- *What a body holds:* the language server protocol's grammar: `$1` and
+  `${1:text}` (a stop, with what it holds at first), `${1|a,b|}` (the first
+  of the choices), `$0` (where the cursor ends; without one, the snippet's
+  end), one stop inside another, `\$`, `\}` and `\\` for the characters
+  themselves. A variable (`$TM_FILENAME`) leaves its default or nothing, and
+  a transform (`${1/a/b/}`) is not carried out. Lines after the first take
+  the indentation of the line it is put in, and a tab becomes the file's.
+- *Filling it in:* the first stop is selected. **Tab** goes to the next one
+  and **Shift+Tab** back. A number used in several places has a cursor in
+  each, so it is typed once. It ends at `$0`, with Escape, with an edit
+  outside it, and when Tab is pressed with the cursor elsewhere; Tab is then
+  Tab again. While the completion list is open, Tab is the list's.
+- *Whose:* those of the language server, which came in as plain text
+  before, and the user's own in Settings → Editor → Snippets: a language,
+  the word typed for it, a description and the body, kept in the settings
+  file. They are offered in files of that language, with a server or
+  without one, and come first among the entries that fit what is typed
+  equally well.
 
 ### 4.4 Highlighting
 
@@ -149,17 +170,84 @@ UUID/timestamp (from devtools), snippets with tab stops (P1).
   (`syntax.*` tokens) with a few bundled dark/light syntect themes.
 - Incremental: parse state cached per line; an edit re-parses from the edited
   line until the state converges. Only visible lines are laid out.
-- Tree-sitter in Phase 2 for folding, structural selection and better
-  accuracy; the highlighter is a trait so both can coexist.
+- **Tree-sitter** (FEAT-0216) highlights Rust, Java, JavaScript, TypeScript
+  (`.tsx` by its own grammar), Python, Go, SQL, JSON, YAML, TOML, HTML, CSS
+  and Bash; every other language, SCSS and Markdown included, stays with
+  `syntect`. The highlighter is a trait, and the language picks which of the
+  two a view gets.
+  - *Colours:* a capture (`keyword`, `string`, `comment`, …) is looked up as
+    a scope in the same bundled theme `syntect` uses, so a language that
+    changes highlighter keeps the look, in both themes. There is one table
+    from capture to scope for all grammars.
+  - *Edits:* the text of the last parse is kept (a rope clone, which shares
+    its text) and compared with the new text to tell the tree what changed;
+    the parse reuses the rest. Only the lines in sight are asked for colours.
+  - *Never a stopped window:* a parse has a few milliseconds of the frame.
+    One that needs longer goes on in a thread, and until it ends the view
+    draws with the tree it has, moved by the edit, or without colours when
+    the file has just been opened.
+  - *A language inside another:* `<script>` and `<style>` in HTML are
+    coloured as JavaScript and CSS. No other embedding is done.
+  - *Limits:* a line over 4,000 characters is drawn without colours, as with
+    `syntect`. A file over 16 MB stays with `syntect`: a tree takes many
+    times the text's size. Printing, and a code block in the Markdown
+    preview, keep `syntect`.
 
 ### 4.5 Rendering
 
 Virtualised: only visible lines create galleys; galleys cached until the line
-changes or the font/theme changes. Gutter with line numbers, folding markers
-(P1), git signs (added/modified/deleted via `tool-git` events), diagnostics
+changes or the font/theme changes. Gutter with line numbers, folding
+markers, git signs (added/modified/deleted via `tool-git` events), diagnostics
 (API test failures, SQL errors, JSON validation). Current line highlight,
 rulers, whitespace rendering, word wrap (soft, with indent-aware wrap),
-minimap (P1), scrollbar annotations (search matches, diagnostics).
+minimap, scrollbar annotations (search matches, diagnostics).
+
+**Folding** (FEAT-0217), in the Editor's files; a query, a request body or a
+viewer has none.
+
+- *What folds:* with a grammar, whatever takes more than one line in the
+  tree: a function, a block, an object, a tag, a comment, a statement. Of
+  several that begin on one line the longest counts, and an `if` or `try`
+  ends before its `else` or `catch`, which folds by itself. Without a
+  grammar, a line and the deeper indented ones after it. A run of `//`
+  lines is not one comment.
+- *What is seen:* the first line stays, with a `…` box after its text, and
+  so does a last line that only closes (`}`, `</div>`, `done`). Line
+  numbers are the file's own, so they jump. Each line that can fold has an
+  arrow between its number and the text: down when open, right when folded.
+- *Fold and open:* a click on the arrow or the `…`; **Fold** (Ctrl+Shift+[)
+  folds the innermost open range around the cursor, again the one around
+  that; **Unfold** (Ctrl+Shift+]) opens the one on the cursor's line;
+  **Fold All** and **Unfold All** (Ctrl+Alt+[ and Ctrl+Alt+]). A cursor
+  inside goes to the end of the first line.
+- *What opens one by itself:* a cursor that lands inside, by a search hit,
+  a go-to, an undo or the Right key. Up, Down, Page Up, Page Down and a
+  cursor added above or below step over it.
+- *Edits:* the buffer keeps a fold as positions in the text, moved by every
+  edit, undo and redo, so one between two cursors stays where it is. An
+  edit that takes away its first line's end, or its last line's, opens it.
+  Text selected across a fold includes what is hidden.
+- *Kept with the tab:* the folded ranges and the text's length. A file of
+  another length when it is opened again comes back with all open, and so
+  does one read again from disk.
+
+**Minimap** (FEAT-0218), in the Editor's files: the file in small at the
+right edge of the text, 100 points wide, on by default.
+
+- *What is drawn:* a character is a point wide and two high, a row three,
+  in the colours of the text; what is past column 100 is left out. Folded
+  lines are left out, as in the text.
+- *Where it scrolls:* the rows in sight are marked. A file with more rows
+  than fit goes along with the text and reaches its end together with it.
+  A click brings the row under it to the middle; dragging the mark scrolls.
+- *The picture* is of the rows that fit, not of the file, so a long file
+  costs what a short one does. It is made again when the text, the folds,
+  the colours, the theme or its first row change, and not for a frame. The
+  lines' colours have a few milliseconds of a frame; the others come with
+  the next ones.
+- *Left out* where the editor is narrower than 520 points. It belongs to
+  the text, so a maximized tab keeps it. Settings → Editor → Show Minimap,
+  or **Show or Hide Minimap** (Alt+Shift+M).
 
 ### 4.6 Find and replace
 
@@ -175,8 +263,49 @@ open at line, replace across files with preview (P1).
 - `ReadOnly` — viewers (JSON response, Redis value, log record).
 - `Diff` — two buffers, side-by-side or inline, synced scroll, change
   navigation, hunk actions (copy left/right), word-level diff via `similar`.
-- `Merge` — three-way with base/ours/theirs and a result pane (P1, used by Git).
+- `Merge` — three-way with base/ours/theirs and a result pane, below.
 - `Single line` — console/palette inputs share the key handling.
+
+**The merge editor** (FEAT-0221, `hs_editor::merge::MergePane`): the one
+view for a conflicted file, in the Editor's Source Control and in the Git
+activity (each owns the pane; a tool never depends on another).
+
+- *What it merges:* the three versions in Git's index, written as a
+  checkout would write them (line endings, filters), not the markers in the
+  file, so it needs no `merge.conflictStyle=diff3`. The merge is by lines
+  (`hs_git::merge`); a change on one side only is taken, and what both
+  changed is a conflict, trimmed of the lines both begin and end with, as
+  Git does. The result keeps our side's encoding and line endings.
+- *Layout:* above, **Ours | Base | Theirs**, read only, each under its name
+  and the label Git gave it; below, the **Result**, which can be edited. The
+  divider can be dragged. **Base** is shown from 900 points of width on, and
+  its button shows or hides it. Conflicts have a coloured background in all
+  four, the current one the strongest; what one side alone changed has a
+  grey one above.
+- *A conflict* starts with the base's text in the result and is **open**. It
+  is resolved by Take Ours, Take Theirs, Take Both (ours, then theirs), Keep
+  Base, or by typing in it. All Ours and All Theirs do it for the whole file.
+  It is a range of the text that moves with every edit; undo puts the range
+  back too, and opens a conflict again when its text is the base's again.
+- *Which one:* Previous and Next bring a conflict to the middle of all four
+  texts; a click in a conflict, above or below, makes it the current one.
+- *Save* (Ctrl+S) writes the file as it stands: an open conflict goes in with
+  Git's markers, so nothing takes it for settled. **Save and Mark Resolved**
+  writes and stages it, and waits for every conflict to be resolved.
+- *The file on disk:* one without markers was settled by hand or saved from
+  here, and its text is the result, with nothing left to decide. One that is
+  neither that nor as Git left it gets a line above that says a save
+  replaces it.
+- *Not by lines:* a file one side deleted, or that is no text, offers Keep
+  Ours, Keep Theirs or Delete the File (which asks first).
+- *Kept:* what was decided stays with the tab, also while another file is
+  shown, until the file is resolved, the merge is aborted or the tab is
+  closed; the tab wears the unsaved dot. The four texts do not scroll
+  together: Previous and Next line them up.
+- *Keys*, in the palette and rebindable, while a merge is in front: Next
+  Alt+Shift+N, Previous Alt+Shift+P, Ours Alt+Shift+O, Theirs Alt+Shift+T,
+  Both Alt+Shift+B, Base Alt+Shift+K, Save and Mark Resolved
+  Alt+Shift+Enter.
 
 ## 5. Tool (`tool-editor`)
 
@@ -219,9 +348,33 @@ open at line, replace across files with preview (P1).
   `activate` and `autonumber` are accepted and ignored; other diagram kinds
   (gantt, class, state, …) show their source under a "not supported" note.
   Edges are straight lines, so a long edge can cross a node.
-- **External formatter** (P1): run a configured command (`prettier`,
-  `rustfmt`, `sqlfluff`, `black`) on save or on demand; show its errors in
-  Problems.
+- **Formatting** (FEAT-0220). **Format Document** (Shift+Alt+F) asks the
+  first of these that can: the language's formatter command, if it is
+  switched on; the language server; for JSON, the built-in layout, which
+  changes white space only.
+  - *A command* is a row in Settings → Editor → Formatters: a language, a
+    command, its arguments and On, which is **off** until the user switches
+    it on (a bare command need not know the project: `rustfmt` alone takes
+    the 2015 edition, which is why its row says 2024). Empty fields keep
+    the command and arguments shown (`rustfmt`, `prettier`, `black`,
+    `gofmt`, `sqlfluff`, …); arguments are split at white space, and
+    `{file}` is the file's path. Kept in `settings.toml` as `formatters`,
+    in the shape of `language_servers`.
+  - *Running it:* the command is looked up on `PATH`, never in the project
+    or through a shell, and started in the file's folder, so it finds its
+    own configuration. The text goes in on standard input and comes back on
+    standard output. It is a Job, which can be cancelled; after 10 seconds
+    it is stopped, with everything it started.
+  - *The answer:* only the lines that differ are changed, as one undo step.
+    If the text changed meanwhile, the answer is dropped and a toast says
+    so. An error, a missing command, one that is too slow and one that
+    gives back nothing leave the text alone: a toast says why, and Problems
+    has the whole message at the line it names, until the file is formatted
+    or closed.
+  - *Format on Save*, off by default, formats and then writes a save asked
+    for by hand (Ctrl+S, the toolbar, the palette). If formatting fails the
+    file is saved as it is. A save before Run or Debug, on closing or by
+    Save As writes what is there.
 
 ## 6. Languages (v1 highlighting + comment/indent rules)
 
@@ -243,7 +396,6 @@ Makefile, Diff, Log/logfmt, CSV (coloured columns).
 | Ctrl+/ · Ctrl+Shift+/ | toggle line / block comment |
 | Ctrl+G | go to line |
 | Ctrl+Shift+\ | jump to matching bracket |
-| Ctrl+K Ctrl+F | format (external) |
 | Ctrl+Shift+M | Markdown preview (Ctrl+Shift+V is paste on Windows) |
 | Ctrl+F4 | close the active file (Ctrl+W closes the whole editor tab) |
 | Ctrl+Alt+PgDn / Ctrl+Alt+PgUp | next / previous file tab |
@@ -254,6 +406,9 @@ Makefile, Diff, Log/logfmt, CSV (coloured columns).
 | F2 · Shift+Alt+F · Ctrl+Shift+J | rename symbol · format document · Problems panel |
 | Ctrl+F5 · F9 · Ctrl+Shift+D | start or continue debugging · toggle breakpoint · debug panel (§12) |
 | F5 (paused) · F10 · F11 · Shift+F11 · Shift+F5 | continue · step over · step into · step out · stop |
+| Alt+Shift+M | show or hide the minimap (§4.5) |
+| Ctrl+Shift+[ · Ctrl+Shift+] | fold · unfold (§4.5) |
+| Ctrl+Alt+[ · Ctrl+Alt+] | fold all · unfold all |
 | Alt+Z | toggle word wrap |
 | Ctrl+` | the editor's terminal (§13) |
 | Ctrl+Shift+B | build the project (§14) |
@@ -450,8 +605,8 @@ an LSP client (`hs-lsp`, ADR-023) and the user installs the servers.
   Page Up/Down move, Enter or Tab accept, Escape closes, typing filters
   (prefix, then substring, then subsequence; `sortText` orders). Accepting
   applies the item's `textEdit` or inserts its text, plus
-  `additionalTextEdits` (auto-imports), as one undo step; snippets are
-  reduced to plain text with the cursor at `$0`. While the list is open the
+  `additionalTextEdits` (auto-imports), as one undo step; a snippet
+  goes in with its tab stops (§4.3). While the list is open the
   view hands those keys to it (`EditorView::popup_open`).
 - **Hover**: rest the mouse on a symbol for 550 ms, or Ctrl+Shift+Space
   at the cursor (stays until Escape, a key or a click). Markdown is
@@ -466,7 +621,8 @@ an LSP client (`hs-lsp`, ADR-023) and the user installs the servers.
   location; another file opens through the shell's routing, so a file of
   another project goes to that project's tab). F2 renames the symbol
   across the project: open files are edited in place, other files are
-  rewritten on disk. Shift+Alt+F formats the document through the server.
+  rewritten on disk. Shift+Alt+F formats the document through the server when no
+  formatter command is on (§5).
   **While the server is still starting** (BUG-0182) a go-to - F12,
   Ctrl+click, Ctrl+Alt+click, References, Show Usages, Go to
   Implementation, Go to Type Declaration - shows the toast "<server> is

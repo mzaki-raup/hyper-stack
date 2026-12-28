@@ -2,6 +2,7 @@
 //! `CHECKPOINT_EVERY` lines so an edit only re-highlights from the nearest
 //! checkpoint before it, and only the visible lines are ever computed.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use egui::Color32;
@@ -29,6 +30,41 @@ pub struct Span {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+}
+
+/// The colours of a text's lines: from `syntect`, or from a syntax tree
+/// where there is a grammar for the language (editor.md §4.4).
+pub trait Colours: Send {
+    /// Spans for `line`; empty when it has no colours, or none yet.
+    fn spans(&mut self, buf: &Buffer, line: usize) -> Vec<Span>;
+    fn set_dark(&mut self, dark: bool);
+    /// Drop everything from `line` on (an edit happened there).
+    fn invalidate_from(&mut self, line: usize);
+    fn invalidate_all(&mut self);
+    /// What the syntax lets fold among what touches `lines`: first and last
+    /// line of each. `None` when there is no syntax tree, or none yet.
+    fn folds(&mut self, _buf: &Buffer, _lines: &Range<usize>) -> Option<Vec<(usize, usize)>> {
+        None
+    }
+    #[cfg(test)]
+    fn parsing(&self) -> bool {
+        false
+    }
+    /// Another number whenever the colours of an unchanged text may have
+    /// changed.
+    fn stamp(&self) -> u64 {
+        0
+    }
+    /// The window to draw again when colours that were not ready are.
+    fn wake(&mut self, _ctx: &egui::Context) {}
+}
+
+/// The highlighter for a language.
+pub fn colours(lang: &Language, dark: bool) -> Box<dyn Colours> {
+    match crate::syntax::TreeHighlighter::new(lang, dark) {
+        Some(h) => Box::new(h),
+        None => Box::new(LineHighlighter::new(lang, dark)),
+    }
 }
 
 pub fn syntax_set() -> &'static SyntaxSet {
@@ -73,31 +109,33 @@ impl LineHighlighter {
         }
     }
 
-    pub fn set_language(&mut self, lang: &Language) {
-        self.syntax = SYNTAXES
-            .find_syntax_by_token(lang.syntax_token)
-            .filter(|s| s.name != "Plain Text");
-        self.invalidate_all();
+    pub fn has_syntax(&self) -> bool {
+        self.syntax.is_some()
     }
 
-    pub fn set_dark(&mut self, dark: bool) {
+    /// Theme colours the view needs around the code (gutter, current line).
+    pub fn background(&self) -> Option<Color32> {
+        theme(self.dark)
+            .settings
+            .background
+            .map(|c| Color32::from_rgb(c.r, c.g, c.b))
+    }
+}
+
+impl Colours for LineHighlighter {
+    fn set_dark(&mut self, dark: bool) {
         if self.dark != dark {
             self.dark = dark;
             self.invalidate_all();
         }
     }
 
-    pub fn has_syntax(&self) -> bool {
-        self.syntax.is_some()
-    }
-
-    pub fn invalidate_all(&mut self) {
+    fn invalidate_all(&mut self) {
         self.checkpoints.clear();
         self.cache.clear();
     }
 
-    /// Drop everything from `line` on (an edit happened there).
-    pub fn invalidate_from(&mut self, line: usize) {
+    fn invalidate_from(&mut self, line: usize) {
         self.cache.truncate(line);
         self.checkpoints.retain(|(l, _, _)| *l <= line);
         // The checkpoint *at* `line` was computed from the previous line's end,
@@ -105,7 +143,7 @@ impl LineHighlighter {
     }
 
     /// Spans for `line`, computing forward from the nearest checkpoint when needed.
-    pub fn spans(&mut self, buf: &Buffer, line: usize) -> Vec<Span> {
+    fn spans(&mut self, buf: &Buffer, line: usize) -> Vec<Span> {
         if buf.version() != self.version {
             // The owner is expected to call invalidate_from; this is the safety net.
             self.version = buf.version();
@@ -186,14 +224,6 @@ impl LineHighlighter {
             }
         }
         self.cache.get(line).cloned().flatten().unwrap_or_default()
-    }
-
-    /// Theme colours the view needs around the code (gutter, current line).
-    pub fn background(&self) -> Option<Color32> {
-        theme(self.dark)
-            .settings
-            .background
-            .map(|c| Color32::from_rgb(c.r, c.g, c.b))
     }
 }
 

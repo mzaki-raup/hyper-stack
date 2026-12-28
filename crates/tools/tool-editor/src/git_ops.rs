@@ -768,7 +768,7 @@ pub(crate) fn run(ops: &mut Ops, s: &Services, root: &Path, status: &hs_git::Sta
                 .i18n
                 .t_args("git-op-conflict-resolved", &[("path", &path)]);
             ops.start(s, s.t("git-op-resolving"), move || {
-                write::resolve_conflict(&root, &path, side)
+                hs_git::conflict::keep(&root, &path, side)
                     .map(|_| msg)
                     .map_err(|e| e.to_string())
             });

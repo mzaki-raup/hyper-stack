@@ -431,12 +431,18 @@ fn a_send_that_fails_says_why() {
     let tmp = std::env::temp_dir().join(format!("hs-api-failed-{}", hs_core::new_id()));
     let paths = DataDir::resolve(Some(&tmp)).unwrap();
     let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
-    // A port nothing listens on: bound for a moment, then given back.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // A port nothing listens on, held until the test is done: bound but
+    // never listening, so the connection is refused and no other test's
+    // server is given the port meanwhile (BUG-0159, BUG-0193).
+    let held = socket2::Socket::new(
+        socket2::Domain::IPV4,
+        socket2::Type::STREAM,
+        Some(socket2::Protocol::TCP),
+    )
+    .unwrap();
+    held.bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
+        .unwrap();
+    let port = held.local_addr().unwrap().as_socket().unwrap().port();
     let mut h = open_tab(&boot.services, &format!("http://127.0.0.1:{port}/"));
     {
         let st = h.state_mut();
@@ -459,11 +465,17 @@ fn a_send_that_fails_says_why() {
         h.step();
         std::thread::sleep(Duration::from_millis(10));
     }
-    let shown = error(&h).expect("the failed send never came on screen");
+    let shown = error(&h).unwrap_or_else(|| {
+        panic!(
+            "the failed send never came on screen; what is there: {:?}",
+            painted_texts(&h)
+        )
+    });
     assert!(
         shown.contains("error sending request"),
         "the pane says why the send failed, not only that it did: {shown:?}"
     );
+    drop(held);
     drop(h);
     let _ = std::fs::remove_dir_all(&tmp);
 }

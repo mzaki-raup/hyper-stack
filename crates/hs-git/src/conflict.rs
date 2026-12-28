@@ -2,13 +2,21 @@
 //!
 //! A conflicted file is split into context and conflict blocks, the shape Git
 //! writes: `<<<<<<< ours`, optionally `||||||| base` (diff3), `=======`,
-//! `>>>>>>> theirs`. The editor chooses a result per block and [`resolve`]
-//! writes the file without markers. Nothing here touches the index; the
-//! caller stages the resolved file.
+//! `>>>>>>> theirs`. [`resolve`] writes the file without markers, with a
+//! choice per block. The merge editor merges the [`versions`] in the index
+//! and reads the markers only to see whether the file is still as Git left
+//! it (docs/tools/editor.md §4.7).
 //!
 //! A block with no closing marker is kept as context rather than lost: a
 //! file that merely contains a line starting with `<<<<<<<` must survive a
 //! save unchanged.
+
+use std::path::Path;
+
+use crate::write::ConflictSide;
+use crate::{GitError, git};
+
+type GitResult<T> = Result<T, GitError>;
 
 /// One conflict block, with the marker labels (`HEAD`, a branch name, …).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,6 +190,81 @@ pub fn resolve(parsed: &Parsed, choices: &[Choice]) -> Result<String, ResolveErr
     Ok(out)
 }
 
+/// What Git keeps of a conflicted file: the three versions in its index
+/// and the file as it is on disk. The index's are what a checkout would
+/// write, with the line endings and filters the repository asks for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Versions {
+    /// Stage 1; `None` for a file both sides added.
+    pub base: Option<Vec<u8>>,
+    /// Stage 2; `None` when our side deleted the file.
+    pub ours: Option<Vec<u8>>,
+    /// Stage 3; `None` when their side deleted it.
+    pub theirs: Option<Vec<u8>>,
+    pub on_disk: Option<Vec<u8>>,
+    /// A symbolic link or a submodule: there is no text to merge.
+    pub special: bool,
+}
+
+/// The stages of `path` in the index: number, mode and blob.
+fn stages(root: &Path, path: &str) -> GitResult<Vec<(u8, String, String)>> {
+    let out = git(
+        root,
+        &["--literal-pathspecs", "ls-files", "-u", "-z", "--", path],
+    )?;
+    Ok(String::from_utf8_lossy(&out)
+        .split('\0')
+        .filter_map(|entry| {
+            let mut parts = entry.split_once('\t')?.0.split(' ');
+            let (mode, blob, stage) = (parts.next()?, parts.next()?, parts.next()?);
+            Some((stage.parse().ok()?, mode.to_string(), blob.to_string()))
+        })
+        .collect())
+}
+
+/// Read the versions of a conflicted file.
+pub fn versions(root: &Path, path: &str) -> GitResult<Versions> {
+    let mut v = Versions {
+        on_disk: std::fs::read(root.join(path)).ok(),
+        ..Versions::default()
+    };
+    for (stage, mode, blob) in stages(root, path)? {
+        if !mode.starts_with("100") {
+            v.special = true;
+            // Said to be there, for the choice between the sides.
+            let slot = v.stage(stage);
+            *slot = Some(Vec::new());
+            continue;
+        }
+        let filtered = format!("--path={path}");
+        *v.stage(stage) = Some(git(root, &["cat-file", "--filters", &filtered, &blob])?);
+    }
+    Ok(v)
+}
+
+impl Versions {
+    fn stage(&mut self, stage: u8) -> &mut Option<Vec<u8>> {
+        match stage {
+            1 => &mut self.base,
+            2 => &mut self.ours,
+            _ => &mut self.theirs,
+        }
+    }
+}
+
+/// Resolve a file by keeping one side whole, which deletes the file where
+/// that side did.
+pub fn keep(root: &Path, path: &str, side: ConflictSide) -> GitResult<()> {
+    let stage = match side {
+        ConflictSide::Ours => 2,
+        ConflictSide::Theirs => 3,
+    };
+    if stages(root, path)?.iter().any(|s| s.0 == stage) {
+        return crate::write::resolve_conflict(root, path, side);
+    }
+    git(root, &["--literal-pathspecs", "rm", "-f", "-q", "--", path]).map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,5 +343,86 @@ mod tests {
             resolve(&parsed, &[Choice::Ours]).unwrap(),
             "one\r\nours\r\ntwo"
         );
+    }
+
+    fn run(root: &Path, args: &[&str]) -> bool {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    }
+
+    /// A repository stopped in a merge: `both.txt` changed on both sides,
+    /// `added.txt` added by both, `gone.txt` deleted on ours, `kept [1].txt`
+    /// deleted on theirs.
+    fn stopped() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let put = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+        assert!(run(root, &["init", "-q", "-b", "main"]));
+        run(root, &["config", "core.autocrlf", "false"]);
+        put(".gitattributes", "both.txt text eol=crlf\n");
+        for name in ["both.txt", "gone.txt", "kept [1].txt"] {
+            put(name, "a\nb\nc\n");
+        }
+        run(root, &["add", "."]);
+        assert!(run(root, &["commit", "-qm", "base"]));
+        run(root, &["switch", "-qc", "side"]);
+        put("both.txt", "a\ntheirs\nc\n");
+        put("added.txt", "theirs\n");
+        put("gone.txt", "a\ntheirs\nc\n");
+        std::fs::remove_file(root.join("kept [1].txt")).unwrap();
+        run(root, &["add", "-A"]);
+        assert!(run(root, &["commit", "-qm", "theirs"]));
+        run(root, &["switch", "-q", "main"]);
+        put("both.txt", "a\nours\nc\n");
+        put("added.txt", "ours\n");
+        put("kept [1].txt", "a\nours\nc\n");
+        std::fs::remove_file(root.join("gone.txt")).unwrap();
+        run(root, &["add", "-A"]);
+        assert!(run(root, &["commit", "-qm", "ours"]));
+        assert!(!run(root, &["merge", "side"]), "it conflicts");
+        dir
+    }
+
+    #[test]
+    fn the_versions_come_from_the_index_as_a_checkout_writes_them() {
+        let dir = stopped();
+        let root = dir.path();
+        let both = versions(root, "both.txt").unwrap();
+        assert_eq!(both.base.as_deref(), Some(&b"a\r\nb\r\nc\r\n"[..]));
+        assert_eq!(both.ours.as_deref(), Some(&b"a\r\nours\r\nc\r\n"[..]));
+        assert_eq!(both.theirs.as_deref(), Some(&b"a\r\ntheirs\r\nc\r\n"[..]));
+        assert!(both.on_disk.is_some() && !both.special);
+        let added = versions(root, "added.txt").unwrap();
+        assert_eq!(added.base, None);
+        assert!(added.ours.is_some() && added.theirs.is_some());
+        let gone = versions(root, "gone.txt").unwrap();
+        assert!(gone.ours.is_none() && gone.theirs.is_some());
+        let kept = versions(root, "kept [1].txt").unwrap();
+        assert!(kept.ours.is_some() && kept.theirs.is_none());
+    }
+
+    #[test]
+    fn keeping_the_side_that_deleted_deletes_the_file() {
+        let dir = stopped();
+        let root = dir.path();
+        keep(root, "gone.txt", ConflictSide::Ours).unwrap();
+        assert!(!root.join("gone.txt").exists());
+        keep(root, "kept [1].txt", ConflictSide::Theirs).unwrap();
+        assert!(!root.join("kept [1].txt").exists());
+        keep(root, "both.txt", ConflictSide::Theirs).unwrap();
+        keep(root, "added.txt", ConflictSide::Ours).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("both.txt")).unwrap(),
+            "a\r\ntheirs\r\nc\r\n"
+        );
+        assert!(git(root, &["ls-files", "-u"]).unwrap().is_empty());
     }
 }

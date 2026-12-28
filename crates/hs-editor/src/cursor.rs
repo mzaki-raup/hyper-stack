@@ -165,18 +165,18 @@ impl Cursors {
                 }
                 Move::Up | Move::Down | Move::PageUp(_) | Move::PageDown(_) => {
                     let goal = c.goal_col.unwrap_or(col);
+                    // By rows, so a move steps over what is folded.
+                    let (row, rows) = (buf.row_of(line), buf.rows());
                     let target = match mv {
-                        Move::Up => line.checked_sub(1),
-                        Move::Down => (line + 1 < buf.len_lines()).then_some(line + 1),
-                        Move::PageUp(n) => Some(line.saturating_sub(n.max(1))),
-                        Move::PageDown(n) => {
-                            Some((line + n.max(1)).min(buf.len_lines().saturating_sub(1)))
-                        }
+                        Move::Up => row.checked_sub(1),
+                        Move::Down => (row + 1 < rows).then_some(row + 1),
+                        Move::PageUp(n) => Some(row.saturating_sub(n.max(1))),
+                        Move::PageDown(n) => Some((row + n.max(1)).min(rows.saturating_sub(1))),
                         _ => None,
                     };
                     match target {
                         Some(t) => {
-                            c.place(buf.line_col_to_char(t, goal), select);
+                            c.place(buf.line_col_to_char(buf.line_at(t), goal), select);
                             c.goal_col = Some(goal);
                         }
                         None => {
@@ -310,9 +310,10 @@ impl Cursors {
             .max_by_key(|c| if down { c.head } else { usize::MAX - c.head })
             .unwrap();
         let (line, col) = buf.char_to_line_col(last.head);
-        let target = if down { line + 1 } else { line.wrapping_sub(1) };
-        if target < buf.len_lines() {
-            let pos = buf.line_col_to_char(target, last.goal_col.unwrap_or(col));
+        let row = buf.row_of(line);
+        let target = if down { row + 1 } else { row.wrapping_sub(1) };
+        if target < buf.rows() {
+            let pos = buf.line_col_to_char(buf.line_at(target), last.goal_col.unwrap_or(col));
             self.list.push(Cursor {
                 head: pos,
                 anchor: pos,

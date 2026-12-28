@@ -67,7 +67,8 @@ pub fn by_extension(ext: &str) -> Language {
     let c = Some(("/*", "*/"));
     match ext {
         "rs" => lang!("Rust", "rs", Some("//"), c, 4, false),
-        "ts" | "tsx" | "mts" | "cts" => lang!("TypeScript", "ts", Some("//"), c, 2, false),
+        "tsx" => lang!("TypeScript", "tsx", Some("//"), c, 2, false),
+        "ts" | "mts" | "cts" => lang!("TypeScript", "ts", Some("//"), c, 2, false),
         "js" | "jsx" | "mjs" | "cjs" => lang!("JavaScript", "js", Some("//"), c, 2, false),
         // `.map` is a source map: JSON on one line.
         "json" | "jsonc" | "json5" | "har" | "map" => {
@@ -130,6 +131,42 @@ pub fn by_extension(ext: &str) -> Language {
     }
 }
 
+/// The languages to choose from: name and a file extension.
+pub const MENU: &[(&str, &str)] = &[
+    ("Plain Text", "txt"),
+    ("Rust", "rs"),
+    ("TypeScript", "ts"),
+    ("JavaScript", "js"),
+    ("JSON", "json"),
+    ("YAML", "yaml"),
+    ("TOML", "toml"),
+    ("INI", "ini"),
+    ("Markdown", "md"),
+    ("HTML", "html"),
+    ("XML", "xml"),
+    ("CSS", "css"),
+    ("SQL", "sql"),
+    ("Shell", "sh"),
+    ("PowerShell", "ps1"),
+    ("Batch", "bat"),
+    ("Python", "py"),
+    ("Go", "go"),
+    ("Java", "java"),
+    ("Kotlin", "kt"),
+    ("C#", "cs"),
+    ("C", "c"),
+    ("C++", "cpp"),
+    ("PHP", "php"),
+    ("Ruby", "rb"),
+    ("Lua", "lua"),
+    ("HCL", "hcl"),
+    ("GraphQL", "graphql"),
+    ("Protobuf", "proto"),
+    ("Diff", "diff"),
+    ("Log", "log"),
+    ("CSV", "csv"),
+];
+
 pub fn plain() -> Language {
     PLAIN
 }
@@ -137,6 +174,14 @@ pub fn plain() -> Language {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A snippet is for a language by its name.
+    #[test]
+    fn the_menu_names_languages_as_a_file_does() {
+        for (name, ext) in MENU {
+            assert_eq!(detect(&format!("a.{ext}")).name, *name);
+        }
+    }
 
     #[test]
     fn detection_by_name_and_extension() {

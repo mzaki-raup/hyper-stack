@@ -284,89 +284,120 @@ Change Request : CR-0125
 
 ---
 
-## v0.27.0 — Planned
+## v0.27.0 — In-Progress
 
 > The owner, 2026-12-26: "Editor: tree-sitter, minimap, snippets, formatter, three-way merge". Third of the six batches filed that day. Languages, the owner's answer: "Rust, Java, JavaScript/TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML/CSS and Bash." VS Code extensions are deferred ("remain what hyperstack have now, for now").
 
 ### FEAT-0216 · Editor: tree-sitter highlighting
 
-- **State:** Pending · **Spec:** docs/tools/editor.md §4.4 · docs/08-decisions.md (ADR-005, and a new ADR)
+- **State:** In-Progress · **Spec:** docs/tools/editor.md §4.4 · docs/08-decisions.md (ADR-005, and a new ADR)
 - **Branch:** batch/v0.27.0
 - **Source:** the owner, 2026-12-26: "tree-sitter (D1) … bring a new crate family. Carry on."
 - **Scope:** the highlighter becomes a trait (the spec has said so since ADR-005; the code has one concrete `LineHighlighter`). Tree-sitter highlights Rust, Java, JavaScript, TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML, CSS and Bash; every other language keeps `syntect`. The tree is re-parsed incrementally on an edit and never on the UI thread for a large file; a line over 4,000 characters keeps today's limit.
-- [ ] Spec first, and the ADR: the crates and each grammar's licence against `deny.toml`, what the exe grows by, the trait, the fallback, how captures map to the theme's colours
-- [ ] `cargo deny check` with the grammars in; the build static on MSVC, and compiling on Linux and macOS
-- [ ] The trait in `hs-editor`, `syntect` behind it unchanged; the tree-sitter highlighter with its queries, edits applied to the tree
-- [ ] Test: each of the thirteen grammars colours a keyword, a string and a comment; an edit in the middle of a file re-colours only what changed; a 50,000-line file stays within the frame budget; a language without a grammar still highlights through `syntect`
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a file of each language looked at in a light and a dark theme, typing in a large file
-- [ ] Docs: spec · ADR · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first, and the ADR: the crates and each grammar's licence against `deny.toml`, what the exe grows by, the trait, the fallback, how captures map to the theme's colours
+- [ ] `cargo deny check` with the grammars in; the build static on MSVC, and compiling on Linux and macOS — `deny` and the static MSVC build, 2026-12-27; Linux and macOS not compiled (Notes)
+- [x] The trait in `hs-editor`, `syntect` behind it unchanged; the tree-sitter highlighter with its queries, edits applied to the tree
+- [x] Test: each of the thirteen grammars colours a keyword, a string and a comment; an edit in the middle of a file re-colours only what changed; a 50,000-line file stays within the frame budget; a language without a grammar still highlights through `syntect`
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [x] App: `--data-dir` on a scratch folder — a file of each language looked at in a light and a dark theme, typing in a large file — 2026-12-27: all thirteen in both themes; a comment opened and closed in a 36,000-line Rust file
+- [x] Docs: spec · ADR · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the second box stays open: this machine has no Linux or macOS toolchain, and those releases are on hold (owner, 2026-12-26). The grammars are C, built by `cc`. SQL is the largest of them, 13.5 MB as a library of the 20 MB the exe grew by. After an unclosed `/*` the rest of the file has no colours until it is closed.
 
 ### FEAT-0217 · Editor: folding
 
-- **State:** Pending · **Spec:** docs/tools/editor.md §4.5
+- **State:** In-Progress · **Spec:** docs/tools/editor.md §4.5
 - **Branch:** batch/v0.27.0
 - **Depends on:** FEAT-0216
 - **Scope:** fold markers in the gutter; ranges from the syntax tree where there is a grammar and from indentation where there is none; Fold, Unfold, Fold All and Unfold All as commands with keys; a folded range shows a marker at its end and opens when the cursor, a search hit or a go-to lands inside it. Folded ranges are kept with the tab. BUG-0064 was closed by removing the promise from the docs; this builds it.
-- [ ] Spec first: where ranges come from, what a folded line looks like, what unfolds one, what is saved
-- [ ] The view's line mapping (document line to drawn row) with folds; every user of it (cursor moves, selection, find, the gutter's breakpoints and blame, scrolling) goes through it
-- [ ] Test: a fold hides its lines and the lines after it keep their numbers; cursor down steps over a fold; a find hit inside a fold opens it; an edit above a fold moves it; multi-cursor edits with a fold between them
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — fold and unfold in Rust, JSON and a plain text file; Fold All in a large file; breakpoints and Ctrl+click beside a fold
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: where ranges come from, what a folded line looks like, what unfolds one, what is saved
+- [x] The view's line mapping (document line to drawn row) with folds; every user of it (cursor moves, selection, find, the gutter's breakpoints and blame, scrolling) goes through it
+- [x] Test: a fold hides its lines and the lines after it keep their numbers; cursor down steps over a fold; a find hit inside a fold opens it; an edit above a fold moves it; multi-cursor edits with a fold between them
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
+- [ ] App: `--data-dir` on a scratch folder — fold and unfold in Rust, JSON and a plain text file; Fold All in a large file; breakpoints and Ctrl+click beside a fold — 2026-12-27: all but Ctrl+click (Notes)
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the App box stays open for Ctrl+click beside a fold: the harness here sends no key held down. The four commands were run by keys rebound to F-keys in the scratch profile, for the same reason. The README screenshot is retaken with FEAT-0218, which changes the same picture.
 
 ### FEAT-0218 · Editor: the minimap
 
-- **State:** Pending · **Spec:** docs/tools/editor.md §4.5, §8
+- **State:** In-Progress · **Spec:** docs/tools/editor.md §4.5, §8
 - **Branch:** batch/v0.27.0
 - **Depends on:** FEAT-0216
 - **Scope:** a scaled picture of the file at the editor's right edge with the visible part marked; a click or a drag scrolls; drawn from the highlighter's spans and cached per buffer version, never rebuilt per frame; Settings → Editor → Show Minimap, and a toolbar-free toggle command. Left out while an inner tab is maximized only if it is a column of the pane; the spec decides.
-- [ ] Spec first: width, what a line is drawn as, the cache, the setting, large files
-- [ ] The minimap in `hs-editor`'s view; the setting and the command
-- [ ] Test: the cache is rebuilt on an edit and not on a frame; a click at the middle scrolls to the middle; a 100,000-line file draws within the frame budget
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Spec first: width, what a line is drawn as, the cache, the setting, large files
+- [x] The minimap in `hs-editor`'s view; the setting and the command
+- [x] Test: the cache is rebuilt on an edit and not on a frame; a click at the middle scrolls to the middle; a 100,000-line file draws within the frame budget
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — on and off, click, drag, a long file, a narrow window, both themes
-- [ ] Docs: spec · README (screenshot retaken) · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README (screenshot retaken) · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the gate ran on 2026-12-27; the drag test was added after it, and `cargo test -p hs-editor`, clippy and fmt were run again. In the app, the same day: on and off with a key, a click, a 36,000-line file, a small one, beside the assistant, folded and not, light and dark, the setting. **App** stays open for one thing: the harness cannot drag (it does not move the pane's divider either), so dragging the mark is covered only by `a_drag_of_the_frame_scrolls_the_text`, which sends the view a press, moves and a release; it is still to be tried by hand, as is Alt+Shift+M (pressed here as F3).
 
 ### FEAT-0219 · Editor: snippets with tab stops
 
-- **State:** Pending · **Spec:** docs/tools/editor.md §4.3
+- **State:** Completed · **Spec:** docs/tools/editor.md §4.3
 - **Branch:** batch/v0.27.0
 - **Scope:** a snippet is inserted with its tab stops and placeholders (`$1`, `${1:name}`, `$0`, the same stop in several places); Tab and Shift+Tab move between them. Completions the language server marks as snippets expand this way (today they are flattened to text). The user's own snippets, per language, are edited in Settings and offered in completion.
-- [ ] Spec first: the snippet grammar that is supported, the keys, where the user's snippets are stored, how they rank beside the server's
-- [ ] The parser and the tab-stop session in `hs-editor`; LSP snippet completions through it; the Settings page and the store
-- [ ] Test: the grammar (nested placeholder, escaped `$`, a repeated stop edited once changes all); Tab order; an edit outside the snippet ends the session; a user snippet offered for its language only
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a snippet completion from rust-analyzer, a user snippet made in Settings and used; the page through *Checking a screen*
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the snippet grammar that is supported, the keys, where the user's snippets are stored, how they rank beside the server's
+- [x] The parser and the tab-stop session in `hs-editor`; LSP snippet completions through it; the Settings page and the store
+- [x] Test: the grammar (nested placeholder, escaped `$`, a repeated stop edited once changes all); Tab order; an edit outside the snippet ends the session; a user snippet offered for its language only
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a snippet completion from rust-analyzer, a user snippet made in Settings and used; the page through *Checking a screen*
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** checked 2026-12-27 in the app: a snippet made in Settings and filled in (one name in two places), rust-analyzer's `detect(name)`, Escape and then Tab, the snippet after a restart, the language list, Delete and its question. After the gate the page's delete buttons were put in one column and an unnamed snippet got its name in the question; clippy and the tests of `hyperstack` were run again for that.
 
 ### FEAT-0220 · Editor: an external formatter, and Format on Save
 
-- **State:** Pending · **Spec:** docs/tools/editor.md §5, §7, §8
+- **State:** Completed · **Spec:** docs/tools/editor.md §5, §7, §8
 - **Branch:** batch/v0.27.0
 - **Scope:** a formatter command per language in Settings (rustfmt, prettier, black, sqlfluff, gofmt, …), run through `hs_core::paths::background_command` with the buffer on stdin and a timeout, as a Job that can be cancelled. Format Document uses it first, then the language server, then the built-in JSON formatter. Format on Save is a setting, off by default. A failure is a toast and a Problems entry, and the buffer is left alone. §7's Ctrl+K Ctrl+F is corrected to the keys the code binds.
-- [ ] Spec first: the setting's shape, the order of formatters, the timeout, what a failure does, Format on Save
-- [ ] The runner (stdin to stdout, the file's folder as the working directory, never a shell string), the Settings rows with a "not installed" hint, the save path
-- [ ] Test: a formatter that rewrites stdin is applied as one undo step; a non-zero exit leaves the buffer and reports stderr; a timeout cancels the process; the order (external, then LSP, then built-in)
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — rustfmt on a Rust file by key and on save; a command that does not exist; the Settings rows through *Checking a screen*
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the setting's shape, the order of formatters, the timeout, what a failure does, Format on Save
+- [x] The runner (stdin to stdout, the file's folder as the working directory, never a shell string), the Settings rows with a "not installed" hint, the save path
+- [x] Test: a formatter that rewrites stdin is applied as one undo step; a non-zero exit leaves the buffer and reports stderr; a timeout cancels the process; the order (external, then LSP, then built-in)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — rustfmt on a Rust file by key and on save; a command that does not exist; the Settings rows through *Checking a screen*
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** checked 2026-12-27 in the app: rustfmt by key and on save (the file on disk is what `rustfmt --check` accepts), a syntax error (toast, Problems, the file saved as it is), a command that does not exist, the Settings rows. The other formatters are not installed here: their arguments are from their documentation and were not run. After the gate the Install button of all three command tables was put on its row's middle line; clippy and the tests of `hyperstack` were run again for that.
 
 ### FEAT-0221 · Editor: the three-way merge editor
 
-- **State:** Pending · **Spec:** docs/tools/editor.md §4.7 · docs/tools/git.md
+- **State:** Completed · **Spec:** docs/tools/editor.md §4.7 · docs/tools/git.md
 - **Branch:** batch/v0.27.0
 - **Scope:** a conflicted file opens with base, ours and theirs and an editable result: each conflict takes Ours, Theirs, Both or the user's own text; conflicts are stepped through by key; Save writes the result and Mark Resolved stages it. The three versions are read from Git's index stages, not from the markers, so it works without `merge.conflictStyle=diff3`. The Git activity's two-way picker is replaced by it; the Editor opens it for a conflicted file. docs/02-features.md says the three-way editor was done on 2026-10-18 and it was not; that line is corrected.
-- [ ] Spec first: the layout at the default and a narrow width, the result's rules, the keys, what Save and Mark Resolved do
-- [ ] `hs_git`: the three stages of a path, and a three-way merge of them into chunks (clean and conflicting); the view in a crate both `tool-git` and `tool-editor` may use
-- [ ] Test: a merge with one clean and one conflicting chunk on each side; a file added on both sides (no base); a deleted side; Both keeps order; the result written equals what `git merge-file` gives for the clean chunks
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a real conflict in a scratch repository resolved from the Git activity and from the Editor, staged, `git status` clean; the pane through *Checking a screen*
-- [ ] Docs: spec · docs/02 · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the layout at the default and a narrow width, the result's rules, the keys, what Save and Mark Resolved do
+- [x] `hs_git`: the three stages of a path, and a three-way merge of them into chunks (clean and conflicting); the view in a crate both `tool-git` and `tool-editor` may use
+- [x] Test: a merge with one clean and one conflicting chunk on each side; a file added on both sides (no base); a deleted side; Both keeps order; the result written equals what `git merge-file` gives for the clean chunks
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a real conflict in a scratch repository resolved from the Git activity and from the Editor, staged, `git status` clean; the pane through *Checking a screen*
+- [x] Docs: spec · docs/02 · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** In the app on 2026-12-27 at 1736x899, the smallest window. From the Git activity: two conflicts stepped through, one resolved and saved (the other kept Git's markers), Both with a line typed into it marked resolved and staged; Abort closed the editor; a file our side deleted was deleted after the question, and kept on another run. From the Editor: two files resolved with the keys and staged; Continue then made the merge commit and `git status` was clean. The keys were tried on other bindings, since the harness presses no Alt combinations: Alt+Shift+N, P, O, T, B, K and Enter are to be tried by hand. A binary file and a file added on both sides are covered by tests only.
+
+### BUG-0192 · A header's rule runs through the column beside it
+
+- **State:** Completed · **Spec:** .claude/rules/ui.md (*Columns never draw over each other*)
+- **Branch:** batch/v0.27.0
+- **Found:** 2026-12-27, checking FEAT-0221 in the app: in the Editor the rule under Back to Editor (a diff, the history, a conflict) went on through the commit box of Source Control. It is in the screenshots of v0.130 already.
+- **Cause:** `hs_ui::form::header_bar` drew it across `ui.max_rect()`, which takes in a side panel shown in the same `ui`. It uses what is left beside the panel now, in every activity.
+- [x] Test: a header beside a panel starts its rule at the panel's edge; it failed before the fix
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: the Editor's conflict and diff headers beside Source Control
+- [x] Docs: CHANGELOG · GOTCHAS
+
+### BUG-0193 · The test of a failed send gives its port back
+
+- **State:** In-Progress · **Spec:** .claude/rules/testing.md
+- **Branch:** batch/v0.27.0
+- **Found:** 2026-12-27, CI run 946: `a_send_that_fails_says_why` saw no error in 30 s. The run before had passed it, and it passed 21 of 21 whole runs of the suite here.
+- **Cause:** likely, not proven: the test takes a port, gives it back and sends to it, so another test's server can be given the port in the gap - what BUG-0159 fixed in three other tests. It holds the port now and checks for the same error; if the error is missing again, the failure lists what was on screen.
+- [x] Test: the test itself, whole suite, alone and beside others — 2026-12-28: 5 of 5 whole runs, three of them at once
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28, after RUSTSEC-2026-0724 was listed in `deny.toml`
+- [ ] CI: green on the branch
+- [x] Docs: GOTCHAS (no CHANGELOG line: nothing in the app changes)
+- **Notes:** no App box; only a test changed
 
 ---
 
 ## v0.26.0 — In-Progress
+
+> **Shipped in:** app v0.188.0, 2026-12-27 (CI run 943 on the branch, release run 944 on `main`). Open: the App boxes of BUG-0188 (no Qdrant server here) and BUG-0189 (the harness presses no Ctrl keys)
 
 > The owner, 2026-12-26: "NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication". Second of the six batches filed that day. The spec's stale parts (two sections numbered 12, a trait listing that is not the code's) are corrected with the first item that touches them.
 

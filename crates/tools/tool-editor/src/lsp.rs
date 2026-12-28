@@ -75,6 +75,12 @@ pub enum LspAction {
         edits: Vec<TextEdit>,
         enc: Encoding,
     },
+    /// The server's answer to Format Document.
+    Formatted {
+        path: PathBuf,
+        enc: Encoding,
+        result: Result<Vec<TextEdit>, String>,
+    },
     Toast(ToastLevel, String),
     /// Something was asked of this server before it was ready
     /// (BUG-0182): the user is told to wait.
@@ -410,6 +416,9 @@ struct Completion {
     /// The file's own words, offered when the server has nothing
     /// (FEAT-0195).
     words: Vec<CompletionItem>,
+    /// The user's own for the file's language, offered beside the others
+    /// (FEAT-0219).
+    snippets: Vec<CompletionItem>,
 }
 
 struct HoverPopup {
@@ -506,6 +515,7 @@ struct RenamePrompt {
 pub struct Lsp {
     enabled: bool,
     complete_on_type: bool,
+    snippets: Vec<hs_core::settings::Snippet>,
     overrides: Vec<Override>,
     servers: HashMap<String, Server>,
     docs: HashMap<PathBuf, DocSync>,
@@ -516,6 +526,9 @@ pub struct Lsp {
     /// folder's `cache/lsp`.
     state: PathBuf,
     diagnostics: HashMap<PathBuf, (Encoding, Vec<Diagnostic>)>,
+    /// What a formatter command said against a file, until it is formatted
+    /// (FEAT-0220). Kept apart: a server's list replaces the one before.
+    unformatted: HashMap<PathBuf, (Encoding, Vec<Diagnostic>)>,
     diag_gen: u64,
     replies: mpsc::Receiver<Reply>,
     reply_tx: mpsc::Sender<Reply>,
@@ -586,12 +599,14 @@ impl Lsp {
         let mut me = Self {
             enabled: true,
             complete_on_type: true,
+            snippets: Vec::new(),
             overrides: Vec::new(),
             servers: HashMap::new(),
             docs: HashMap::new(),
             attempted: std::collections::HashSet::new(),
             state: s.paths.cache_dir().join("lsp"),
             diagnostics: HashMap::new(),
+            unformatted: HashMap::new(),
             diag_gen: 0,
             replies,
             reply_tx,
@@ -632,6 +647,7 @@ impl Lsp {
         let changed = overrides != self.overrides || st.editor.lsp_enabled != self.enabled;
         self.enabled = st.editor.lsp_enabled;
         self.complete_on_type = st.editor.completion_on_type;
+        self.snippets.clone_from(&st.editor.snippets);
         self.overrides = overrides;
         changed
     }
@@ -756,6 +772,29 @@ impl Lsp {
         );
     }
 
+    /// What a formatter command said against a file, for Problems; `None`
+    /// once it has formatted it.
+    pub fn set_unformatted(&mut self, path: &Path, said: Option<(&str, String)>) {
+        let had = self.unformatted.remove(path).is_some();
+        if let Some((formatter, message)) = said {
+            let (line, col) = crate::formatter::place(&message).unwrap_or_default();
+            let at = Position::new(line, col);
+            let problem = Diagnostic {
+                range: Range { start: at, end: at },
+                severity: Some(1),
+                code: None,
+                source: Some(formatter.to_string()),
+                message,
+            };
+            // It counts characters, not UTF-16 units.
+            self.unformatted
+                .insert(path.to_path_buf(), (Encoding::Utf32, vec![problem]));
+        } else if !had {
+            return;
+        }
+        self.diag_gen += 1;
+    }
+
     pub fn close_doc(&mut self, path: &Path) {
         self.attempted.remove(path);
         if let Some(d) = self.docs.remove(path)
@@ -764,6 +803,7 @@ impl Lsp {
             srv.client.did_close(&hs_lsp::uri::from_path(path));
         }
         self.diagnostics.remove(path);
+        self.unformatted.remove(path);
         if self.completion.as_ref().is_some_and(|c| c.path == path) {
             self.completion = None;
         }
@@ -1001,6 +1041,7 @@ impl Lsp {
                         if items.is_empty() {
                             items = std::mem::take(&mut c.words);
                         }
+                        items.append(&mut c.snippets);
                         c.items = items;
                         c.is_incomplete = incomplete;
                         c.selected = 0;
@@ -1011,6 +1052,7 @@ impl Lsp {
                         let c = self.completion.as_mut().expect("checked above");
                         c.loading = false;
                         c.items = std::mem::take(&mut c.words);
+                        c.items.append(&mut c.snippets);
                     }
                 }
             }
@@ -1228,23 +1270,13 @@ impl Lsp {
                     o.loaded = true;
                 }
             }
-            Reply::Formatting { path, enc, result } => match result {
-                Ok(v) => {
-                    let edits: Vec<TextEdit> = serde_json::from_value(v).unwrap_or_default();
-                    if edits.is_empty() {
-                        self.actions.push(LspAction::Toast(
-                            ToastLevel::Info,
-                            s.t("editor-format-nothing"),
-                        ));
-                    } else {
-                        self.actions
-                            .push(LspAction::ApplyEdits { path, edits, enc });
-                    }
-                }
-                Err(e) => self
-                    .actions
-                    .push(LspAction::Toast(ToastLevel::Warning, e.message)),
-            },
+            Reply::Formatting { path, enc, result } => {
+                let result = result
+                    .map(|v| serde_json::from_value(v).unwrap_or_default())
+                    .map_err(|e| e.message);
+                self.actions
+                    .push(LspAction::Formatted { path, enc, result });
+            }
             Reply::Rename { enc, result } => match result {
                 Ok(v) => {
                     let per_file = hs_lsp::types::workspace_edits(&v);
@@ -1370,24 +1402,25 @@ impl Lsp {
         let out: Vec<Squiggle> = self
             .diagnostics
             .get(path)
-            .map(|(enc, list)| {
-                list.iter()
-                    .map(|diag| {
-                        let (start, end) = text::range_to_chars(&lines, diag.range, *enc);
-                        Squiggle {
-                            start,
-                            end: end.max(start + 1),
-                            level: match diag.severity() {
-                                Severity::Error => SquiggleLevel::Error,
-                                Severity::Warning => SquiggleLevel::Warning,
-                                Severity::Information => SquiggleLevel::Info,
-                                Severity::Hint => SquiggleLevel::Hint,
-                            },
-                        }
-                    })
-                    .collect()
+            .into_iter()
+            .chain(self.unformatted.get(path))
+            .flat_map(|(enc, list)| {
+                let lines = &lines;
+                list.iter().map(move |diag| {
+                    let (start, end) = text::range_to_chars(lines, diag.range, *enc);
+                    Squiggle {
+                        start,
+                        end: end.max(start + 1),
+                        level: match diag.severity() {
+                            Severity::Error => SquiggleLevel::Error,
+                            Severity::Warning => SquiggleLevel::Warning,
+                            Severity::Information => SquiggleLevel::Info,
+                            Severity::Hint => SquiggleLevel::Hint,
+                        },
+                    }
+                })
             })
-            .unwrap_or_default();
+            .collect();
         d.squiggles = (self.diag_gen, buf.version(), out.clone());
         out
     }
@@ -1396,7 +1429,7 @@ impl Lsp {
     pub fn counts(&self) -> (usize, usize) {
         let mut e = 0;
         let mut w = 0;
-        for (_, list) in self.diagnostics.values() {
+        for (_, list) in self.diagnostics.values().chain(self.unformatted.values()) {
             for d in list {
                 match d.severity() {
                     Severity::Error => e += 1,
@@ -1410,15 +1443,17 @@ impl Lsp {
 
     /// The diagnostic messages under a char of a file (for the tooltip).
     fn messages_at(&self, path: &Path, buf: &Buffer, at: usize) -> Vec<String> {
-        let Some((enc, list)) = self.diagnostics.get(path) else {
-            return Vec::new();
-        };
         let lines = BufLines(buf);
-        list.iter()
-            .filter(|d| {
+        self.diagnostics
+            .get(path)
+            .into_iter()
+            .chain(self.unformatted.get(path))
+            .flat_map(|(enc, list)| list.iter().map(move |d| (*enc, d)))
+            .filter(|(enc, d)| {
                 let (s, e) = text::range_to_chars(&lines, d.range, *enc);
                 at >= s && at < e.max(s + 1)
             })
+            .map(|(_, d)| d)
             .map(|d| match (&d.source, d.code_text()) {
                 (Some(src), Some(code)) => format!("{} [{src} {code}]", d.message),
                 (Some(src), None) => format!("{} [{src}]", d.message),
@@ -1450,9 +1485,12 @@ impl Lsp {
         // The file's own words: all there is without a server, and what
         // is offered when the server answers with nothing. Not after a
         // trigger character - a word of the file is not a member.
-        let words = match trigger {
-            Some(_) => Vec::new(),
-            None => word_items(buf, anchor, head),
+        let (mut words, mut snippets) = match trigger {
+            Some(_) => (Vec::new(), Vec::new()),
+            None => (
+                word_items(buf, anchor, head),
+                snippet_items(&self.snippets, path),
+            ),
         };
         self.seq += 1;
         let seq = self.seq;
@@ -1460,6 +1498,7 @@ impl Lsp {
             .client_for(path)
             .filter(|c| c.capabilities().completion)
         else {
+            words.append(&mut snippets);
             self.completion = (!words.is_empty()).then(|| Completion {
                 path: path.to_path_buf(),
                 anchor,
@@ -1472,6 +1511,7 @@ impl Lsp {
                 scroll: 0,
                 enc: Encoding::Utf16,
                 words: Vec::new(),
+                snippets,
             });
             return;
         };
@@ -1505,6 +1545,7 @@ impl Lsp {
             scroll: 0,
             enc,
             words,
+            snippets,
         });
     }
 
@@ -2383,31 +2424,8 @@ impl Lsp {
         };
         let head = cursors.primary().head;
         let prefix = buf.slice(c.anchor, head).to_lowercase();
-        let mut scored: Vec<(u8, &str, usize)> = c
-            .items
-            .iter()
-            .enumerate()
-            .filter_map(|(i, item)| {
-                let key = item.filter_key().to_lowercase();
-                let tier = if prefix.is_empty() {
-                    u8::from(item.preselect != Some(true))
-                } else if key.starts_with(&prefix) {
-                    0
-                } else if key.contains(&prefix) {
-                    1
-                } else if is_subsequence(&prefix, &key) {
-                    2
-                } else {
-                    return None;
-                };
-                Some((tier, item.sort_text.as_deref().unwrap_or(&item.label), i))
-            })
-            .collect();
-        scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-        scored.truncate(MAX_ITEMS);
         let before = c.filtered.get(c.selected).copied();
-        let filtered: Vec<usize> = scored.into_iter().map(|(_, _, i)| i).collect();
-        c.filtered = filtered;
+        c.filtered = ranked(&c.items, &prefix);
         c.selected = before
             .and_then(|b| c.filtered.iter().position(|&i| i == b))
             .unwrap_or(0);
@@ -2436,11 +2454,6 @@ impl Lsp {
             Some(te) => te.new_text.clone(),
             None => item.insert_text().to_string(),
         };
-        let (text, cursor_off) = if item.is_snippet() {
-            text::strip_snippet(&raw)
-        } else {
-            (raw, None)
-        };
         let start = match &edit {
             Some(te) => text::range_to_chars(&lines, te.range, c.enc).0.min(head),
             None => c.anchor.min(head),
@@ -2453,13 +2466,17 @@ impl Lsp {
                 (s, en, e.new_text.clone())
             })
             .collect();
-        let mut cursor = start + cursor_off.unwrap_or_else(|| text.chars().count());
+        if item.is_snippet() {
+            view.insert_snippet(buf, cursors, edits, (start, head), &raw);
+            return;
+        }
+        let mut cursor = start + raw.chars().count();
         for (s, e, t) in &edits {
             if *e <= start {
                 cursor = cursor + t.chars().count() - (e - s);
             }
         }
-        edits.push((start, head, text));
+        edits.push((start, head, raw));
         edits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
         view.apply_edits(buf, cursors, &edits, Some(cursor));
     }
@@ -2888,6 +2905,7 @@ impl Lsp {
                     let mut rows: Vec<(&PathBuf, Encoding, &Diagnostic)> = self
                         .diagnostics
                         .iter()
+                        .chain(&self.unformatted)
                         .flat_map(|(p, (enc, list))| list.iter().map(move |d| (p, *enc, d)))
                         .collect();
                     rows.sort_by(|a, b| a.0.cmp(b.0).then(a.2.range.start.cmp(&b.2.range.start)));
@@ -3044,6 +3062,53 @@ fn word_start(buf: &Buffer, at: usize) -> usize {
     } else {
         at
     }
+}
+
+/// What fits `prefix` (in lower case), the best first: what starts with
+/// it, what holds it, what has its letters in order; within these as the
+/// server sorts them.
+fn ranked(items: &[CompletionItem], prefix: &str) -> Vec<usize> {
+    let mut scored: Vec<(u8, &str, usize)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| {
+            let key = item.filter_key().to_lowercase();
+            let tier = if prefix.is_empty() {
+                u8::from(item.preselect != Some(true))
+            } else if key.starts_with(prefix) {
+                0
+            } else if key.contains(prefix) {
+                1
+            } else if is_subsequence(prefix, &key) {
+                2
+            } else {
+                return None;
+            };
+            Some((tier, item.sort_text.as_deref().unwrap_or(&item.label), i))
+        })
+        .collect();
+    scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    scored.truncate(MAX_ITEMS);
+    scored.into_iter().map(|(_, _, i)| i).collect()
+}
+
+/// The user's snippets for a file's language. They come first among those
+/// that fit what is typed as well: the user made them for this.
+fn snippet_items(snippets: &[hs_core::settings::Snippet], path: &Path) -> Vec<CompletionItem> {
+    let language = hs_editor::languages::detect(&path.to_string_lossy()).name;
+    snippets
+        .iter()
+        .filter(|s| s.language == language && !s.prefix.trim().is_empty())
+        .map(|s| CompletionItem {
+            label: s.prefix.trim().to_string(),
+            kind: Some(15),
+            detail: (!s.description.is_empty()).then(|| s.description.clone()),
+            sort_text: Some(String::new()),
+            insert_text: Some(s.body.clone()),
+            insert_text_format: Some(2),
+            ..Default::default()
+        })
+        .collect()
 }
 
 /// The most words of a file the completion list is given.
@@ -3436,6 +3501,32 @@ mod tests {
 
     /// FEAT-0195: a file without a language server, or a server with
     /// nothing to say, still completes from the file's own words.
+    #[test]
+    fn a_snippet_is_offered_first_and_in_its_language_only() {
+        let own = |language: &str, prefix: &str| hs_core::settings::Snippet {
+            language: language.into(),
+            prefix: prefix.into(),
+            body: "test $0".into(),
+            ..Default::default()
+        };
+        let list = [own("Rust", "test"), own("Python", "test"), own("Rust", " ")];
+        let mine = snippet_items(&list, Path::new("src/a.rs"));
+        assert_eq!(mine.len(), 1, "of its language, and with a word to type");
+        assert!(mine[0].is_snippet());
+        assert!(snippet_items(&list, Path::new("a.go")).is_empty());
+
+        let word = |label: &str| CompletionItem {
+            label: label.into(),
+            sort_text: Some("0000".into()),
+            ..Default::default()
+        };
+        let mut items = vec![word("test_a"), word("my_test")];
+        items.extend(mine);
+        let order = ranked(&items, "te");
+        assert_eq!(order, [2, 0, 1], "a word that only holds it comes last");
+        assert_eq!(ranked(&items, "my"), [1]);
+    }
+
     #[test]
     fn a_files_own_words_are_offered_nearest_first_and_once() {
         let buf = Buffer::from_text("let total = price_of(sku);\nlet tax = total * to\n");

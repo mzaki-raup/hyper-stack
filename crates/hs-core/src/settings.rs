@@ -884,6 +884,8 @@ pub struct Editor {
     pub font_family: String,
     /// Right-click copies the selection or pastes the clipboard (PuTTY style).
     pub right_click_copy_paste: bool,
+    /// The file in small at the right edge of an editor.
+    pub minimap: bool,
     pub trim_trailing_whitespace: bool,
     pub insert_final_newline: bool,
     /// Reload an unmodified buffer silently when the file changes on disk.
@@ -895,6 +897,12 @@ pub struct Editor {
     pub lsp_enabled: bool,
     /// Open the completion list while typing (Ctrl+Space always works).
     pub completion_on_type: bool,
+    /// Format Document before a save asked for by hand.
+    pub format_on_save: bool,
+    /// A formatter command per language. Only one that is switched on is used.
+    pub formatters: Vec<LanguageServer>,
+    /// The user's own snippets, offered in completion.
+    pub snippets: Vec<Snippet>,
     /// Per-language changes to the built-in server table.
     pub language_servers: Vec<LanguageServer>,
     /// Per-adapter changes to the built-in debug adapter table.
@@ -913,6 +921,19 @@ pub struct Editor {
     /// installed, else the Terminal tool's default, else the first shell
     /// detected. Owner's requirement, 2026-10-17.
     pub terminal_profile: String,
+}
+
+/// A snippet of the user's (Settings → Editor → Snippets).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct Snippet {
+    /// `hs_editor::languages::Language::name`.
+    pub language: String,
+    /// What is typed for it.
+    pub prefix: String,
+    pub description: String,
+    /// `$1`, `${1:name}` and `$0` are its tab stops.
+    pub body: String,
 }
 
 /// One debug adapter as the user set it (Settings → Editor → Debug
@@ -1059,12 +1080,16 @@ impl Default for Editor {
             font_size: 13.0,
             font_family: "jetbrains-mono-nf".into(),
             right_click_copy_paste: true,
+            minimap: true,
             trim_trailing_whitespace: false,
             insert_final_newline: false,
             auto_reload: true,
             format_minified_on_open: true,
             lsp_enabled: true,
             completion_on_type: true,
+            format_on_save: false,
+            formatters: Vec::new(),
+            snippets: Vec::new(),
             language_servers: Vec::new(),
             debug_adapters: Vec::new(),
             terminal_profile: String::new(),

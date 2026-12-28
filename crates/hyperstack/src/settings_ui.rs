@@ -264,6 +264,10 @@ pub struct SettingsState {
     /// The client certificate whose Remove is waiting to be confirmed.
     pub api_cert_confirm_remove: Option<usize>,
     pub etl_confirm_remove: Option<String>,
+    /// Settings → Editor → Snippets: the one that is open, and the one
+    /// that is about to be deleted.
+    pub snippet_open: Option<usize>,
+    pub snippet_remove: Option<usize>,
     /// Settings -> Git -> Repositories: the entry open for editing and
     /// the copy being edited (docs/tools/git-activity.md §3).
     pub repo_selected: Option<String>,
@@ -9579,6 +9583,13 @@ fn editor(
                 &s.t("settings-terminal-right-click-hint"),
             )
             .changed();
+            changed |= form::checkbox_row_with_description(
+                ui,
+                &mut settings.editor.minimap,
+                &s.t("settings-editor-minimap"),
+                &s.t("settings-editor-minimap-hint"),
+            )
+            .changed();
             changed |= form::checkbox_row(
                 ui,
                 &mut settings.editor.auto_reload,
@@ -9709,8 +9720,60 @@ fn editor(
         // does that and forgets what the table decided about each command.
         form::hint(ui, theme, &s.t("settings-editor-lsp-path-hint"));
         refresh_button(ui, theme, s);
-        changed |=
-            language_server_table(ui, theme, s, &mut settings.editor.language_servers, effects);
+        let known = hs_lsp::registry::DEFAULTS.iter().map(|l| Extension {
+            language: l.language,
+            command: l.command,
+            args: l.args,
+            install: l.install,
+            install_command: l.install_command,
+            install_url: l.install_url,
+        });
+        let rows = &mut settings.editor.language_servers;
+        changed |= command_table(
+            ui,
+            theme,
+            s,
+            "settings-lsp-table",
+            true,
+            known,
+            rows,
+            effects,
+        );
+    });
+    form::section(ui, theme, &s.t("settings-section-formatters"), |ui| {
+        form::field_grid(ui, "settings-editor-format-checks", |ui| {
+            changed |= form::checkbox_row(
+                ui,
+                &mut settings.editor.format_on_save,
+                &s.t("settings-editor-format-on-save"),
+            )
+            .changed();
+            form::row_hint(ui, theme, &s.t("settings-editor-format-on-save-hint"));
+        });
+        form::hint(ui, theme, &s.t("settings-editor-formatters-hint"));
+        refresh_button(ui, theme, s);
+        let known = tool_editor::formatter::DEFAULTS.iter().map(|f| Extension {
+            language: f.language,
+            command: f.command,
+            args: f.args,
+            install: f.install_command,
+            install_command: f.install_command,
+            install_url: f.install_url,
+        });
+        let rows = &mut settings.editor.formatters;
+        changed |= command_table(
+            ui,
+            theme,
+            s,
+            "settings-formatters",
+            false,
+            known,
+            rows,
+            effects,
+        );
+    });
+    form::section(ui, theme, &s.t("settings-section-snippets"), |ui| {
+        changed |= snippet_list(ui, theme, s, state, &mut settings.editor.snippets);
     });
     form::section(ui, theme, &s.t("settings-section-debug-adapters"), |ui| {
         form::hint(ui, theme, &s.t("settings-editor-dap-hint"));
@@ -9942,7 +10005,7 @@ fn debug_adapter_table(
                             ),
                         );
                     } else {
-                        ui.horizontal(|ui| {
+                        form::centred_row(ui, |ui| {
                             ui.colored_label(
                                 theme.warning,
                                 format!(
@@ -9988,10 +10051,162 @@ fn debug_adapter_table(
 /// One row per language the editor knows a server for: command and
 /// arguments (empty keeps the built-in ones), on/off, and whether the
 /// command is on PATH. Returns true when a row changed.
-fn language_server_table(
+/// Settings → Editor → Snippets: a row for each, which opens to its form.
+fn snippet_list(
     ui: &mut egui::Ui,
     theme: &Theme,
     s: &Services,
+    state: &mut SettingsState,
+    list: &mut Vec<hs_core::settings::Snippet>,
+) -> bool {
+    use hs_editor::languages::MENU;
+    let mark = |language: &str| {
+        let ext = MENU.iter().find(|m| m.0 == language).map_or("txt", |m| m.1);
+        let picture = hs_ui::fileicons::for_file(&format!("a.{ext}"));
+        form::Mark::image(egui::Image::new(picture))
+    };
+    let name_of = |snippet: &hs_core::settings::Snippet| match snippet.prefix.trim() {
+        "" => s.t("settings-snippets-unnamed"),
+        prefix => prefix.to_string(),
+    };
+    let mut changed = false;
+    form::hint(ui, theme, &s.t("settings-snippets-hint"));
+    ui.add_space(form::ROW_GAP);
+    if list.is_empty() {
+        form::hint(ui, theme, &s.t("settings-snippets-empty"));
+        ui.add_space(form::ROW_GAP);
+    }
+    for (i, snippet) in list.iter_mut().enumerate() {
+        let open = state.snippet_open == Some(i);
+        form::centred_row(ui, |ui| {
+            let name = name_of(snippet);
+            // Delete first, at the right edge: one column for every row.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if form::button(ui, theme, hs_ui::icons::TRASH, "")
+                    .tip(s.t("settings-snippets-delete-tip"))
+                    .clicked()
+                {
+                    state.snippet_remove = Some(i);
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if form::mark_selectable(ui, open, mark(&snippet.language), name)
+                        .tip(s.t("settings-snippets-open-tip"))
+                        .clicked()
+                    {
+                        state.snippet_open = (!open).then_some(i);
+                    }
+                    let about = egui::RichText::new(&snippet.description).color(theme.text_muted);
+                    ui.add(egui::Label::new(about).truncate());
+                });
+            });
+        });
+        ui.add_space(form::ROW_GAP);
+        if !open {
+            continue;
+        }
+        ui.indent(("snippet", i), |ui| {
+            form::field_grid(ui, ("snippet-fields", i), |ui| {
+                form::label(ui, &s.t("settings-snippets-language"));
+                form::mark_combo(
+                    ui,
+                    egui::ComboBox::from_id_salt(("snippet-language", i))
+                        .width(form::FIELD_MIN_WIDTH),
+                    mark(&snippet.language),
+                    snippet.language.clone(),
+                    |ui| {
+                        for (name, _) in MENU {
+                            changed |= form::mark_selectable_value(
+                                ui,
+                                &mut snippet.language,
+                                (*name).to_string(),
+                                mark(name),
+                                *name,
+                            )
+                            .changed();
+                        }
+                    },
+                );
+                ui.end_row();
+                form::label(ui, &s.t("settings-snippets-prefix"));
+                changed |= form::text_field(ui, &mut snippet.prefix, "").changed();
+                ui.end_row();
+                form::label(ui, &s.t("settings-snippets-description"));
+                changed |= form::text_field(ui, &mut snippet.description, "").changed();
+                ui.end_row();
+                form::label(ui, &s.t("settings-snippets-body"));
+                changed |= form::code_field(ui, &mut snippet.body, 6).changed();
+                ui.end_row();
+                form::row_hint(ui, theme, &s.t("settings-snippets-body-hint"));
+            });
+        });
+        ui.add_space(form::ROW_GAP);
+    }
+    if form::button(
+        ui,
+        theme,
+        hs_ui::icons::ph::PLUS,
+        &s.t("settings-snippets-add"),
+    )
+    .clicked()
+    {
+        // Most often it is another one for the same language.
+        let language = list
+            .last()
+            .map_or_else(|| "Rust".to_string(), |l| l.language.clone());
+        list.push(hs_core::settings::Snippet {
+            language,
+            ..Default::default()
+        });
+        state.snippet_open = Some(list.len() - 1);
+        changed = true;
+    }
+    if let Some(i) = state.snippet_remove {
+        let name = list.get(i).map(name_of).unwrap_or_default();
+        match hs_ui::dialog::confirm(
+            ui.ctx(),
+            theme,
+            "settings-snippet-delete",
+            &s.t("settings-snippets-delete-title"),
+            &s.i18n
+                .t_args("settings-snippets-delete-body", &[("name", &name)]),
+            &s.t("delete"),
+            &s.t("cancel"),
+            true,
+        ) {
+            hs_ui::dialog::DialogResult::Ok => {
+                if i < list.len() {
+                    list.remove(i);
+                    changed = true;
+                }
+                state.snippet_open = None;
+                state.snippet_remove = None;
+            }
+            hs_ui::dialog::DialogResult::Cancel => state.snippet_remove = None,
+            hs_ui::dialog::DialogResult::Open => {}
+        }
+    }
+    changed
+}
+
+/// A command the Editor knows for a language: a language server, a
+/// formatter.
+struct Extension {
+    language: &'static str,
+    command: &'static str,
+    args: &'static [&'static str],
+    install: &'static str,
+    install_command: &'static str,
+    install_url: &'static str,
+}
+
+#[allow(clippy::too_many_arguments)] // two tables of one shape
+fn command_table(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    id: &str,
+    on_by_default: bool,
+    known: impl Iterator<Item = Extension>,
     rows: &mut Vec<hs_core::settings::LanguageServer>,
     effects: &mut Vec<SettingsEffect>,
 ) -> bool {
@@ -9999,7 +10214,7 @@ fn language_server_table(
     let mut changed = false;
     let mut seen: Vec<&str> = Vec::new();
     let (command_w, args_w) = extension_field_widths(ui);
-    egui::Grid::new("settings-lsp-table")
+    egui::Grid::new(id)
         .num_columns(5)
         .spacing([12.0, form::ROW_GAP])
         .striped(true)
@@ -10018,7 +10233,7 @@ fn language_server_table(
                 );
             }
             ui.end_row();
-            for spec in hs_lsp::registry::DEFAULTS {
+            for spec in known {
                 if seen.contains(&spec.language) {
                     continue;
                 }
@@ -10030,7 +10245,7 @@ fn language_server_table(
                         language: spec.language.to_string(),
                         command: String::new(),
                         args: String::new(),
-                        enabled: true,
+                        enabled: on_by_default,
                     });
                 ui.label(spec.language);
                 // A grid cell is as wide as its column was last frame, so a
@@ -10084,7 +10299,7 @@ fn language_server_table(
                             ),
                         );
                     } else {
-                        ui.horizontal(|ui| {
+                        form::centred_row(ui, |ui| {
                             ui.colored_label(
                                 theme.warning,
                                 format!(
@@ -10111,8 +10326,9 @@ fn language_server_table(
                 ui.end_row();
                 if r1.changed() || r2.changed() || r3.changed() {
                     changed = true;
-                    let is_default =
-                        row.command.trim().is_empty() && row.args.trim().is_empty() && row.enabled;
+                    let is_default = row.command.trim().is_empty()
+                        && row.args.trim().is_empty()
+                        && row.enabled == on_by_default;
                     match (idx, is_default) {
                         (Some(i), true) => {
                             rows.remove(i);

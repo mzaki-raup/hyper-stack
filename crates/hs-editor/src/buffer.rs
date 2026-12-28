@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
 
+use crate::fold::Folds;
+use crate::snippet::{Change, Visit};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Encoding {
     Utf8,
@@ -85,6 +88,8 @@ struct UndoGroup {
     edits: Vec<Edit>,
     cursors_before: Vec<(usize, usize)>,
     cursors_after: Vec<(usize, usize)>,
+    regions_before: Vec<(usize, usize)>,
+    regions_after: Vec<(usize, usize)>,
     kind: EditKind,
     at: Instant,
 }
@@ -98,6 +103,12 @@ pub struct Buffer {
     version: u64,
     saved_version: u64,
     max_line_chars: Option<usize>,
+    folds: Folds,
+    /// The snippet being filled in: its places move with the text.
+    pub(crate) snippet: Option<Visit>,
+    /// Marked stretches of the text, which move with it and which undo
+    /// puts back (the conflicts of a merge).
+    regions: Vec<(usize, usize)>,
 }
 
 const GROUP_WINDOW: Duration = Duration::from_millis(700);
@@ -129,6 +140,9 @@ impl Buffer {
             version: 0,
             saved_version: 0,
             max_line_chars: None,
+            folds: Folds::default(),
+            snippet: None,
+            regions: Vec::new(),
         }
     }
 
@@ -289,9 +303,11 @@ impl Buffer {
         if edits.is_empty() {
             return;
         }
+        let regions_before = self.regions.clone();
         for e in &edits {
             self.apply_raw(e);
         }
+        self.folds.refresh(&self.rope);
         self.version += 1;
         self.redo.clear();
         self.max_line_chars = None;
@@ -306,12 +322,15 @@ impl Buffer {
             let g = self.undo.last_mut().unwrap();
             g.edits.extend(edits);
             g.cursors_after = cursors_after;
+            g.regions_after = self.regions.clone();
             g.at = now;
         } else {
             self.undo.push(UndoGroup {
                 edits,
                 cursors_before,
                 cursors_after,
+                regions_before,
+                regions_after: self.regions.clone(),
                 kind,
                 at: now,
             });
@@ -321,8 +340,35 @@ impl Buffer {
         }
     }
 
+    /// Mark stretches of the text (character ranges, in order).
+    pub fn set_regions(&mut self, regions: Vec<(usize, usize)>) {
+        self.regions = regions;
+    }
+
+    pub fn regions(&self) -> &[(usize, usize)] {
+        &self.regions
+    }
+
+    /// Move the snippet's places, and the regions; a change outside the
+    /// snippet ends the visit.
+    fn follow(&mut self, pos: usize, removed: &str, inserted: &str) {
+        let change = Change {
+            pos,
+            removed: removed.chars().count(),
+            inserted: inserted.chars().count(),
+        };
+        if self.snippet.as_mut().is_some_and(|v| !v.follow(change)) {
+            self.snippet = None;
+        }
+        for region in &mut self.regions {
+            *region = moved(*region, change);
+        }
+    }
+
     fn apply_raw(&mut self, e: &Edit) {
         let pos = e.pos.min(self.rope.len_chars());
+        self.folds.edit(pos, e.removed.chars().count(), &e.inserted);
+        self.follow(pos, &e.removed, &e.inserted);
         if !e.removed.is_empty() {
             let end = (pos + e.removed.chars().count()).min(self.rope.len_chars());
             self.rope.remove(pos..end);
@@ -334,6 +380,8 @@ impl Buffer {
 
     fn revert_raw(&mut self, e: &Edit) {
         let pos = e.pos.min(self.rope.len_chars());
+        self.folds.edit(pos, e.inserted.chars().count(), &e.removed);
+        self.follow(pos, &e.inserted, &e.removed);
         if !e.inserted.is_empty() {
             let end = (pos + e.inserted.chars().count()).min(self.rope.len_chars());
             self.rope.remove(pos..end);
@@ -349,9 +397,12 @@ impl Buffer {
         for e in g.edits.iter().rev() {
             self.revert_raw(e);
         }
+        self.snippet = self.snippet.take().filter(|v| !v.is_gone());
+        self.folds.refresh(&self.rope);
         self.version += 1;
         self.max_line_chars = None;
         let cursors = g.cursors_before.clone();
+        self.regions.clone_from(&g.regions_before);
         self.redo.push(g);
         Some(cursors)
     }
@@ -361,9 +412,11 @@ impl Buffer {
         for e in &g.edits {
             self.apply_raw(e);
         }
+        self.folds.refresh(&self.rope);
         self.version += 1;
         self.max_line_chars = None;
         let cursors = g.cursors_after.clone();
+        self.regions.clone_from(&g.regions_after);
         self.undo.push(g);
         Some(cursors)
     }
@@ -373,6 +426,67 @@ impl Buffer {
         if let Some(g) = self.undo.last_mut() {
             g.at = Instant::now() - GROUP_WINDOW * 2;
         }
+    }
+
+    // ---- folding ----------------------------------------------------------
+
+    /// Fold these ranges, each a line that stays and the last one hidden.
+    pub fn fold(&mut self, ranges: &[(usize, usize)]) {
+        for &(first, last) in ranges {
+            self.folds.add(&self.rope, first, last);
+        }
+        self.folds.refresh(&self.rope);
+    }
+
+    /// Open the folds that begin on `line`; whether there was one.
+    pub fn unfold(&mut self, line: usize) -> bool {
+        let any = self.folds.remove(|first, _| first != line, &self.rope);
+        self.folds.refresh(&self.rope);
+        any
+    }
+
+    pub fn unfold_all(&mut self) {
+        self.folds.clear();
+    }
+
+    /// Open every fold that hides `line`; whether one did.
+    pub fn reveal(&mut self, line: usize) -> bool {
+        if !self.folds.is_hidden(line) {
+            return false;
+        }
+        self.folds
+            .remove(|first, last| line <= first || line > last, &self.rope);
+        self.folds.refresh(&self.rope);
+        true
+    }
+
+    /// The folded ranges: the line that stays and the last one hidden.
+    pub fn folded(&self) -> Vec<(usize, usize)> {
+        self.folds.lines(&self.rope)
+    }
+
+    /// Another number whenever what is hidden may have changed.
+    pub(crate) fn folds_stamp(&self) -> u64 {
+        self.folds.stamp()
+    }
+
+    pub fn is_hidden(&self, line: usize) -> bool {
+        self.folds.is_hidden(line)
+    }
+
+    /// How many rows the text is drawn on.
+    pub fn rows(&self) -> usize {
+        self.len_lines() - self.folds.hidden_lines()
+    }
+
+    /// The row a line is drawn on; for a hidden one, its fold's.
+    pub fn row_of(&self, line: usize) -> usize {
+        self.folds.row_of(line)
+    }
+
+    /// The line drawn on a row, the last one for a row past the end.
+    pub fn line_at(&self, row: usize) -> usize {
+        self.folds.line_at(row.min(self.rows().saturating_sub(1)))
     }
 
     // ---- navigation helpers ----------------------------------------------
@@ -566,6 +680,35 @@ fn encode(text: &str, encoding: Encoding) -> Vec<u8> {
     }
 }
 
+/// A region after a change. What is typed at its start or into an empty one
+/// is inside it; what is typed at its end is the next line's.
+fn moved((start, end): (usize, usize), change: Change) -> (usize, usize) {
+    let Change {
+        pos,
+        removed,
+        inserted,
+    } = change;
+    let until = pos + removed;
+    if start == end && start == pos && removed == 0 {
+        return (start, end + inserted);
+    }
+    let new_start = if start <= pos {
+        start
+    } else if start >= until {
+        start - removed + inserted
+    } else {
+        pos + inserted
+    };
+    let new_end = if end <= pos {
+        end
+    } else if end >= until {
+        end - removed + inserted
+    } else {
+        pos
+    };
+    (new_start, new_end.max(new_start))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -673,5 +816,30 @@ mod tests {
         assert_eq!(b.matching_bracket(open, 10_000), Some((open, close)));
         assert_eq!(b.matching_bracket(close + 1, 10_000), Some((open, close)));
         assert_eq!(b.indent_of(1), "    ");
+    }
+
+    #[test]
+    fn a_region_moves_with_the_text() {
+        let after = |region, pos, removed, inserted| {
+            moved(
+                region,
+                Change {
+                    pos,
+                    removed,
+                    inserted,
+                },
+            )
+        };
+        assert_eq!(after((5, 9), 0, 2, 3), (6, 10), "before it");
+        assert_eq!(after((5, 9), 9, 0, 4), (5, 9), "at its end");
+        assert_eq!(after((5, 9), 5, 0, 1), (5, 10), "at its start");
+        assert_eq!(after((5, 9), 6, 2, 0), (5, 7), "inside");
+        assert_eq!(after((5, 9), 5, 4, 7), (5, 12), "in its place");
+        assert_eq!(after((5, 9), 5, 4, 0), (5, 5), "emptied");
+        assert_eq!(after((5, 5), 5, 0, 3), (5, 8), "into an empty one");
+        assert_eq!(after((5, 5), 5, 2, 1), (5, 5), "after an empty one");
+        assert_eq!(after((5, 9), 3, 4, 1), (4, 6), "over its start");
+        assert_eq!(after((5, 9), 7, 5, 1), (5, 7), "over its end");
+        assert_eq!(after((5, 9), 0, 20, 2), (2, 2), "all of it gone");
     }
 }

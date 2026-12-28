@@ -5,17 +5,22 @@
 //! - [`buffer`] — rope text with encoding/EOL handling and an undo stack
 //! - [`cursor`] — cursors and selections (multi-cursor aware)
 //! - [`languages`] — extension → syntax, comment token, indent width
-//! - [`highlight`] — cached syntect highlighting per line
+//! - [`highlight`] — cached highlighting per line, by syntect or a syntax tree
 //! - [`view`] — the egui widget: rendering, input, find/replace, go to line
 //! - [`markdown`] — a Markdown renderer for previews
 //! - [`mermaid`] — native flowchart and sequence diagrams for the preview
 
 pub mod buffer;
 pub mod cursor;
+mod fold;
 pub mod highlight;
 pub mod languages;
 pub mod markdown;
+pub mod merge;
 pub mod mermaid;
+mod minimap;
+mod snippet;
+mod syntax;
 pub mod view;
 
 pub use buffer::{Buffer, Encoding, Eol};

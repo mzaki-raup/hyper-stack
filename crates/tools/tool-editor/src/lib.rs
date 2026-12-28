@@ -31,6 +31,7 @@ use hs_ui::tree::{TreeNode, TreeState};
 mod ai_panel;
 mod debug;
 mod debugconfigs;
+pub mod formatter;
 mod git_ops;
 mod git_view;
 mod langver;
@@ -142,6 +143,35 @@ struct FileState {
     cursor: usize,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     preview: bool,
+    #[serde(default, skip_serializing_if = "Folded::is_none")]
+    folded: Folded,
+}
+
+/// The folded ranges of a file's tab, and the length of the text they are
+/// of: a text of another length opens with none.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+struct Folded {
+    chars: usize,
+    lines: Vec<(usize, usize)>,
+}
+
+impl Folded {
+    fn of(buf: &Buffer) -> Self {
+        Self {
+            chars: buf.len_chars(),
+            lines: buf.folded(),
+        }
+    }
+
+    fn is_none(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    fn restore(&self, buf: &mut Buffer) {
+        if self.chars == buf.len_chars() {
+            buf.fold(&self.lines);
+        }
+    }
 }
 
 impl State {
@@ -154,6 +184,7 @@ impl State {
             path,
             cursor: self.cursor,
             preview: self.preview,
+            folded: Folded::default(),
         });
         let mut out = Vec::new();
         let mut loose = None;
@@ -267,6 +298,7 @@ struct Loading {
     cursor: Option<usize>,
     line: Option<u32>,
     preview: Option<bool>,
+    folded: Folded,
     /// For a reload of a document that already has its text: whether it
     /// was read-only and why, to put back if the read fails. `None` for a
     /// document that has nothing yet - a failed read closes it.
@@ -327,6 +359,19 @@ struct Saving {
     work: hs_core::runtime::Offload<Result<Option<SystemTime>, String>>,
 }
 
+/// A document that is being formatted (FEAT-0220).
+struct Formatting {
+    /// The text that was handed over: the answer is for no other.
+    version: u64,
+    since: Instant,
+    /// Saved when it is done, whatever came of it.
+    save: bool,
+    /// The command that does it; without one it is the language server.
+    command: Option<(String, Arc<parking_lot::Mutex<Option<Formatted>>>)>,
+}
+
+type Formatted = Result<Vec<formatter::Edit>, formatter::Failure>;
+
 struct Doc {
     path: Option<PathBuf>,
     buf: Buffer,
@@ -345,6 +390,7 @@ struct Doc {
     loading: Option<Loading>,
     /// The buffer being written off the UI thread.
     saving: Option<Saving>,
+    formatting: Option<Formatting>,
 }
 
 static NEXT_DOC: AtomicU64 = AtomicU64::new(1);
@@ -360,8 +406,10 @@ impl Doc {
             st.editor.font_size,
         );
         view.right_click_copy_paste = st.editor.right_click_copy_paste;
+        view.minimap = st.editor.minimap;
         drop(st);
         view.labels = find_labels(s);
+        view.folding = true;
         Self {
             path: None,
             buf: Buffer::default(),
@@ -377,6 +425,7 @@ impl Doc {
             git: git_view::DocGit::default(),
             loading: None,
             saving: None,
+            formatting: None,
         }
     }
 
@@ -416,6 +465,7 @@ impl Doc {
             cursor: None,
             line: None,
             preview: None,
+            folded: Folded::default(),
             reload,
         });
         Ok(())
@@ -644,6 +694,7 @@ impl Doc {
         let st = s.settings.read();
         self.view.font_size = st.editor.font_size;
         self.view.right_click_copy_paste = st.editor.right_click_copy_paste;
+        self.view.minimap = st.editor.minimap;
         drop(st);
         self.view.labels = find_labels(s);
     }
@@ -763,7 +814,7 @@ impl Doc {
                 // Language.
                 let lang_name = self.view.language.name.to_string();
                 ui.menu_button(small(lang_name), |ui| {
-                    for (name, ext) in LANGUAGE_MENU {
+                    for (name, ext) in languages::MENU {
                         if hs_ui::form::selectable_label(
                             ui,
                             self.view.language.name == *name,
@@ -1303,6 +1354,10 @@ impl EditorTool {
                 }
                 match Doc::open(&f.path, services) {
                     Ok(mut d) => {
+                        match &mut d.loading {
+                            Some(l) => l.folded = f.folded.clone(),
+                            None => f.folded.restore(&mut d.buf),
+                        }
                         d.place(Some(f.cursor), None, Some(f.preview));
                         let target = t.project_for(&f.path).unwrap_or(pi);
                         t.projects[target].docs.push(d);
@@ -1488,6 +1543,7 @@ impl EditorTool {
                     match (done, was.reload) {
                         (Ok(loaded), _) => {
                             d.apply_loaded(&path, loaded, s);
+                            was.folded.restore(&mut d.buf);
                             d.place(was.cursor, was.line, was.preview);
                         }
                         (Err(e), Some((read_only, reason))) => {
@@ -1876,7 +1932,184 @@ impl EditorTool {
             .collect()
     }
 
-    /// Save from the keyboard, the toolbar or the palette. A large buffer
+    /// Save from the keyboard, the toolbar or the palette: formatted
+    /// first when Format on Save is on.
+    fn save_by_hand(&mut self, cx: &mut ToolContext) {
+        if cx.services.settings.read().editor.format_on_save {
+            self.format_document(true, cx);
+        } else {
+            self.save_soon(cx);
+        }
+    }
+
+    /// Format the document in front (editor.md §5), and then save it when
+    /// that is what was asked for. A save says nothing of a document that
+    /// nothing formats or that is laid out already.
+    fn format_document(&mut self, save: bool, cx: &mut ToolContext) {
+        let s = cx.services;
+        let root = self.projects[self.active].root.clone();
+        let d = self.doc_mut();
+        if d.view.read_only || d.loading.is_some() || d.saving.is_some() {
+            return;
+        }
+        if let Some(f) = &mut d.formatting {
+            f.save |= save;
+            return;
+        }
+        let language = d.view.language.clone();
+        let file = d
+            .path
+            .clone()
+            .unwrap_or_else(|| formatter::untitled(root.as_deref(), language.syntax_token));
+        let command =
+            formatter::resolve(language.name, &s.settings.read().editor.formatters, &file);
+        let target = Self::lsp_target(&self.projects, self.active);
+        let lsp = &mut self.lsp;
+        let by_server =
+            || target.is_some_and(|(path, d)| lsp.request_formatting(&path, &d.buf, &d.view));
+        let json = language.syntax_token == "json";
+        let way = formatter::way(command, by_server, json);
+        let d = self.doc_mut();
+        let mut formatting = Formatting {
+            version: d.buf.version(),
+            since: Instant::now(),
+            save,
+            command: None,
+        };
+        let told = match way {
+            formatter::Way::Command(c) => {
+                let text = d.buf.text();
+                let title = s
+                    .i18n
+                    .t_args("editor-formatting", &[("name", &d.file_name())]);
+                let answer = Arc::new(parking_lot::Mutex::new(None));
+                formatting.command = Some((c.name.clone(), answer.clone()));
+                d.formatting = Some(formatting);
+                let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
+                s.jobs.spawn(title, "editor", move |job| async move {
+                    let work = move || {
+                        let new = formatter::run(&c, &dir, text.clone(), formatter::LIMIT, || {
+                            job.is_cancelled()
+                        });
+                        let done = new.map(|new| formatter::changes(&text, &new));
+                        let said = done.as_ref().map(|_| ()).map_err(|e| format!("{e:?}"));
+                        *answer.lock() = Some(done);
+                        said
+                    };
+                    let ended = tokio::task::spawn_blocking(work).await;
+                    ended.unwrap_or_else(|e| Err(e.to_string()))
+                });
+                return;
+            }
+            formatter::Way::Server => {
+                d.formatting = Some(formatting);
+                return;
+            }
+            formatter::Way::Json => match json_format(true, &d.buf.text()) {
+                JsonFormat::To(pretty) => {
+                    d.view.replace_all_text(&mut d.buf, &mut d.cursors, &pretty);
+                    None
+                }
+                JsonFormat::Invalid => Some((ToastLevel::Warning, "editor-format-json-invalid")),
+                _ => Some((ToastLevel::Info, "editor-format-nothing")),
+            },
+            formatter::Way::Nothing => Some((ToastLevel::Info, "editor-format-none")),
+        };
+        if save {
+            self.save_soon(cx);
+        } else if let Some((level, key)) = told {
+            cx.toast(level, s.t(key));
+        }
+    }
+
+    /// The answers of formatter commands, and the servers that gave none.
+    fn poll_formatting(&mut self, ctx: &egui::Context, cx: &mut ToolContext) {
+        let mut ended = Vec::new();
+        for (pi, p) in self.projects.iter().enumerate() {
+            for (di, d) in p.docs.iter().enumerate() {
+                let Some(f) = &d.formatting else {
+                    continue;
+                };
+                match &f.command {
+                    Some((_, answer)) => {
+                        ended.extend(answer.lock().take().map(|done| (pi, di, done)));
+                    }
+                    None if f.since.elapsed() >= formatter::LIMIT => {
+                        ended.push((pi, di, Err(formatter::Failure::TooLong)));
+                    }
+                    None => ctx.request_repaint_after(formatter::LIMIT),
+                }
+            }
+        }
+        for (pi, di, done) in ended {
+            self.formatted(pi, di, done, cx);
+        }
+    }
+
+    fn formatted(&mut self, pi: usize, di: usize, done: Formatted, cx: &mut ToolContext) {
+        let s = cx.services;
+        let d = &mut self.projects[pi].docs[di];
+        let Some(was) = d.formatting.take() else {
+            return;
+        };
+        let name = match &was.command {
+            Some((name, _)) => name.clone(),
+            None => s.t("editor-format-server"),
+        };
+        let mut said = None;
+        match done {
+            Ok(edits) if edits.is_empty() => {
+                if !was.save {
+                    cx.toast(ToastLevel::Info, s.t("editor-format-nothing"));
+                }
+            }
+            Ok(_) if d.buf.version() != was.version => {
+                cx.toast(ToastLevel::Info, s.t("editor-format-overtaken"));
+            }
+            Ok(edits) => d.view.apply_edits(&mut d.buf, &mut d.cursors, &edits, None),
+            Err(formatter::Failure::Cancelled) => {}
+            Err(failure) => {
+                let message = match failure {
+                    formatter::Failure::NotFound => s.t("editor-format-missing"),
+                    formatter::Failure::TooLong => s.t("editor-format-slow"),
+                    formatter::Failure::Refused(e) if e.is_empty() => s.t("editor-format-empty"),
+                    formatter::Failure::Refused(e) | formatter::Failure::Broken(e) => e,
+                    formatter::Failure::Cancelled => unreachable!("matched above"),
+                };
+                let first = message.lines().next().unwrap_or_default().to_string();
+                cx.toast(
+                    ToastLevel::Error,
+                    s.i18n.t_args(
+                        "editor-format-failed",
+                        &[("name", &name), ("error", &first)],
+                    ),
+                );
+                said = Some(message);
+            }
+        }
+        if was.command.is_some()
+            && let Some(path) = &d.path
+        {
+            let said = said.map(|message| (name.as_str(), message));
+            self.lsp.set_unformatted(path, said);
+        }
+        if was.save {
+            self.save_of(pi, di, cx);
+        }
+    }
+
+    /// Save a document that need not be the one in front.
+    fn save_of(&mut self, pi: usize, di: usize, cx: &mut ToolContext) {
+        let (was_project, was_doc) = (self.active, self.projects[self.active].active);
+        self.active = pi;
+        let was_there = std::mem::replace(&mut self.projects[pi].active, di);
+        self.save_soon(cx);
+        self.projects[pi].active = was_there;
+        self.active = was_project;
+        self.projects[was_project].active = was_doc;
+    }
+
+    /// Write the document in front. A large buffer
     /// is written on the blocking pool and the status bar says Saving;
     /// `poll_files` marks the document saved when the write has ended. A
     /// small one is written here, as `save` does.
@@ -3910,6 +4143,7 @@ impl Tool for EditorTool {
         self.projects
             .iter()
             .any(|p| p.docs.iter().any(|d| d.buf.dirty()))
+            || self.git.dirty()
     }
 
     fn project_roots(&self) -> Vec<PathBuf> {
@@ -3971,7 +4205,7 @@ impl Tool for EditorTool {
             })
             .clicked()
         {
-            self.save_soon(cx);
+            self.save_by_hand(cx);
         }
         if hs_ui::toolbar::btn(ui, &theme, ph::FLOPPY_DISK_BACK, &s.t("editor-save-as")).clicked() {
             self.save_as();
@@ -4210,6 +4444,7 @@ impl Tool for EditorTool {
         }
         self.poll_watch(s);
         self.poll_files(cx);
+        self.poll_formatting(ui.ctx(), cx);
         self.git.poll(s, ui.ctx());
         self.prompt_modal(ui, cx);
         self.delete_dialog(ui, cx);
@@ -4294,7 +4529,7 @@ impl Tool for EditorTool {
         }
         if self.git.has_main() {
             let size = self.doc().view.font_size;
-            let actions = self.git.main_ui(ui, s, &theme, size);
+            let actions = self.git.main_ui(ui, cx, &theme, size);
             self.apply_git(actions, ui, cx);
             return;
         }
@@ -4468,7 +4703,7 @@ impl Tool for EditorTool {
         );
         self.lsp_apply_actions(cx);
         if r.save_requested {
-            self.save_soon(cx);
+            self.save_by_hand(cx);
         }
     }
 
@@ -4519,7 +4754,7 @@ impl Tool for EditorTool {
             title: title.into(),
             shortcut_action: sc.map(str::to_string),
         };
-        vec![
+        let mut commands = vec![
             c("file.open", "Editor: Open File", Some("file.open")),
             c("file.open_folder", "Editor: Open Folder as Project", None),
             c("file.new", "Editor: New File", Some("file.new")),
@@ -4545,6 +4780,23 @@ impl Tool for EditorTool {
             c("editor.find", "Editor: Find", None),
             c("editor.replace", "Editor: Replace", None),
             c("editor.goto", "Editor: Go to Line", None),
+            c("editor.fold", "Editor: Fold", Some("editor.fold")),
+            c("editor.unfold", "Editor: Unfold", Some("editor.unfold")),
+            c(
+                "editor.fold_all",
+                "Editor: Fold All",
+                Some("editor.fold_all"),
+            ),
+            c(
+                "editor.unfold_all",
+                "Editor: Unfold All",
+                Some("editor.unfold_all"),
+            ),
+            c(
+                "editor.minimap",
+                "Editor: Show or Hide Minimap",
+                Some("editor.minimap"),
+            ),
             c(
                 "editor.preview",
                 "Editor: Toggle Markdown Preview",
@@ -4712,16 +4964,26 @@ impl Tool for EditorTool {
             c("editor.ai_explain", "AI: Explain Selection or File", None),
             c("editor.ai_review", "AI: Review Selection or File", None),
             c("editor.ai_improve", "AI: Improve Selection or File", None),
-        ]
+        ];
+        if self.git.is_merging() {
+            let merge = hs_editor::merge::COMMANDS.map(|(id, title)| c(id, title, Some(id)));
+            commands.extend(merge);
+        }
+        commands
     }
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
+        if let Some(merging) = self.git.merging()
+            && merging.command(id, cx.services)
+        {
+            return true;
+        }
         let s = cx.services;
         match id {
             "file.open" => self.open_file_dialog(),
             "file.open_folder" => self.open_folder_dialog(),
             "file.new" => self.new_file(s),
-            "file.save" => self.save_soon(cx),
+            "file.save" => self.save_by_hand(cx),
             "file.save_as" => {
                 self.save_as();
             }
@@ -4742,6 +5004,31 @@ impl Tool for EditorTool {
                 let d = self.doc_mut();
                 d.view.goto_open = true;
                 d.view.goto_text.clear();
+            }
+            "editor.fold" => {
+                let d = self.doc_mut();
+                d.view.fold_at_cursor(&mut d.buf, &mut d.cursors);
+            }
+            "editor.unfold" => {
+                let d = self.doc_mut();
+                d.view.unfold_at_cursor(&mut d.buf, &d.cursors);
+            }
+            "editor.fold_all" => {
+                let d = self.doc_mut();
+                d.view.fold_all(&mut d.buf, &mut d.cursors);
+            }
+            "editor.unfold_all" => {
+                let d = self.doc_mut();
+                d.view.unfold_all(&mut d.buf);
+            }
+            "editor.minimap" => {
+                {
+                    let mut st = s.settings.write();
+                    st.editor.minimap = !st.editor.minimap;
+                }
+                if let Err(e) = s.save_settings() {
+                    cx.toast(ToastLevel::Error, e.to_string());
+                }
             }
             "editor.preview" => {
                 let d = self.doc_mut();
@@ -4828,35 +5115,7 @@ impl Tool for EditorTool {
                     cx.toast(ToastLevel::Info, s.t("editor-rename-none"));
                 }
             }
-            "editor.format" => {
-                let json = {
-                    let d = self.doc_mut();
-                    let is_json = d.view.language.syntax_token == "json" && !d.view.read_only;
-                    let out = json_format(is_json, &d.buf.text());
-                    if let JsonFormat::To(pretty) = &out {
-                        d.view.replace_all_text(&mut d.buf, &mut d.cursors, pretty);
-                    }
-                    out
-                };
-                match json {
-                    JsonFormat::To(_) => {}
-                    JsonFormat::Unchanged => {
-                        cx.toast(ToastLevel::Info, s.t("editor-format-nothing"));
-                    }
-                    JsonFormat::Invalid => {
-                        cx.toast(ToastLevel::Warning, s.t("editor-format-json-invalid"));
-                    }
-                    JsonFormat::NotJson => {
-                        let ok = match Self::lsp_target(&self.projects, self.active) {
-                            Some((path, d)) => self.lsp.request_formatting(&path, &d.buf, &d.view),
-                            None => false,
-                        };
-                        if !ok {
-                            cx.toast(ToastLevel::Info, s.t("editor-format-none"));
-                        }
-                    }
-                }
-            }
+            "editor.format" => self.format_document(false, cx),
             "editor.problems" => self.lsp.toggle_problems(),
             "debug.start" => self.debug_start(cx),
             "debug.stop" => self.debug.stop(),
@@ -5030,6 +5289,8 @@ impl Tool for EditorTool {
                                 .and_then(|l| l.cursor)
                                 .unwrap_or_else(|| d.cursors.primary().head),
                             preview: waiting.and_then(|l| l.preview).unwrap_or(d.preview),
+                            folded: waiting
+                                .map_or_else(|| Folded::of(&d.buf), |l| l.folded.clone()),
                         });
                     }
                 }
@@ -5138,41 +5399,6 @@ fn normalize_path(path: PathBuf) -> PathBuf {
     }
     path
 }
-
-const LANGUAGE_MENU: &[(&str, &str)] = &[
-    ("Plain Text", "txt"),
-    ("Rust", "rs"),
-    ("TypeScript", "ts"),
-    ("JavaScript", "js"),
-    ("JSON", "json"),
-    ("YAML", "yaml"),
-    ("TOML", "toml"),
-    ("INI", "ini"),
-    ("Markdown", "md"),
-    ("HTML", "html"),
-    ("XML", "xml"),
-    ("CSS", "css"),
-    ("SQL", "sql"),
-    ("Shell", "sh"),
-    ("PowerShell", "ps1"),
-    ("Batch", "bat"),
-    ("Python", "py"),
-    ("Go", "go"),
-    ("Java", "java"),
-    ("Kotlin", "kt"),
-    ("C#", "cs"),
-    ("C", "c"),
-    ("C++", "cpp"),
-    ("PHP", "php"),
-    ("Ruby", "rb"),
-    ("Lua", "lua"),
-    ("HCL", "hcl"),
-    ("GraphQL", "graphql"),
-    ("Protobuf", "proto"),
-    ("Diff", "diff"),
-    ("Log", "log"),
-    ("CSV", "csv"),
-];
 
 fn is_writable(meta: &std::fs::Metadata) -> bool {
     !meta.permissions().readonly()
@@ -5516,6 +5742,21 @@ impl EditorTool {
                             }
                             Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
                         }
+                    }
+                }
+                lsp::LspAction::Formatted { path, enc, result } => {
+                    if let Some((pi, di)) = self.find_doc(&path)
+                        && let Some(f) = &self.projects[pi].docs[di].formatting
+                        && f.command.is_none()
+                    {
+                        let d = &self.projects[pi].docs[di];
+                        let done = result
+                            .map(|edits| {
+                                let lines = lsp::BufLines(&d.buf);
+                                hs_lsp::text::edits_to_chars(&lines, &edits, enc)
+                            })
+                            .map_err(formatter::Failure::Refused);
+                        self.formatted(pi, di, done, cx);
                     }
                 }
                 lsp::LspAction::Toast(level, text) => cx.toast(level, text),

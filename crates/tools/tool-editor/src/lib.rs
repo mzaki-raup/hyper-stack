@@ -1263,6 +1263,8 @@ pub struct EditorTool {
     /// to look anything up in.
     proj_name: String,
     proj_lang: String,
+    /// The languages of the projects in the folders below, by id.
+    sub_langs: Vec<&'static str>,
     /// The workspace's name, for the dashboard tab's label.
     ws_name: String,
 }
@@ -1307,6 +1309,7 @@ impl EditorTool {
             is_home: false,
             proj_name: String::new(),
             proj_lang: String::new(),
+            sub_langs: Vec::new(),
             ws_name: String::new(),
             id,
             tab_id: 0,
@@ -2546,7 +2549,13 @@ impl EditorTool {
             );
             for p in &ev.paths {
                 self.git.on_fs_event(p);
-                if toolwindows::is_build_file(p) {
+                if toolwindows::is_build_file(p)
+                    || structural
+                        && self
+                            .tw
+                            .model_root()
+                            .is_some_and(|r| hs_core::projects::is_sub_manifest(r, p))
+                {
                     self.tw.model_dirty = true;
                 }
                 if structural {
@@ -3363,10 +3372,24 @@ impl EditorTool {
         self.projects[self.active].detected()
     }
 
+    /// What Build builds, and where: the project the folder is, else the
+    /// Java build below it that holds the file in front, else the first
+    /// one below (FEAT-0230).
+    fn build_target(&mut self) -> Option<(PathBuf, project::Project)> {
+        let root = self.projects[self.active].root.clone()?;
+        if let Some(p) = self.project() {
+            return Some((root, p));
+        }
+        let file = self.doc().path.clone();
+        self.rb
+            .sub_of(file.as_deref())
+            .or_else(|| self.rb.subs.first())
+            .map(|b| (b.dir.clone(), b.project.clone()))
+    }
+
     /// Build the project in the editor's terminal.
     fn build_now(&mut self, cx: &mut ToolContext) {
-        let (Some(root), Some(p)) = (self.projects[self.active].root.clone(), self.project())
-        else {
+        let Some((root, p)) = self.build_target() else {
             cx.toast(ToastLevel::Info, cx.services.t("editor-build-none"));
             return;
         };
@@ -3571,7 +3594,10 @@ impl EditorTool {
                 // keeps the folder's name and a detected language rather
                 // than reading as nothing at all.
                 self.proj_name.clear();
-                let lang = hs_core::projects::detect_language(&root);
+                let mut lang = hs_core::projects::detect_language(&root);
+                if lang.is_empty() {
+                    lang = self.sub_langs.first().copied().unwrap_or_default();
+                }
                 if lang != self.proj_lang {
                     self.proj_lang = lang.to_string();
                 }
@@ -4049,8 +4075,17 @@ impl Tool for EditorTool {
         } else {
             hs_ui::icons::language_conn_icon(&self.proj_lang).header(name)
         };
+        // A repository of several projects names each one's language.
+        let mut languages = vec![language];
+        for id in &self.sub_langs {
+            let name = hs_core::projects::language_name(id);
+            if !languages.contains(&name) {
+                languages.push(name);
+            }
+        }
+        languages.retain(|n| !n.is_empty());
         Some(
-            head.fact("Language", language)
+            head.fact("Language", languages.join(", "))
                 .fact("Version", version)
                 // Where the project actually lives, last in the band
                 // (owner's requirement, 2026-10-27). A tab with no root

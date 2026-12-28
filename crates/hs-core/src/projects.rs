@@ -442,6 +442,30 @@ pub fn language_name(id: &str) -> &'static str {
         .unwrap_or("")
 }
 
+/// The build manifests [`detect_language`] knows by name, in its order.
+const MANIFESTS: &[(&str, &str)] = &[
+    ("Cargo.toml", "rust"),
+    ("go.mod", "go"),
+    ("pom.xml", "java"),
+    ("build.gradle", "java"),
+    ("build.gradle.kts", "kotlin"),
+    // A Gradle build whose root only names its projects.
+    ("settings.gradle", "java"),
+    ("settings.gradle.kts", "kotlin"),
+    ("pubspec.yaml", "dart"),
+    ("mix.exs", "elixir"),
+    ("composer.json", "php"),
+    ("Gemfile", "ruby"),
+    ("pyproject.toml", "python"),
+    ("requirements.txt", "python"),
+    ("setup.py", "python"),
+    ("build.zig", "zig"),
+    ("stack.yaml", "haskell"),
+    ("cabal.project", "haskell"),
+    ("build.sbt", "scala"),
+    ("CMakeLists.txt", "cpp"),
+];
+
 /// What language a folder is, from the manifest it carries.
 ///
 /// The order matters where a repository has more than one: a Rust
@@ -457,25 +481,6 @@ pub fn detect_language(root: &Path) -> &'static str {
     if is_hop_project(root) {
         return "hop";
     }
-    const MANIFESTS: &[(&str, &str)] = &[
-        ("Cargo.toml", "rust"),
-        ("go.mod", "go"),
-        ("pom.xml", "java"),
-        ("build.gradle", "java"),
-        ("build.gradle.kts", "kotlin"),
-        ("pubspec.yaml", "dart"),
-        ("mix.exs", "elixir"),
-        ("composer.json", "php"),
-        ("Gemfile", "ruby"),
-        ("pyproject.toml", "python"),
-        ("requirements.txt", "python"),
-        ("setup.py", "python"),
-        ("build.zig", "zig"),
-        ("stack.yaml", "haskell"),
-        ("cabal.project", "haskell"),
-        ("build.sbt", "scala"),
-        ("CMakeLists.txt", "cpp"),
-    ];
     for (file, lang) in MANIFESTS {
         if root.join(file).is_file() {
             return lang;
@@ -507,6 +512,114 @@ pub fn detect_language(root: &Path) -> &'static str {
     ""
 }
 
+/// A project in a folder of its own below another folder: the `java` and
+/// `flutter` folders of a repository that holds both (FEAT-0230).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubProject {
+    pub dir: PathBuf,
+    /// As [`detect_language`] names it.
+    pub language: &'static str,
+}
+
+/// How deep below the root a project is looked for.
+const SUB_DEPTH: usize = 3;
+/// The most folders one search looks at.
+const SUB_FOLDER_CAP: usize = 1000;
+/// Folders a build or a package manager writes: the manifests in them are
+/// not the user's projects.
+const SUB_SKIPPED: &[&str] = &[
+    "node_modules",
+    "target",
+    "build",
+    "dist",
+    "out",
+    "bin",
+    "obj",
+    "venv",
+    "vendor",
+    "Pods",
+    "__pycache__",
+];
+/// The folders a Flutter or React Native project keeps its platforms'
+/// build files in: part of that project, not projects beside it.
+const PLATFORM_FOLDERS: &[&str] = &["android", "ios", "macos", "linux", "windows", "web"];
+
+fn sub_skipped(name: &str) -> bool {
+    name.starts_with('.') || SUB_SKIPPED.contains(&name)
+}
+
+/// The projects in the folders below `root`, the nearest first and by name
+/// within a level. A folder that is a project is not searched further, so
+/// what it is made of (a build's modules, a Flutter app's `android`) is
+/// not listed; neither is a folder in the language `root` itself has.
+///
+/// Lists folders, so it is called on the blocking pool, never from `ui`.
+pub fn sub_projects(root: &Path) -> Vec<SubProject> {
+    let script = |l: &str| matches!(l, "javascript" | "typescript");
+    let own = detect_language(root);
+    let mut out = Vec::new();
+    let mut looked_at = 0;
+    let mut level = vec![root.to_path_buf()];
+    for depth in 0..SUB_DEPTH {
+        let mut next = Vec::new();
+        for dir in &level {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            let mut names: Vec<String> = entries
+                .flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .filter(|n| !sub_skipped(n))
+                .filter(|n| {
+                    depth > 0
+                        || !(own == "dart" || script(own))
+                        || !PLATFORM_FOLDERS.contains(&n.as_str())
+                })
+                .collect();
+            names.sort_by_key(|n| n.to_lowercase());
+            for name in names {
+                if looked_at == SUB_FOLDER_CAP {
+                    return out;
+                }
+                looked_at += 1;
+                let child = dir.join(name);
+                let language = detect_language(&child);
+                if language.is_empty() {
+                    next.push(child);
+                } else if language != own && !(script(language) && script(own)) {
+                    out.push(SubProject {
+                        dir: child,
+                        language,
+                    });
+                }
+            }
+        }
+        level = next;
+    }
+    out
+}
+
+/// Whether `path`, coming or going, can change [`sub_projects`] of `root`:
+/// a manifest that is not in a folder the search leaves out.
+pub fn is_sub_manifest(root: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else {
+        return false;
+    };
+    let Some(name) = rel.file_name().map(|n| n.to_string_lossy()) else {
+        return false;
+    };
+    let known = MANIFESTS.iter().any(|(m, _)| *m == name)
+        || matches!(&*name, "package.json" | "tsconfig.json")
+        || [".csproj", ".fsproj", ".sln"]
+            .iter()
+            .any(|x| name.ends_with(x));
+    known
+        && rel
+            .parent()
+            .is_none_or(|p| p.iter().all(|c| !sub_skipped(&c.to_string_lossy())))
+}
+
 /// Whether `root` is an Apache Hop project: a `project-config.json` that
 /// names Hop's metadata folder. Only the start of the file is read; Hop
 /// writes a few hundred bytes.
@@ -523,6 +636,85 @@ fn is_hop_project(root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn put(root: &Path, file: &str) {
+        let p = root.join(file);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "").unwrap();
+    }
+
+    fn subs(root: &Path) -> Vec<String> {
+        sub_projects(root)
+            .iter()
+            .map(|s| {
+                let rel = s.dir.strip_prefix(root).unwrap().to_string_lossy();
+                format!("{} {}", rel.replace('\\', "/"), s.language)
+            })
+            .collect()
+    }
+
+    /// FEAT-0230: the owner's repository, a Flutter and a Java folder
+    /// beside each other. The Gradle files Flutter keeps in `android` are
+    /// the app's, and a build's modules are the build's.
+    #[test]
+    fn the_projects_in_the_folders_below_are_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        put(root, "README.md");
+        put(root, "flutter/pubspec.yaml");
+        put(root, "flutter/android/build.gradle");
+        put(root, "java/pom.xml");
+        put(root, "java/web/pom.xml");
+        put(root, "services/billing/settings.gradle");
+        put(root, "services/billing/api/build.gradle");
+        put(root, "services/node_modules/left/package.json");
+        put(root, ".cache/tool/go.mod");
+        put(root, "a/b/c/go.mod");
+        put(root, "a/b/d/e/Cargo.toml");
+        assert_eq!(detect_language(root), "");
+        assert_eq!(
+            subs(root),
+            [
+                "flutter dart",
+                "java java",
+                "services/billing java",
+                "a/b/c go"
+            ]
+        );
+    }
+
+    /// A project that is something itself lists the others beside it, not
+    /// its own parts.
+    #[test]
+    fn a_project_lists_only_the_other_languages_below_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        put(root, "pubspec.yaml");
+        put(root, "android/build.gradle");
+        put(root, "packages/ui/pubspec.yaml");
+        put(root, "server/build.gradle.kts");
+        assert_eq!(subs(root), ["server kotlin"]);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        put(root, "package.json");
+        put(root, "packages/web/package.json");
+        put(root, "packages/web/tsconfig.json");
+        put(root, "java/pom.xml");
+        assert_eq!(subs(root), ["java java"]);
+    }
+
+    #[test]
+    fn a_manifest_that_comes_or_goes_is_told_from_a_packages_own() {
+        let root = Path::new("/work/shop");
+        let is = |p: &str| is_sub_manifest(root, &root.join(p));
+        assert!(is("flutter/pubspec.yaml"));
+        assert!(is("java/pom.xml"));
+        assert!(is("api/Api.csproj"));
+        assert!(!is("web/node_modules/left/package.json"));
+        assert!(!is("java/src/App.java"));
+        assert!(!is_sub_manifest(root, Path::new("/work/other/pom.xml")));
+    }
 
     fn touch(dir: &Path, name: &str) {
         std::fs::write(dir.join(name), "").unwrap();

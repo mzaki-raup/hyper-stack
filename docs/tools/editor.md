@@ -1206,7 +1206,8 @@ to make them.
 | The folder is | The dropdown lists |
 |---|---|
 | a file that runs on its own (a script outside the project) | **Current File** |
-| a project of one module, of any kind of §14 | **Run** and **Build**, as §14 has them |
+| a project of one module, of any kind of §14 | **Run** and **Build**, as §14 has them; Maven's Run names the main class when the sources have one (`-Dexec.mainClass`), unless a goal override is set |
+| Maven or Gradle builds in folders below it | the same for each of them (§18.9) |
 | a Maven build with modules | a **Run** for every module that can run, then a **Build** for the whole build and for every module |
 | a Gradle build with included projects | the same |
 
@@ -1340,6 +1341,44 @@ profile the build does not name can still be typed.
   project list the command says to add it first.
 - Like §14's run settings, the Environment is stored as written. A
   secret does not belong in it.
+
+### 18.9 Projects in the folders below (FEAT-0230)
+
+Owner's request, 2026-12-28: a repository with a `flutter` and a `java`
+folder is a Flutter project and a Java project, not a folder of files,
+and the Java one should get its run, build and debug configurations by
+itself.
+
+- **What is looked for.** The folders below the project's, three deep
+  and at most 1,000 of them, are asked the question §15's language icon
+  asks of the root: which manifest is here (`pubspec.yaml`, `pom.xml`,
+  `package.json`, …; `hs_core::projects::sub_projects`). It is read with
+  the project model (§18.5), on the blocking pool, and again when a
+  manifest comes or goes and on Refresh.
+- **What is not a project of its own:** anything inside a project that
+  was found (a build's modules, the `android` folder of a Flutter app);
+  a folder in the root's own language, JavaScript and TypeScript
+  counting as one; the platform folders of a Flutter or React Native
+  root; hidden folders and what a build or a package manager writes
+  (`node_modules`, `target`, `build`, `vendor`, …).
+- **Where it shows.** The folder wears its language's glyph and name in
+  the project tree, and the header's Language lists every language
+  ("Dart, Java"). A saved project whose own folder names no language
+  takes the first one found - the nearest folder, then by name - for its
+  icon in the lists; one picked in Settings → Projects is kept.
+- **Java.** Every Maven or Gradle build found has the Run, Build and
+  Debug of §18.7, as it has when it is opened by itself: they start in
+  the build's own folder, with its own wrapper, and take the project's
+  run settings. A build of one module goes by its folder (`java`); a
+  module keeps its name, with the folder after it when there are several
+  builds (`web (java)`). Its source folders are coloured in the tree, a
+  Java file of it in front runs as that build, and its profiles and
+  modules are in Edit Configurations' lists.
+- **The toolbar's Build**, when the folder itself is no project, builds
+  the Java build that holds the file in front, else the first one.
+- Not there yet: the build window (§18.5) shows the root's own build
+  only, and the other languages found below have no run configurations
+  - Flutter has none anywhere yet.
 
 ## Addendum (2026-12-02): large files and the terminal panel leave the UI thread (BUG-0085, BUG-0096)
 

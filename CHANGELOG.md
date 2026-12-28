@@ -11,7 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Editor: **projects in subfolders** are found. A repository with a `flutter` and a `java` folder shows both languages in the project tree and the header, and each Maven or Gradle build below gets its Run, Build and Debug configurations by itself, run in its own folder (FEAT-0230)
+- Editor: Run for a Maven project of one module names the main class found in its sources, so `exec:java` works without one in the POM (FEAT-0230)
 
 ## 0.189.0 — 2026-12-28
 

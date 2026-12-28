@@ -240,9 +240,22 @@ Change Request : CR-0125
 
 ---
 
-## v0.28.0 — Planned
+## v0.28.0 — In-Progress
 
 > The owner, 2026-12-26: "Shell: drag and drop, global search, installed mode", then "Remain Portable, not need install mode". Fourth of the six batches filed that day. Installed mode has no item; ADR-017's per-user fallback stays as it is.
+
+### FEAT-0230 · Editor: projects in subfolders, with Java's run configurations
+
+- **State:** Completed · **Spec:** docs/tools/editor.md §18.9, §18.7
+- **Branch:** batch/v0.28.0
+- **Scope:** the owner, 2026-12-28: "make the apps detect also project language in sub directory ... For java, when detected, please auto generate the run/build/debug configuration too." A repository with a `flutter` and a `java` folder shows both languages; every Maven or Gradle build below gets its Run, Build and Debug.
+- [x] Spec first: how deep, what is not a project of its own, names and ids of the configurations, Build
+- [x] `hs_core::projects::sub_projects`, `runconfigs::sub_builds` / `generated_sub` / `generated_sub_debug`, the tree's badge, the header's Language
+- [x] Test: the owner's layout; Flutter's `android` and a build's modules are not listed; two builds have ids of their own; the command names the main class
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
+- [x] App: `--data-dir` on a scratch folder — a repository with `flutter` and `java`: badges, header, the dropdown's Run and Build, a Run started, the Debug list
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the build window still shows the root's own build only; no run configurations for Flutter. The Run was started with a stand-in `mvnw.cmd` that shows its arguments and starts the class it is told: Maven's own `exec-maven-plugin` is not on this machine. A debug session was not started, only its entry seen
 
 ### FEAT-0222 · Shell: files dropped on the window open where they belong
 
@@ -285,6 +298,8 @@ Change Request : CR-0125
 ---
 
 ## v0.27.0 — In-Progress
+
+> **Shipped in:** app v0.189.0, 2026-12-28 (CI run 947 on the branch, release run 948 on `main`). Open: the boxes of FEAT-0216, FEAT-0217 and FEAT-0218 that need a Linux or macOS build or a hand on the mouse
 
 > The owner, 2026-12-26: "Editor: tree-sitter, minimap, snippets, formatter, three-way merge". Third of the six batches filed that day. Languages, the owner's answer: "Rust, Java, JavaScript/TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML/CSS and Bash." VS Code extensions are deferred ("remain what hyperstack have now, for now").
 
@@ -383,13 +398,13 @@ Change Request : CR-0125
 
 ### BUG-0193 · The test of a failed send gives its port back
 
-- **State:** In-Progress · **Spec:** .claude/rules/testing.md
+- **State:** Completed · **Spec:** .claude/rules/testing.md
 - **Branch:** batch/v0.27.0
 - **Found:** 2026-12-27, CI run 946: `a_send_that_fails_says_why` saw no error in 30 s. The run before had passed it, and it passed 21 of 21 whole runs of the suite here.
 - **Cause:** likely, not proven: the test takes a port, gives it back and sends to it, so another test's server can be given the port in the gap - what BUG-0159 fixed in three other tests. It holds the port now and checks for the same error; if the error is missing again, the failure lists what was on screen.
 - [x] Test: the test itself, whole suite, alone and beside others — 2026-12-28: 5 of 5 whole runs, three of them at once
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28, after RUSTSEC-2026-0724 was listed in `deny.toml`
-- [ ] CI: green on the branch
+- [x] CI: green on the branch — run 947, 2026-12-28
 - [x] Docs: GOTCHAS (no CHANGELOG line: nothing in the app changes)
 - **Notes:** no App box; only a test changed
 

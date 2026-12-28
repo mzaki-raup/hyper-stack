@@ -1294,3 +1294,10 @@ stopped when these were taken).
 - **Retaken 2026-12-09 (CR-0109):** `home.png` - Home on a scratch
   `--data-dir` at 1736x900, each Get Started icon in its own colour;
   PrintWindow capture, quantised with `magick -colors 256 -depth 8`.
+
+## 2026-12-28: a repository of several projects (FEAT-0230)
+
+`editor-subprojects.png`, from a debug build on a scratch `--data-dir` at
+1736x900, quantised with `magick -colors 256 -depth 8`. The project is a
+sample made for the picture: a `flutter` folder with a `pubspec.yaml` and
+a `java` folder with a one-module Maven build.

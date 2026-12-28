@@ -381,6 +381,18 @@ Change Request : CR-0125
 - [x] App: the Editor's conflict and diff headers beside Source Control
 - [x] Docs: CHANGELOG · GOTCHAS
 
+### BUG-0193 · The test of a failed send gives its port back
+
+- **State:** In-Progress · **Spec:** .claude/rules/testing.md
+- **Branch:** batch/v0.27.0
+- **Found:** 2026-12-27, CI run 946: `a_send_that_fails_says_why` saw no error in 30 s. The run before had passed it, and it passed 21 of 21 whole runs of the suite here.
+- **Cause:** likely, not proven: the test takes a port, gives it back and sends to it, so another test's server can be given the port in the gap - what BUG-0159 fixed in three other tests. It holds the port now and checks for the same error; if the error is missing again, the failure lists what was on screen.
+- [x] Test: the test itself, whole suite, alone and beside others — 2026-12-28: 5 of 5 whole runs, three of them at once
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28, after RUSTSEC-2026-0724 was listed in `deny.toml`
+- [ ] CI: green on the branch
+- [x] Docs: GOTCHAS (no CHANGELOG line: nothing in the app changes)
+- **Notes:** no App box; only a test changed
+
 ---
 
 ## v0.26.0 — In-Progress

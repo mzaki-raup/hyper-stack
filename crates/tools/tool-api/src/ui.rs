@@ -490,6 +490,8 @@ pub(crate) enum SideAction {
     Export(String),
     /// A collection, or one of its folders, as OpenAPI.
     ExportOpenApi(String, Option<String>),
+    /// Open the Mock tab of this collection, or an empty one.
+    Mock(Option<String>),
     Import,
     NewCollection,
     LoadHistory(usize),
@@ -576,6 +578,12 @@ pub fn sidebar(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: 
             .clicked()
         {
             actions.push(SideAction::Cookies);
+        }
+        if form::button(ui, theme, crate::mock_tab::ICON, &s.t("api-mock"))
+            .tip(s.t("api-mock-tip"))
+            .clicked()
+        {
+            actions.push(SideAction::Mock(None));
         }
     });
     ui.add(
@@ -711,6 +719,17 @@ pub fn sidebar(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: 
                         .clicked()
                     {
                         actions.push(SideAction::Run(c.id.clone(), None));
+                        ui.close();
+                    }
+                    if ui
+                        .button(format!(
+                            "{} {}",
+                            crate::mock_tab::ICON,
+                            s.t("api-mock-menu")
+                        ))
+                        .clicked()
+                    {
+                        actions.push(SideAction::Mock(Some(c.id.clone())));
                         ui.close();
                     }
                     if ui
@@ -940,6 +959,17 @@ pub(crate) fn apply_side_actions(t: &mut ApiTool, actions: Vec<SideAction>, cx: 
                     line: None,
                 }),
             ),
+            SideAction::Mock(c) => {
+                use crate::mock_tab::MockSource;
+                let source = c.map_or(MockSource::None, MockSource::Collection);
+                cx.open(
+                    "api",
+                    Some(hs_core::tool::OpenRequest::File {
+                        uri: source.uri(),
+                        line: None,
+                    }),
+                );
+            }
             SideAction::Run(c, folder) => cx.open(
                 "api",
                 Some(hs_core::tool::OpenRequest::File {
@@ -1480,7 +1510,7 @@ fn from_scope(scope: &str) -> (String, Option<String>) {
     }
 }
 
-fn status_colour(theme: &Theme, status: u16) -> egui::Color32 {
+pub(crate) fn status_colour(theme: &Theme, status: u16) -> egui::Color32 {
     match status {
         200..=299 => theme.success,
         300..=399 => theme.secondary,

@@ -213,18 +213,19 @@ Change Request : CR-0125
 
 ### FEAT-0226 · API: the mock server
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §13
+- **State:** Completed · **Spec:** docs/tools/api-client.md §13
 - **Branch:** batch/v0.29.0
 - **Depends on:** FEAT-0225
 - **Scope:** a local HTTP server made from a collection's saved examples or an OpenAPI file: matching by method and path (path parameters, then query and header rules), templated values (`{{$uuid}}` and the request's own parts), a request log, run as a Job with Stop. Bound to 127.0.0.1 unless the user chooses another address, behind a warning.
-- [ ] Spec first: where an example is saved, the matching order, the templates, what the log keeps, the bind address rule
-- [ ] ADR for the server crate (`hyper` is already in the tree through `reqwest`); `cargo deny check`
+- [x] Spec first: where an example is saved, the matching order, the templates, what the log keeps, the bind address rule
+- [x] ADR-044 for the server crate (`hyper`; new in the lock file: `httpdate`); `cargo deny check`
 - [x] Saved examples on a request: done in FEAT-0225
-- [ ] The server on the runtime, the Mock tab (port, Start / Stop, the routes, the log as a `DataTable`), palette commands
-- [ ] Test: over a real socket — a route matched by method and path parameter, the most specific rule wins, a templated body, an unmatched request answered 404 and logged, Stop frees the port
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a mock started from a collection and from an OpenAPI file, called from a request tab; the log; Stop; the tab through *Checking a screen*
-- [ ] Docs: spec · ADR · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] The server on the runtime, the Mock tab (port, Start / Stop, the routes, the log as a `DataTable`), palette commands
+- [x] Test: over a real socket — a route matched by method and path parameter, the most specific rule wins, a templated body, an unmatched request answered 404 and logged, Stop frees the port
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test (2026-12-28, 102 test binaries)
+- [x] App (2026-12-28): `--data-dir` on a scratch folder — a mock started from a collection and from an OpenAPI file, called from a request tab; the log; Stop; the tab through *Checking a screen*
+- [x] Docs: spec · ADR · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS (nothing new to record)
+- **Notes:** the right-click menu's item is checked by a screen test (`a_collections_menu_opens_its_mock_server`), not by hand: the script that clicks the app cannot open a context menu. Let Other Computers Connect was seen up to its question; no other computer has connected. The app's window cannot be made narrower than it was tested at. `$ref` and schema-only responses in OpenAPI files came with this item, for the importer too.
 
 ### FEAT-0227 · API: gRPC
 

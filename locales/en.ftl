@@ -3388,6 +3388,46 @@ api-export-merged = { $n ->
    *[other] { $n } requests were put together with others of the same method and path.
 }
 
+# The mock server (FEAT-0226)
+api-mock = Mock Server
+api-mock-tip = Answer requests on this computer with the examples saved in a collection
+api-mock-menu = Mock Server…
+api-mock-hint = Answers on this computer with the examples saved in a collection, or with those of an OpenAPI file, so a client can be tried before its API is there.
+api-mock-source = Source
+api-mock-pick = Pick a Collection
+api-mock-file = OpenAPI File…
+api-mock-reload = Reload
+api-mock-port = Port
+api-mock-everyone = Let Other Computers Connect
+api-mock-everyone-tip = Listens on every network address of this computer instead of only its own. It is off again in every new tab.
+api-mock-everyone-title = Let other computers connect?
+api-mock-everyone-body = Every computer that can reach port { $port } on this one can read the examples served here. There is no sign-in and no encryption. Windows may ask to let the app through its firewall.
+api-mock-start = Start
+api-mock-stop = Stop
+api-mock-copy = Copy Address
+api-mock-stopped = Not running.
+api-mock-running = Running at { $url }
+api-mock-running-everyone = Running at { $url }, and on every network address of this computer
+api-mock-job = Mock server on { $address }
+api-mock-failed = The mock server could not start on { $error }
+api-mock-routes = Routes
+api-mock-log = Requests
+api-mock-clear = Clear Log
+api-mock-no-example = 501 · No Example
+api-mock-no-routes = This source has no requests to answer.
+api-mock-empty-source = Pick a collection or an OpenAPI file to see what it would answer.
+api-mock-log-empty = No requests yet. Start the server and send one to its address.
+api-mock-open-first = Open the Mock Server tab first.
+api-mock-col-method = Method
+api-mock-col-path = Path
+api-mock-col-request = Request
+api-mock-col-answer = Answers With
+api-mock-col-examples = Examples
+api-mock-col-time = Time
+api-mock-col-status = Status
+api-mock-col-by = Answered By
+api-mock-col-took = Took
+
 # WebSocket requests (FEAT-0204)
 api-ws-connect = Connect
 api-ws-disconnect = Disconnect

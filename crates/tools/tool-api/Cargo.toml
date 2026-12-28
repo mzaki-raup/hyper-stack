@@ -29,7 +29,11 @@ reqwest = { workspace = true, features = ["cookies"] }
 cookie_store = { workspace = true }
 p12-keystore = { workspace = true }
 pkcs8 = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["net"] }
+# The mock server (ADR-044): the crates and versions `reqwest` already brings.
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+http-body-util = "0.1"
 tokio-tungstenite = { workspace = true }
 tokio-util = { workspace = true }
 tracing = { workspace = true }

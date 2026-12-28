@@ -1812,3 +1812,31 @@ linking. The owner asked for SQL by name, so it stays; leaving it to
 `tree-sitter-language`, `streaming-iterator` and the thirteen grammars. A
 grammar's update can rename its nodes or captures: the tests open every
 query and look at the colours of a keyword, a string and a comment.
+
+## ADR-044 · The API Client's mock server: `hyper` used directly
+
+**Date** 2026-12-28 · **Status** accepted · **Ledger** FEAT-0226 ·
+**Spec** `docs/tools/api-client.md` §13.
+
+**Context.** The mock server answers any path from a table that is made
+while the app runs, over plain HTTP/1.1, on the app's own runtime, and has
+to stop when it is told to.
+
+**Options.**
+
+| Option | For | Against |
+|---|---|---|
+| **`hyper` 1 with `hyper-util` and `http-body-util`** | all three are in the lock file through `reqwest`, at the same versions; the accept loop is ours, so Stop drops the listener and every connection | the accept loop, the body limit and the matching are written here |
+| `axum` | routing, extractors, limits | its router is built from routes known when it is compiled; ours are data, ranked by rules of our own, so the router would be bypassed |
+| Our own HTTP over `tokio` | no feature added | parsing HTTP by hand for a server other programs talk to |
+
+**Decision.** `tool_api::mock` uses `hyper`'s HTTP/1 server with the tokio
+adapter of `hyper-util`, and `http-body-util` for the body and its limit.
+HTTP/2 and TLS are left out.
+
+**Checked.** `cargo deny check` ok (2026-12-28). New in the
+lock file: `httpdate`, which writes the `Date` header (MIT or Apache-2.0).
+
+**Consequences.** The app listens on a port for the first time, only
+while a mock is started and on 127.0.0.1 unless the user says otherwise
+(docs/06).

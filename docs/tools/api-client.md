@@ -343,10 +343,88 @@ metadata as headers; TLS.
 
 ## 13. Mock server (P2)
 
-Start a local HTTP server from a collection or OpenAPI spec: returns saved
-example responses, supports simple matching rules and templated responses
-(`{{$uuid}}`, request echo), request log tab. Runs as a Job with a stop
-button; port shown in status bar.
+Built 2026-12-28 (FEAT-0226, ADR-044). A local HTTP server that answers
+with saved examples (the FEAT-0225 addendum), so a client can be written
+before its API is there.
+
+**Where it is.** *Mock Server* in the sidebar, in a collection's
+right-click menu (*Mock Server…*) and in the palette (Ctrl+Shift+F6: the
+collection of the request in front) opens a **Mock** tab. Its **Source** is
+a collection of the workspace, or an OpenAPI file, which is read without
+being imported. The tab has the port (4010 until changed, kept with the
+tab), Start or Stop (also Ctrl+Alt+F6), the address to copy, and two
+views: **Routes**, what is served, and **Requests**, the log.
+
+**Routes.** Every request of the source is a route: its method and its
+path, folders included. The host is left out, and so is a path that is
+inside a variable: `{{base}}/orders` is `/orders` whatever `base` holds. A
+collection's change is served at once; a file is read again by *Reload*.
+WebSocket requests are not routes.
+
+**Matching**, in this order:
+
+1. The path, a segment at a time from the left: a written segment beats
+   one that is part parameter (`{{id}}.json`), which beats a parameter
+   (`{{id}}`, `{id}`, `:id`). A parameter takes one whole, non-empty
+   segment. A trailing slash is ignored.
+2. The method. `HEAD` is answered by the `GET` route, without the body.
+3. Among routes of the same path and method, one whose enabled query
+   parameters are all there beats one that misses any; then the one with
+   more of them; then the one with more of its enabled headers there. A
+   value holding a `{{variable}}` matches any value. Neither is required:
+   the best route answers.
+4. Still equal: the first in the sidebar.
+
+No path matches: `404`. The path matches and the method does not: `405`
+with `Allow`. The route has no example: `501`. Each says why in a JSON
+`error`, and each is in the log.
+
+**Which example.** The first with a 2xx status, else the first. The
+caller picks another with the `Prefer` header: `Prefer: example=Sold Out`
+or `Prefer: code=404`; one that is not there is a `404` that says so.
+
+**Templates** in an example's body and header values:
+
+| Written | Becomes |
+|---|---|
+| `{{$uuid}}`, `{{$ulid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt(1,9)}}` | a new value, as in a request |
+| `{{request.path.id}}` | the path's parameter `id` |
+| `{{request.query.page}}`, `{{request.header.X-Trace}}` | the query parameter or header, the header's name in any case |
+| `{{request.body}}`, `{{request.body.customer.name}}`, `{{request.body.items.0.sku}}` | the body, or a value in a JSON body |
+| `{{request.method}}`, `{{request.url}}` | the method; the path with its query |
+
+In a JSON example a value inside a string is escaped, and one outside is
+written as JSON (`{"id": {{request.path.id}}}` gives `{"id": 7}`). What the
+request did not send is empty (`null` outside a string). Any other
+`{{name}}` stays as it is written: the workspace's variables are not
+filled in, for they may hold secrets, and neither is `{{$env:NAME}}`,
+which would let a file someone else wrote send out this computer's
+environment.
+
+**Who can reach it.** 127.0.0.1, this computer only. *Let Other Computers
+Connect* listens on every address (0.0.0.0) instead, after a question that
+says what it means: there is no sign-in and no encryption. It is off again
+in every new tab, and is not kept. There are no CORS headers, so a web
+page of another origin cannot read the answers.
+
+**The log** keeps the last 500 requests, in memory only: the time, the
+method, the path and query, the status, the route and example that
+answered, and how long it took. A query value under a secret's name
+(`token`, `api_key`) is `***`. Headers and bodies are not kept.
+
+**Running** it is a Job named with its address, which the status bar
+shows for as long as it is up; Stop, Cancel in the Jobs list and closing the tab all end it, close
+its connections and free the port. A port in use is an error that names
+it. A request body over 10 MB is `413`. After a restart of the app the tab
+is there and the server is not started.
+
+**An OpenAPI file's answers** are its responses' examples. A response that
+has only a schema gets one made from it - `example`, `default`, the first
+of `enum`, else a plain value of its type - with `$ref` followed inside
+the file. The importer does the same.
+
+Not built: HTTPS, delays, answers that differ by the request's body, and
+recording from a real server.
 
 ## 14. Connections
 
@@ -368,6 +446,8 @@ environment's default `api` connection applies.
 | Alt+1…6 | request sub-tabs |
 | Ctrl+Alt+Shift+O | export the collection as OpenAPI |
 | Ctrl+Alt+Shift+G | save the response as an example |
+| Ctrl+Shift+F6 | the mock server of the collection |
+| Ctrl+Alt+F6 | start or stop the mock server |
 | Ctrl+F6 | run collection (runner). Ctrl+Shift+R, first written here, is Database's Refresh Schema, and no two defaults share a key |
 
 ## 16. Tests

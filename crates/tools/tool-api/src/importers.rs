@@ -581,7 +581,7 @@ pub mod openapi {
                 }
                 let own = server_of(op);
                 let base = if own.is_empty() { &base } else { &own };
-                let mut req = request_of(path, &m, op, base, &mut c.variables);
+                let mut req = request_of(v, path, &m, op, base, &mut c.variables);
                 req.auth = auth_of(v, op);
                 let tag = op
                     .get("tags")
@@ -684,7 +684,7 @@ pub mod openapi {
     }
 
     /// The first example of a media type, or every one with its name.
-    fn examples_of(media: &Value) -> Vec<(String, Value)> {
+    fn examples_of(doc: &Value, media: &Value) -> Vec<(String, Value)> {
         if let Some(e) = media.get("example") {
             return vec![(String::new(), e.clone())];
         }
@@ -692,7 +692,7 @@ pub mod openapi {
         named
             .into_iter()
             .flatten()
-            .filter_map(|(name, e)| Some((name.clone(), e.get("value")?.clone())))
+            .filter_map(|(name, e)| Some((name.clone(), at(doc, e).get("value")?.clone())))
             .collect()
     }
 
@@ -703,24 +703,129 @@ pub mod openapi {
         }
     }
 
-    /// The saved examples of an operation's responses.
-    fn responses_of(op: &Value) -> Vec<Example> {
+    /// `v`, or what its `$ref` points at inside the document.
+    fn at<'a>(doc: &'a Value, v: &'a Value) -> &'a Value {
+        let mut v = v;
+        // A reference to a reference is allowed, a circle is not.
+        for _ in 0..16 {
+            let Some(to) = v.get("$ref").and_then(|r| r.as_str()) else {
+                return v;
+            };
+            match to.strip_prefix('#').and_then(|p| doc.pointer(p)) {
+                Some(found) => v = found,
+                None => return v,
+            }
+        }
+        &Value::Null
+    }
+
+    /// How deep a value made from a schema goes, and how many parts it may
+    /// have: a schema can hold itself.
+    const SAMPLE_DEPTH: usize = 8;
+    const SAMPLE_PARTS: usize = 2000;
+
+    /// A value `schema` allows: the one it gives, else a plain one.
+    fn sample(doc: &Value, schema: &Value, depth: usize, parts: &mut usize) -> Value {
+        if depth > SAMPLE_DEPTH || *parts >= SAMPLE_PARTS {
+            return Value::Null;
+        }
+        *parts += 1;
+        let x = at(doc, schema);
+        let first = |key: &str| x.get(key)?.as_array()?.first();
+        let given = x
+            .get("example")
+            .or_else(|| first("examples"))
+            .or_else(|| x.get("default"))
+            .or_else(|| x.get("const"))
+            .or_else(|| first("enum"));
+        if let Some(v) = given {
+            return v.clone();
+        }
+        if let Some(one) = first("oneOf").or_else(|| first("anyOf")) {
+            return sample(doc, one, depth + 1, parts);
+        }
+        let mut object = serde_json::Map::new();
+        for part in x
+            .get("allOf")
+            .and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+        {
+            match sample(doc, part, depth + 1, parts) {
+                Value::Object(o) => object.extend(o),
+                Value::Null => {}
+                other => return other,
+            }
+        }
+        for (name, p) in x
+            .get("properties")
+            .and_then(|p| p.as_object())
+            .into_iter()
+            .flatten()
+        {
+            let p_at = at(doc, p);
+            // What only a request carries is not in an answer.
+            if depth < SAMPLE_DEPTH && p_at.get("writeOnly") != Some(&Value::Bool(true)) {
+                object.insert(name.clone(), sample(doc, p, depth + 1, parts));
+            }
+        }
+        // 3.1 writes a list: `[string, "null"]`.
+        let kind = match x.get("type") {
+            Some(Value::Array(a)) => a.iter().find_map(|t| t.as_str().filter(|t| *t != "null")),
+            Some(t) => t.as_str(),
+            None => None,
+        };
+        match kind {
+            Some("array") => match x.get("items") {
+                Some(items) if depth < SAMPLE_DEPTH => {
+                    Value::Array(vec![sample(doc, items, depth + 1, parts)])
+                }
+                _ => Value::Array(Vec::new()),
+            },
+            Some("integer" | "number") => x.get("minimum").cloned().unwrap_or(0.into()),
+            Some("boolean") => true.into(),
+            Some("string") => match s(x, "format").as_str() {
+                "date-time" => "2026-01-01T00:00:00Z",
+                "date" => "2026-01-01",
+                "uuid" => "00000000-0000-4000-8000-000000000000",
+                "email" => "user@example.com",
+                "uri" | "url" => "https://example.com",
+                _ => "string",
+            }
+            .into(),
+            Some("object") => Value::Object(object),
+            _ if !object.is_empty() => Value::Object(object),
+            _ => Value::Null,
+        }
+    }
+
+    /// The saved examples of an operation's responses; one made from the
+    /// schema where a response has none (FEAT-0226).
+    fn responses_of(doc: &Value, op: &Value) -> Vec<Example> {
         let mut out = Vec::new();
         let all = op.get("responses").and_then(|r| r.as_object());
         for (status, r) in all.into_iter().flatten() {
             let Ok(status) = status.parse::<u16>() else {
                 continue;
             };
+            let r = at(doc, r);
             let headers: Vec<Kv> = r
                 .get("headers")
                 .and_then(|h| h.as_object())
                 .into_iter()
                 .flatten()
-                .filter_map(|(k, h)| Some(Kv::new(k, &text_of(h.get("example")?))))
+                .filter_map(|(k, h)| Some(Kv::new(k, &text_of(at(doc, h).get("example")?))))
                 .collect();
             let content = r.get("content").and_then(|c| c.as_object());
             for (mime, media) in content.into_iter().flatten() {
-                for (name, body) in examples_of(media) {
+                let mut bodies = examples_of(doc, media);
+                if let (true, Some(schema)) = (bodies.is_empty(), media.get("schema")) {
+                    let made = sample(doc, schema, 0, &mut 0);
+                    if !made.is_null() {
+                        bodies.push((String::new(), made));
+                    }
+                }
+                for (name, body) in bodies {
                     let mut all = vec![Kv::new("Content-Type", mime)];
                     all.extend(headers.iter().cloned());
                     out.push(Example {
@@ -747,7 +852,14 @@ pub mod openapi {
         out
     }
 
-    fn request_of(path: &str, method: &str, op: &Value, base: &str, vars: &mut Vec<Kv>) -> Request {
+    fn request_of(
+        doc: &Value,
+        path: &str,
+        method: &str,
+        op: &Value,
+        base: &str,
+        vars: &mut Vec<Kv>,
+    ) -> Request {
         let name = {
             let summary = s(op, "summary");
             if !summary.is_empty() {
@@ -767,11 +879,11 @@ pub mod openapi {
             // `{id}` is a variable here, which a send fills in.
             url: format!("{base}{}", path.replace('{', "{{").replace('}', "}}")),
             docs: s(op, "description").trim_end().to_string(),
-            examples: responses_of(op),
+            examples: responses_of(doc, op),
             ..Default::default()
         };
         if let Some(params) = op.get("parameters").and_then(|p| p.as_array()) {
-            for p in params {
+            for p in params.iter().map(|p| at(doc, p)) {
                 let name = s(p, "name");
                 let example = p.get("example").map(text_of).unwrap_or_default();
                 match s(p, "in").as_str() {
@@ -796,13 +908,13 @@ pub mod openapi {
         }
         if let Some(content) = op
             .get("requestBody")
-            .and_then(|b| b.get("content"))
+            .and_then(|b| at(doc, b).get("content"))
             .and_then(|c| c.as_object())
             && let Some((mime, media)) = content.iter().next()
         {
             req.body.kind = kind_of_mime(mime);
-            let example = examples_of(media).into_iter().next().map(|(_, v)| v);
-            let schema = media.get("schema");
+            let example = examples_of(doc, media).into_iter().next().map(|(_, v)| v);
+            let schema = media.get("schema").map(|x| at(doc, x));
             if schema.is_some_and(|x| s(x, "format") == "binary") {
                 req.body.kind = BodyKind::Binary;
             }
@@ -928,6 +1040,63 @@ mod tests {
         assert_eq!(create.body.kind, BodyKind::Json);
         assert!(create.body.text.contains("\"name\": \"Rex\""));
         assert!(matches!(&c.items[1], Item::Request(r) if r.name == "Health"));
+    }
+
+    #[test]
+    fn a_response_with_only_a_schema_gets_an_example_made_from_it() {
+        let text = r##"
+openapi: 3.0.3
+info: { title: Shop }
+paths:
+  /orders:
+    post:
+      parameters: [{ $ref: "#/components/parameters/Page" }]
+      requestBody: { $ref: "#/components/requestBodies/New" }
+      responses:
+        '200': { $ref: "#/components/responses/Order" }
+        '404':
+          description: Gone
+          content: { application/json: { schema: { type: object, properties: { error: { type: string, example: gone } } } } }
+components:
+  parameters:
+    Page: { name: page, in: query, required: true, example: 2 }
+  requestBodies:
+    New: { content: { application/json: { example: { sku: A-1 } } } }
+  responses:
+    Order:
+      description: An order
+      content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } }
+  schemas:
+    Id: { type: object, properties: { id: { type: integer, minimum: 1 } } }
+    Order:
+      allOf:
+        - $ref: "#/components/schemas/Id"
+        - type: object
+          properties:
+            status: { type: string, enum: [paid, open] }
+            at: { type: string, format: date-time }
+            tags: { type: array, items: { type: string } }
+            pin: { type: string, writeOnly: true }
+            parent: { $ref: "#/components/schemas/Order" }
+"##;
+        let c = import_text(text).unwrap();
+        let Item::Request(r) = &c.items[0] else {
+            panic!("a request")
+        };
+        assert_eq!(
+            (r.params[0].key.as_str(), r.params[0].value.as_str()),
+            ("page", "2")
+        );
+        assert!(r.body.text.contains("A-1"));
+        assert_eq!(r.examples[0].name, "An order");
+        let v: Value = serde_json::from_str(&r.examples[0].body).unwrap();
+        assert_eq!((&v["id"], &v["status"]), (&1.into(), &"paid".into()));
+        assert_eq!(v["at"], "2026-01-01T00:00:00Z");
+        assert_eq!(v["tags"][0], "string");
+        assert!(v.get("pin").is_none());
+        // It holds itself, and still ends.
+        assert_eq!(v["parent"]["id"], 1);
+        assert!(r.examples[1].body.contains("gone"));
     }
 
     #[test]

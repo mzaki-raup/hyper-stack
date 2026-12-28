@@ -42,6 +42,9 @@ captures are kept for each.
 - `api-examples.png` - the debug build on a scratch `--data-dir`: a request
   to a small local server, its response kept twice with Save as Example,
   the Examples tab in front.
+- `api-mock.png` - new (FEAT-0226): the Mock tab serving that collection,
+  its Requests view after four calls, one of them with a token in the
+  query.
 
 ## 2026-12-27: folding, the minimap, snippets, formatters and the merge editor (FEAT-0217 to FEAT-0221, batch v0.27.0)
 

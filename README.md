@@ -837,8 +837,8 @@ collection keeps its own filter, and a read in flight can be cancelled
 | **Client certificates** - Settings → API Client names, per host, the certificate a server that asks for one (mutual TLS) is shown: a PEM certificate and key or a PKCS#12 file, the passphrase in the vault, and a CA file to trust for that host | **WebSocket** - choose WS and Connect: send text, JSON or binary, keep messages with the request, and read the conversation as a table with the picked message beside it |
 | ![Server-Sent Events](docs/screenshots/api-events.png) | ![GraphQL](docs/screenshots/api-graphql.png) |
 | **Server-Sent Events** - send a request that is answered with an event stream and its events are listed as they arrive; a dropped stream is asked for again from the last event, until Stop | **GraphQL** - a query with its variables; Fetch Schema lists the server's types, fields and arguments beside it, and a server's errors stand above the response |
-| ![Saved examples](docs/screenshots/api-examples.png) | |
-| **Saved examples** - Save as Example keeps a response with its request, secrets in a JSON body masked; the Examples tab edits its name, status, headers and body, and Export as OpenAPI writes it into the document | |
+| ![Saved examples](docs/screenshots/api-examples.png) | ![Mock server](docs/screenshots/api-mock.png) |
+| **Saved examples** - Save as Example keeps a response with its request, secrets in a JSON body masked; the Examples tab edits its name, status, headers and body, and Export as OpenAPI writes it into the document | **Mock server** - answers on this computer with a collection's saved examples, or an OpenAPI file's: matched by path, method, query and headers, with parts of the request filled in, and every request listed; other computers only when asked for |
 
 Collections are JSON files in the workspace; variables resolve through the
 collection, the active environment (vault secrets only when sending) and

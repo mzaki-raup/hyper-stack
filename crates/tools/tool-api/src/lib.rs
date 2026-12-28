@@ -15,6 +15,8 @@ pub mod env_export;
 mod gql_tab;
 pub mod graphql;
 pub mod importers;
+pub mod mock;
+mod mock_tab;
 pub mod model;
 pub mod openapi_export;
 pub(crate) mod plan;
@@ -120,6 +122,15 @@ struct State {
     /// What this tab shows: a request (the default), a package library
     /// editor, or a collection's management page.
     mode: TabMode,
+    /// The port of this tab's mock server, once it is not the usual one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mock_port: Option<u16>,
+}
+
+impl State {
+    fn mock_port(&self) -> u16 {
+        self.mock_port.unwrap_or(mock::DEFAULT_PORT)
+    }
 }
 
 /// Where a background text fetch lands (a library's URL import).
@@ -138,6 +149,8 @@ pub(crate) enum ApiAsk {
     },
     /// A collection file to import.
     Import,
+    /// An OpenAPI file to serve.
+    MockFile,
     /// A run's data file.
     RunData,
     /// Where to write a run's report as a page.
@@ -179,6 +192,8 @@ pub(crate) enum TabMode {
     },
     /// The cookie jar's manager.
     Cookies,
+    /// The mock server of a collection or an OpenAPI file.
+    Mock(mock_tab::MockSource),
 }
 
 /// The outcome of a send: the exchange or the error, plus what the scripts
@@ -293,6 +308,8 @@ pub struct ApiTool {
     /// A Runner tab's options, run and results.
     pub(crate) runner: runner_tab::RunnerView,
     pub(crate) cookies: cookies_tab::CookiesView,
+    /// A Mock tab's routes, server and log.
+    pub(crate) mock: mock_tab::MockView,
 }
 
 /// Cheap fingerprint of everything the assistant context is built from.
@@ -401,6 +418,7 @@ impl ApiTool {
             manage_page: ui::ManagePage::General,
             runner: Default::default(),
             cookies: Default::default(),
+            mock: Default::default(),
             state,
         };
         // Reopen the saved request, else the draft.
@@ -439,6 +457,7 @@ impl ApiTool {
         self.libraries = PackageLibrary::load_all(&self.libraries_dir());
         self.refresh_globals();
         self.history = model::load_history(&self.api_dir.join("history.jsonl"), 200);
+        self.mock.fresh.set(false);
     }
 
     pub(crate) fn save_library(&self, id: &str, cx: &mut ToolContext) {
@@ -641,6 +660,7 @@ impl ApiTool {
     /// opened, so a request written from one tab was invisible in another
     /// until the workspace was switched. Owner's report, 2026-10-17.
     pub(crate) fn announce(&self, cx: &mut ToolContext) {
+        self.mock.fresh.set(false);
         cx.services.events.publish(hs_core::events::Event::Custom {
             topic: COLLECTIONS_CHANGED.into(),
             // The tab that wrote them already has them; the payload lets it
@@ -845,7 +865,9 @@ impl ApiTool {
     /// The collection this tab is about, whatever the tab shows.
     fn current_collection(&self) -> Option<String> {
         match &self.state.mode {
-            TabMode::Manage(c) | TabMode::Runner { collection: c, .. } => Some(c.clone()),
+            TabMode::Manage(c)
+            | TabMode::Runner { collection: c, .. }
+            | TabMode::Mock(mock_tab::MockSource::Collection(c)) => Some(c.clone()),
             _ => self.state.collection.clone(),
         }
     }
@@ -1238,6 +1260,10 @@ impl ApiTool {
                 self.export_openapi_to(&collection, folder, path, cx)
             }
             Some((ApiAsk::Import, path)) => self.import_postman_file(&path, cx),
+            Some((ApiAsk::MockFile, path)) => {
+                self.mock.clear();
+                self.state.mode = TabMode::Mock(mock_tab::MockSource::File(path));
+            }
             Some((ApiAsk::RunData, path)) => self.runner.read_data(path, cx),
             Some((ApiAsk::RunReport, path)) => self.runner.export(path, cx),
             None => {}
@@ -1462,6 +1488,7 @@ impl Tool for ApiTool {
                     .unwrap_or(Cow::Borrowed("Run Collection"));
             }
             TabMode::Cookies => return Cow::Borrowed("Cookies"),
+            TabMode::Mock(source) => return Cow::Owned(mock_tab::title(self, source)),
             TabMode::Request => {}
         }
         if self.request.name.is_empty() {
@@ -1501,6 +1528,7 @@ impl Tool for ApiTool {
             TabMode::Library(_) => Some(hs_ui::icons::ph::PACKAGE),
             TabMode::Runner { .. } => Some(hs_ui::icons::ph::PLAY),
             TabMode::Cookies => Some(hs_ui::icons::ph::COOKIE),
+            TabMode::Mock(_) => Some(mock_tab::ICON),
             TabMode::Request => None,
         }
     }
@@ -1557,6 +1585,10 @@ impl Tool for ApiTool {
             }
             TabMode::Cookies => {
                 cookies_tab::show(self, ui, cx, &theme);
+                return;
+            }
+            TabMode::Mock(source) => {
+                mock_tab::show(self, &source, ui, cx, &theme);
                 return;
             }
             TabMode::Request => {}
@@ -1756,6 +1788,12 @@ impl Tool for ApiTool {
                 "API: Save Response as Example",
                 Some("api.save_example"),
             ),
+            c("api.mock", "API: Mock Server", Some("api.mock")),
+            c(
+                "api.mock_toggle",
+                "API: Start or Stop the Mock Server",
+                Some("api.mock_toggle"),
+            ),
             c("api.cookies", "API: Manage Cookies", None),
             c("api.ai", "AI: Toggle Assistant", None),
         ]
@@ -1826,6 +1864,27 @@ impl Tool for ApiTool {
                 );
                 true
             }
+            "api.mock" => {
+                let source = match self.current_collection() {
+                    Some(c) => mock_tab::MockSource::Collection(c),
+                    None => mock_tab::MockSource::None,
+                };
+                cx.open(
+                    "api",
+                    Some(OpenRequest::File {
+                        uri: source.uri(),
+                        line: None,
+                    }),
+                );
+                true
+            }
+            "api.mock_toggle" => {
+                match self.state.mode {
+                    TabMode::Mock(_) => mock_tab::toggle(self, cx),
+                    _ => cx.toast(ToastLevel::Info, cx.services.t("api-mock-open-first")),
+                }
+                true
+            }
             "api.export_openapi" => {
                 match self.current_collection() {
                     Some(c) => self.export_openapi(&c, None),
@@ -1877,7 +1936,8 @@ impl Tool for ApiTool {
             TabMode::Library(id) => Some(library_item(id)),
             TabMode::Manage(cid) => Some(collection_item(cid)),
             TabMode::Runner { collection, .. } => Some(collection_item(collection)),
-            TabMode::Cookies => None,
+            TabMode::Mock(mock_tab::MockSource::Collection(c)) => Some(collection_item(c)),
+            TabMode::Cookies | TabMode::Mock(_) => None,
             TabMode::Request => match (&self.state.collection, &self.state.request_id) {
                 (Some(c), Some(r)) => Some(request_item(c, r)),
                 _ => None,
@@ -1893,6 +1953,7 @@ impl Tool for ApiTool {
                 return Some(run_uri(collection, folder.as_deref()));
             }
             TabMode::Cookies => return Some(COOKIES_URI.to_string()),
+            TabMode::Mock(source) => return Some(source.uri()),
             TabMode::Request => {}
         }
         match (&self.state.collection, &self.state.request_id) {
@@ -1943,6 +2004,11 @@ impl Tool for ApiTool {
                 // mistaken for a collection id.
                 if rest == "cookies" {
                     self.state.mode = TabMode::Cookies;
+                    return true;
+                }
+                if let Some(source) = mock_tab::MockSource::of(rest) {
+                    self.mock.clear();
+                    self.state.mode = TabMode::Mock(source);
                     return true;
                 }
                 if let Some(id) = rest.strip_prefix("library/") {
@@ -2039,6 +2105,7 @@ impl Tool for ApiTool {
             req_tab: self.state.req_tab,
             resp_tab: self.state.resp_tab,
             mode: TabMode::Request,
+            mock_port: None,
         };
         serde_json::to_value(st).unwrap_or(serde_json::Value::Null)
     }
@@ -2063,6 +2130,7 @@ impl Tool for ApiTool {
                 // Only the collections: the request being edited in this
                 // tab is this tab's business and must not be replaced.
                 self.collections = Collection::load_all(&self.collections_dir());
+                self.mock.fresh.set(false);
                 // And the package libraries, or a library made or renamed in
                 // another tab is missing from this tab's sidebar (BUG-0113).
                 let editing = match &self.state.mode {

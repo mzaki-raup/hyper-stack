@@ -152,14 +152,14 @@ suggestion.
 | Collections and folders saved as files; environments and variables with `{{var}}` | P0 | M |
 | Response viewer: pretty/raw/preview, headers, cookies, timing waterfall, size | P0 | M |
 | History, duplicate, "copy as curl", import from curl | P0 | S |
-| Import Postman v2.1, Insomnia, Bruno, OpenAPI 3; export OpenAPI/Postman | P0 | M | Postman v2.1 collections and environments import, Postman export: done 2026-10-15 |
+| Import Postman v2.1, Insomnia, Bruno, OpenAPI 3; export OpenAPI/Postman | P0 | M | Postman v2.1 collections and environments import, Postman export: done 2026-10-15; OpenAPI export: FEAT-0225, 2026-12-28 |
 | JavaScript pre-request and test scripts with the `pm` API, collection libraries, snippets | P1 | L | Done 2026-10-15 (ADR-020) |
 | Tests/assertions per request (status, JSON path, header, time) without a script; the scripts themselves are the JavaScript row above (ADR-020 replaced Rhai) | P1 | L | The Assertions table: FEAT-0199, built 2026-12-26 |
 | Collection runner with data files and a report (built 2026-12-26, FEAT-0200; the command-line `hyperstack run` is not) | P1 | M |
 | WebSocket and Server-Sent Events client | P1 | M |
 | GraphQL with schema introspection and query completion | P1 | M |
 | gRPC with reflection or .proto import | P2 | L |
-| Mock server from a collection or OpenAPI spec | P2 | M |
+| Mock server from a collection or OpenAPI spec (built 2026-12-28, FEAT-0226) | P2 | M |
 | Cookie jar, proxy settings, client certificates, TLS inspection | P1 | M |
 
 ## 5. SSH + SFTP (requested) — [spec](tools/ssh-sftp.md)

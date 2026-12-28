@@ -194,7 +194,7 @@ fn find_folder<'a>(items: &'a [Item], id: &str) -> Option<&'a Folder> {
 }
 
 /// `{{base}}/orders/:id?x=1` as its base, its path and its query.
-fn split_url(url: &str) -> (String, String, Vec<Kv>) {
+pub(crate) fn split_url(url: &str) -> (String, String, Vec<Kv>) {
     let url = url.trim().split('#').next().unwrap_or_default();
     let (url, query) = url.split_once('?').unwrap_or((url, ""));
     let after = url.find("://").map_or(0, |i| i + 3);
@@ -219,7 +219,7 @@ fn split_url(url: &str) -> (String, String, Vec<Kv>) {
 }
 
 /// A path as OpenAPI writes it, with its parameters' names in order.
-fn template_of(path: &str) -> (String, Vec<String>) {
+pub(crate) fn template_of(path: &str) -> (String, Vec<String>) {
     let mut names = Vec::new();
     let out = PATH_PARAM
         .replace_all(path, |m: &regex::Captures| {

@@ -686,6 +686,8 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Ctrl+` | quick terminal in dock |
 | Ctrl+Shift+E | switch environment |
 | Ctrl+, | settings |
+| Ctrl+Alt+Shift+A | Settings → Audit Log ([06](06-security.md)) |
+| Ctrl+Alt+Shift+P | presentation mode on or off ([06](06-security.md) §7) |
 | F1 | shortcuts page |
 | Ctrl+S | save (editor, request, query) |
 | Ctrl+Enter / F5 | run (query, request) |

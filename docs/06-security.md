@@ -177,8 +177,27 @@ memory limits per run. Scripts are visible in the request file, never hidden.
 
 - Copying a secret or a token from the JWT tool clears the clipboard after a
   timeout (setting).
-- "Presentation mode" (command palette) masks all hostnames, usernames and IPs
-  in titles, trees and status bar, for screen sharing.
+- **Presentation mode** (command palette, Ctrl+Alt+Shift+P) masks host names,
+  user names and IP addresses in what the shell draws, for screen sharing
+  (FEAT-0229, 2026-12-28). It is off at every start and is not saved.
+  - **What is masked:** an IPv4 or IPv6 address; both sides of `user@host`;
+    the host of a URL and the login before it; and, as a whole word, each
+    host and user name a saved connection holds and this computer's own.
+    Never a part of a longer word: `bastions` is not `bastion`. A name
+    every server has (`postgres`, `root`, `admin`, `localhost` …) tells
+    nobody anything and is masked only in `user@host`.
+  - **By what:** `host-1`, `host-2`, `user-1` … A name keeps its stand-in
+    until the app closes, so two connections still read as two and the same
+    host reads the same in its tab, its row and its header.
+  - **Where:** tab titles (the inner strips too), the header band, list rows
+    in every sidebar, dashboard cards, Home's Pinned and Recent, the status
+    bar, the dock's jobs, the palette's rows and toasts.
+  - **What is not:** what a tool draws itself - terminal output, query
+    results, a log, a key tree - and forms, dialogs, tooltips and Settings.
+    A connection *named* after its customer keeps that name: it is not a
+    host or a user.
+  - A mark in the title bar says it is on; a click on it ends it. Nothing
+    but the drawing changes: what is copied, saved or sent is the real text.
 
 ## 8. Updates and distribution
 

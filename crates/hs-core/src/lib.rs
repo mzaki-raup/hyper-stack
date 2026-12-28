@@ -49,6 +49,7 @@ pub mod objstore;
 pub mod open_tabs;
 pub mod paths;
 pub mod portable;
+pub mod presentation;
 pub mod problems;
 pub mod projects;
 pub mod prompts;

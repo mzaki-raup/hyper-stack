@@ -990,6 +990,27 @@ columns and panels are left out of the picture.
 |---|---|
 | ![A maximized Editor tab](docs/screenshots/shell-maximized-tab.png) | ![Snip Work Pane: the tab in front alone](docs/screenshots/shell-snip-work-pane.png) |
 
+**Presentation mode** (Ctrl+Alt+Shift+P) is for sharing the window: host
+names, user names and IP addresses in the tabs, headers, lists, cards,
+palette, toasts and status bar read as `host-1` and `user-1`, the same one
+for the same name, until it is turned off or the app closes. A mark in the
+title bar says it is on. What a terminal, a query result or a log shows is
+not masked.
+
+The **audit log** (Settings → Audit Log, Ctrl+Alt+Shift+A) keeps, on this
+computer, what the app changed on your servers: every write and
+destructive command of every activity with its time, connection,
+environment, target and outcome, and every one that a read-only profile or
+a protected environment refused. A statement is kept with its values
+replaced by `?`, and no record holds a value or a secret. Filter it by
+activity, connection, environment, outcome and time, export it as CSV or
+JSON lines, clear it, and choose how many months to keep (twelve unless
+you change it).
+
+| The audit log | Presentation mode |
+|---|---|
+| ![The audit log: records, filters and one record's detail](docs/screenshots/settings-audit.png) | ![Presentation mode: masked tabs, rows and header](docs/screenshots/shell-presentation.png) |
+
 **Appearance** offers 29 colour schemes, each checked for readable
 contrast: HyperStack Dark and Light, Ayu, Catppuccin (Mocha, Macchiato,
 Latte), Dracula, Everforest, GitHub, Gruvbox, Kanagawa, Material

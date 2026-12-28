@@ -267,7 +267,7 @@ pub fn show(
                             JobStatus::Cancelled => (hs_ui::icons::WARNING, theme.warning),
                         };
                         ui.colored_label(col, icon);
-                        ui.label(&j.title);
+                        ui.label(hs_core::presentation::shown(&j.title));
                         ui.colored_label(theme.text_muted, &j.tool);
                         match &j.progress {
                             Progress::Fraction(f) if j.status == JobStatus::Running => {

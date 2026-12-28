@@ -86,7 +86,10 @@ impl Toasts {
                                 ui.colored_label(colour, icon);
                                 ui.vertical(|ui| {
                                     ui.set_max_width(TOAST_WIDTH - 24.0);
-                                    ui.add(egui::Label::new(&t.text).wrap());
+                                    ui.add(
+                                        egui::Label::new(hs_core::presentation::shown(&t.text))
+                                            .wrap(),
+                                    );
                                 });
                             });
                         });

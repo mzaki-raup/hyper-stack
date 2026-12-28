@@ -62,6 +62,11 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Patch Scripts and Text Editing
 
+- **A script that closes a batch stops at the next `## ` heading.** The one
+  for v0.30.0 ticked boxes from that heading to the end of `TASKS.md`, so 50
+  lines of older batches read as checked or Completed on `main`. Cut the
+  section at the next heading, and read `git diff TASKS.md` before the
+  commit: a `@@` below the batch is the sign.
 - **`git apply --unidiff-zero` places a hunk by its new-side line number.** Staging only some hunks of a `git diff -U0` (one commit per item) put every hunk after a dropped one a few lines off, silently: an added match arm landed one line late. Lower each kept hunk's new start by what the dropped hunks before it added (`scratchpad/stage.py` did this), then read `git diff` of what is left before committing.
 - **A backslash pair in a heredoc reaches the script as one backslash.** A Python patch script passed inline lost half its backslashes on the way (`'\\u{00A9}'` arrived as `'\u{00A9}'`, a Python escape error; a Windows path lost its separators). Write the script to a file with raw strings and run the file.
 - **Inserting an item above a function can split the function from its doc comment.** A patch that put a new struct before `fn builtin(` (CR-0111) landed between the function and the two `///` lines above it: the struct's rustdoc opened with the function's text and the function lost its own. Nothing fails - fmt, clippy and the tests are all green - so anchor an insertion on the blank line before the item's doc comment, not on the `fn` line, and read the diff around every insertion.

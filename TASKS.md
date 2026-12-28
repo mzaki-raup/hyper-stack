@@ -272,7 +272,9 @@ Change Request : CR-0125
 
 ---
 
-## v0.28.0 — In-Progress
+## v0.28.0 — Done 2026-12-29
+
+> **Shipped in:** app v0.190.0, 2026-12-28
 
 > The owner, 2026-12-26: "Shell: drag and drop, global search, installed mode", then "Remain Portable, not need install mode". Fourth of the six batches filed that day. Installed mode has no item; ADR-017's per-user fallback stays as it is.
 
@@ -319,20 +321,20 @@ Change Request : CR-0125
 
 ### FEAT-0222 · Shell: files dropped on the window open where they belong
 
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md · docs/03-architecture.md (`ToolDescriptor.accepts`)
+- **State:** Completed · **Spec:** docs/04-ui-design.md · docs/03-architecture.md (`ToolDescriptor.accepts`)
 - **Branch:** batch/v0.28.0
 - **Scope:** a file or folder dragged from the OS onto the window: onto a tab that accepts local files (an S3 or SFTP listing uploads it there, behind that tool's guards), else it opens in the Editor; a drop target is outlined while the files hover. Nothing handles an OS drop today.
 - [x] Spec first: which tab takes a drop and what it does with it, the hover outline, several files at once, a folder
 - [x] The shell reads egui's hovered and dropped files and gives them to the tab in front when its `Tool::drop_hint` answers, else opens them; S3 and SSH upload, after a question
 - [x] Test: a dropped file routed to the front tab when it accepts local files and to the Editor when it does not; a protected environment refuses the upload
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
-- [ ] App: `--data-dir` on a scratch folder — a file dropped on the Editor, on Home, on an S3 listing and on an SFTP pane
+- [x] App: a file dropped on the Editor, on Home, on an S3 listing and on an SFTP pane — by the owner by hand, 2026-12-29 ("Both work")
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** not `Accept` and `OpenRequest::File`, as first planned: `accepts` is one list per tool, whatever the tab shows, and Search Everywhere sends `File` too, so a file opened could have become a file uploaded. The tests upload to a WebDAV stand-in; SSH's drop has none (it needs a server) and shares the job Paste uses. A scripted drag did not reach the app on 2026-12-28, so the App box waits for the owner's hand
+- **Notes:** not `Accept` and `OpenRequest::File`, as first planned: `accepts` is one list per tool, whatever the tab shows, and Search Everywhere sends `File` too, so a file opened could have become a file uploaded. The tests upload to a WebDAV stand-in; SSH's drop has none (it needs a server) and shares the job Paste uses. A scripted drag did not reach the app on 2026-12-28, so the App check was the owner's
 
 ### FEAT-0223 · Shell: dragging between tools
 
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md · docs/03-architecture.md
+- **State:** Completed · **Spec:** docs/04-ui-design.md · docs/03-architecture.md
 - **Branch:** batch/v0.28.0
 - **Depends on:** FEAT-0222
 - **Scope:** one typed drag payload in `hs_ui` (local file, remote file, text, connection) and the three routes docs/02 names: a file to the Editor, a file to SFTP or S3, a result to an API request's body. A drag over the tab strip brings that tab to the front after a moment, so the drop can land in it.
@@ -340,7 +342,7 @@ Change Request : CR-0125
 - [x] The payload in `hs_core` and its helpers in `hs_ui::drops`; sources: the Editor's project tree, an S3 object, an SFTP file, a Database result's cell or rows; targets by `Tool::drop_hint`
 - [x] Test: each route with egui_kittest (a real pointer drag sets the payload, the target takes it, the other tabs give no hint, so no outline); a resting drag brings a tab forward once
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
-- [ ] App: `--data-dir` on a scratch folder — each of the three routes by hand, and a drag over the tab strip
+- [x] App: each of the three routes by hand, and a drag over the tab strip — by the owner by hand, 2026-12-29 ("Both work")
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** a remote file is opened by the tool that listed it, not sent as an `OpenRequest`: only that tool can read it. A connection is not dragged; docs/02 names no route for one. An SSH file as a source has no test (it needs a server), and the shell's own part - the outline and which tab gets the drop - is only seen in the app. The gate's first run failed on one new test, which ran its query before the session was up; after that test's fix, format, clippy and the app crate's suite were run again, not the whole gate. CI run 949 then failed on the project tree's drag test: it expected `%TEMP%`'s spelling of the folder, not the disk's. Corrected with the owner's yes; the whole gate and the app's tests with both spellings passed on 2026-12-28
 

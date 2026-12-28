@@ -160,7 +160,7 @@ requests, issues and CI status) and M (ELK) are pending.
 - [x] Git: log graph, blame, file history, merge/rebase/cherry-pick/tags, conflict resolution — the Git activity, 2026-10-29/30 (revert pending)
 - [ ] SSH: port-forward manager UI, broadcast input, server monitor widget, saved commands — all but saved commands done in depth phase E (2026-10-30); forwards take a name (FEAT-0098)
 - [x] S3: object metadata/tags/versions, sync with dry run, policy/CORS viewer — depth phase F (2026-10-30)
-- [ ] Shell: cross-tool drag and drop, global search (task batch v0.28.0, filed 2026-12-26). Installed mode (a per-user data folder by choice) is dropped: the app stays portable, with ADR-017's fallback as it is (owner, 2026-12-26)
+- [x] Shell: cross-tool drag and drop, global search — task batch v0.28.0 (FEAT-0222 to FEAT-0224), 2026-12-29. Installed mode (a per-user data folder by choice) is dropped: the app stays portable, with ADR-017's fallback as it is (owner, 2026-12-26)
 - [ ] Delivery: Linux x64 release built on the Windows runner with `cargo-zigbuild`, beta channel from a `beta` branch, mirror `source` setting for managed networks
 - [ ] Devtools: network tools, process/port viewer, snippet manager, `.env` editor, scratchpad, SQL formatter, fake data — network tools, the port viewer, snippets and the `.env` editor in depth phase G (2026-10-30); the scratchpad is its own activity with folders (phase O); SQL formatter and fake data pending
 

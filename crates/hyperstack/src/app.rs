@@ -359,6 +359,11 @@ pub struct HyperStackApp {
     /// built when the palette opens and once a second while it stays
     /// open, not on every frame (BUG-0093).
     palette_list: Option<(PaletteMode, Instant, Vec<PaletteItem>)>,
+    /// What every tool has saved, for Quick Open and Search Everywhere
+    /// (FEAT-0224): the list last read, and the reading the palette's
+    /// opening started.
+    saved: Vec<crate::saved::Saved>,
+    saved_reading: Option<hs_core::runtime::Offload<Vec<crate::saved::Saved>>>,
     toasts: Toasts,
     /// What a background command (a registry sign-in, a `helm repo
     /// add`) said. Filled on a worker and drained into `toasts` at
@@ -571,6 +576,8 @@ impl HyperStackApp {
             palette: PaletteState::default(),
             double_shift: Default::default(),
             palette_list: None,
+            saved: Vec::new(),
+            saved_reading: None,
             toasts: Toasts::default(),
             background_said: Default::default(),
             file_ask: Default::default(),
@@ -1964,6 +1971,11 @@ impl HyperStackApp {
                     }
                 } else if let Some(tool) = other.strip_prefix("open:") {
                     self.open_tool(tool, None);
+                } else if let Some(i) = other.strip_prefix("saved:") {
+                    if let Some(saved) = i.parse().ok().and_then(|i: usize| self.saved.get(i)) {
+                        let (tool, request) = (saved.tool, saved.item.request.clone());
+                        self.open_tool(tool, Some(request));
+                    }
                 } else if let Some(rest) = other.strip_prefix("qo:")
                     && let Some((tab, item)) = rest.split_once(':')
                     && let Ok(tab) = tab.parse::<u64>()
@@ -2042,19 +2054,19 @@ impl HyperStackApp {
         let material = |id: &str| s.settings.read().appearance.material_icons(id);
         match mode {
             // Search Everywhere is the other two lists in one, narrowed
-            // by its tab: All, Files, Actions (FEAT-0182).
+            // by its tab: All, Files, Saved, Actions (FEAT-0182, FEAT-0224).
             PaletteMode::Everywhere => {
                 let tab = self.palette.tab;
-                if tab != 2 {
+                let file = |id: &str| id.starts_with("qo:");
+                let saved = |id: &str| id.starts_with("saved:") || id.starts_with("conn:");
+                if tab != 3 {
                     items.extend(
                         self.palette_items_for(PaletteMode::QuickOpen)
                             .into_iter()
-                            .filter(|i| {
-                                i.id.starts_with("qo:") || (tab == 0 && i.id.starts_with("conn:"))
-                            }),
+                            .filter(|i| (tab != 2 && file(&i.id)) || (tab != 1 && saved(&i.id))),
                     );
                 }
-                if tab != 1 {
+                if tab == 0 || tab == 3 {
                     items.extend(self.palette_items_for(PaletteMode::Commands));
                 }
             }
@@ -2273,6 +2285,18 @@ impl HyperStackApp {
                             colour: tint(&t.factory_id),
                         });
                     }
+                }
+                for (i, saved) in self.saved.iter().enumerate() {
+                    let item = &saved.item;
+                    items.push(PaletteItem {
+                        id: format!("saved:{i}"),
+                        title: item.title.clone(),
+                        subtitle: Some(item.subtitle.clone()),
+                        icon: Some(item.icon.into()),
+                        shortcut: None,
+                        image: material(saved.tool).then(|| hs_ui::fileicons::for_file(item.like)),
+                        colour: tint(saved.tool),
+                    });
                 }
             }
         }
@@ -5600,13 +5624,27 @@ impl eframe::App for HyperStackApp {
             everywhere_tabs: vec![
                 self.services.t("search-everywhere-all"),
                 self.services.t("search-everywhere-files"),
+                self.services.t("search-everywhere-saved"),
                 self.services.t("search-everywhere-actions"),
             ],
             no_results: self.services.t("palette-no-results"),
         };
         if !self.palette.open {
             self.palette_list = None;
+            // Read again at the next opening, so what was deleted since, or
+            // belongs to another workspace, is never offered.
+            self.saved.clear();
+            self.saved_reading = None;
         } else {
+            if self.palette_list.is_none() && self.saved_reading.is_none() {
+                let read = crate::saved::reader(&self.factories, &self.services);
+                self.saved_reading = Some(self.services.runtime.offload(read));
+            }
+            // The list on screen stays until the new one is there.
+            if let Some(read) = self.saved_reading.as_ref().and_then(|r| r.take()) {
+                self.saved = read;
+                self.palette_list = None;
+            }
             let now = Instant::now();
             let built = self.palette_list.as_ref().map(|(mode, at, _)| (*mode, *at));
             if palette_list_is_stale(built, self.palette.mode, now) {

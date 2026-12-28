@@ -314,16 +314,17 @@ Change Request : CR-0125
 
 ### FEAT-0224 · Shell: Search Everywhere finds the saved items of every tool
 
-- **State:** Pending · **Spec:** docs/04-ui-design.md §4
+- **State:** Completed · **Spec:** docs/04-ui-design.md §4
 - **Branch:** batch/v0.28.0
 - **Scope:** Search Everywhere (FEAT-0182) reaches connections, commands and the quick-open items of open tabs only. Each tool registers a provider at start-up that lists its saved items from the workspace - saved queries, API requests, SSH hosts, S3 buckets, Devtools snippets, Scratchpad notes, Logs sources - so they are found with the tool closed; picking one opens it in its tool. Each row wears its kind's mark.
-- [ ] Spec first: the provider's shape (docs/04 already promises "a provider trait"), what each tool lists, how a pick opens, the cost cap
-- [ ] The provider trait and registry in `hs_core`, filled in `bootstrap`; the list built off the UI thread and cached until the workspace changes
-- [ ] Providers for Database, API, SSH, S3, Devtools, Scratchpad and Logs; a tab per kind in the palette where the count warrants one
-- [ ] Test: a saved query and a saved request are found with no tab open and open their tool; a deleted item is gone from the next search; ten thousand items rank within a frame's budget
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — Shift, Shift with every tool closed: a query, a request, a host, a note found and opened
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the provider's shape (docs/04 already promises "a provider trait"), what each tool lists, how a pick opens, the cost cap
+- [x] `ToolFactory::saved_items`, the factories being the registry; the list read off the UI thread each time the overlay opens
+- [x] Database, API, Devtools, Scratchpad and Logs list theirs; SSH hosts and S3 stores are listed as connections; one Saved tab
+- [x] Test: a saved query and a saved request are found with no tab open and open their tool; a deleted item is gone from the next search; ten thousand items rank within a frame's budget
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
+- [x] App: `--data-dir` on a scratch folder — with every tool closed: a query, a request, a note, a snippet and a log source found and opened, a connection found; the four tabs; a deleted note gone — 2026-12-28
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** opened from the title bar's and the Editor's buttons: the script cannot press Shift twice, and FEAT-0182 covers that gesture. No SSH host was saved in the scratch folder, so "a connection found" was Cassandra and MongoDB. S3 buckets are not saved anywhere, so none is listed
 
 ---
 

@@ -33,8 +33,8 @@ use std::borrow::Cow;
 
 use hs_core::Services;
 use hs_core::tool::{
-    Accept, CommandDescriptor, OpenRequest, Speakable, Tool, ToolCategory, ToolContext,
-    ToolDescriptor, ToolFactory,
+    Accept, CommandDescriptor, OpenRequest, SavedItem, SavedReader, Speakable, Tool, ToolCategory,
+    ToolContext, ToolDescriptor, ToolFactory,
 };
 use hs_ui::form;
 use hs_ui::icons::ph;
@@ -197,6 +197,15 @@ pub fn keep_reference(value: &str) -> String {
 
 pub struct DevtoolsFactory;
 
+/// The address of a snippet: this, and its name.
+const SNIPPET_URI: &str = "devtools://snippets/";
+
+/// The utility a `devtools://` address names.
+fn utility_of(uri: &str) -> Option<Utility> {
+    let key = uri.strip_prefix("devtools://")?;
+    Utility::by_key(key.split('/').next().unwrap_or(key))
+}
+
 impl ToolFactory for DevtoolsFactory {
     fn descriptor(&self) -> &ToolDescriptor {
         &DESCRIPTOR
@@ -248,6 +257,30 @@ impl ToolFactory for DevtoolsFactory {
             qr: part(&restore, "qr"),
             delimited: part(&restore, "delimited"),
         })
+    }
+    /// The snippets, by name: a name is given to one only.
+    fn saved_items(&self, s: &Services) -> Option<SavedReader> {
+        let root = s.workspace.read().root().to_path_buf();
+        let kind = s.t("dt-snippets");
+        Some(Box::new(move || {
+            snippets::load(&root)
+                .into_iter()
+                .map(|sn| {
+                    let uri = format!("{SNIPPET_URI}{}", sn.name);
+                    SavedItem {
+                        title: sn.name,
+                        subtitle: if sn.language.is_empty() {
+                            kind.clone()
+                        } else {
+                            format!("{kind} / {}", sn.language)
+                        },
+                        icon: ph::CODE,
+                        like: "snippet.txt",
+                        request: OpenRequest::File { uri, line: None },
+                    }
+                })
+                .collect()
+        }))
     }
 }
 
@@ -652,22 +685,22 @@ impl Tool for DevtoolsTool {
         if self.is_home {
             return None;
         }
-        let key = uri.strip_prefix("devtools://")?;
-        (Utility::by_key(key) == Some(self.utility)).then_some(0)
+        (utility_of(uri) == Some(self.utility)).then_some(0)
     }
 
     /// Text handed over from another tool lands in the current utility's input.
     fn open(&mut self, item: OpenRequest, _cx: &mut ToolContext) -> bool {
         match item {
-            OpenRequest::File { uri, .. } => {
-                match uri.strip_prefix("devtools://").and_then(Utility::by_key) {
-                    Some(u) => {
-                        self.utility = u;
-                        true
+            OpenRequest::File { uri, .. } => match utility_of(&uri) {
+                Some(u) => {
+                    self.utility = u;
+                    if let Some(name) = uri.strip_prefix(SNIPPET_URI) {
+                        self.snippets.show(name);
                     }
-                    None => false,
+                    true
                 }
-            }
+                None => false,
+            },
             OpenRequest::Text { body, .. } => {
                 match self.utility {
                     Utility::Base64 => self.base64.input = body,

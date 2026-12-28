@@ -30,6 +30,9 @@ mod launcher;
 mod logs_tests;
 #[cfg(test)]
 mod nosql_tests;
+mod saved;
+#[cfg(test)]
+mod saved_tests;
 mod saver;
 mod self_test;
 mod settings_ai;

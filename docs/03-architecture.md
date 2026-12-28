@@ -351,6 +351,9 @@ pub trait Tool: Send {
 pub trait ToolFactory: Send + Sync {
     fn descriptor(&self) -> &ToolDescriptor;
     fn create(&self, services: Services, restore: Option<serde_json::Value>) -> Box<dyn Tool>;
+    /// What reads the tool's saved items for Search Everywhere, off the UI
+    /// thread and with no tab open (docs/04 §4, FEAT-0224).
+    fn saved_items(&self, services: &Services) -> Option<SavedReader> { None }
 }
 ```
 

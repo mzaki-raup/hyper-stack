@@ -496,13 +496,27 @@ MongoDB, …) are drawn muted, are not clickable, and say so in their tooltip.
   requests, hosts, buckets, snippets, recent files. Prefix filters: `>`
   commands, `@` connections, `#` saved queries, `:` go to line (editor).
 - **Shift, Shift** (and Ctrl+Alt+A, `palette.everywhere`) — Search
-  Everywhere: the same overlay with **All / Files / Actions** tabs above
-  the field, turned with Tab and Shift+Tab; files and saved connections
-  from quick-open, actions from the command list
+  Everywhere: the same overlay with **All / Files / Saved / Actions** tabs
+  above the field, turned with Tab and Shift+Tab; files, saved items and
+  connections from quick-open, actions from the command list
   (docs/tools/editor.md §18.3, FEAT-0182).
+- **Saved items are found with their tool closed** (FEAT-0224). A tool
+  lists them through `ToolFactory::saved_items`: the factories are the
+  registry, so a tool adds nothing at start-up. Database lists every
+  connection's saved queries, API Client the requests of every collection,
+  Devtools the snippets, Scratchpad the notes, Logs the saved sources. SSH
+  hosts and S3 stores are connections, which the shell lists itself; a
+  bucket is not saved, so it is not listed. Each row has its name, where it
+  is kept, and its kind's mark. A pick opens the item in its tool, in the
+  tab that already shows it where the tool can tell.
+- The workspace is read again each time the overlay opens, off the UI
+  thread, and forgotten when it closes: what was deleted, or belongs to
+  another workspace, is never offered. An open tab lists only what it alone
+  knows (`Tool::quick_open_items`): a project's files.
+- The list is ranked when the query or the list changes, not on every
+  frame, and ten thousand items rank within one frame.
 - Both share one fuzzy ranker (`hs-core::fuzzy`: subsequence match with
-  bonuses for word starts, camel humps and recency) and one renderer, with a
-  provider trait so tools register their own item sources.
+  bonuses for word starts, camel humps and recency) and one renderer.
 
 ### 1.1 Panel order (2026-10-25)
 

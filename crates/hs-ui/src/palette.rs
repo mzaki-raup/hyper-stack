@@ -48,7 +48,12 @@ pub struct PaletteState {
     /// Suppress the outside-click handler on the same frame that opened the
     /// popup (for example, a click on the Quick Open toolbar button).
     opened_this_frame: bool,
+    /// The rows shown, best first, with their matched characters, and the
+    /// hash of the query and list they were ranked for.
+    ranked: Option<(u64, Ranked)>,
 }
+
+type Ranked = std::sync::Arc<Vec<(usize, Vec<usize>)>>;
 
 impl Default for PaletteState {
     fn default() -> Self {
@@ -61,6 +66,7 @@ impl Default for PaletteState {
             area: "hs-palette",
             just_opened: false,
             opened_this_frame: false,
+            ranked: None,
         }
     }
 }
@@ -91,7 +97,7 @@ pub struct PaletteLabels {
     pub placeholder_commands: String,
     pub placeholder_quick_open: String,
     pub placeholder_everywhere: String,
-    /// The tabs of Search Everywhere, in order (All, Files, Actions).
+    /// The tabs of Search Everywhere, in order (All, Files, Saved, Actions).
     pub everywhere_tabs: Vec<String>,
     pub no_results: String,
 }
@@ -108,17 +114,33 @@ pub fn show(
         return None;
     }
     let mut chosen = None;
-    let ranked: Vec<(usize, Vec<usize>)> = {
-        let refs: Vec<(&str, Option<&str>)> = items
-            .iter()
-            .map(|i| (i.title.as_str(), i.subtitle.as_deref()))
-            .collect();
-        hs_core::fuzzy::rank(&state.query, &refs)
-            .into_iter()
-            .take(60)
-            .map(|m| (m.index, m.positions))
-            .collect()
+    // Ranked again only when the query or the list changes: the list can
+    // hold thousands of saved items (FEAT-0224).
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        state.query.hash(&mut h);
+        for i in items {
+            (&i.title, &i.subtitle).hash(&mut h);
+        }
+        h.finish()
     };
+    let ranked = match state.ranked.take() {
+        Some((k, ranked)) if k == key => ranked,
+        _ => {
+            let refs: Vec<(&str, Option<&str>)> = items
+                .iter()
+                .map(|i| (i.title.as_str(), i.subtitle.as_deref()))
+                .collect();
+            let best: Vec<(usize, Vec<usize>)> = hs_core::fuzzy::rank(&state.query, &refs)
+                .into_iter()
+                .take(60)
+                .map(|m| (m.index, m.positions))
+                .collect();
+            std::sync::Arc::new(best)
+        }
+    };
+    state.ranked = Some((key, ranked.clone()));
     if state.selected >= ranked.len() {
         state.selected = ranked.len().saturating_sub(1);
     }

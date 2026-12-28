@@ -36,8 +36,8 @@ use std::sync::Arc;
 use hs_core::Services;
 use hs_core::events::Event;
 use hs_core::tool::{
-    Accept, Action, CommandDescriptor, DragItem, OpenRequest, Printable, QuickOpenItem, Speakable,
-    ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
+    Accept, Action, CommandDescriptor, DragItem, OpenRequest, Printable, SavedItem, SavedReader,
+    Speakable, ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
 };
 use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
@@ -76,6 +76,31 @@ impl ToolFactory for ApiFactory {
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
         Box::new(ApiTool::new(services, state))
+    }
+    /// The requests of every collection.
+    fn saved_items(&self, s: &Services) -> Option<SavedReader> {
+        let dir = s.workspace.read().root().join("api").join("collections");
+        Some(Box::new(move || {
+            let mut out = Vec::new();
+            for c in Collection::load_all(&dir) {
+                for (path, r) in c.requests() {
+                    out.push(SavedItem {
+                        title: format!("{} {}", r.method, r.name),
+                        subtitle: std::iter::once(c.name.clone())
+                            .chain(path)
+                            .collect::<Vec<_>>()
+                            .join(" / "),
+                        icon: ph::PAPER_PLANE_TILT,
+                        like: "request.http",
+                        request: OpenRequest::File {
+                            uri: format!("api://{}/{}", c.id, r.id),
+                            line: None,
+                        },
+                    });
+                }
+            }
+            out
+        }))
     }
 }
 
@@ -1714,24 +1739,6 @@ impl Tool for ApiTool {
             }
             _ => false,
         }
-    }
-
-    fn quick_open_items(&self) -> Vec<QuickOpenItem> {
-        self.collections
-            .iter()
-            .flat_map(|c| {
-                c.requests()
-                    .into_iter()
-                    .map(move |(path, r)| QuickOpenItem {
-                        id: format!("api://{}/{}", c.id, r.id),
-                        title: format!("{} {}", r.method, r.name),
-                        subtitle: std::iter::once(c.name.clone())
-                            .chain(path)
-                            .collect::<Vec<_>>()
-                            .join(" / "),
-                    })
-            })
-            .collect()
     }
 
     /// The request, collection or library this tab shows, so deleting it

@@ -157,7 +157,7 @@ the fixtures behind them.
 | ![Command palette](docs/screenshots/command-palette.png) | ![Multi-row tab strip](docs/screenshots/tabs-multi-row.png) |
 | **Command palette** (Ctrl+Shift+P) — every action, fuzzy-matched, with its shortcut. **Ctrl+Tab** / **Ctrl+Shift+Tab** turn the tabs of the activity in front (the pages, in the Browser) and **Alt+PageDown** / **Alt+PageUp** walk the activities on the rail; all rebindable | **Multi-row tab strip** — tabs wrap onto more rows instead of scrolling; here eighteen Devtools tabs on three rows |
 | ![Search Everywhere](docs/screenshots/search-everywhere.png) | |
-| **Search Everywhere** (Shift, Shift or Ctrl+Alt+A) — files and actions in one list from any activity, with All, Files and Actions tabs that Tab turns; Settings → General turns the double Shift off | |
+| **Search Everywhere** (Shift, Shift or Ctrl+Alt+A) — files, saved items and actions in one list from any activity, with All, Files, Saved and Actions tabs that Tab turns. Saved queries, API requests, notes, snippets and log sources are found with their tools closed; Settings → General turns the double Shift off | |
 | ![Bottom dock](docs/screenshots/dock.png) | ![Loading in the status bar](docs/screenshots/status-loading.png) |
 | **Bottom dock** (Ctrl+J) — Output, Jobs and Problems | **Loading in the status bar** — while a job runs the bar names it, with its percentage when the job reports one and how many more are running; here a Hop project of 20,000 files being read. A call that holds the window for 100 ms or more is written to the log by name (`stall`), so a freeze can be traced to the activity that caused it |
 | ![Workspace menu](docs/screenshots/workspace-menu.png) | ![New workspace](docs/screenshots/workspace-new.png) |

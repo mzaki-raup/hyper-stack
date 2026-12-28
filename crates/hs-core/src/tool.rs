@@ -693,7 +693,9 @@ pub trait Tool: Send {
         1
     }
 
-    /// Items for the quick-open palette (project files, saved queries, …).
+    /// What only the open tab knows, for the quick-open palette: a
+    /// project's files. What a tool saves in the workspace is listed by
+    /// [`ToolFactory::saved_items`], whether a tab is open or not.
     fn quick_open_items(&self) -> Vec<QuickOpenItem> {
         Vec::new()
     }
@@ -734,4 +736,28 @@ pub trait Tool: Send {
 pub trait ToolFactory: Send + Sync {
     fn descriptor(&self) -> &ToolDescriptor;
     fn create(&self, services: &Services, restore: Option<serde_json::Value>) -> Box<dyn Tool>;
+
+    /// What reads this tool's saved items for Search Everywhere, so they
+    /// are found with the tool closed (docs/04 §4, FEAT-0224). `None`, the
+    /// default: it saves nothing of its own - a connection is listed by the
+    /// shell. The work it returns reads files and runs off the UI thread;
+    /// this call only takes what it needs from `services`.
+    fn saved_items(&self, _services: &Services) -> Option<SavedReader> {
+        None
+    }
+}
+
+/// Reads a tool's saved items from the workspace.
+pub type SavedReader = Box<dyn FnOnce() -> Vec<SavedItem> + Send>;
+
+/// One saved thing of a tool, as Search Everywhere lists and opens it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedItem {
+    pub title: String,
+    pub subtitle: String,
+    /// Its glyph, and a file name of its kind for the Material picture.
+    pub icon: &'static str,
+    pub like: &'static str,
+    /// What the tool is asked to open.
+    pub request: OpenRequest,
 }

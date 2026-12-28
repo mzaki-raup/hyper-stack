@@ -1041,10 +1041,10 @@ actions the editor does not have yet (hierarchies, intentions).
   so Shift+A, Shift+click and a held Shift never open the list.
   Settings → General → *Open Search Everywhere With Shift, Shift* turns
   the gesture off; the key and the command stay.
-- Three tabs above the field - **All**, **Files**, **Actions** - turned
-  with Tab and Shift+Tab or a click. Files are the files of every open
-  project (what Quick Open lists) and, on All, the saved connections;
-  Actions are the command palette's rows, with their keys. Ranking and
+- Four tabs above the field - **All**, **Files**, **Saved**, **Actions** -
+  turned with Tab and Shift+Tab or a click. Files are the files of every
+  open project (what Quick Open lists); Saved is what every tool keeps in
+  the workspace, and the connections (docs/04 §4, FEAT-0224); Actions are the command palette's rows, with their keys. Ranking and
   the row layout are the palette's.
 - Not there yet: Classes, Symbols and Text tabs. They need a symbol
   index or `workspace/symbol`, which the client does not ask for.

@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use hs_core::Services;
 use hs_core::tool::{
-    Accept, Action, CommandDescriptor, OpenRequest, ToastLevel, Tool, ToolCategory, ToolContext,
-    ToolDescriptor, ToolFactory,
+    Accept, Action, CommandDescriptor, OpenRequest, SavedItem, SavedReader, ToastLevel, Tool,
+    ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
 };
 use hs_ui::form;
 use hs_ui::icons::ph;
@@ -59,6 +59,25 @@ impl ToolFactory for LogsFactory {
             t.start(services);
         }
         Box::new(t)
+    }
+    /// The saved sources; one opens as its sidebar row opens it.
+    fn saved_items(&self, s: &Services) -> Option<SavedReader> {
+        let dir = s.workspace.read().root().join("logs");
+        let tool = s.t(DESCRIPTOR.title_key);
+        Some(Box::new(move || {
+            SavedSource::load_all(&dir)
+                .iter()
+                .filter_map(|src| {
+                    Some(SavedItem {
+                        title: src.name.clone(),
+                        subtitle: tool.clone(),
+                        icon: saved_icon(src),
+                        like: "source.log",
+                        request: source_request(src)?,
+                    })
+                })
+                .collect()
+        }))
     }
 }
 
@@ -2232,7 +2251,11 @@ fn host_icon(host: crate::services::Host) -> &'static str {
 /// the sidebar sends it. Sent as a file, `logs://http/http://...` was
 /// read as a path and failed with "os error 123" (BUG-0117).
 fn saved_request(saved: &[SavedSource], uri: &str) -> Option<OpenRequest> {
-    let src = saved.iter().find(|s| s.spec.uri() == uri)?;
+    source_request(saved.iter().find(|s| s.spec.uri() == uri)?)
+}
+
+/// What opens a saved source, whole.
+fn source_request(src: &SavedSource) -> Option<OpenRequest> {
     Some(OpenRequest::Text {
         mime: SPEC_MIME.into(),
         body: serde_json::to_string(src).ok()?,

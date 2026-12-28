@@ -37,8 +37,8 @@ use std::time::Duration;
 use hs_core::Services;
 use hs_core::events::Event;
 use hs_core::tool::{
-    Accept, Action, CloseDecision, CommandDescriptor, GRAPHICS_MIME, OpenRequest, QuickOpenItem,
-    ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
+    Accept, Action, CloseDecision, CommandDescriptor, DragItem, GRAPHICS_MIME, OpenRequest,
+    QuickOpenItem, ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
 };
 use hs_editor::buffer::EditKind;
 use hs_editor::view::EditorTheme;
@@ -55,7 +55,7 @@ use tokio::sync::mpsc;
 use crate::driver::{ConnectConfig, Engine, ObjectKind, Scope, Value};
 use crate::edit::Edits;
 use crate::export::Format;
-use crate::grid::{GridMenu, GridState};
+use crate::grid::{GridDrag, GridMenu, GridState};
 use crate::profile::{DbFields, ProfileError};
 use crate::runner::{Cmd, Load, ResultSet, RunStmt, Shared, Status};
 use crate::sql::Class;
@@ -2127,6 +2127,7 @@ impl DbTool {
         let mut menu = None;
         let mut open_cell = None;
         let mut edit_cell = None;
+        let mut dragged = None;
         let shown;
         let total;
         {
@@ -2152,7 +2153,11 @@ impl DbTool {
                 menu = resp.menu;
                 open_cell = resp.open_cell;
                 edit_cell = resp.edit_cell;
+                dragged = resp.dragged;
             });
+        }
+        if let Some((label, item)) = dragged.and_then(|d| self.drag_item(i, d, s)) {
+            hs_ui::drops::start(ui.ctx(), label, item);
         }
         if let Some((row, col)) = open_cell {
             // A double-click on an editable result opens the cell for
@@ -2274,6 +2279,49 @@ impl DbTool {
         let rows: Vec<&driver::Row> = order.iter().map(|&k| &r.rows[k]).collect();
         let table = export::source_table(&r.sql, self.engine).unwrap_or_else(|| "exported".into());
         export::render(f, &r.columns, &rows, self.engine, &table)
+    }
+
+    /// What a drag out of result `i` carries, and its name: a cell's
+    /// value, a row as a JSON object, or the rows shown as a JSON list.
+    fn drag_item(&self, i: usize, what: GridDrag, s: &Services) -> Option<(String, DragItem)> {
+        if what == GridDrag::All {
+            let body = self.render_result(i, Format::Json);
+            return Some((s.t("db-drag-rows"), DragItem::Text { body, json: true }));
+        }
+        let sh = self.shared.lock();
+        let r = sh.results.get(i)?;
+        match what {
+            GridDrag::Cell(row, col) => {
+                let body = match r.rows.get(row)?.get(col)? {
+                    Value::Null => String::new(),
+                    v => v.display(),
+                };
+                let json = body.trim_start().starts_with(['{', '['])
+                    && serde_json::from_str::<serde_json::Value>(&body).is_ok();
+                let label = r.columns.get(col)?.name.clone();
+                Some((label, DragItem::Text { body, json }))
+            }
+            GridDrag::Row(row) => {
+                let list = export::render(
+                    Format::Json,
+                    &r.columns,
+                    &[r.rows.get(row)?],
+                    self.engine,
+                    "",
+                );
+                // One row is an object, not a list of one.
+                let body = list
+                    .trim()
+                    .strip_prefix('[')
+                    .and_then(|x| x.strip_suffix(']'))
+                    .map(|x| x.trim().to_string())?;
+                let label = s
+                    .i18n
+                    .t_args("db-drag-row", &[("n", &(row + 1).to_string())]);
+                Some((label, DragItem::Text { body, json: true }))
+            }
+            GridDrag::All => None,
+        }
     }
 
     fn open_cell(&mut self, i: usize, row: usize, col: usize, s: &Services) {

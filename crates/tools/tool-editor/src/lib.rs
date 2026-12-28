@@ -17,8 +17,8 @@ use std::time::{Duration, Instant, SystemTime};
 use hs_core::Services;
 use hs_core::events::Event;
 use hs_core::tool::{
-    Accept, CommandDescriptor, OpenRequest, QuickOpenItem, ToastLevel, Tool, ToolCategory,
-    ToolContext, ToolDescriptor, ToolFactory,
+    Accept, CommandDescriptor, DragItem, OpenRequest, QuickOpenItem, ToastLevel, Tool,
+    ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
 };
 use hs_editor::buffer::{Edit, EditKind, Encoding, Eol};
 use hs_editor::view::{EditorTheme, EditorView};
@@ -3993,6 +3993,9 @@ impl EditorTool {
         }
         self.git.decorate(&mut self.nodes, &theme);
         self.decorate_tree(&theme);
+        // A file or folder dragged to an S3 listing or an SSH host's
+        // folder uploads there (FEAT-0223).
+        self.tree.draggable = true;
         let resp = egui::ScrollArea::both()
             .id_salt(self.id.with("tree"))
             .auto_shrink([false, false])
@@ -4000,6 +4003,13 @@ impl EditorTool {
                 hs_ui::tree::show(ui, &theme, &mut self.tree, &self.nodes)
             })
             .inner;
+        if let Some(path) = resp.dragged.map(PathBuf::from) {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            hs_ui::drops::start(ui.ctx(), name, DragItem::Files(vec![path]));
+        }
         for id in resp.load {
             let dir = PathBuf::from(&id);
             set_children(&mut self.nodes, &id, load_children(&dir, self.material));
@@ -5353,6 +5363,12 @@ impl Tool for EditorTool {
             ..Default::default()
         };
         serde_json::to_value(&st).unwrap_or_default()
+    }
+
+    /// A remote file: the tool it is dragged from opens it here, so a save
+    /// goes back to where it came from.
+    fn drop_hint(&self, item: &DragItem, services: &Services) -> Option<String> {
+        matches!(item, DragItem::Remote { .. }).then(|| services.t("drop-editor-hint"))
     }
 
     fn open(&mut self, item: OpenRequest, cx: &mut ToolContext) -> bool {

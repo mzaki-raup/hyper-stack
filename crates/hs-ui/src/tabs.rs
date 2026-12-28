@@ -690,6 +690,10 @@ impl TabStrip<'_> {
     ) {
         let id = ui.id().with(("tab", tab.id()));
         let r = ui.interact(rect, id, Sense::click_and_drag());
+        // Something dragged from another tool rests on it (FEAT-0223).
+        if crate::drops::spring(ui.ctx(), id, rect) {
+            resp.activated = Some(tab.id());
+        }
         r.widget_info(|| {
             egui::WidgetInfo::selected(
                 egui::WidgetType::Button,

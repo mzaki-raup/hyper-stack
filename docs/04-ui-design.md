@@ -1775,6 +1775,38 @@ anywhere on the window.
 - **Nothing takes a drop behind a dialog**, the palette, or a native file
   dialog. A page in the Browser is a window of its own and takes its own
   drops, as a page's upload field needs.
-- `drop_files` is a call of its own and never `OpenRequest::File`: Search
+- `take_drop` is a call of its own and never `OpenRequest::File`: Search
   Everywhere and the command line send that, and a file opened must never
   become a file uploaded.
+
+## Addendum (2026-12-28): dragging between tools (FEAT-0223)
+
+An item can be dragged out of one tool's tab and let go on another's.
+
+| Dragged from | Carries (`DragItem`) | Goes to |
+|---|---|---|
+| a file or folder of the Editor's project tree | `Files` | an S3 listing or an SSH host's folder: uploads, as a drop from the file manager does, question and guards included |
+| an S3 object or a file of an SSH host's listing | `Remote` | an Editor tab: opens for editing, as the tool's own Edit does, so a save goes back |
+| a Database result: a cell, a row by its number, every row shown by the `#` | `Text` | an API request's body: a cell as its value, a row as a JSON object, the rows as a JSON list |
+
+- **Reaching the other tab.** The strip shows one activity's tabs, so a
+  drag rests on the rail to open an activity and on a tab to bring it
+  forward; both come forward after 0.6 s. An inner row of tabs (a query,
+  an open file) does the same.
+- **The outline** appears on the work pane only when the tab in front takes
+  the item, with the same card as a dropped file ("Drop to use as the
+  request body"). The item's name follows the pointer all the way.
+- **Where it does nothing:** on the tab it came from, on a dashboard, on a
+  tab that does not take it, behind a dialog, and outside the work pane.
+  Escape ends the drag.
+- **A request that has a body asks** before it is replaced. A GraphQL
+  request and a WebSocket take none: the first one's body is its query, the
+  second has none.
+- **A remote file is fetched by the tool that listed it** (`drag_open`):
+  only that tool can read it, and it is the one that uploads the save. Its
+  tab is behind the Editor by then, so `Tool::background` hands the fetched
+  file over; what a hidden S3 or SSH tab has to say now shows at once too,
+  not when the tab is next looked at.
+- A tool never names another: it says what it carries and what it takes,
+  and the shell joins the two. A remote file is not dragged to another
+  remote place; the transfer queue does that (docs/tools/s3.md).

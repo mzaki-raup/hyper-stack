@@ -25,8 +25,8 @@ use hs_core::objstore::s3::{Bucket, Head, Object, ObjectVersion, S3Client, Versi
 use hs_core::objstore::store::{Backend, Caps, ObjectStore};
 use hs_core::objstore::webdav::WebdavClient;
 use hs_core::tool::{
-    Accept, Action, CommandDescriptor, OpenRequest, ToastLevel, Tool, ToolCategory, ToolContext,
-    ToolDescriptor, ToolFactory,
+    Accept, Action, CommandDescriptor, DragItem, OpenRequest, ToastLevel, Tool, ToolCategory,
+    ToolContext, ToolDescriptor, ToolFactory,
 };
 use hs_ui::form;
 use hs_ui::icons::ph;
@@ -1227,6 +1227,29 @@ impl S3Tool {
                 Ok(String::new())
             },
         );
+    }
+
+    /// What the jobs said, and the files they fetched for the Editor.
+    fn hand_over(&self, cx: &mut ToolContext) {
+        let (toasts, open) = {
+            let mut sh = self.shared.lock();
+            (
+                std::mem::take(&mut sh.toasts),
+                std::mem::take(&mut sh.open_in_editor),
+            )
+        };
+        for (level, text) in toasts {
+            cx.toast(level, text);
+        }
+        for local in open {
+            cx.open(
+                "editor",
+                Some(OpenRequest::File {
+                    uri: local.to_string_lossy().to_string(),
+                    line: None,
+                }),
+            );
+        }
     }
 
     fn put_back(&mut self, services: &Services, local: PathBuf, bucket: String, key: String) {
@@ -2834,6 +2857,7 @@ impl S3Tool {
         let copy_label = s.t("table-copy-row");
         let footer_h = 30.0 + form::PANE_GAP;
         let table_h = (ui.available_height() - footer_h).max(80.0);
+        self.table.draggable = true;
         let r = ui
             .allocate_ui(egui::vec2(ui.available_width(), table_h), |ui| {
                 DataTable {
@@ -2850,6 +2874,11 @@ impl S3Tool {
                 .show(ui, &mut self.table)
             })
             .inner;
+        if let Some(Row::Object(o)) = r.dragged.and_then(|i| listing.rows.get(i)) {
+            let name = o.key.rsplit('/').next().unwrap_or(&o.key);
+            let id = o.key.clone();
+            hs_ui::drops::start(ui.ctx(), name, DragItem::Remote { id });
+        }
         if let Some(i) = r.double_clicked {
             match listing.rows.get(i).cloned() {
                 Some(Row::Folder(p)) => self.navigate(s, p),
@@ -3232,26 +3261,8 @@ impl Tool for S3Tool {
         if self.waiting_for_vault && !s.secrets.is_locked() {
             self.connect(s);
         }
-        let (toasts, open, refresh) = {
-            let mut sh = self.shared.lock();
-            (
-                std::mem::take(&mut sh.toasts),
-                std::mem::take(&mut sh.open_in_editor),
-                std::mem::take(&mut sh.refresh),
-            )
-        };
-        for (level, text) in toasts {
-            cx.toast(level, text);
-        }
-        for local in open {
-            cx.open(
-                "editor",
-                Some(OpenRequest::File {
-                    uri: local.to_string_lossy().to_string(),
-                    line: None,
-                }),
-            );
-        }
+        self.hand_over(cx);
+        let refresh = std::mem::take(&mut self.shared.lock().refresh);
         if refresh {
             self.folders.forget();
             self.load_objects(s, None);
@@ -3481,7 +3492,10 @@ impl Tool for S3Tool {
         self.state.conn_id.as_ref().map(|id| format!("s3://{id}"))
     }
 
-    fn drop_hint(&self, services: &Services) -> Option<String> {
+    fn drop_hint(&self, item: &DragItem, services: &Services) -> Option<String> {
+        if !matches!(item, DragItem::Files(_)) {
+            return None;
+        }
         self.drop_place().map(|(_, _, place)| {
             services
                 .i18n
@@ -3489,13 +3503,30 @@ impl Tool for S3Tool {
         })
     }
 
-    fn drop_files(&mut self, paths: Vec<PathBuf>, cx: &mut ToolContext) {
+    fn take_drop(&mut self, item: DragItem, cx: &mut ToolContext) {
+        let DragItem::Files(paths) = item else {
+            return;
+        };
         if self.refuse_write(cx.services) {
             return;
         }
         if let Some((bucket, prefix, place)) = self.drop_place() {
             self.drop_ask.ask((bucket, prefix), place, paths);
         }
+    }
+
+    fn drag_open(&mut self, id: &str, cx: &mut ToolContext) {
+        let found = match &self.shared.lock().objects {
+            Load::Ready((objects, ..)) => objects.iter().find(|o| o.key == id).cloned(),
+            _ => None,
+        };
+        if let Some(o) = found {
+            self.open_in_editor(cx.services, o);
+        }
+    }
+
+    fn background(&mut self, cx: &mut ToolContext) {
+        self.hand_over(cx);
     }
 
     fn open(&mut self, item: OpenRequest, cx: &mut ToolContext) -> bool {

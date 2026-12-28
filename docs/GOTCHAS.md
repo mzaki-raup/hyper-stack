@@ -954,6 +954,8 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Headless and GUI Testing
 
+- **`current_connection()` does not mean connected.** A Database tab answers it from its saved state, before the session is up, and `db.run_script` sent then does nothing, as Run is disabled. A test that waited for it passed alone and failed in a full run ("no result"). Wait for an enabled Run Script button, and check `is_disabled()`: a disabled button is found by its label too. To prove such a wait, delay `driver::connect` in `runner.rs` by 700 ms for one run: the old wait fails every time (2026-12-28, FEAT-0223).
+
 - **`wait_for` one thing, then count many, is a race.** An egui_kittest test that waits until a text is on screen once and then asserts how many places show it passes on a quiet machine and fails on a busy runner, when each place is its own read landing on its own time: `a_cluster_that_does_not_answer_is_an_error_state_with_a_way_back` saw 1, 2 and 3 of its 4 sentences in three CI runs, and kept v0.173.1 off GitHub. Step until the count you assert is reached (with a deadline), then assert it (BUG-0121, 2026-12-10).
 
 - **A counter cannot be seeded twice.** `UPDATE … SET views = views + n` adds again on every run, so an "idempotent" seed doubles the figures; the bench seed runs its counter file only while `shop.page_views` is empty. Ordinary rows are fine because every key is fixed - which also means `now()` and `uuid()` have no place in a seed: the `timeuuid` clustering values are written out (FEAT-0172, 2026-12-03).

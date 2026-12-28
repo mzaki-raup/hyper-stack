@@ -392,3 +392,6 @@ field - the SFTP path, a tunnel form - already has the keyboard
 Files and folders dropped on the window while a connected host's tab is in
 front upload into the remote folder on screen, after a question that names
 them and the place, as one job (docs/04). A protected host refuses them.
+
+A file of the listing dragged onto an Editor tab opens there, as a
+double-click opens it, and a save goes back to the host (FEAT-0223).

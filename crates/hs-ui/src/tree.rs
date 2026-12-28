@@ -98,10 +98,14 @@ impl TreeNode {
 pub struct TreeState {
     pub expanded: HashSet<String>,
     pub selected: Option<String>,
+    /// Rows can be dragged to another tool; set by the owner of the tree.
+    pub draggable: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct TreeResponse {
+    /// The row a drag started on, when `TreeState::draggable`.
+    pub dragged: Option<String>,
     pub clicked: Option<String>,
     pub double_clicked: Option<String>,
     pub secondary: Option<String>,
@@ -209,7 +213,15 @@ fn show_node(
     depth: usize,
     resp: &mut TreeResponse,
 ) {
-    let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
+    let sense = if state.draggable {
+        Sense::click_and_drag()
+    } else {
+        Sense::click()
+    };
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), sense);
+    if r.drag_started() {
+        resp.dragged = Some(node.id.clone());
+    }
     let selected = state.selected.as_deref() == Some(node.id.as_str());
     let expanded = state.expanded.contains(&node.id);
     let x0 = paint_row_start(

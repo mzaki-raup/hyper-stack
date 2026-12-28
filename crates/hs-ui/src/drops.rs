@@ -1,10 +1,14 @@
-//! Files dropped on the window from the system's file manager: the outline
-//! while they hover, and the question an upload asks first (docs/04,
-//! FEAT-0222).
+//! Dropping: files from the system's file manager (docs/04, FEAT-0222)
+//! and items dragged from one tool to another (FEAT-0223). The outline
+//! while something hovers, the question an upload asks first, and the
+//! payload a drag inside the window carries.
 
 use std::path::{Path, PathBuf};
 
+use std::sync::Arc;
+
 use hs_core::i18n::I18n;
+use hs_core::tool::DragItem;
 
 use crate::dialog::DialogResult;
 use crate::icons::ph;
@@ -12,6 +16,102 @@ use crate::theme::Theme;
 
 /// How many names the question spells out before it counts the rest.
 const NAMES_SHOWN: usize = 3;
+
+/// How long a drag rests on a tab before the tab comes to the front.
+const SPRING_SECONDS: f64 = 0.6;
+/// The tab a drag rests on and since when, in egui's memory.
+const SPRING_KEY: &str = "hs-drag-spring";
+
+/// What a drag inside the window carries, and the name shown beside the
+/// pointer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dragged {
+    pub label: String,
+    pub item: DragItem,
+}
+
+/// Start dragging `item`: called on the frame its row or cell reports the
+/// drag. egui drops the payload when the button is let go or Escape is
+/// pressed.
+pub fn start(ctx: &egui::Context, label: impl Into<String>, item: DragItem) {
+    // The last drag may have ended while it rested on a tab.
+    ctx.data_mut(|d| d.remove::<(egui::Id, f64)>(egui::Id::new(SPRING_KEY)));
+    egui::DragAndDrop::set_payload(
+        ctx,
+        Dragged {
+            label: label.into(),
+            item,
+        },
+    );
+}
+
+/// What is being dragged from one tool to another now.
+pub fn dragged(ctx: &egui::Context) -> Option<Arc<Dragged>> {
+    egui::DragAndDrop::payload::<Dragged>(ctx)
+}
+
+/// The dragged item's name beside the pointer.
+pub fn ghost(ctx: &egui::Context, theme: &Theme, label: &str) {
+    let Some(at) = ctx.pointer_latest_pos() else {
+        return;
+    };
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::new("hs-drag-ghost"),
+    ));
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        label.lines().next().unwrap_or_default().to_string(),
+        egui::FontId::proportional(13.0),
+        theme.text,
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(260.0);
+    let galley = painter.layout_job(job);
+    let rect = egui::Rect::from_min_size(
+        at + egui::vec2(14.0, 10.0),
+        galley.size() + egui::vec2(16.0, 10.0),
+    );
+    painter.rect(
+        rect,
+        4.0,
+        theme.surface,
+        egui::Stroke::new(1.0, theme.border),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.min + egui::vec2(8.0, 5.0), galley, theme.text);
+}
+
+/// Whether a drag has rested on `rect` (a tab, an activity) long enough to
+/// bring it to the front, so the drop can land in it. True once per rest.
+pub fn spring(ctx: &egui::Context, id: egui::Id, rect: egui::Rect) -> bool {
+    let key = egui::Id::new(SPRING_KEY);
+    if dragged(ctx).is_none() {
+        return false;
+    }
+    let over = ctx.pointer_latest_pos().is_some_and(|p| rect.contains(p));
+    let now = ctx.input(|i| i.time);
+    let resting: Option<(egui::Id, f64)> = ctx.data(|d| d.get_temp(key));
+    match resting {
+        Some((on, _)) if on == id && !over => {
+            ctx.data_mut(|d| d.remove::<(egui::Id, f64)>(key));
+            false
+        }
+        Some((on, since)) if on == id => {
+            let due = now - since >= SPRING_SECONDS;
+            if due {
+                ctx.data_mut(|d| d.insert_temp(key, (id, f64::INFINITY)));
+            } else if since.is_finite() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+            due
+        }
+        _ if over => {
+            ctx.data_mut(|d| d.insert_temp(key, (id, now)));
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            false
+        }
+        _ => false,
+    }
+}
 
 /// The outline over `rect` while files hover, with what letting go does.
 pub fn outline(ctx: &egui::Context, theme: &Theme, rect: egui::Rect, text: &str) {
@@ -133,5 +233,52 @@ mod tests {
         assert_eq!(names(&paths(1)), "1.txt");
         assert_eq!(names(&paths(3)), "1.txt, 2.txt, 3.txt");
         assert_eq!(names(&paths(5)), "1.txt, 2.txt, 3.txt (+2)");
+    }
+}
+
+#[cfg(test)]
+mod spring_tests {
+    use super::*;
+
+    /// A pointer resting on a 100 x 30 tab, a frame every 0.1 s.
+    fn frame(ctx: &egui::Context, time: f64, at: egui::Pos2, begin: bool) -> bool {
+        let tab = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 30.0));
+        let input = egui::RawInput {
+            time: Some(time),
+            events: vec![egui::Event::PointerMoved(at)],
+            ..Default::default()
+        };
+        let mut due = false;
+        let _ = ctx.run_ui(input, |ui| {
+            if begin {
+                let item = DragItem::Files(Vec::new());
+                start(ui.ctx(), "a", item);
+            }
+            due = spring(ui.ctx(), egui::Id::new("tab"), tab);
+        });
+        due
+    }
+
+    fn rest(ctx: &egui::Context, from: f64, at: egui::Pos2) -> Vec<bool> {
+        (0..10)
+            .map(|i| frame(ctx, from + f64::from(i) * 0.1, at, i == 0))
+            .collect()
+    }
+
+    #[test]
+    fn a_resting_drag_brings_a_tab_forward_once() {
+        let on = egui::pos2(50.0, 15.0);
+        let ctx = egui::Context::default();
+        let due = rest(&ctx, 0.0, on);
+        assert_eq!(due.iter().filter(|d| **d).count(), 1);
+        assert!(!due[..6].contains(&true), "it waits first: {due:?}");
+        // The next drag waits as long, though the last ended on the tab.
+        let again = rest(&ctx, 50.0, on);
+        assert!(!again[..6].contains(&true), "{again:?}");
+        assert!(again.contains(&true));
+        // Beside the tab, or with nothing dragged, it stays.
+        assert!(!rest(&ctx, 90.0, egui::pos2(300.0, 15.0)).contains(&true));
+        let idle = egui::Context::default();
+        assert!(!(0..10).any(|i| frame(&idle, f64::from(i) * 0.1, on, false)));
     }
 }

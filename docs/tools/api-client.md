@@ -835,3 +835,9 @@ since BUG-0130 it is one copy and one search of the text, within a frame
 for most queries - docs/tools/editor.md.) Very far
 along one line (past about two million columns) positions are coarser
 than a pixel, so the cursor can sit a few pixels off its character.
+
+## Addendum (2026-12-28): a dropped body (FEAT-0223)
+
+A Database result let go on a request becomes its body, as JSON or as
+text, and the Body tab opens. A request that has a body asks first. A
+GraphQL request and a WebSocket do not take one (docs/04).

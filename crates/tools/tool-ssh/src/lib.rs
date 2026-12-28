@@ -16,7 +16,7 @@ use std::sync::Arc;
 use hs_core::Services;
 use hs_core::events::Event;
 use hs_core::tool::{
-    Accept, CommandDescriptor, OpenRequest, ToastLevel, Tool, ToolCategory, ToolContext,
+    Accept, CommandDescriptor, DragItem, OpenRequest, ToastLevel, Tool, ToolCategory, ToolContext,
     ToolDescriptor, ToolFactory,
 };
 use hs_core::tunnels::{ForwardSpec, TunnelError, TunnelInfo, TunnelState};
@@ -117,6 +117,24 @@ struct Remote {
     error: Option<String>,
     /// Bumped on every listing so stale results are ignored.
     generation: u64,
+}
+
+impl Shared {
+    /// What the jobs said, and the files they fetched for the Editor.
+    fn hand_over(&mut self, cx: &mut ToolContext) {
+        for (level, text) in self.toasts.drain(..) {
+            cx.toast(level, text);
+        }
+        for local in self.open_in_editor.drain(..) {
+            cx.open(
+                "editor",
+                Some(OpenRequest::File {
+                    uri: local.to_string_lossy().to_string(),
+                    line: None,
+                }),
+            );
+        }
+    }
 }
 
 /// Everything the async side writes and the UI reads.
@@ -1380,11 +1398,21 @@ impl SshTool {
             row_icons: material.then_some(icons.as_slice()),
             empty_hint: Some(&empty_label),
         };
+        self.table.draggable = true;
         let resp = table.show(ui, &mut self.table);
         // Map table row (shown index) back to the entry index.
         let to_entry = |i: usize| shown.get(i).map(|(idx, _)| *idx);
         if let Some(i) = resp.clicked {
             self.table.selected = to_entry(i);
+        }
+        if let Some(e) = resp
+            .dragged
+            .and_then(|i| shown.get(i))
+            .map(|(_, e)| e)
+            .filter(|e| !e.is_dir)
+        {
+            let id = Self::join(&path, &e.name);
+            hs_ui::drops::start(ui.ctx(), &e.name, DragItem::Remote { id });
         }
         if let Some(i) = resp.double_clicked
             && let Some(e) = to_entry(i).and_then(|idx| entries.get(idx).cloned())
@@ -3108,18 +3136,7 @@ impl Tool for SshTool {
                     }
                 }
             }
-            for (level, text) in sh.toasts.drain(..) {
-                cx.toast(level, text);
-            }
-            for local in sh.open_in_editor.drain(..) {
-                cx.open(
-                    "editor",
-                    Some(OpenRequest::File {
-                        uri: local.to_string_lossy().to_string(),
-                        line: None,
-                    }),
-                );
-            }
+            sh.hand_over(cx);
             if let Some((transport, reader)) = sh.shell.take() {
                 let waker = s.runtime.waker();
                 let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || waker.request_repaint());
@@ -3497,7 +3514,10 @@ impl Tool for SshTool {
         self.state.conn_id.as_ref().map(|id| format!("ssh://{id}"))
     }
 
-    fn drop_hint(&self, services: &Services) -> Option<String> {
+    fn drop_hint(&self, item: &DragItem, services: &Services) -> Option<String> {
+        if !matches!(item, DragItem::Files(_)) {
+            return None;
+        }
         self.drop_place().map(|(_, place)| {
             services
                 .i18n
@@ -3505,13 +3525,24 @@ impl Tool for SshTool {
         })
     }
 
-    fn drop_files(&mut self, paths: Vec<PathBuf>, cx: &mut ToolContext) {
+    fn take_drop(&mut self, item: DragItem, cx: &mut ToolContext) {
+        let DragItem::Files(paths) = item else {
+            return;
+        };
         if self.refuse_write(cx.services) {
             return;
         }
         if let Some((dir, place)) = self.drop_place() {
             self.drop_ask.ask(dir, place, paths);
         }
+    }
+
+    fn drag_open(&mut self, id: &str, cx: &mut ToolContext) {
+        self.open_in_editor(cx, id.to_string());
+    }
+
+    fn background(&mut self, cx: &mut ToolContext) {
+        self.shared.lock().hand_over(cx);
     }
 
     fn open(&mut self, item: OpenRequest, cx: &mut ToolContext) -> bool {

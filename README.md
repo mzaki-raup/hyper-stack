@@ -171,6 +171,12 @@ that names the files and the place (a protected environment refuses them).
 Anywhere else they open - a folder as a project, a picture in Graphics, the
 rest in the Editor. While they hover, an outline says which it will be.
 
+**Items are dragged between tools** too: a file of the Editor's project tree
+onto an S3 listing or an SSH host's folder uploads it, a remote file onto an
+Editor tab opens it for editing, and a Database cell, a row (by its number)
+or all rows (by the `#`) onto an API request becomes its body. Rest on an
+activity in the rail or on a tab and it comes forward under the drag.
+
 A **protected environment** is read-only in every activity until **Allow
 Writes** is given for the tab. Allow Writes asks first, in every activity:
 a question that names the environment, and only its Allow Writes unlocks

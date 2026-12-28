@@ -104,6 +104,19 @@ pub enum OpenRequest {
     },
 }
 
+/// Something dragged onto a tab: from the system's file manager, or from
+/// another tool (docs/04, FEAT-0222, FEAT-0223).
+#[derive(Debug, Clone, PartialEq)]
+pub enum DragItem {
+    /// Files and folders of this machine.
+    Files(Vec<std::path::PathBuf>),
+    /// A file only the tool it is dragged from can read; `id` is that
+    /// tool's own name for it, handed back to its [`Tool::drag_open`].
+    Remote { id: String },
+    /// A value or rows of a result.
+    Text { body: String, json: bool },
+}
+
 /// A file-like item a tool contributes to Ctrl+P. `id` is handed back to the
 /// tool as `OpenRequest::File { uri: id }` when chosen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -506,19 +519,28 @@ pub trait Tool: Send {
         None
     }
 
-    /// What this tab, as it stands, would do with files dropped on the
-    /// window, as the outline says it while they hover ("Drop to upload to
-    /// …"). `None`, the default: it takes none, and the shell opens them
-    /// (docs/04, FEAT-0222).
-    fn drop_hint(&self, _services: &Services) -> Option<String> {
+    /// What this tab, as it stands, would do with `item` let go on it, as
+    /// the outline says it while it hovers ("Drop to upload to …").
+    /// `None`, the default: it does not take it (docs/04, FEAT-0222,
+    /// FEAT-0223).
+    fn drop_hint(&self, _item: &DragItem, _services: &Services) -> Option<String> {
         None
     }
 
-    /// Take files and folders dropped on the window; called only when
-    /// [`Tool::drop_hint`] answers. Never an `OpenRequest::File`: Search
-    /// Everywhere and the command line send that too, and a file opened
-    /// must not be a file uploaded.
-    fn drop_files(&mut self, _paths: Vec<std::path::PathBuf>, _cx: &mut ToolContext) {}
+    /// Take what was dropped; called only when [`Tool::drop_hint`]
+    /// answers. Never an `OpenRequest::File`: Search Everywhere and the
+    /// command line send that too, and a file opened must not be a file
+    /// uploaded.
+    fn take_drop(&mut self, _item: DragItem, _cx: &mut ToolContext) {}
+
+    /// Open the [`DragItem::Remote`] this tool started in the Editor, as
+    /// its own Edit does: it was let go on an Editor tab.
+    fn drag_open(&mut self, _id: &str, _cx: &mut ToolContext) {}
+
+    /// Called every frame the tab is **not** in front, for what a job of
+    /// it finished meanwhile and the user is waiting for elsewhere. Keep
+    /// it to taking a finished result.
+    fn background(&mut self, _cx: &mut ToolContext) {}
 
     /// A colour for the tab's glyph: the product's own, for a connection
     /// kind with no logo to draw (CR-0036). `None` keeps the strip's.

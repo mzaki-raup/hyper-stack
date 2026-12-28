@@ -14,7 +14,7 @@ use hs_core::logging::Logging;
 use hs_core::paths::DataDir;
 use hs_core::runtime::EguiWaker;
 use hs_core::secrets::KdfParams;
-use hs_core::tool::{Action, OpenRequest, ToastLevel, ToolContext, ToolFactory};
+use hs_core::tool::{Action, DragItem, OpenRequest, ToastLevel, ToolContext, ToolFactory};
 use hs_core::workspace::Registry;
 use hs_ui::dialog::{self, DialogResult, PasswordDialogState, PasswordLabels};
 use hs_ui::env_banner::EnvBanner;
@@ -436,6 +436,9 @@ pub struct HyperStackApp {
     portable: PortableDialog,
     /// Where the active tab's content was drawn this frame, for Snip.
     main_rect: egui::Rect,
+    /// The tab the drag that is on came from, kept while other tabs are
+    /// brought to the front under it (FEAT-0223).
+    drag_from: Option<Option<u64>>,
     /// A URL to open in the browser at the end of the frame (Print…).
     pending_open_url: Option<String>,
     browser_hub: tool_browser::SharedBrowser,
@@ -605,6 +608,7 @@ impl HyperStackApp {
             tts: hs_core::tts::Tts::new(),
             portable: PortableDialog::None,
             main_rect: egui::Rect::NOTHING,
+            drag_from: None,
             pending_open_url: None,
             browser_hub,
             browser_host: crate::browser_host::BrowserHost::default(),
@@ -3902,12 +3906,13 @@ impl HyperStackApp {
             } else {
                 title.clone()
             };
-            if rail_item(
+            let r = rail_item(
                 ui, &theme, id, icon, title, active, coloured, outlined, label_h,
             )
-            .tip(tip)
-            .clicked()
-            {
+            .tip(tip);
+            // A drag that rests on an activity opens it, as a click does
+            // (FEAT-0223).
+            if r.clicked() || hs_ui::drops::spring(ui.ctx(), r.id, r.rect) {
                 this.select_group(id);
                 // The strip and main area change next frame; make sure it comes.
                 ui.ctx().request_repaint();
@@ -4079,7 +4084,10 @@ impl HyperStackApp {
             let hint = front
                 .and_then(|id| self.tabs.get_mut(id))
                 .filter(|t| !t.home)
-                .and_then(|t| t.tool.drop_hint(&services));
+                .and_then(|t| {
+                    let item = DragItem::Files(Vec::new());
+                    t.tool.drop_hint(&item, &services)
+                });
             let (rect, text) = match hint {
                 Some(text) => (self.main_rect, text),
                 None => (ctx.content_rect(), services.t("drop-open-hint")),
@@ -4103,8 +4111,11 @@ impl HyperStackApp {
             is_home: tab.as_ref().is_some_and(|t| t.home),
         };
         let tool = tab.map(|t| &mut *t.tool as &mut dyn hs_core::tool::Tool);
-        let left = crate::drops::give(tool, dropped, &mut cx);
+        let left = crate::drops::give(tool, DragItem::Files(dropped), &mut cx);
         self.pending_actions.extend(actions);
+        let Some(DragItem::Files(left)) = left else {
+            return;
+        };
         let max = crate::drops::MAX_OPENED;
         if left.len() > max {
             self.toasts.push(
@@ -4126,6 +4137,81 @@ impl HyperStackApp {
                 _ => self.open_tool(tool, request),
             }
         }
+    }
+
+    /// Something dragged out of one tool: its name at the pointer, the
+    /// outline on a tab that takes it, and the drop (docs/04, FEAT-0223).
+    /// The strip and the rail bring a tab forward by themselves.
+    fn tool_drags(&mut self, ctx: &egui::Context) {
+        let Some(dragged) = hs_ui::drops::dragged(ctx) else {
+            self.drag_from = None;
+            return;
+        };
+        // A drag starts in the tab in front; dropped there it does nothing.
+        let from = *self.drag_from.get_or_insert(self.tabs.active);
+        hs_ui::drops::ghost(ctx, &self.theme, &dragged.label);
+        let over = ctx
+            .pointer_latest_pos()
+            .is_some_and(|p| self.main_rect.contains(p));
+        let front = self.tabs.active;
+        if !over || front == from || ctx.memory(|m| m.top_modal_layer().is_some()) {
+            return;
+        }
+        let services = self.services.clone();
+        let Some(tab) = front.and_then(|id| self.tabs.get_mut(id)) else {
+            return;
+        };
+        let hint = (!tab.home)
+            .then(|| tab.tool.drop_hint(&dragged.item, &services))
+            .flatten();
+        let Some(hint) = hint else {
+            return;
+        };
+        if !ctx.input(|i| i.pointer.any_released()) {
+            hs_ui::drops::outline(ctx, &self.theme, self.main_rect, &hint);
+            return;
+        }
+        // A remote file is fetched by the tool that listed it.
+        let (id, remote) = match (&dragged.item, from) {
+            (DragItem::Remote { id }, Some(source)) => (source, Some(id.clone())),
+            _ => (tab.id, None),
+        };
+        let env = services.environments.read().active.clone();
+        let mut actions = Vec::new();
+        let mut cx = ToolContext {
+            services: &services,
+            tab_id: id,
+            env_id: env.as_deref(),
+            actions: &mut actions,
+            is_home: false,
+        };
+        if let Some(t) = self.tabs.get_mut(id) {
+            match remote {
+                Some(file) => t.tool.drag_open(&file, &mut cx),
+                None => {
+                    crate::drops::give(Some(t.tool.as_mut()), dragged.item.clone(), &mut cx);
+                }
+            }
+        }
+        self.pending_actions.extend(actions);
+    }
+
+    /// The tabs behind the one in front hand over what they finished.
+    fn background_tabs(&mut self) {
+        let services = self.services.clone();
+        let env = services.environments.read().active.clone();
+        let mut actions = Vec::new();
+        let front = self.tabs.active;
+        for t in self.tabs.tabs.iter_mut().filter(|t| Some(t.id) != front) {
+            t.tool.background(&mut ToolContext {
+                services: &services,
+                tab_id: t.id,
+                env_id: env.as_deref(),
+                actions: &mut actions,
+                is_home: t.home,
+            });
+        }
+        self.pending_actions.extend(actions);
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
@@ -5472,6 +5558,8 @@ impl eframe::App for HyperStackApp {
         }
         self.portable_dialogs(ctx);
         self.file_drops(ctx);
+        self.tool_drags(ctx);
+        self.background_tabs();
         if let Some(url) = self.pending_open_url.take() {
             ctx.open_url(egui::OpenUrl::new_tab(url));
         }

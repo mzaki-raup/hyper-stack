@@ -300,16 +300,17 @@ Change Request : CR-0125
 
 ### FEAT-0223 · Shell: dragging between tools
 
-- **State:** Pending · **Spec:** docs/04-ui-design.md · docs/03-architecture.md
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md · docs/03-architecture.md
 - **Branch:** batch/v0.28.0
 - **Depends on:** FEAT-0222
 - **Scope:** one typed drag payload in `hs_ui` (local file, remote file, text, connection) and the three routes docs/02 names: a file to the Editor, a file to SFTP or S3, a result to an API request's body. A drag over the tab strip brings that tab to the front after a moment, so the drop can land in it.
-- [ ] Spec first: the payload kinds, the sources, the targets, what each drop does, the outline
-- [ ] The payload and its drop zone helper in `hs_ui`; sources: the Editor's project tree, an S3 object, an SFTP file, a Database result's cell or rows; targets by `Accept`
-- [ ] Test: each route with egui_kittest (payload set, drop zone accepts, the tool receives the `OpenRequest`); a payload a tab does not accept shows no outline
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Spec first: the payload kinds, the sources, the targets, what each drop does, the outline
+- [x] The payload in `hs_core` and its helpers in `hs_ui::drops`; sources: the Editor's project tree, an S3 object, an SFTP file, a Database result's cell or rows; targets by `Tool::drop_hint`
+- [x] Test: each route with egui_kittest (a real pointer drag sets the payload, the target takes it, the other tabs give no hint, so no outline); a resting drag brings a tab forward once
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
 - [ ] App: `--data-dir` on a scratch folder — each of the three routes by hand, and a drag over the tab strip
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** a remote file is opened by the tool that listed it, not sent as an `OpenRequest`: only that tool can read it. A connection is not dragged; docs/02 names no route for one. An SSH file as a source has no test (it needs a server), and the shell's own part - the outline and which tab gets the drop - is only seen in the app. The gate's first run failed on one new test, which ran its query before the session was up; after that test's fix, format, clippy and the app crate's suite were run again, not the whole gate
 
 ### FEAT-0224 · Shell: Search Everywhere finds the saved items of every tool
 

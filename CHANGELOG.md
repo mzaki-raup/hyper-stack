@@ -16,6 +16,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - API Client: importing OpenAPI fills in path parameters, form fields, sign-in and response examples, and reads YAML its own small reader misread (quoted keys, flow mappings) (FEAT-0225)
 - API Client: a **mock server**. It answers on this computer with a collection's saved examples, or with those of an OpenAPI file that is not imported: matched by path, method, query and headers, parts of the request filled into the answer (`{{request.path.id}}`, `{{$uuid}}`), another example picked with `Prefer`, and a log of what came in. Only this computer can reach it unless Let Other Computers Connect is ticked and confirmed (Ctrl+Shift+F6; start and stop with Ctrl+Alt+F6) (FEAT-0226)
 - API Client: importing OpenAPI follows `$ref` inside the file, and makes an example from the schema of a response that has none (FEAT-0226)
+- API Client: **gRPC requests**. Choose GRPC as the method or type a `grpc://` or `grpcs://` URL; the services come from the server's reflection or from `.proto` files, picking a method fills in an example message, and the message, each answer and the status are listed as a conversation. Unary and server-streaming methods, with metadata, authentication, TLS with the host's client certificate, and Cancel (Ctrl+Shift+F7 starts one) (FEAT-0227)
 - Status bar: a server that is up is named without "Loading" (FEAT-0226)
 
 ## 0.190.0 — 2026-12-28

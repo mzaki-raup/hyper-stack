@@ -120,6 +120,21 @@ Hop Server, measured on 2026-12-05 after one run: 0.45 GB. DynamoDB Local,
 measured on 2026-12-27 after seeding: 0.16 GB (its Java heap is capped at
 512 MB).
 
+### gRPC
+
+No service of its own. Qdrant answers gRPC with reflection on `:6334`
+(`qdrant.Collections/List` needs no fields; unary methods only). For a
+server stream, an error status and every kind of field, run the API
+Client's own test server, `shop.v1.Orders` with reflection, no TLS, on the
+loopback address:
+
+```bash
+cargo run -p tool-api --example grpc_server --features testserver -- 50051
+```
+
+`WatchOrder` with `{"events": 40, "pauseMs": 400}` gives time to cancel,
+and `GetOrder` of order `404` answers `NOT_FOUND`.
+
 ## Credentials
 
 The values are in your `.env` (see `.env.example`); the table names the

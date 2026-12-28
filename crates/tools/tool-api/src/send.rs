@@ -510,7 +510,7 @@ pub(crate) fn client_for(
 }
 
 /// Every cause under an error, in words.
-fn causes(e: &reqwest::Error) -> String {
+pub(crate) fn causes(e: &reqwest::Error) -> String {
     let mut chain = String::new();
     let mut source = std::error::Error::source(e);
     while let Some(cause) = source {

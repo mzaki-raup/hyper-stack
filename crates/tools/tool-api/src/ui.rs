@@ -15,7 +15,9 @@ use hs_ui::kv_editor::{KvEditor, KvRow};
 use hs_ui::theme::Theme;
 
 use crate::ApiTool;
-use crate::model::{Auth, AuthKind, BodyKind, Collection, Folder, Item, Kv, METHODS, Request, WS};
+use crate::model::{
+    Auth, AuthKind, BodyKind, Collection, Folder, GRPC, Item, Kv, METHODS, Request, WS,
+};
 use crate::send::Exchange;
 use hs_ui::tip::TipExt;
 
@@ -271,6 +273,8 @@ impl ResponseView {
         for uri in self.stale.drain(..) {
             ui.ctx().forget_image(&uri);
         }
+        // Beside a table of messages the actions have a row of their own.
+        let narrow = ui.available_width() < 480.0;
         ui.horizontal(|ui| {
             hs_ui::form::selectable_value(
                 ui,
@@ -292,43 +296,15 @@ impl ResponseView {
                         .color(theme.text_muted),
                 );
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button(format!("{} {}", ph::COPY, s.t("api-copy-body")))
-                    .clicked()
-                {
-                    // What Pretty shows: the text laid out again, or the
-                    // text as it came, its line ends included.
-                    let text = if self.raw_buf.is_none() {
-                        String::from_utf8_lossy(&self.raw).into_owned()
-                    } else if self.buf.eol == hs_editor::buffer::Eol::CrLf {
-                        self.buf.text().replace('\n', "\r\n")
-                    } else {
-                        self.buf.text()
-                    };
-                    ui.ctx().copy_text(text);
-                }
-                let save = ui
-                    .small_button(format!("{} {}", ph::FLOPPY_DISK, s.t("api-save-body")))
-                    .clicked();
-                if let Some(sn) = &self.sniffed
-                    && let Some(p) = hs_core::file_dialog::one("api-save-body", save, || {
-                        hs_core::file_dialog::Dialog::new()
-                            .set_file_name(format!("response.{}", sn.ext))
-                            .save_file()
-                    })
-                {
-                    // Written off the UI thread: a response can be large
-                    // (BUG-0164).
-                    let raw = self.raw.clone();
-                    s.runtime.spawn_blocking(move || {
-                        if let Err(e) = std::fs::write(&p, &*raw) {
-                            tracing::warn!("save response body: {e}");
-                        }
-                    });
-                }
-            });
+            if !narrow {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.actions(ui, s);
+                });
+            }
         });
+        if narrow {
+            ui.horizontal(|ui| self.actions(ui, s));
+        }
         ui.add_space(4.0);
         match self.mode {
             BodyMode::Pretty => {
@@ -379,6 +355,44 @@ impl ResponseView {
             }
         }
     }
+
+    /// Copy and Save.
+    fn actions(&self, ui: &mut egui::Ui, s: &Services) {
+        if ui
+            .small_button(format!("{} {}", ph::COPY, s.t("api-copy-body")))
+            .clicked()
+        {
+            // What Pretty shows: the text laid out again, or the
+            // text as it came, its line ends included.
+            let text = if self.raw_buf.is_none() {
+                String::from_utf8_lossy(&self.raw).into_owned()
+            } else if self.buf.eol == hs_editor::buffer::Eol::CrLf {
+                self.buf.text().replace('\n', "\r\n")
+            } else {
+                self.buf.text()
+            };
+            ui.ctx().copy_text(text);
+        }
+        let save = ui
+            .small_button(format!("{} {}", ph::FLOPPY_DISK, s.t("api-save-body")))
+            .clicked();
+        if let Some(sn) = &self.sniffed
+            && let Some(p) = hs_core::file_dialog::one("api-save-body", save, || {
+                hs_core::file_dialog::Dialog::new()
+                    .set_file_name(format!("response.{}", sn.ext))
+                    .save_file()
+            })
+        {
+            // Written off the UI thread: a response can be large
+            // (BUG-0164).
+            let raw = self.raw.clone();
+            s.runtime.spawn_blocking(move || {
+                if let Err(e) = std::fs::write(&p, &*raw) {
+                    tracing::warn!("save response body: {e}");
+                }
+            });
+        }
+    }
 }
 
 /// `n` with its thousands set apart: 20,000.
@@ -416,6 +430,7 @@ pub fn method_rgb(method: &str) -> Option<egui::Color32> {
         "PATCH" => egui::Color32::from_rgb(0xA8, 0x55, 0xF7),
         "DELETE" => egui::Color32::from_rgb(0xEF, 0x44, 0x44),
         crate::model::WS => egui::Color32::from_rgb(0x14, 0xB8, 0xA6),
+        crate::model::GRPC => egui::Color32::from_rgb(0xEC, 0x48, 0x99),
         // HEAD, OPTIONS and TRACE have no colour of their own: they are
         // rare enough that one would be noise.
         _ => return None,
@@ -1713,12 +1728,18 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
                         .color(method_colour(theme, &t.request.method)),
                 )
                 .show_ui(ui, |ui| {
-                    for m in METHODS.into_iter().chain([WS]) {
+                    for m in METHODS.into_iter().chain([WS, GRPC]) {
                         if hs_ui::form::selectable_label(ui, t.request.method == m, m).clicked()
                             && t.request.method != m
                         {
-                            if t.request.method == WS || m == WS {
-                                t.request.url = crate::ws::with_scheme(&t.request.url, m == WS);
+                            let own = |m: &str| m == WS || m == GRPC;
+                            if own(&t.request.method) || own(m) {
+                                let http = plain_scheme(&t.request.url);
+                                t.request.url = match m {
+                                    WS => crate::ws::with_scheme(&http, true),
+                                    GRPC => crate::grpc::with_scheme(&http, true),
+                                    _ => http,
+                                };
                                 t.ws = Default::default();
                             }
                             t.request.method = m.into();
@@ -1726,7 +1747,11 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
                     }
                 });
         });
-        let w = (ui.available_width() - 330.0).max(200.0);
+        // Room for the buttons after it, and for a spinner while one turns.
+        let connecting = t.ws.is_live() && !t.ws.is_open();
+        let busy = connecting || t.ws.is_calling() || t.pending.is_some();
+        let after = if busy { 410.0 } else { 330.0 };
+        let w = (ui.available_width() - after).max(200.0);
         let out = hs_ui::varfield::var_field_width(
             ui,
             theme,
@@ -1742,7 +1767,9 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
             let url = t.request.url.trim_start();
             if crate::ws::is_ws(url) {
                 t.request.method = WS.into();
-            } else if t.request.method == WS
+            } else if crate::grpc::is_grpc(url) {
+                t.request.method = GRPC.into();
+            } else if matches!(t.request.method.as_str(), WS | GRPC)
                 && (url.starts_with("http://") || url.starts_with("https://"))
             {
                 t.request.method = "GET".into();
@@ -1776,6 +1803,14 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
             .clicked()
             {
                 send = true;
+            }
+        } else if t.ws.is_calling() {
+            ui.spinner();
+            if ui
+                .button(format!("{} {}", ph::X, s.t("api-cancel")))
+                .clicked()
+            {
+                t.ws.disconnect();
             }
         } else if t.ws.is_following() {
             if ui
@@ -1860,7 +1895,7 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
         .default_size(resp_h)
         .size_range(80.0..=(total - 120.0).max(80.0))
         .show(ui, |ui| {
-            if t.request.method == WS || t.ws.has_events() {
+            if matches!(t.request.method.as_str(), WS | GRPC) || t.ws.has_events() {
                 crate::ws_tab::conversation(t, ui, s, theme);
             } else {
                 response_panel(t, ui, s, theme);
@@ -1875,7 +1910,10 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
     }
 }
 
-/// The Body tab's number, which a WebSocket request's Message tab takes.
+/// The Params tab's number.
+const PARAMS_TAB: usize = 0;
+/// The Body tab's number, which a WebSocket's and a gRPC request's Message
+/// tab takes.
 const MESSAGE_TAB: usize = 2;
 /// The Scripts tab's.
 const SCRIPTS_TAB: usize = 4;
@@ -2111,9 +2149,25 @@ fn source_mark(source: crate::assertions::Source) -> form::Mark {
     form::Mark::glyph(glyph, Some(hs_ui::palette8::by_index(place)))
 }
 
+/// `url` with the HTTP scheme behind a WebSocket's or a gRPC one's.
+fn plain_scheme(url: &str) -> String {
+    crate::grpc::with_scheme(&crate::ws::with_scheme(url, false), false)
+}
+
+/// Whether a request of `method` has the tab: scripts, assertions and
+/// examples are about an HTTP answer, and a gRPC call has no query.
+fn has_tab(method: &str, tab: usize) -> bool {
+    match tab {
+        SCRIPTS_TAB | ASSERTIONS_TAB | EXAMPLES_TAB => method != WS && method != GRPC,
+        PARAMS_TAB => method != GRPC,
+        _ => true,
+    }
+}
+
 fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {
     let s = cx.services;
     let ws = t.request.method == WS;
+    let grpc = t.request.method == GRPC;
     let counts = [
         t.request
             .params
@@ -2141,8 +2195,12 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
     ];
     let labels = [
         (ph::SLIDERS_HORIZONTAL, "api-tab-params"),
-        (ph::LIST_BULLETS, "api-tab-headers"),
-        if ws {
+        if grpc {
+            (ph::LIST_BULLETS, "api-grpc-metadata")
+        } else {
+            (ph::LIST_BULLETS, "api-tab-headers")
+        },
+        if ws || grpc {
             (ph::CHAT_TEXT, "api-tab-message")
         } else {
             (ph::BRACKETS_CURLY, "api-tab-body")
@@ -2154,17 +2212,14 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
         (ph::GEAR, "api-tab-settings"),
         (ph::BOOKMARK_SIMPLE, "api-tab-examples"),
     ];
-    // Scripts, assertions and examples are about an answer; a WebSocket
-    // has none.
-    let open = match t.req_tab() {
-        SCRIPTS_TAB | ASSERTIONS_TAB | EXAMPLES_TAB if ws => MESSAGE_TAB,
-        i => i,
-    };
+    let open = Some(t.req_tab())
+        .filter(|i| has_tab(&t.request.method, *i))
+        .unwrap_or(MESSAGE_TAB);
     hs_ui::toolbar::sub_strip(ui, |ui| {
         // Assertions sits beside Scripts; it is last in the lists because
         // the open tab is saved by its number, and Docs keeps its own.
         for i in [0, 1, 2, 3, 4, ASSERTIONS_TAB, EXAMPLES_TAB, 5, SETTINGS_TAB] {
-            if ws && matches!(i, SCRIPTS_TAB | ASSERTIONS_TAB | EXAMPLES_TAB) {
+            if !has_tab(&t.request.method, i) {
                 continue;
             }
             let (icon, key) = &labels[i];
@@ -2188,6 +2243,7 @@ fn request_editor(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, them
         .auto_shrink([false, false])
         .show(ui, |ui| match open {
             MESSAGE_TAB if ws => crate::ws_tab::composer(t, ui, cx, theme),
+            MESSAGE_TAB if grpc => crate::grpc_tab::body(t, ui, s, theme),
             0 => kv_table(ui, theme, s, &mut t.request.params, "params"),
             1 => kv_table(ui, theme, s, &mut t.request.headers, "headers"),
             2 => body_tab(t, ui, s, theme),

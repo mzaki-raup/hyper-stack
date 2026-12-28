@@ -175,6 +175,10 @@ pub struct Request {
     /// of the file while there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<SavedMessage>,
+    /// What a gRPC request calls (FEAT-0227); left out of the file while
+    /// empty.
+    #[serde(skip_serializing_if = "Grpc::is_default")]
+    pub grpc: Grpc,
     /// Saved responses, for the OpenAPI export and the mock server
     /// (FEAT-0225); left out of the file while there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -286,6 +290,29 @@ pub fn mask_secrets(v: &mut serde_json::Value) -> bool {
 /// always a GET: the list, the tab and the search show it as one.
 pub const WS: &str = "WS";
 
+/// The same for a gRPC call, which is always a POST; its message is the
+/// JSON body.
+pub const GRPC: &str = "GRPC";
+
+/// What a gRPC request calls, and where its services are read from.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Grpc {
+    /// With its package: `shop.v1.Orders`.
+    pub service: String,
+    pub method: String,
+    /// The `.proto` files; the server's reflection when there are none.
+    pub protos: Vec<String>,
+    /// Folders the files' imports are looked for in.
+    pub imports: Vec<String>,
+}
+
+impl Grpc {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// A message saved with a WebSocket request; takes `{{variables}}`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -373,6 +400,7 @@ impl Default for Request {
             docs: String::new(),
             settings: RequestSettings::default(),
             messages: Vec::new(),
+            grpc: Grpc::default(),
             examples: Vec::new(),
         }
     }

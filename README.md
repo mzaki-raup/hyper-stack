@@ -839,6 +839,8 @@ collection keeps its own filter, and a read in flight can be cancelled
 | **Server-Sent Events** - send a request that is answered with an event stream and its events are listed as they arrive; a dropped stream is asked for again from the last event, until Stop | **GraphQL** - a query with its variables; Fetch Schema lists the server's types, fields and arguments beside it, and a server's errors stand above the response |
 | ![Saved examples](docs/screenshots/api-examples.png) | ![Mock server](docs/screenshots/api-mock.png) |
 | **Saved examples** - Save as Example keeps a response with its request, secrets in a JSON body masked; the Examples tab edits its name, status, headers and body, and Export as OpenAPI writes it into the document | **Mock server** - answers on this computer with a collection's saved examples, or an OpenAPI file's: matched by path, method, query and headers, with parts of the request filled in, and every request listed; other computers only when asked for |
+| ![gRPC](docs/screenshots/api-grpc.png) | |
+| **gRPC** - choose GRPC, or type a `grpc://` or `grpcs://` URL: the services come from the server's reflection or from `.proto` files (no `protoc` needed), picking a method fills in an example message, and the message, the metadata, each answer and the status are listed as they come. Unary and server-streaming calls, with Cancel, the request's authentication and the host's client certificate | |
 
 Collections are JSON files in the workspace; variables resolve through the
 collection, the active environment (vault secrets only when sending) and

@@ -167,7 +167,7 @@ requests, issues and CI status) and M (ELK) are pending.
 ## Phase 3 — Reach (≈ 16 weeks)
 
 - [x] Kubernetes: contexts, namespaces, workloads, pods logs/exec/port-forward, describe, apply — in the Container activity, 2026-10-24
-- [ ] API: gRPC (reflection + proto import), mock server from collection/OpenAPI, OpenAPI export
+- [x] API: gRPC (reflection + proto import), mock server from collection/OpenAPI, OpenAPI export — task batch v0.29.0 (FEAT-0225 to FEAT-0227), 2026-12-28; gRPC without client and two-way streaming
 - [x] SQL: ER diagram, DDL generator, schema compare, data compare, ClickHouse/DuckDB — depth phase H (2026-10-31) and FEAT-0068 (2026-11-01)
 - [ ] NoSQL: Cassandra/ScyllaDB (CQL), Firestore/Cosmos/Neo4j evaluation
 - [ ] Git forge integration: project listing, clone and avatars done (Git activity phase 4, 2026-10-29); a tab per host with its repositories and the Files view (FEAT-0100 to FEAT-0102, 2026-11-05); PRs, issues and CI status built 2026-12-03 (depth phase J, FEAT-0162 to FEAT-0166), on-screen checks of the row menus open

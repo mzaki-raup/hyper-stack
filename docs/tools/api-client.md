@@ -337,9 +337,74 @@ explorer tree to build queries by ticking fields, subscriptions over WebSocket
 
 ## 12. gRPC (P2)
 
-`tonic` with server reflection or imported `.proto` files; service/method
-tree; request editor as JSON mapped to protobuf; unary and server streaming;
-metadata as headers; TLS.
+Built 2026-12-28 (FEAT-0227, ADR-045): unary and server-streaming calls to
+a server whose services are read by reflection or from `.proto` files.
+
+**What makes one.** Its method is **GRPC**, chosen in the method dropdown
+or by typing a `grpc://` (plain) or `grpcs://` (TLS) URL; a URL whose
+variable holds one becomes one at Send. As with WebSocket there is no
+second kind of file: it is saved, moved, duplicated and searched like any
+other request. The URL is the server's, with no path and no query. New
+gRPC Request (Ctrl+Shift+F7) starts one with `grpcs://`.
+
+**Its tabs** are Message, Metadata, Auth, Docs and Settings. Metadata is
+the request's headers; the value of a `-bin` key is typed as Base64. Auth
+applies as metadata, OAuth 2.0 included; an API key in the query is
+refused, there being none.
+
+**Saved with it:** `grpc`, `{service, method, protos, imports}`, left out
+of the file while empty. The message is the JSON body.
+
+**Services.** *Load Services* (Ctrl+Alt+F8) reads them, as a Job that can
+be cancelled, and a first Send does so by itself:
+
+- **Reflection**, when the request names no `.proto` file:
+  `grpc.reflection.v1`, then `v1alpha` when the server has not the first.
+  A file the server leaves out is asked for by name; Google's own are
+  known. The questions have 60 seconds together.
+- **Proto files**, added with *Add Proto File…*, read without `protoc`.
+  Imports are looked for in the folders of *Add Import Folder…*, then
+  beside each file.
+
+What was read is kept until the app closes, by environment and URL as
+written, or by the files; *Reload Services* reads it again. The column at
+the left lists the services with their methods, each method's messages
+beside its name where they fit and on hover where not, and can be filtered
+and hidden. Service and Method are also fields, filled from the list and open
+to typing.
+
+**The message** is written as protobuf's JSON, `{{variables}}` included:
+64-bit numbers as text, bytes as Base64, a timestamp as `2026-01-01T00:00:00Z`.
+A field the message has not, or a value of the wrong type, is refused by
+name before anything is sent. *Fill Example* (Ctrl+Alt+Shift+F7) puts in
+one with every field: one item in a list, the first choice of a oneof, and
+a type inside itself left out. Picking a method does the same while the
+editor is empty or holds an example that was not touched.
+
+**The call.** Send makes it and Cancel (Ctrl+Alt+Shift+F6) ends it at the
+server too. The lower half is the conversation of a WebSocket: the message
+sent, the metadata, each message received, and the status with the
+trailers (`5 NOT_FOUND: no such order`). Fields at their default are shown,
+though proto3 does not send them. A single answer is opened beside the
+table when the call ends. The same caps hold: 1,000 rows, 16 MB, and 16 MB
+for one message. A unary call has the 60 seconds any request has; a stream
+has no limit. Nothing of it is written to disk or to History.
+
+**The connection** is the app's own HTTP client over HTTP/2, so a host's
+client certificate and authority (Settings → API Client) apply. An
+encrypted call goes through a proxy's tunnel. A plain one speaks HTTP/2
+from its first byte, which an HTTP proxy does not pass on: it goes past
+the system's proxy, and is refused when a proxy was set by hand.
+
+**Protected environments.** Send asks first, whatever the method: its name
+does not say whether it writes. Loading the services does not ask.
+
+**Not run elsewhere.** The collection runner and Copy as cURL say so; the
+OpenAPI export and the mock server leave it out.
+
+**Not built:** client and two-way streaming, compression, deadlines of
+one's own, the details of a rich error (`grpc-status-details-bin` is shown
+as it came), gRPC-Web, scripts and assertions.
 
 ## 13. Mock server (P2)
 
@@ -447,6 +512,10 @@ environment's default `api` connection applies.
 | Ctrl+Alt+Shift+O | export the collection as OpenAPI |
 | Ctrl+Alt+Shift+G | save the response as an example |
 | Ctrl+Shift+F6 | the mock server of the collection |
+| Ctrl+Shift+F7 | a new gRPC request |
+| Ctrl+Alt+F8 | load the gRPC services |
+| Ctrl+Alt+Shift+F7 | fill in an example gRPC message |
+| Ctrl+Alt+Shift+F6 | cancel the gRPC call |
 | Ctrl+Alt+F6 | start or stop the mock server |
 | Ctrl+F6 | run collection (runner). Ctrl+Shift+R, first written here, is Database's Refresh Schema, and no two defaults share a key |
 

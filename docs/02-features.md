@@ -158,7 +158,7 @@ suggestion.
 | Collection runner with data files and a report (built 2026-12-26, FEAT-0200; the command-line `hyperstack run` is not) | P1 | M |
 | WebSocket and Server-Sent Events client | P1 | M |
 | GraphQL with schema introspection and query completion | P1 | M |
-| gRPC with reflection or .proto import | P2 | L |
+| gRPC with reflection or .proto import (built 2026-12-28, FEAT-0227: unary and server streaming) | P2 | L |
 | Mock server from a collection or OpenAPI spec (built 2026-12-28, FEAT-0226) | P2 | M |
 | Cookie jar, proxy settings, client certificates, TLS inspection | P1 | M |
 

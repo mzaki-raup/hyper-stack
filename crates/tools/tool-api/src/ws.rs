@@ -69,6 +69,11 @@ pub enum What {
     Close,
     /// Of an event stream.
     Event,
+    /// Of a gRPC call: a message, the metadata before the first one, and
+    /// the outcome with the trailers.
+    Message,
+    Metadata,
+    Status,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,6 +242,8 @@ pub struct Talk {
     pub state: State,
     /// An event stream's, not a socket's.
     pub events: bool,
+    /// A gRPC call's.
+    pub call: bool,
     pub log: Log,
 }
 

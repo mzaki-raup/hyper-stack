@@ -1311,3 +1311,10 @@ stopped when these were taken).
 1736x900, quantised with `magick -colors 256 -depth 8`. The project is a
 sample made for the picture: a `flutter` folder with a `pubspec.yaml` and
 a `java` folder with a one-module Maven build.
+
+## 2026-12-28: a gRPC request (FEAT-0227)
+
+`api-grpc.png`, from the debug build of `batch/v0.29.0` on a scratch
+`--data-dir` at 1736x900, quantised with `magick -colors 256 -depth 8`.
+The server is the crate's own example (`grpc_server`, bench/README.md) on
+the loopback address; the order is its sample.

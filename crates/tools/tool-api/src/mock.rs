@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
-use crate::model::{Collection, Example, Item, Kv, MASK, Request, WS};
+use crate::model::{Collection, Example, GRPC, Item, Kv, MASK, Request, WS};
 use crate::openapi_export::{split_url, template_of};
 
 /// The port a new Mock tab offers.
@@ -167,7 +167,7 @@ pub fn routes(c: &Collection) -> Vec<Route> {
         for i in items {
             match i {
                 Item::Folder(f) => walk(&f.items, out),
-                Item::Request(r) if r.method == WS => {}
+                Item::Request(r) if r.method == WS || r.method == GRPC => {}
                 Item::Request(r) => out.push(Route::of(r)),
             }
         }
@@ -179,7 +179,7 @@ pub fn routes(c: &Collection) -> Vec<Route> {
 
 /// `%41` as the byte it stands for, and in a query `+` as a space. What is
 /// no escape stays as it is.
-fn decode(text: &str, query: bool) -> String {
+pub(crate) fn decode(text: &str, query: bool) -> String {
     let bytes = text.as_bytes();
     let hex = |i: usize| bytes.get(i).and_then(|b| (*b as char).to_digit(16));
     let mut out = Vec::with_capacity(bytes.len());

@@ -14,6 +14,10 @@ mod cookies_tab;
 pub mod env_export;
 mod gql_tab;
 pub mod graphql;
+pub mod grpc;
+mod grpc_tab;
+#[cfg(feature = "testserver")]
+pub mod grpc_testserver;
 pub mod importers;
 pub mod mock;
 mod mock_tab;
@@ -271,6 +275,8 @@ pub struct ApiTool {
     pub(crate) ws: ws_tab::WsView,
     /// The Body tab's schema explorer.
     pub(crate) gql: gql_tab::GqlView,
+    /// A gRPC request's services (FEAT-0227).
+    pub(crate) grpc: grpc_tab::GrpcView,
     pub(crate) body_view: ui::BodyEditor,
     /// A dropped body that waits for the question, because the request has
     /// one already (FEAT-0223).
@@ -397,6 +403,7 @@ impl ApiTool {
             last: None,
             ws: Default::default(),
             gql: Default::default(),
+            grpc: Default::default(),
             body_view: ui::BodyEditor::new(s),
             body_drop: None,
             resp_view: ui::ResponseView::new(s),
@@ -625,6 +632,17 @@ impl ApiTool {
     fn is_ws(&self, s: &Services, scopes: &Scopes) -> bool {
         self.request.method == model::WS
             || ws::is_ws(&plan::resolve(
+                s,
+                scopes,
+                &self.request.url,
+                &mut Vec::new(),
+            ))
+    }
+
+    /// Whether Send makes a gRPC call: as [`Self::is_ws`].
+    fn is_grpc(&self, s: &Services, scopes: &Scopes) -> bool {
+        self.request.method == model::GRPC
+            || grpc::is_grpc(&plan::resolve(
                 s,
                 scopes,
                 &self.request.url,
@@ -1050,6 +1068,10 @@ impl ApiTool {
         let mut scopes = self.scopes(s);
         if self.is_ws(s, &scopes) {
             self.ws_connect(s, &scopes);
+            return;
+        }
+        if self.is_grpc(s, &scopes) {
+            self.grpc_call(s, &scopes);
             return;
         }
         let mut logs = Vec::new();
@@ -1763,6 +1785,10 @@ impl Tool for ApiTool {
             c("file.save", "API: Save Request", Some("file.save")),
             c("api.new", "API: New Request", None),
             c("api.new_ws", "API: New WebSocket Request", None),
+            c("api.new_grpc", "API: New gRPC Request", None),
+            c("api.grpc_services", "API: Load gRPC Services", None),
+            c("api.grpc_fill", "API: Fill gRPC Example Message", None),
+            c("api.grpc_cancel", "API: Cancel gRPC Call", None),
             c("api.ws_disconnect", "API: Disconnect WebSocket", None),
             c("api.sse_stop", "API: Stop Event Stream", None),
             c("api.fetch_schema", "API: Fetch GraphQL Schema", None),
@@ -1817,6 +1843,30 @@ impl Tool for ApiTool {
                 self.new_request();
                 self.request.method = model::WS.into();
                 self.request.url = "wss://".into();
+                true
+            }
+            "api.new_grpc" => {
+                self.new_request();
+                self.request.method = model::GRPC.into();
+                self.request.url = "grpcs://".into();
+                true
+            }
+            "api.grpc_services" | "api.grpc_fill" if self.request.method != model::GRPC => {
+                cx.toast(ToastLevel::Info, cx.services.t("api-grpc-open-first"));
+                true
+            }
+            "api.grpc_services" => {
+                self.load_services(cx.services);
+                true
+            }
+            "api.grpc_fill" => {
+                self.grpc_fill(cx.services);
+                true
+            }
+            "api.grpc_cancel" => {
+                if self.ws.is_calling() {
+                    self.ws.disconnect();
+                }
                 true
             }
             "api.ws_disconnect" => {
@@ -2220,10 +2270,12 @@ impl ApiTool {
             .active_env()
             .filter(|e| e.protected)
             .map(|e| e.name.clone());
-        // Anything can be sent over an open WebSocket, so opening one asks.
+        // Anything can be sent over an open WebSocket, so opening one asks;
+        // and a gRPC method does not say whether it writes.
         if let Some(env) = protected
             && (!matches!(self.request.method.as_str(), "GET" | "HEAD" | "OPTIONS")
-                || self.is_ws(cx.services, &self.scopes(cx.services)))
+                || self.is_ws(cx.services, &self.scopes(cx.services))
+                || self.is_grpc(cx.services, &self.scopes(cx.services)))
         {
             self.confirm_send = Some(env);
             return;

@@ -230,6 +230,9 @@ impl Plan<'_> {
         if prepared.client.http1 {
             return Err(s.t("api-ws-not-here"));
         }
+        if prepared.client.http2 {
+            return Err(s.t("api-grpc-not-here"));
+        }
         Ok((prepared, changes))
     }
 
@@ -239,6 +242,38 @@ impl Plan<'_> {
         let mut req = self.request.clone();
         req.body = Default::default();
         self.resolved(s, &req, &self.effective_auth(), scopes)
+    }
+
+    /// A gRPC call, all but its method: the message, its variables in
+    /// place, is the text of the body.
+    pub(crate) fn prepare_grpc(
+        &self,
+        s: &Services,
+        scopes: &Scopes,
+    ) -> Result<(Prepared, String), String> {
+        let mut req = self.request.clone();
+        // A URL a variable gave its grpc:// is one too.
+        req.method = crate::model::GRPC.into();
+        req.params.clear();
+        req.body.kind = BodyKind::Json;
+        let mut p = self.resolved(s, &req, &self.effective_auth(), scopes)?;
+        if p.url.contains('?') {
+            return Err(s.t("api-grpc-no-query"));
+        }
+        // A plain call speaks HTTP/2 from the start, which an HTTP proxy
+        // does not pass on; an encrypted one goes through its tunnel.
+        if p.url.starts_with("http://") {
+            match p.client.proxy {
+                ProxySpec::Custom { .. } => return Err(s.t("api-grpc-proxy")),
+                _ => p.client.proxy = ProxySpec::None,
+            }
+        }
+        p.client.cookies = None;
+        let text = match std::mem::replace(&mut p.body, BodyData::None) {
+            BodyData::Text { text, .. } => text,
+            _ => String::new(),
+        };
+        Ok((p, text))
     }
 
     /// The question for a GraphQL endpoint's schema, sent as the request
@@ -285,6 +320,10 @@ impl Plan<'_> {
             url.push_str(&query.join("&"));
         }
         let ws = req.method == crate::model::WS || crate::ws::is_ws(&url);
+        let grpc = req.method == crate::model::GRPC || crate::grpc::is_grpc(&url);
+        if grpc {
+            url = crate::grpc::http_url(&url);
+        }
         if !url.starts_with("http://") && !url.starts_with("https://") && !crate::ws::is_ws(&url) {
             url = format!("{}://{url}", if ws { "ws" } else { "http" });
         }
@@ -413,6 +452,7 @@ impl Plan<'_> {
         };
         let mut client = client_spec(s, req, &url, scopes, &mut missing)?;
         client.http1 = ws;
+        client.http2 = grpc;
         if !missing.is_empty() {
             missing.sort();
             missing.dedup();
@@ -500,6 +540,7 @@ pub(crate) fn client_spec(
         cookies,
         tls,
         http1: false,
+        http2: false,
     })
 }
 

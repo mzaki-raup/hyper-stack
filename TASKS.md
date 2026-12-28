@@ -229,17 +229,18 @@ Change Request : CR-0125
 
 ### FEAT-0227 · API: gRPC
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §12
+- **State:** Completed · **Spec:** docs/tools/api-client.md §12
 - **Branch:** batch/v0.29.0
 - **Scope:** a gRPC request kind: the services of a server read by reflection or from imported `.proto` files, a service tree, a message written as JSON, unary and server-streaming calls, metadata, TLS and the client certificate of FEAT-0203, cancel.
-- [ ] Spec first: the request's saved shape, reflection and proto import, what streaming shows, errors as status and message
-- [ ] ADR for the crate family (`tonic`, a dynamic-message crate, a proto compiler that needs no `protoc`); `cargo deny check`; the build stays static on MSVC and compiles on Linux and macOS
-- [ ] Reflection client and proto import into one descriptor pool, cached per endpoint
-- [ ] The request tab: service and method `pick_field`s, the message editor with a skeleton from the descriptor, metadata `KvEditor`, the response and the stream's messages
-- [ ] Test: against an in-process server — reflection lists its services, a unary call round-trips a message with every scalar kind, a server stream is read to its end and cancelled midway, a bad field name is refused before the call
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a bench gRPC server with reflection: tree, unary, stream, cancel, an error status
-- [ ] Docs: spec · ADR · bench/README · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: the request's saved shape, reflection and proto import, what streaming shows, errors as status and message
+- [x] ADR-045: `prost`, `prost-reflect` and `protox` (no `protoc`); no `tonic`, the call goes over the app's `reqwest`
+- [x] Reflection client and proto import into one descriptor pool, cached per endpoint
+- [x] The request tab: service and method `pick_field`s, the message editor with a skeleton from the descriptor, metadata `KvEditor`, the response and the stream's messages
+- [x] Test: against an in-process server, TLS with a client certificate included — reflection lists its services, a unary call round-trips a message with every scalar kind, a server stream is read to its end and cancelled midway, a bad field name is refused before the call
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
+- [x] App: `--data-dir` on a scratch folder — a bench gRPC server with reflection: tree, unary, stream, cancel, an error status; a proto file; the question before a protected environment — 2026-12-28
+- [x] Docs: spec · ADR · bench/README · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** tried against the crate's own test server and, for reflection, a refused field and a unary call, a real one: Qdrant 1.18.3, 2026-12-28. Compiling on Linux and macOS was not checked here: CI builds Windows only, and Linux/macOS delivery is on hold. Client and two-way streaming are not built (spec §12).
 
 ---
 
@@ -476,16 +477,16 @@ Change Request : CR-0125
 
 ### BUG-0188 · NoSQL: Qdrant's Next Page is always empty
 
-- **State:** In-Progress · **Spec:** docs/tools/nosql.md
+- **State:** Completed · **Spec:** docs/tools/nosql.md
 - **Branch:** batch/v0.26.0
 - **Scope:** found by reading `qdrant.rs` for FEAT-0209. `find` asked for `limit` points and then left `skip` of them out, so every page after the first was empty while Next Page stayed on offer.
 - [x] Reproduce: `the_next_page_has_the_next_points`, against a mocked scroll, gave no points from the third on — 2026-12-27
 - [x] Fix: scroll past the points before the page, without their payloads, and read from the id that gives
 - [x] Test: the same, over the first, middle, last and a page past the end
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
-- [ ] App: `--data-dir` on a scratch folder — Next Page on a Qdrant collection
+- [x] App: `--data-dir` on a scratch folder — Next Page on a Qdrant 1.18.3 collection of 120 points: 1 to 50, 51 to 100, then the last 20 without "There is more" — 2026-12-28
 - [x] Docs: CHANGELOG · CHECKLIST
-- **Notes:** no Qdrant server is on this machine, so the App box stays open; the mocked test pages as Qdrant's documented scroll does.
+- **Notes:** the App box waited until 2026-12-28 for want of a server; a throwaway container of an image already on this machine did it. The mocked test pages as Qdrant's documented scroll does.
 
 ### BUG-0189 · Explain's Ctrl+Shift+X never fires
 

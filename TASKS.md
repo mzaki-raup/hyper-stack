@@ -158,7 +158,9 @@ Change Request : CR-0125
 
 ---
 
-## v0.30.0 — In-Progress
+## v0.30.0 — Done 2026-12-29
+
+> **Shipped in:** app v0.192.0, 2026-12-29 (CI run 955 on the branch, release run 956 on `main`)
 
 > The owner, 2026-12-26: "can you continue on these from the checklist … Phase 3 - Reach … Audit log, presentation mode". Sixth of six batches filed that day (v0.25.0 to v0.30.0), run in that order. The plugin API (WASM) is deferred and has no item ("Defer WASM, Remain what Hyperstack have now, for now"); detachable tabs were not asked for.
 

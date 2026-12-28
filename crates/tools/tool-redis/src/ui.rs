@@ -402,6 +402,7 @@ impl RedisTool {
             future,
             self.shared.clone(),
             fields.delimiter.clone(),
+            self.audit(s),
         );
         self.cmd = Some(tx);
         self.scan_flag = Some(flag);
@@ -434,21 +435,37 @@ impl RedisTool {
         });
     }
 
-    /// Ask before a write the guards cover, or run it now.
-    fn guarded_write(&mut self, w: Write, cx: &mut ToolContext) {
-        if self.read_only() {
-            let key = if self.read_only_profile {
-                "redis-refused-read-only"
-            } else {
-                "redis-refused-protected"
-            };
-            cx.toast(
-                ToastLevel::Error,
-                cx.services.i18n.t_args(key, &[("env", &self.env_name)]),
-            );
-            return;
+    /// What this tab's writes are recorded with (docs/06, the audit log).
+    fn audit(&self, s: &Services) -> hs_core::audit::Scope {
+        s.audit_scope("redis", self.state.conn_id.as_deref().unwrap_or_default())
+    }
+
+    /// Say why `cmd` is refused here, and record that it was.
+    fn refuse(&self, cmd: &Cmd, cx: &mut ToolContext) {
+        let key = if self.read_only_profile {
+            "redis-refused-read-only"
+        } else {
+            "redis-refused-protected"
+        };
+        let why = cx.services.i18n.t_args(key, &[("env", &self.env_name)]);
+        if let Some(w) = runner::written(cmd) {
+            self.audit(cx.services)
+                .refused(&w.verb, &w.target, &w.detail, &why);
         }
-        self.send(Cmd::Run(w));
+        cx.toast(ToastLevel::Error, why);
+    }
+
+    /// Send a write, unless the guards refuse it.
+    pub(crate) fn guarded(&mut self, cmd: Cmd, cx: &mut ToolContext) {
+        if self.read_only() {
+            self.refuse(&cmd, cx);
+        } else {
+            self.send(cmd);
+        }
+    }
+
+    fn guarded_write(&mut self, w: Write, cx: &mut ToolContext) {
+        self.guarded(Cmd::Run(w), cx);
     }
 }
 
@@ -1956,16 +1973,7 @@ impl RedisTool {
     fn run_console(&mut self, line: String, args: Vec<String>, cx: &mut ToolContext) {
         let class = console::classify(&args);
         if class.writes() && self.read_only() {
-            let key = if self.read_only_profile {
-                "redis-refused-read-only"
-            } else {
-                "redis-refused-protected"
-            };
-            cx.toast(
-                ToastLevel::Error,
-                cx.services.i18n.t_args(key, &[("env", &self.env_name)]),
-            );
-            return;
+            return self.refuse(&Cmd::Console { line, args }, cx);
         }
         match class {
             Class::Dangerous | Class::Blocking => {
@@ -2039,7 +2047,6 @@ impl RedisTool {
 
     fn dialogs(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
         let s = cx.services;
-        let env_name = self.env_name.clone();
         let theme = Theme::from_settings(&s.settings.read().appearance);
         let Some(popup) = self.popup.take() else {
             return;
@@ -2119,15 +2126,7 @@ impl RedisTool {
                 if go {
                     let keys = std::mem::take(keys);
                     self.shared.lock().prefix_count = None;
-                    if self.read_only() {
-                        cx.toast(
-                            ToastLevel::Error,
-                            s.i18n
-                                .t_args("redis-refused-protected", &[("env", &env_name)]),
-                        );
-                    } else {
-                        self.send(Cmd::Delete { keys });
-                    }
+                    self.guarded(Cmd::Delete { keys }, cx);
                     close = true;
                 }
                 if close {
@@ -2199,20 +2198,13 @@ impl RedisTool {
                     });
                 });
                 if go {
-                    if self.read_only() {
-                        cx.toast(
-                            ToastLevel::Error,
-                            s.i18n
-                                .t_args("redis-refused-protected", &[("env", &env_name)]),
-                        );
-                    } else {
-                        self.send(Cmd::Bulk {
-                            action: *action,
-                            keys: std::mem::take(keys),
-                            pattern: pattern.clone(),
-                            arg: arg.clone(),
-                        });
-                    }
+                    let cmd = Cmd::Bulk {
+                        action: *action,
+                        keys: std::mem::take(keys),
+                        pattern: pattern.clone(),
+                        arg: arg.clone(),
+                    };
+                    self.guarded(cmd, cx);
                     close = true;
                 }
                 if close {
@@ -2241,15 +2233,7 @@ impl RedisTool {
                     });
                 });
                 if go {
-                    if self.read_only() {
-                        cx.toast(
-                            ToastLevel::Error,
-                            s.i18n
-                                .t_args("redis-refused-protected", &[("env", &env_name)]),
-                        );
-                    } else {
-                        self.send(Cmd::KillClient { id: id.clone() });
-                    }
+                    self.guarded(Cmd::KillClient { id: id.clone() }, cx);
                     close = true;
                 }
                 if close {
@@ -2605,18 +2589,11 @@ impl RedisTool {
                 if go {
                     // Asked again: the environment may have changed while
                     // the dialog was open (BUG-0108).
-                    if self.read_only() {
-                        cx.toast(
-                            ToastLevel::Error,
-                            s.i18n
-                                .t_args("redis-refused-protected", &[("env", &env_name)]),
-                        );
-                    } else {
-                        self.send(Cmd::Console {
-                            line: line.clone(),
-                            args: args.clone(),
-                        });
-                    }
+                    let cmd = Cmd::Console {
+                        line: line.clone(),
+                        args: args.clone(),
+                    };
+                    self.guarded(cmd, cx);
                     close = true;
                 }
                 if close {

@@ -268,7 +268,8 @@ impl IdmTool {
         };
         let audit = AuditLog::shared(s.workspace.read().root());
         self.audit = Some(audit.clone());
-        let provider = Arc::new(Guarded::new(
+        let log = s.audit_scope("idm", &id);
+        let provider = Guarded::new(
             inner,
             WriteGate::new(read_only, protected, &env_name),
             Some(audit),
@@ -276,7 +277,8 @@ impl IdmTool {
                 connection: id,
                 server,
             },
-        ));
+        );
+        let provider = Arc::new(provider.logged(log));
         tracing::info!("idm: connecting {} to {}", self.conn_name, self.address);
         self.session = Some(Session::spawn(&s.runtime, provider));
     }

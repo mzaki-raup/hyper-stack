@@ -433,3 +433,76 @@ requests from saved examples while it is started. What bounds it:
   once. No CORS header is sent, so a web page of another origin cannot
   read an answer.
 - It ends with its tab, and does not start by itself with the app.
+
+## Addendum (2026-12-28): the audit log (FEAT-0228)
+
+What this app changed, and where: one record for each write or destructive
+command a tool sends for the user. Reads are not recorded (owner,
+2026-12-26). It is local, it is nobody's evidence - whoever can use the
+folder can edit the file - and the servers' own audit stays the
+authority.
+
+**A record holds** the time (UTC), the workspace, the tool, the
+connection's id and name, the environment and whether it is protected, the
+verb, the target (a table, a key, an object, a queue, a container), a
+detail, the outcome and the operating system's user.
+
+| Outcome | When |
+|---|---|
+| `ok` | the server took it |
+| `failed` | it was sent and refused or lost; the error in words |
+| `refused` | this app did not send it: a read-only profile, or a protected environment without Allow Writes |
+
+A question the user cancels is not a write and leaves no record.
+
+**A record never holds a value.** The detail is what says *what kind* of
+change it was, without the data:
+
+- a SQL or CQL statement with every literal and every comment replaced by
+  `?`, cut at 2,000 characters;
+- a Redis command as its verb and its key, never what was stored;
+- a document's id and the **names** of the fields changed or filtered on;
+- a file's, object's or message's name, count and size, never its content.
+
+On top of that every text field goes through the redactor, which holds each
+secret the vault has given out in this session (below).
+
+**Where:** `HyperStackData/audit/YYYY-MM.jsonl`, one JSON object per line.
+It is personal state, so it is not in the workspace folder, which may be
+committed to a repository. Whole months are kept and removed: twelve by
+default, Settings -> Audit Log sets it, and 0 keeps them all. Identity keeps its own
+`idm/audit.jsonl` (docs/tools/idm.md 6.4) and writes here as well.
+
+**How:** `Services::audit`. A tool hands over a record and goes on; one
+thread writes, in order, and the app waits for it when it closes. A record
+that cannot be written is a warning in the log and in the viewer: a write
+is never held back because its record failed.
+
+**The viewer** is a page of Settings, *Audit Log* (command palette: *Show
+Audit Log*, Ctrl+Alt+Shift+A). It lists the records,
+newest first, with filters for tool, connection, environment, outcome and
+time; the picked row's detail; Export to CSV or JSON lines; and Clear,
+which asks for the word to be typed and leaves one record saying it was
+done.
+
+**Not recorded, on purpose:**
+
+- a request sent from the API Client, which has its own history;
+- what is typed in a terminal, the app's or a server's: the app does not
+  know what a shell line does;
+- Git's stage, unstage and fetch, and a file saved on this computer;
+- a message marked read because it was opened;
+- a dry run, a plan and `compose config`, which change nothing.
+
+An ETL run is recorded when it is sent, not when it ends: the server's own
+run history has the end. A statement the app cannot read as a write is not
+one here either, so a function called from a `SELECT` leaves no record.
+
+### The redactor is fed by the vault (BUG-0197)
+
+Section 9 says the log never contains a secret, and `logging::Redactor`
+replaces the values it knows. Until now nothing told it any. The vault
+store gives it each value of four characters or more as it is read or
+written, and the log and the audit log share the one redactor. Locking the
+vault does not empty it: a line written after may still name what was used
+before.

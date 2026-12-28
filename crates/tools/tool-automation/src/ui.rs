@@ -428,7 +428,13 @@ impl AutomationTool {
             kind,
             self.address
         );
-        self.cmd = Some(runner::spawn(&s.runtime, cfg, self.shared.clone(), log_max));
+        self.cmd = Some(runner::spawn(
+            &s.runtime,
+            cfg,
+            self.shared.clone(),
+            log_max,
+            self.audit(s),
+        ));
         self.send(Cmd::Refresh);
     }
 
@@ -497,21 +503,32 @@ impl AutomationTool {
         }
     }
 
-    fn guard(&self, cx: &mut ToolContext) -> bool {
+    /// What this tab's writes are recorded with (docs/06, the audit log).
+    fn audit(&self, s: &Services) -> hs_core::audit::Scope {
+        s.audit_scope(
+            "automation",
+            self.state.conn_id.as_deref().unwrap_or_default(),
+        )
+    }
+
+    fn guard(&self, cx: &mut ToolContext, verb: &str, target: &str) -> bool {
         if self.read_only() {
             let key = if self.read_only_profile {
                 "automation-refused-read-only"
             } else {
                 "automation-refused-protected"
             };
-            cx.toast(ToastLevel::Error, cx.services.t(key));
+            let why = cx.services.t(key);
+            self.audit(cx.services).refused(verb, target, "", &why);
+            cx.toast(ToastLevel::Error, why);
             return false;
         }
         true
     }
 
     fn open_run_form(&mut self, cx: &mut ToolContext) {
-        if !self.guard(cx) || self.job().is_none() {
+        let Some(job) = self.job() else { return };
+        if !self.guard(cx, "run", &job.name) {
             return;
         }
         self.state.detail = Detail::Run;
@@ -519,11 +536,9 @@ impl AutomationTool {
     }
 
     fn ask_cancel(&mut self, cx: &mut ToolContext) {
-        if !self.guard(cx) {
-            return;
-        }
         if let (Some(job), Some(run)) = (self.job(), self.run())
             && run.state.is_active()
+            && self.guard(cx, "cancel", &job.name)
         {
             self.confirm_cancel = Some((job, run));
         }
@@ -1731,7 +1746,7 @@ impl AutomationTool {
                 go = true;
             }
         });
-        if go && self.guard(cx) {
+        if go && self.guard(cx, "run", &job.name) {
             let values: Vec<(String, String)> = self
                 .run_values
                 .values
@@ -1826,7 +1841,7 @@ impl AutomationTool {
             true,
         ) {
             hs_ui::dialog::DialogResult::Ok => {
-                if self.guard(cx) {
+                if self.guard(cx, "cancel", &job.name) {
                     self.send(Cmd::Cancel(job, run));
                 }
             }

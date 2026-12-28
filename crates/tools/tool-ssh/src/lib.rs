@@ -476,18 +476,32 @@ impl SshTool {
             .map(str::to_string)
     }
 
-    /// Refuse a write on a protected host, with the reason as a toast;
-    /// `true` when it was refused.
-    fn refuse_write(&self, services: &Services) -> bool {
-        let Some(env) = self.write_lock(services) else {
+    /// What this tab's writes are recorded with (docs/06, the audit log).
+    fn audit(&self, services: &Services) -> hs_core::audit::Scope {
+        services.audit_scope("ssh", self.state.conn_id.as_deref().unwrap_or_default())
+    }
+
+    /// Why this host refuses writes now, said as a toast too; `None` when
+    /// it takes them.
+    fn say_locked(&self, services: &Services) -> Option<String> {
+        let env = self.write_lock(services)?;
+        let why = services
+            .i18n
+            .t_args("ssh-refused-protected", &[("env", &env)]);
+        self.shared
+            .lock()
+            .toasts
+            .push((ToastLevel::Error, why.clone()));
+        Some(why)
+    }
+
+    /// Refuse the write `verb` to `target` on a protected host, with the
+    /// reason as a toast; `true` when it was refused.
+    fn refuse_write(&self, services: &Services, verb: &str, target: &str) -> bool {
+        let Some(why) = self.say_locked(services) else {
             return false;
         };
-        self.shared.lock().toasts.push((
-            ToastLevel::Error,
-            services
-                .i18n
-                .t_args("ssh-refused-protected", &[("env", &env)]),
-        ));
+        self.audit(services).refused(verb, target, "", &why);
         true
     }
 
@@ -559,7 +573,7 @@ impl SshTool {
             || self.perms.is_some()
             || self.confirm_delete.is_some()
             || self.confirm_overwrite.is_some();
-        if asking && self.refuse_write(services) {
+        if asking && self.say_locked(services).is_some() {
             self.rename = None;
             self.new_folder = None;
             self.new_file = None;
@@ -573,7 +587,7 @@ impl SshTool {
     /// protected and a name is already there (an upload overwrites).
     fn upload_files(&mut self, s: &Services, dir: String, files: Vec<PathBuf>) {
         // Asked again: the environment may have changed under the dialog.
-        if self.refuse_write(s) {
+        if self.refuse_write(s, "upload", &dir) {
             return;
         }
         if self.is_protected(s) {
@@ -602,7 +616,8 @@ impl SshTool {
                 .unwrap_or_default();
             let remote = Self::join(&dir, &name);
             let done = self.after_job(s, s.i18n.t_args("ssh-uploaded", &[("name", &name)]));
-            self.with_sftp_write(s, format!("Upload {name}"), move |sftp, h| async move {
+            let (title, to) = (format!("Upload {name}"), remote.clone());
+            self.with_sftp_write(s, title, "upload", to, move |sftp, h| async move {
                 let r = upload_file(&sftp, &local, &remote, &h).await;
                 done(r.clone());
                 r
@@ -798,14 +813,24 @@ impl SshTool {
     /// An SFTP job that writes to the host: refused on a protected one
     /// until Allow Writes (CR-0105). Every write goes through here; the
     /// plain job is for reads (`only_reads_use_the_unguarded_sftp_job`).
-    fn with_sftp_write<F, Fut>(&self, services: &Services, title: String, f: F)
-    where
+    fn with_sftp_write<F, Fut>(
+        &self,
+        services: &Services,
+        title: String,
+        verb: &'static str,
+        target: String,
+        f: F,
+    ) where
         F: FnOnce(Arc<SftpSession>, hs_core::jobs::JobHandle) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<(), String>> + Send + 'static,
     {
-        if !self.refuse_write(services) {
-            Self::with_sftp(self, services, title, f);
+        if self.refuse_write(services, verb, &target) {
+            return;
         }
+        let audit = self.audit(services);
+        Self::with_sftp(self, services, title, move |sftp, h| async move {
+            audit.through(verb, &target, "", f(sftp, h).await)
+        });
     }
 
     /// After a job touched the listing, reload it and surface a toast.
@@ -892,6 +917,8 @@ impl SshTool {
         self.with_sftp_write(
             services,
             format!("Upload {remote}"),
+            "upload",
+            remote.clone(),
             move |sftp, _h| async move {
                 let r = async {
                     let bytes = std::fs::read(&local).map_err(|e| e.to_string())?;
@@ -1023,7 +1050,8 @@ impl SshTool {
                     hs_ssh::shell_quote(&new)
                 ));
                 let done = self.after_job(s, s.t("ssh-renamed"));
-                self.with_sftp_write(s, format!("Rename {old}"), move |sftp, _h| async move {
+                let (title, what) = (format!("Rename {old}"), format!("{old} to {new}"));
+                self.with_sftp_write(s, title, "rename", what, move |sftp, _h| async move {
                     let r = sftp.rename(&old, &new).await.map_err(|e| e.to_string());
                     done(r.clone());
                     r
@@ -1064,11 +1092,18 @@ impl SshTool {
                 let path = Self::join(&dir, name.trim());
                 self.echo_sftp(format!("mkdir {}", hs_ssh::shell_quote(&path)));
                 let done = self.after_job(s, s.t("ssh-folder-created"));
-                self.with_sftp_write(s, format!("Create {path}"), move |sftp, _h| async move {
-                    let r = sftp.create_dir(&path).await.map_err(|e| e.to_string());
-                    done(r.clone());
-                    r
-                });
+                let (title, what) = (format!("Create {path}"), path.clone());
+                self.with_sftp_write(
+                    s,
+                    title,
+                    "create folder",
+                    what,
+                    move |sftp, _h| async move {
+                        let r = sftp.create_dir(&path).await.map_err(|e| e.to_string());
+                        done(r.clone());
+                        r
+                    },
+                );
             } else if !done && !cancel {
                 self.new_folder = Some(name);
             }
@@ -1109,7 +1144,8 @@ impl SshTool {
                     s,
                     s.i18n.t_args("ssh-file-created", &[("name", name.trim())]),
                 );
-                self.with_sftp_write(s, format!("Create {path}"), move |sftp, _h| async move {
+                let (title, what) = (format!("Create {path}"), path.clone());
+                self.with_sftp_write(s, title, "create file", what, move |sftp, _h| async move {
                     // Refuse to flatten something that is already there.
                     // create(), not write(): write() opens with WRITE alone
                     // and the server answers "no such file" for a name that
@@ -1165,6 +1201,8 @@ impl SshTool {
                         self.with_sftp_write(
                             s,
                             format!("Upload {name}"),
+                            "upload",
+                            remote.clone(),
                             move |sftp, h| async move {
                                 let r = upload_file(&sftp, &local, &remote, &h).await;
                                 done(r.clone());
@@ -1207,7 +1245,8 @@ impl SshTool {
                         hs_ssh::shell_quote(&path)
                     ));
                     let done = self.after_job(s, s.t("ssh-deleted"));
-                    self.with_sftp_write(s, format!("Delete {path}"), move |sftp, _h| async move {
+                    let (title, what) = (format!("Delete {path}"), path.clone());
+                    self.with_sftp_write(s, title, "delete", what, move |sftp, _h| async move {
                         let r = if is_dir {
                             remove_dir_recursive(&sftp, &path).await
                         } else {
@@ -1289,7 +1328,7 @@ impl SshTool {
             if form::icon_button(ui, theme, ph::UPLOAD_SIMPLE, 16.0, false)
                 .tip(s.t("ssh-upload"))
                 .clicked()
-                && !self.refuse_write(s)
+                && !self.refuse_write(s, "upload", &path)
             {
                 self.file_ask.ask(SshAsk::Upload(path.clone()), || {
                     hs_core::file_dialog::Dialog::new().pick_files()
@@ -1564,6 +1603,8 @@ impl SshTool {
             self.with_sftp_write(
                 s,
                 format!("chmod {} {path}", perms::to_octal(mode)),
+                "chmod",
+                format!("{path} to {}", perms::to_octal(mode)),
                 move |sftp, _h| async move {
                     let attrs = hs_ssh::FileAttributes {
                         permissions: Some(mode),
@@ -1904,6 +1945,8 @@ impl SshTool {
         self.with_sftp_write(
             s,
             format!("Upload {count} items"),
+            "upload",
+            remote.clone(),
             move |sftp, h| async move {
                 let mut r = Ok(());
                 for p in &paths {
@@ -3529,10 +3572,9 @@ impl Tool for SshTool {
         let DragItem::Files(paths) = item else {
             return;
         };
-        if self.refuse_write(cx.services) {
-            return;
-        }
-        if let Some((dir, place)) = self.drop_place() {
+        if let Some((dir, place)) = self.drop_place()
+            && !self.refuse_write(cx.services, "upload", &dir)
+        {
             self.drop_ask.ask(dir, place, paths);
         }
     }

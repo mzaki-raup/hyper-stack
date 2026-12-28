@@ -505,6 +505,16 @@ impl HyperStackApp {
             }
         };
         let services = boot.services;
+        logging.redactor.follow(services.audit.redactor());
+        {
+            let audit = services.audit.clone();
+            let keep = services.settings.read().security.audit_months;
+            services.runtime.handle().spawn_blocking(move || {
+                if let Err(e) = audit.prune(keep) {
+                    tracing::warn!("old audit records not removed: {e}");
+                }
+            });
+        }
         hs_core::file_dialog::install(services.runtime.clone());
         hs_ui::theme::sync_system(&cc.egui_ctx);
         let theme = Theme::from_settings(&services.settings.read().appearance);
@@ -1683,6 +1693,7 @@ impl HyperStackApp {
             },
             "terminal.new" => self.open_tool("terminal", None),
             "app.settings" => self.open_settings(None),
+            "app.audit" => self.open_settings(Some(settings_ui::Page::Audit)),
             "home.show" => self.select_group("home"),
             "tts.stop" => self.tts.stop(),
             "snip.tab" => self.request_snip(Snip::Tab),
@@ -5211,6 +5222,7 @@ impl eframe::App for HyperStackApp {
         hs_core::runtime::begin_shutdown();
         self.tabs.tabs.clear();
         self.parked.clear();
+        self.services.audit.flush(std::time::Duration::from_secs(3));
         // The process leaves through `std::process::exit`, which runs no
         // destructors: flush the log here or its last lines are lost.
         self.logging.flush();

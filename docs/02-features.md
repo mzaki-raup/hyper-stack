@@ -42,7 +42,7 @@ suggestion.
 | `--version`, `--self-test`, `--data-dir`, `--finish-update` command-line flags | P0 | S | CI smoke test and updater depend on them |
 | Drag and drop between tools (file → editor, file → SFTP, result → request) | P1 | M | |
 | Detach tab to its own OS window | P2 | L | egui viewports |
-| Session audit log of commands run (local only) | P2 | M | Useful for DBAs and SREs |
+| Session audit log of commands run (local only) (built 2026-12-28, FEAT-0228: writes and destructive commands) | P2 | M | Useful for DBAs and SREs |
 | Material icons inside each activity's work pane, switched on per activity in Settings → Appearance | P1 | S | Done 2026-11-02 (FEAT-0084) |
 | Keys that turn the tabs and the activities: Ctrl+Tab / Ctrl+Shift+Tab over the tabs of the activity in front, Alt+PageDown / Alt+PageUp over the rail (Home, the workspace's visible activities, Settings), all rebindable | P1 | S | Done 2026-12-02 (FEAT-0158); Alt+Tab is the operating system's own |
 | A **stall watch**: the shell times every call it makes into a tool on the UI thread and logs one that holds the window for 100 ms or more, by name | P1 | S | Done 2026-12-02 (FEAT-0160); the holds it finds are bug items (v0.14.0, v0.15.0) |

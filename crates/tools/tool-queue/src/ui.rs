@@ -347,7 +347,12 @@ impl QueueTool {
             kind,
             self.address
         );
-        self.cmd = Some(runner::spawn(&s.runtime, cfg, self.shared.clone()));
+        self.cmd = Some(runner::spawn(
+            &s.runtime,
+            cfg,
+            self.shared.clone(),
+            self.audit(s),
+        ));
         self.send(Cmd::Refresh);
     }
 
@@ -409,15 +414,22 @@ impl QueueTool {
         }
     }
 
+    /// What this tab's writes are recorded with (docs/06, the audit log).
+    fn audit(&self, s: &Services) -> hs_core::audit::Scope {
+        s.audit_scope("queue", self.state.conn_id.as_deref().unwrap_or_default())
+    }
+
     /// Refuse a write here as well as in the driver, with the reason.
-    fn guard(&self, cx: &mut ToolContext) -> bool {
+    fn guard(&self, cx: &mut ToolContext, verb: &str, target: &str) -> bool {
         if self.read_only() {
             let key = if self.read_only_profile {
                 "queue-refused-read-only"
             } else {
                 "queue-refused-protected"
             };
-            cx.toast(ToastLevel::Error, cx.services.t(key));
+            let why = cx.services.t(key);
+            self.audit(cx.services).refused(verb, target, "", &why);
+            cx.toast(ToastLevel::Error, why);
             return false;
         }
         true
@@ -425,20 +437,20 @@ impl QueueTool {
 
     fn ask_purge(&mut self, cx: &mut ToolContext) {
         let caps = self.shared.lock().caps;
-        if !caps.purge || !self.guard(cx) {
-            return;
-        }
-        if let Some(d) = self.selected() {
+        if let Some(d) = self.selected()
+            && caps.purge
+            && self.guard(cx, "purge", &d.name)
+        {
             self.popup = Some(Popup::Purge(d));
         }
     }
 
     fn ask_delete(&mut self, cx: &mut ToolContext) {
         let caps = self.shared.lock().caps;
-        if !caps.delete || !self.guard(cx) {
-            return;
-        }
-        if let Some(dest) = self.selected() {
+        if let Some(dest) = self.selected()
+            && caps.delete
+            && self.guard(cx, "delete", &dest.name)
+        {
             self.popup = Some(Popup::Delete {
                 dest,
                 typed: String::new(),
@@ -570,12 +582,12 @@ impl QueueTool {
     }
 
     fn publish_now(&mut self, cx: &mut ToolContext) {
-        if !self.guard(cx) {
-            return;
-        }
         let Some(dest) = self.selected() else {
             return;
         };
+        if !self.guard(cx, "publish", &dest.name) {
+            return;
+        }
         let f = &self.publish;
         let partition = match f.partition.trim() {
             "" => None,
@@ -2126,7 +2138,7 @@ impl QueueTool {
                     true,
                 ) {
                     hs_ui::dialog::DialogResult::Ok => {
-                        if self.guard(cx) {
+                        if self.guard(cx, "purge", &dest.name) {
                             self.send(Cmd::Purge(dest));
                         }
                     }
@@ -2163,7 +2175,7 @@ impl QueueTool {
                 };
                 match answer {
                     Some(true) => {
-                        if self.guard(cx) {
+                        if self.guard(cx, "delete", &dest.name) {
                             self.state.selected = None;
                             self.send(Cmd::Delete(dest));
                         }

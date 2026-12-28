@@ -38,6 +38,7 @@ mod saved_tests;
 mod saver;
 mod self_test;
 mod settings_ai;
+mod settings_audit;
 #[cfg(test)]
 mod settings_tests;
 mod settings_ui;

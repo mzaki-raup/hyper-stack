@@ -22,6 +22,7 @@ pub mod ai;
 pub mod ai_fal;
 pub mod ai_local;
 pub mod archive;
+pub mod audit;
 pub mod clipboard_files;
 pub mod connections;
 pub mod download;

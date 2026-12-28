@@ -153,6 +153,120 @@ const READS: &[&str] = &[
     "DEBUG.JMAP",
 ];
 
+/// Commands whose second word says what they do.
+const CONTAINERS: &[&str] = &[
+    "ACL", "CLIENT", "CLUSTER", "CONFIG", "DEBUG", "FUNCTION", "MEMORY", "SCRIPT", "SLOWLOG",
+    "XGROUP",
+];
+
+/// Writes that take a key first. Any other argument may be a password
+/// (`AUTH`, `ACL SETUSER`, a mistyped name), so the audit log has none.
+const KEY_FIRST: &[&str] = &[
+    "APPEND",
+    "BLMOVE",
+    "BLPOP",
+    "BRPOP",
+    "BZPOPMAX",
+    "BZPOPMIN",
+    "COPY",
+    "DECR",
+    "DECRBY",
+    "DEL",
+    "EXPIRE",
+    "EXPIREAT",
+    "GEOADD",
+    "GETDEL",
+    "GETEX",
+    "GETSET",
+    "HDEL",
+    "HEXPIRE",
+    "HINCRBY",
+    "HINCRBYFLOAT",
+    "HMSET",
+    "HPERSIST",
+    "HSET",
+    "HSETNX",
+    "INCR",
+    "INCRBY",
+    "INCRBYFLOAT",
+    "LINSERT",
+    "LMOVE",
+    "LPOP",
+    "LPUSH",
+    "LPUSHX",
+    "LREM",
+    "LSET",
+    "LTRIM",
+    "MOVE",
+    "MSET",
+    "MSETNX",
+    "PERSIST",
+    "PEXPIRE",
+    "PEXPIREAT",
+    "PFADD",
+    "PFMERGE",
+    "PSETEX",
+    "PUBLISH",
+    "RENAME",
+    "RENAMENX",
+    "RESTORE",
+    "RPOP",
+    "RPOPLPUSH",
+    "RPUSH",
+    "RPUSHX",
+    "SADD",
+    "SDIFFSTORE",
+    "SET",
+    "SETBIT",
+    "SETEX",
+    "SETNX",
+    "SETRANGE",
+    "SINTERSTORE",
+    "SMOVE",
+    "SPOP",
+    "SREM",
+    "SUNIONSTORE",
+    "UNLINK",
+    "XACK",
+    "XADD",
+    "XAUTOCLAIM",
+    "XCLAIM",
+    "XDEL",
+    "XSETID",
+    "XTRIM",
+    "ZADD",
+    "ZINCRBY",
+    "ZPOPMAX",
+    "ZPOPMIN",
+    "ZRANGESTORE",
+    "ZREM",
+    "ZREMRANGEBYLEX",
+    "ZREMRANGEBYRANK",
+    "ZREMRANGEBYSCORE",
+];
+
+/// A command's name (with the second word of `CONFIG SET`) and the key it
+/// writes, where it is known to name one.
+pub fn named(args: &[String]) -> (String, String) {
+    let at = |i: usize| args.get(i).cloned().unwrap_or_default();
+    let name = at(0).to_ascii_uppercase();
+    if CONTAINERS.contains(&name.as_str()) {
+        let sub = at(1).to_ascii_uppercase();
+        // CONFIG SET's parameter and XGROUP's stream.
+        let target = match (name.as_str(), sub.as_str()) {
+            ("CONFIG", "SET") | ("XGROUP", _) => at(2),
+            _ => String::new(),
+        };
+        return (format!("{name} {sub}").trim().to_string(), target);
+    }
+    let target = if KEY_FIRST.contains(&name.as_str()) {
+        at(1)
+    } else {
+        String::new()
+    };
+    (name, target)
+}
+
 /// Classify a command by its name (and its first argument where that decides:
 /// `CONFIG GET` reads, `CONFIG SET` does not).
 pub fn classify(args: &[String]) -> Class {
@@ -468,5 +582,26 @@ mod tests {
         assert_eq!(quote(b"a\nb"), "\"a\\nb\"");
         assert_eq!(quote(&[0x00, 0xff]), "\"\\x00\\xff\"");
         assert_eq!(quote(b"say \"hi\""), r#""say \"hi\"""#);
+    }
+
+    /// The audit log names a command by its verb and its key; a password
+    /// or a value typed after them is never handed over (FEAT-0228).
+    #[test]
+    fn a_command_is_named_without_what_it_carries() {
+        for (typed, verb, target) in [
+            (&["set", "cart:1", "hunter22"][..], "SET", "cart:1"),
+            (&["DEL", "cart:1"], "DEL", "cart:1"),
+            (&["AUTH", "hunter22"], "AUTH", ""),
+            (
+                &["config", "set", "requirepass", "hunter22"],
+                "CONFIG SET",
+                "requirepass",
+            ),
+            (&["ACL", "SETUSER", "ana", ">hunter22"], "ACL SETUSER", ""),
+            (&["MODULE.THING", "hunter22"], "MODULE.THING", ""),
+        ] {
+            let got = named(&args(typed));
+            assert_eq!(got, (verb.to_string(), target.to_string()));
+        }
     }
 }

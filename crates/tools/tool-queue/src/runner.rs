@@ -66,6 +66,7 @@ pub fn spawn(
     runtime: &hs_core::runtime::AppRuntime,
     config: ConnectConfig,
     shared: Arc<Mutex<Shared>>,
+    audit: hs_core::audit::Scope,
 ) -> mpsc::Sender<Cmd> {
     let (tx, mut rx) = mpsc::channel::<Cmd>(16);
     let waker = runtime.waker();
@@ -94,7 +95,7 @@ pub fn spawn(
         {
             shared.lock().busy = Some(busy_key(&cmd));
             waker.request_repaint();
-            let refresh_after = serve(cmd, d.as_mut(), &shared, &progress, &config).await;
+            let refresh_after = serve(cmd, d.as_mut(), &shared, &progress, &config, &audit).await;
             if refresh_after {
                 list(d.as_mut(), &shared).await;
             }
@@ -133,12 +134,22 @@ async fn list(d: &mut dyn driver::Driver, shared: &Arc<Mutex<Shared>>) {
 
 /// Run one command; `true` when the listing should be read again because
 /// the broker changed.
+/// Where a message goes: the target, else the routing key.
+pub fn publish_target(req: &PublishRequest) -> &str {
+    if req.target.is_empty() {
+        &req.key
+    } else {
+        &req.target
+    }
+}
+
 async fn serve(
     cmd: Cmd,
     d: &mut dyn driver::Driver,
     shared: &Arc<Mutex<Shared>>,
     progress: &Arc<Progress>,
     cfg: &ConnectConfig,
+    audit: &hs_core::audit::Scope,
 ) -> bool {
     let toast = |ok: bool, text: String| shared.lock().toasts.push((ok, text));
     match cmd {
@@ -154,17 +165,19 @@ async fn serve(
             });
             false
         }
-        Cmd::Publish(req) => match d.publish(&req).await {
-            Ok(said) => {
-                tracing::info!("queue: published to {} on {}", req.target, cfg.kind);
-                toast(true, said);
-                true
+        Cmd::Publish(req) => {
+            match audit.through("publish", publish_target(&req), "", d.publish(&req).await) {
+                Ok(said) => {
+                    tracing::info!("queue: published to {} on {}", req.target, cfg.kind);
+                    toast(true, said);
+                    true
+                }
+                Err(e) => {
+                    toast(false, e);
+                    false
+                }
             }
-            Err(e) => {
-                toast(false, e);
-                false
-            }
-        },
+        }
         Cmd::Consumers(dest) => {
             progress.start(0);
             let r = d.consumers(&dest, progress).await;
@@ -195,7 +208,7 @@ async fn serve(
             });
             false
         }
-        Cmd::Purge(dest) => match d.purge(&dest).await {
+        Cmd::Purge(dest) => match audit.through("purge", &dest.name, "", d.purge(&dest).await) {
             Ok(said) => {
                 tracing::info!("queue: purged {} on {}", dest.name, cfg.kind);
                 toast(true, said);
@@ -206,7 +219,7 @@ async fn serve(
                 false
             }
         },
-        Cmd::Delete(dest) => match d.delete(&dest).await {
+        Cmd::Delete(dest) => match audit.through("delete", &dest.name, "", d.delete(&dest).await) {
             Ok(()) => {
                 tracing::info!("queue: deleted {} on {}", dest.name, cfg.kind);
                 toast(true, format!("deleted “{}”", dest.name));

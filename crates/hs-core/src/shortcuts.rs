@@ -215,6 +215,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("terminal.find", "Ctrl+Shift+F"),
     ("env.switch", "Ctrl+Shift+E"),
     ("app.settings", "Ctrl+,"),
+    ("app.audit", "Ctrl+Alt+Shift+A"),
     ("app.shortcuts", "F1"),
     ("file.save", "Ctrl+S"),
     ("file.save_as", "Ctrl+Shift+S"),

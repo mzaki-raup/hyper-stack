@@ -461,8 +461,14 @@ impl RepoPane {
             return;
         }
         let slot = self.op_slot.clone();
+        // The quiet verbs only move files in and out of the index, and a
+        // fetch reads.
+        let audit = (notify && label != s.t("git-fetch-button")).then(|| s.audit_scope("git", ""));
         s.runtime.spawn_blocking(move || {
             let out = f(&root);
+            if let Some(audit) = audit {
+                audit.done(&label, &root.display().to_string(), "", &out);
+            }
             *slot.lock() = Some((label, out));
         });
     }
@@ -950,6 +956,7 @@ impl RepoPane {
     /// branch, the remote - matches a protected pattern, as a push onto
     /// one asks (Settings -> Git -> Protected Patterns).
     fn create_on_forge(&mut self, s: &Services, create: Create) {
+        self.forge.logged(s.audit_scope("git", ""));
         let patterns = s.settings.read().git.protected_patterns.clone();
         match forge_view::guarded_target(&patterns, &self.remote_url, &create) {
             Some(target) => {

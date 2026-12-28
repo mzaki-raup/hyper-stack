@@ -532,6 +532,86 @@ fn a_tab_open_before_its_environment_was_protected_refuses_its_writes() {
     assert!(ran, "the INSERT runs once the environment is not protected");
 }
 
+/// Run `sql` in the tab as Run does, and wait until `done`.
+fn run_until(h: &mut Harness<'_, Tab<'_>>, sql_done: &mut dyn FnMut() -> bool) -> bool {
+    for _ in 0..200 {
+        h.state_mut().command = Some("db.run_script".into());
+        h.step();
+        std::thread::sleep(Duration::from_millis(50));
+        if sql_done() {
+            return true;
+        }
+    }
+    false
+}
+
+/// FEAT-0228: a write is in the audit log with its connection, a read is
+/// not, a write a protected environment refuses is there as refused, and
+/// none of the three leaves its value in the log's folder.
+#[test]
+fn the_audit_log_has_the_writes_and_the_refusals_and_no_value() {
+    use hs_core::audit::Outcome;
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("shop.db");
+    make_db(&db, true);
+    let boot = boot(tmp.path());
+    let s = &boot.services;
+    let p = profile("shop", &db);
+    let id = p.id.clone();
+    s.connections.write().upsert(p).unwrap();
+    let records = || s.audit.read().expect("the log reads").0;
+
+    let read = "SELECT * FROM customers WHERE email = 'hunter22@x'";
+    let mut h = harness_with_sql(s, id.clone(), read);
+    pump(&mut h, "the connection", |h| {
+        h.state().tool.current_connection().is_some()
+    });
+    let mut frames = 0;
+    run_until(&mut h, &mut || {
+        frames += 1;
+        frames > 20
+    });
+    assert_eq!(records(), [], "a read is not recorded");
+    drop(h);
+
+    let write = "INSERT INTO customers (email) VALUES ('hunter22@x')";
+    let mut h = harness_with_sql(s, id.clone(), write);
+    pump(&mut h, "the connection", |h| {
+        h.state().tool.current_connection().is_some()
+    });
+    assert!(run_until(&mut h, &mut || !records().is_empty()));
+    let r = records().remove(0);
+    assert_eq!((r.verb.as_str(), r.outcome), ("insert", Outcome::Ok));
+    assert_eq!((r.tool.as_str(), r.connection.as_str()), ("db", "shop"));
+    assert_eq!(r.connection_id, id);
+    assert_eq!(r.detail, "INSERT INTO customers (email) VALUES (?)");
+
+    let prod = protected_env(s, "PROD");
+    s.environments.write().active = Some(prod);
+    let refused = || {
+        records()
+            .into_iter()
+            .find(|r| r.outcome == Outcome::Refused)
+    };
+    assert!(run_until(&mut h, &mut || refused().is_some()));
+    let r = refused().expect("just seen");
+    assert_eq!((r.environment.as_str(), r.protected), ("PROD", true));
+    assert_eq!(r.detail, "INSERT INTO customers (email) VALUES (?)");
+
+    let mut files = vec![s.audit.dir().to_path_buf()];
+    let mut seen = 0;
+    while let Some(at) = files.pop() {
+        if at.is_dir() {
+            files.extend(std::fs::read_dir(at).unwrap().map(|e| e.unwrap().path()));
+        } else {
+            seen += 1;
+            let text = String::from_utf8_lossy(&std::fs::read(&at).unwrap()).into_owned();
+            assert!(!text.contains("hunter22"), "{}: {text}", at.display());
+        }
+    }
+    assert!(seen > 0, "the audit folder has its file");
+}
+
 /// BUG-0108: Allow Writes is given for one connection. A saved query of
 /// another connection opened in the tab reconnects it there, locked.
 #[test]

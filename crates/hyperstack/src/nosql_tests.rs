@@ -349,12 +349,7 @@ fn a_cluster_that_does_not_answer_is_an_error_state_with_a_way_back() {
     let dir = tempfile::tempdir().unwrap();
     let boot = boot(dir.path());
     let s = &boot.services;
-    // A port nothing listens on: bound, then let go.
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let (_held, port) = crate::api_tests::held_port();
     let mut h = open(s, &format!("http://127.0.0.1:{port}"));
     let sentence = format!("Nothing answered at 127.0.0.1:{port}");
     wait_for(&mut h, &sentence);
@@ -673,11 +668,7 @@ fn the_dashboard_shows_each_clusters_health_once_per_showing() {
     save("Orders", "mongodb", None);
     // A cluster that is not there: a port nothing listens on, read
     // through the same path as the others (review of 2026-12-04).
-    let closed = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let (_held, closed) = crate::api_tests::held_port();
     save(
         "Stopped Search",
         "elasticsearch",

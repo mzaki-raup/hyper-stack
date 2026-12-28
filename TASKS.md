@@ -267,6 +267,15 @@ Change Request : CR-0125
 - [x] App: Run of a build with a wrapper and a main class, in the Editor's terminal
 - [x] Docs: spec · CHANGELOG · GOTCHAS
 
+### BUG-0194 · Two NoSQL tests give their port back
+
+- **State:** Completed · **Spec:** .claude/rules/testing.md
+- **Branch:** batch/v0.28.0
+- **Found:** 2026-12-28, looking for the pattern of BUG-0193: the test of a cluster that does not answer and the Stopped Search one took a port, gave it back and connected to it. Neither has failed. Both hold it now, through the helper the failed-send test uses (`api_tests::held_port`).
+- [x] Test: both, and the whole suite
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
+- **Notes:** no App box and no CHANGELOG line; only tests changed
+
 ### FEAT-0222 · Shell: files dropped on the window open where they belong
 
 - **State:** Pending · **Spec:** docs/04-ui-design.md · docs/03-architecture.md (`ToolDescriptor.accepts`)

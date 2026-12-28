@@ -626,11 +626,7 @@ impl HyperStackApp {
         // pictures in the graphics tool, as the editor itself sends them
         // (BUG-0057).
         for p in open {
-            let tool = if hs_core::sniff::is_image_path(&p) {
-                "graphics"
-            } else {
-                "editor"
-            };
+            let tool = crate::drops::opener(&p);
             let uri = p.to_string_lossy().to_string();
             app.open_tool(tool, Some(OpenRequest::File { uri, line: None }));
         }
@@ -4057,6 +4053,81 @@ impl HyperStackApp {
         self.pending_actions.extend(actions);
     }
 
+    /// Files dragged over the window from the system's file manager, and
+    /// let go on it (docs/04, FEAT-0222). The system does not say where
+    /// over the window they are, so they are the front tab's or the app's.
+    fn file_drops(&mut self, ctx: &egui::Context) {
+        let (hovering, dropped) = ctx.input(|i| {
+            let paths: Vec<std::path::PathBuf> = i
+                .raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect();
+            (!i.raw.hovered_files.is_empty(), paths)
+        });
+        if !hovering && dropped.is_empty() {
+            return;
+        }
+        // Behind a dialog nothing takes a file: the dialog is answered first.
+        if self.palette.open || ctx.memory(|m| m.top_modal_layer().is_some()) {
+            return;
+        }
+        let services = self.services.clone();
+        let front = self.tabs.active;
+        if dropped.is_empty() {
+            let hint = front
+                .and_then(|id| self.tabs.get_mut(id))
+                .filter(|t| !t.home)
+                .and_then(|t| t.tool.drop_hint(&services));
+            let (rect, text) = match hint {
+                Some(text) => (self.main_rect, text),
+                None => (ctx.content_rect(), services.t("drop-open-hint")),
+            };
+            hs_ui::drops::outline(ctx, &self.theme, rect, &text);
+            return;
+        }
+        let env = services.environments.read().active.clone();
+        let mut actions = Vec::new();
+        let tab = front.and_then(|id| self.tabs.get_mut(id));
+        // The editor in front keeps the files dropped on it, in its own tab.
+        let editor = tab
+            .as_ref()
+            .filter(|t| t.factory_id == "editor" && !t.home)
+            .map(|t| t.id);
+        let mut cx = ToolContext {
+            services: &services,
+            tab_id: front.unwrap_or_default(),
+            env_id: env.as_deref(),
+            actions: &mut actions,
+            is_home: tab.as_ref().is_some_and(|t| t.home),
+        };
+        let tool = tab.map(|t| &mut *t.tool as &mut dyn hs_core::tool::Tool);
+        let left = crate::drops::give(tool, dropped, &mut cx);
+        self.pending_actions.extend(actions);
+        let max = crate::drops::MAX_OPENED;
+        if left.len() > max {
+            self.toasts.push(
+                ToastLevel::Warning,
+                services.i18n.t_args(
+                    "drop-too-many",
+                    &[("n", &left.len().to_string()), ("max", &max.to_string())],
+                ),
+            );
+        }
+        for p in left.into_iter().take(max) {
+            let tool = crate::drops::opener(&p);
+            let uri = p.to_string_lossy().to_string();
+            let request = Some(OpenRequest::File { uri, line: None });
+            match editor {
+                Some(id) if tool == "editor" && p.is_file() => {
+                    self.focus_and_open(id, tool, request)
+                }
+                _ => self.open_tool(tool, request),
+            }
+        }
+    }
+
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let s = self.services.clone();
         let theme = self.theme.clone();
@@ -5037,6 +5108,8 @@ impl eframe::App for HyperStackApp {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         if hs_core::file_dialog::is_open() {
             raw_input.events.retain(dialog_lets_through);
+            raw_input.hovered_files.clear();
+            raw_input.dropped_files.clear();
         }
     }
 
@@ -5398,6 +5471,7 @@ impl eframe::App for HyperStackApp {
             self.handle_home_request(r);
         }
         self.portable_dialogs(ctx);
+        self.file_drops(ctx);
         if let Some(url) = self.pending_open_url.take() {
             ctx.open_url(egui::OpenUrl::new_tab(url));
         }

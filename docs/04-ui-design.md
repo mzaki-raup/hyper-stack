@@ -1747,3 +1747,34 @@ mark, as Scratchpad's Folders and Notes already did:
 The box is measured from what is drawn (a picture is the glyph's size),
 so the boxes of a row stay one width. `stats_pictured` is gone: the
 picture is a field of the figure.
+
+## Addendum (2026-12-28): files dropped on the window (FEAT-0222)
+
+Files and folders dragged from the system's file manager can be let go
+anywhere on the window.
+
+- **Who takes them.** Windows does not tell the app where over the window
+  they are, so a drop belongs to the **tab in front**, not to the pane
+  under the pointer. A tab takes files when `Tool::drop_hint` answers: S3
+  with a bucket's listing open uploads into the prefix on screen, SSH with
+  a connected host into the remote folder on screen. Anything else opens
+  them: a picture in Graphics, a folder as a project and any other file in
+  the Editor - in the Editor's own tab when that is in front.
+- **The outline.** While files hover, the area that takes them is outlined
+  in the accent with a card that says what letting go does: "Drop to
+  upload to `bucket/prefix`" over the work pane, "Drop to open in
+  HyperStack" over the whole window.
+- **An upload asks first**, on every environment: it sends files out of
+  this machine and replaces what has the same name. The question names the
+  first three items, counts the rest, and names the place. A protected
+  environment refuses the drop before the question, as it does Upload;
+  the files are not opened instead.
+- **Several at once.** All go into one question. A folder keeps its shape;
+  one with no files is an error on S3, which has no folders of its own.
+  At most 20 are opened at once, and a toast says so when there were more.
+- **Nothing takes a drop behind a dialog**, the palette, or a native file
+  dialog. A page in the Browser is a window of its own and takes its own
+  drops, as a page's upload field needs.
+- `drop_files` is a call of its own and never `OpenRequest::File`: Search
+  Everywhere and the command line send that, and a file opened must never
+  become a file uploaded.

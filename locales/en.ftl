@@ -144,6 +144,13 @@ notifications-seconds-ago = { $n ->
 cancel = Cancel
 ok = OK
 create = Create
+# Files dropped on the window (FEAT-0222).
+drop-open-hint = Drop to open in HyperStack
+drop-upload-hint = Drop to upload to { $place }
+drop-upload-title = Upload Dropped Items
+drop-upload-body = Upload { $names } to { $place }? An item there with the same name is replaced.
+drop-upload = Upload
+drop-too-many = { $n } items were dropped. Only the first { $max } were opened.
 # The shared date picker (hs_ui::datefield).
 date-open = Pick a date
 date-today = Today
@@ -1719,6 +1726,7 @@ s3-col-modified = Modified
 s3-col-class = Storage Class
 s3-col-etag = ETag
 s3-uploaded = Uploaded { $name }.
+s3-upload-empty-folder = { $name } has no files to upload.
 s3-downloaded = Downloaded { $name }.
 s3-saved = Saved { $name } to S3.
 s3-folder-created = Folder created.

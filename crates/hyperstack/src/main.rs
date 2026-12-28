@@ -16,6 +16,9 @@ mod credentials;
 #[cfg(test)]
 mod db_tests;
 mod dock;
+mod drops;
+#[cfg(test)]
+mod drops_tests;
 #[cfg(test)]
 mod editor_tests;
 #[cfg(test)]

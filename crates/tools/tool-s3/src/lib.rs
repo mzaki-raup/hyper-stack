@@ -314,6 +314,9 @@ pub struct S3Tool {
     state: State,
     /// The file dialog asked for and what it was for (BUG-0098).
     file_ask: hs_core::file_dialog::FileAsk<S3Ask>,
+    /// Dropped files that wait for the upload question, with their bucket
+    /// and prefix (FEAT-0222).
+    drop_ask: hs_ui::drops::DropAsk<(String, String)>,
     shared: Arc<Mutex<Shared>>,
     /// Whatever store this profile opens: a bucket, a DAV share or a
     /// Nexus repository. The pane is the same browser for all three and
@@ -454,6 +457,7 @@ impl S3Tool {
         let mut t = Self {
             state,
             file_ask: Default::default(),
+            drop_ask: Default::default(),
             shared: Arc::new(Mutex::new(Shared::default())),
             client: None,
             tab_mark: None,
@@ -1049,6 +1053,17 @@ impl S3Tool {
         });
     }
 
+    /// The bucket and prefix whose listing is in front, and what they are
+    /// called together; `None` when there is none to upload into.
+    fn drop_place(&self) -> Option<(String, String, String)> {
+        self.client.as_ref()?;
+        let bucket = self.state.bucket.clone()?;
+        let prefix = self.state.prefix.clone();
+        // A WebDAV share is one bucket, called `/`.
+        let place = format!("{}/{prefix}", bucket.trim_end_matches('/'));
+        Some((bucket, prefix, place))
+    }
+
     fn upload(&mut self, services: &Services) {
         if self.refuse_write(services) {
             return;
@@ -1065,7 +1080,10 @@ impl S3Tool {
     /// (BUG-0098): taken at the start of a frame.
     fn take_file_answer(&mut self, services: &Services) {
         match self.file_ask.take_many() {
-            Some((S3Ask::Upload(bucket), files)) => self.upload_files(services, bucket, files),
+            Some((S3Ask::Upload(bucket), files)) => {
+                let prefix = self.state.prefix.clone();
+                self.upload_files(services, bucket, prefix, files)
+            }
             Some((S3Ask::Download(bucket, obj), paths)) => {
                 if let Some(dest) = paths.into_iter().next() {
                     self.download_to(services, bucket, obj, dest);
@@ -1075,7 +1093,14 @@ impl S3Tool {
         }
     }
 
-    fn upload_files(&mut self, services: &Services, bucket: String, files: Vec<PathBuf>) {
+    /// Files - and folders, when they were dropped - into `prefix`.
+    fn upload_files(
+        &mut self,
+        services: &Services,
+        bucket: String,
+        prefix: String,
+        files: Vec<PathBuf>,
+    ) {
         // Asked again: the environment may have changed under the dialog.
         if self.refuse_write(services) {
             return;
@@ -1085,13 +1110,21 @@ impl S3Tool {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
-            let key = format!("{}{name}", self.state.prefix);
+            let key = format!("{prefix}{name}");
             let bucket = bucket.clone();
             let ok = services.i18n.t_args("s3-uploaded", &[("name", &name)]);
+            let empty = services
+                .i18n
+                .t_args("s3-upload-empty-folder", &[("name", &name)]);
             self.job(
                 services,
                 format!("Upload s3://{bucket}/{key}"),
                 move |client, h| async move {
+                    if tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir()) {
+                        return upload_folder(client, h, bucket, key, path, empty)
+                            .await
+                            .map(|_| ok);
+                    }
                     let h2 = h.clone();
                     client
                         .upload_file(
@@ -3023,6 +3056,12 @@ impl Tool for S3Tool {
             }
         }
         self.allow_writes_question(ui.ctx(), s);
+        let asked = self
+            .drop_ask
+            .show(ui.ctx(), &theme, &s.i18n, "s3-drop-upload");
+        if let Some(((bucket, prefix), files)) = asked {
+            self.upload_files(s, bucket, prefix, files);
+        }
         hs_ui::toolbar::hard_right(ui, |ui| {
             // The assistant is the same control in every tool, so it sits in
             // the same place: hard right of the toolbar.
@@ -3442,6 +3481,23 @@ impl Tool for S3Tool {
         self.state.conn_id.as_ref().map(|id| format!("s3://{id}"))
     }
 
+    fn drop_hint(&self, services: &Services) -> Option<String> {
+        self.drop_place().map(|(_, _, place)| {
+            services
+                .i18n
+                .t_args("drop-upload-hint", &[("place", &place)])
+        })
+    }
+
+    fn drop_files(&mut self, paths: Vec<PathBuf>, cx: &mut ToolContext) {
+        if self.refuse_write(cx.services) {
+            return;
+        }
+        if let Some((bucket, prefix, place)) = self.drop_place() {
+            self.drop_ask.ask((bucket, prefix), place, paths);
+        }
+    }
+
     fn open(&mut self, item: OpenRequest, cx: &mut ToolContext) -> bool {
         match item {
             OpenRequest::Connection { id } => {
@@ -3566,6 +3622,50 @@ fn host_of(url: &str) -> String {
 /// the CR-0091 column tests; the height version is BUG-0051).
 fn fill_column(ui: &mut egui::Ui) {
     ui.set_min_width(ui.available_width().floor());
+}
+
+/// Upload the files under `folder` as `key/…`, keeping its shape. A store
+/// has no folders of its own, so an empty one is an error (`empty`), not a
+/// success that left nothing.
+async fn upload_folder(
+    client: Arc<dyn ObjectStore>,
+    h: hs_core::jobs::JobHandle,
+    bucket: String,
+    key: String,
+    folder: PathBuf,
+    empty: String,
+) -> Result<(), String> {
+    let files = tokio::task::spawn_blocking(move || sync::walk_local(&folder))
+        .await
+        .map_err(|e| e.to_string())?;
+    if files.is_empty() {
+        return Err(empty);
+    }
+    let total: u64 = files.iter().map(|f| f.size).sum();
+    let mut before = 0;
+    for f in files {
+        if h.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        let h2 = h.clone();
+        client
+            .upload_file(
+                &bucket,
+                &format!("{key}/{}", f.rel),
+                &f.path,
+                Arc::new(move |done, _| {
+                    h2.set_progress(Progress::Bytes {
+                        done: before + done,
+                        total: Some(total),
+                    })
+                }),
+                h.cancel_token(),
+            )
+            .await
+            .map_err(|e| format!("{}: {e}", f.rel))?;
+        before += f.size;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

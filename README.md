@@ -165,6 +165,12 @@ the fixtures behind them.
 | ![Environment switcher](docs/screenshots/environment-switcher.png) | ![Production environment](docs/screenshots/environment-production.png) |
 | **Environment switcher** — colour-coded, protected ones marked | **Protected Production** — red banner and frame on every tab |
 
+**Files dropped on the window** go to the tab in front: on an S3 listing or
+a connected SSH host they upload into the folder on screen, after a question
+that names the files and the place (a protected environment refuses them).
+Anywhere else they open - a folder as a project, a picture in Graphics, the
+rest in the Editor. While they hover, an outline says which it will be.
+
 A **protected environment** is read-only in every activity until **Allow
 Writes** is given for the tab. Allow Writes asks first, in every activity:
 a question that names the environment, and only its Allow Writes unlocks

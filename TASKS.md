@@ -287,15 +287,16 @@ Change Request : CR-0125
 
 ### FEAT-0222 · Shell: files dropped on the window open where they belong
 
-- **State:** Pending · **Spec:** docs/04-ui-design.md · docs/03-architecture.md (`ToolDescriptor.accepts`)
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md · docs/03-architecture.md (`ToolDescriptor.accepts`)
 - **Branch:** batch/v0.28.0
 - **Scope:** a file or folder dragged from the OS onto the window: onto a tab that accepts local files (an S3 or SFTP listing uploads it there, behind that tool's guards), else it opens in the Editor; a drop target is outlined while the files hover. Nothing handles an OS drop today.
-- [ ] Spec first: which tab takes a drop and what it does with it, the hover outline, several files at once, a folder
-- [ ] The shell reads egui's hovered and dropped files and routes by `Accept` through `OpenRequest`; tools that take uploads handle `OpenRequest::File` as an upload when their listing is in front
-- [ ] Test: a dropped file routed to the front tab when it accepts local files and to the Editor when it does not; a protected environment refuses the upload
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Spec first: which tab takes a drop and what it does with it, the hover outline, several files at once, a folder
+- [x] The shell reads egui's hovered and dropped files and gives them to the tab in front when its `Tool::drop_hint` answers, else opens them; S3 and SSH upload, after a question
+- [x] Test: a dropped file routed to the front tab when it accepts local files and to the Editor when it does not; a protected environment refuses the upload
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
 - [ ] App: `--data-dir` on a scratch folder — a file dropped on the Editor, on Home, on an S3 listing and on an SFTP pane
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** not `Accept` and `OpenRequest::File`, as first planned: `accepts` is one list per tool, whatever the tab shows, and Search Everywhere sends `File` too, so a file opened could have become a file uploaded. The tests upload to a WebDAV stand-in; SSH's drop has none (it needs a server) and shares the job Paste uses. A scripted drag did not reach the app on 2026-12-28, so the App box waits for the owner's hand
 
 ### FEAT-0223 · Shell: dragging between tools
 

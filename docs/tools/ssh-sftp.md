@@ -386,3 +386,9 @@ As in the Terminal, a host's tab that comes to the front puts the caret
 in its shell on that frame (`became_active`), unless a dialog or another
 field - the SFTP path, a tunnel form - already has the keyboard
 (`hs_ui::form::focus_is_elsewhere`).
+
+## Addendum (2026-12-28): dropped files (FEAT-0222)
+
+Files and folders dropped on the window while a connected host's tab is in
+front upload into the remote folder on screen, after a question that names
+them and the place, as one job (docs/04). A protected host refuses them.

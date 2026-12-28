@@ -506,6 +506,20 @@ pub trait Tool: Send {
         None
     }
 
+    /// What this tab, as it stands, would do with files dropped on the
+    /// window, as the outline says it while they hover ("Drop to upload to
+    /// …"). `None`, the default: it takes none, and the shell opens them
+    /// (docs/04, FEAT-0222).
+    fn drop_hint(&self, _services: &Services) -> Option<String> {
+        None
+    }
+
+    /// Take files and folders dropped on the window; called only when
+    /// [`Tool::drop_hint`] answers. Never an `OpenRequest::File`: Search
+    /// Everywhere and the command line send that too, and a file opened
+    /// must not be a file uploaded.
+    fn drop_files(&mut self, _paths: Vec<std::path::PathBuf>, _cx: &mut ToolContext) {}
+
     /// A colour for the tab's glyph: the product's own, for a connection
     /// kind with no logo to draw (CR-0036). `None` keeps the strip's.
     fn tab_icon_colour(&self) -> Option<egui::Color32> {

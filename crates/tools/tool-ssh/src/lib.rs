@@ -158,6 +158,9 @@ enum SshAsk {
 pub struct SshTool {
     /// The file dialog asked for and what it was for (BUG-0098).
     file_ask: hs_core::file_dialog::FileAsk<SshAsk>,
+    /// Dropped files that wait for the upload question, with the remote
+    /// folder (FEAT-0222).
+    drop_ask: hs_ui::drops::DropAsk<String>,
     /// The host's OS id, for the tab's icon. `tab_icon` is asked every
     /// frame and is handed no `Services`, so it cannot look the profile
     /// up; this is taken when the tab opens and when a probe lands.
@@ -360,6 +363,7 @@ impl SshTool {
         let known_hosts = Arc::new(KnownHosts::load(&services.paths.known_hosts_file()));
         let mut t = Self {
             file_ask: Default::default(),
+            drop_ask: Default::default(),
             os_id: String::new(),
             os_label: String::new(),
             session_label: String::new(),
@@ -901,6 +905,7 @@ impl SshTool {
             || self.confirm_delete.is_some()
             || self.confirm_overwrite.is_some()
             || self.confirm_forward.is_some()
+            || self.drop_ask.is_asking()
             || self.tunnel_form.is_some()
             || self.shared.lock().hostkey.is_some()
     }
@@ -1838,6 +1843,21 @@ impl SshTool {
         });
     }
 
+    /// The remote folder on screen, and its host and path as one name;
+    /// `None` while there is none to upload into.
+    fn drop_place(&self) -> Option<(String, String)> {
+        if self.status != Status::Connected {
+            return None;
+        }
+        let sh = self.shared.lock();
+        if sh.sftp.is_none() || sh.remote.path.is_empty() {
+            return None;
+        }
+        let dir = sh.remote.path.clone();
+        let place = format!("{}:{dir}", self.conn_name);
+        Some((dir, place))
+    }
+
     /// Upload whatever the clipboard holds into the folder on screen.
     fn paste_from_clipboard(&mut self, s: &Services) {
         let paths = hs_core::clipboard_files::read();
@@ -1846,6 +1866,11 @@ impl SshTool {
             return;
         }
         let remote = self.shared.lock().remote.path.clone();
+        self.upload_items(s, remote, paths);
+    }
+
+    /// Upload files and whole folders into `remote`, as one job.
+    fn upload_items(&mut self, s: &Services, remote: String, paths: Vec<PathBuf>) {
         let count = paths.len();
         let done = self.after_job(s, s.i18n.t_args("ssh-pasted", &[("n", &count.to_string())]));
         self.with_sftp_write(
@@ -2863,6 +2888,12 @@ impl Tool for SshTool {
             }
         }
         self.allow_writes_question(ui.ctx(), s);
+        let asked = self
+            .drop_ask
+            .show(ui.ctx(), &theme, &s.i18n, "ssh-drop-upload");
+        if let Some((dir, paths)) = asked {
+            self.upload_items(s, dir, paths);
+        }
         hs_ui::toolbar::hard_right(ui, |ui| {
             // The assistant is the same control in every tool, so it
             // sits in the same place: hard right of the toolbar, away
@@ -3464,6 +3495,23 @@ impl Tool for SshTool {
 
     fn current_uri(&self) -> Option<String> {
         self.state.conn_id.as_ref().map(|id| format!("ssh://{id}"))
+    }
+
+    fn drop_hint(&self, services: &Services) -> Option<String> {
+        self.drop_place().map(|(_, place)| {
+            services
+                .i18n
+                .t_args("drop-upload-hint", &[("place", &place)])
+        })
+    }
+
+    fn drop_files(&mut self, paths: Vec<PathBuf>, cx: &mut ToolContext) {
+        if self.refuse_write(cx.services) {
+            return;
+        }
+        if let Some((dir, place)) = self.drop_place() {
+            self.drop_ask.ask(dir, place, paths);
+        }
     }
 
     fn open(&mut self, item: OpenRequest, cx: &mut ToolContext) -> bool {

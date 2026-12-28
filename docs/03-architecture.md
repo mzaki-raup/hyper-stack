@@ -317,6 +317,11 @@ pub trait Tool: Send {
     /// Optional toolbar row under the tab strip.
     fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {}
 
+    /// What the tab would do with files dropped on the window, as the outline
+    /// says it; `None` when it takes none as it stands (docs/04, FEAT-0222).
+    fn drop_hint(&self, services: &Services) -> Option<String> { None }
+    fn drop_files(&mut self, paths: Vec<PathBuf>, cx: &mut ToolContext) {}
+
     /// Commands exposed to the palette and shortcuts while this tab is active.
     fn commands(&self) -> Vec<CommandDescriptor>;
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool;

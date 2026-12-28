@@ -168,14 +168,38 @@ Change Request : CR-0125
 - **Branch:** batch/v0.30.0
 - **Source:** the owner, 2026-12-26: "Audit log scope: writes and destructive commands only"; docs/02-features.md "Session audit log of commands run (local only)"
 - **Scope:** one local record per write or destructive command in any tool: time, tool, connection, environment, verb, target and outcome; a statement is stored redacted and a value never. Reads are not recorded. No tool runs its commands through one shared function, so each tool's guarded run path calls one recorder on `Services`. Identity's own log (`idm/audit.jsonl`) stays as it is.
-- [ ] Spec first: what a record holds and never holds, where it is stored under the data folder, how long it is kept, which verbs of which tools count as a write
-- [ ] `hs_core` recorder on `Services`: append off the UI thread, redaction through `hs_core::secrets::redact`, a size or age cap
-- [ ] Every tool with a write path records through it: Database, NoSQL, Redis, S3, Queue, Containers, SSH file actions, Identity (beside its own log), ETL, Automation, Git hosts
-- [ ] The viewer: a `DataTable` with filters by tool, connection, environment and time, the picked row's detail, Export, and Clear behind a typed confirmation; a palette command and a shortcut
-- [ ] Test: a write is recorded and a read is not; a refused write on a protected environment is recorded as refused; a secret written by a test is not in the data folder afterwards (grep)
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a write in three tools on the bench, each seen in the viewer; filter, export, Clear; the viewer through *Checking a screen*
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: what a record holds and never holds, where it is stored under the data folder, how long it is kept, which verbs of which tools count as a write
+- [x] `hs_core` recorder on `Services`: append off the UI thread, redaction through `hs_core::secrets::redact`, a size or age cap
+- [x] Every tool with a write path records through it: Database, NoSQL, Redis, S3, Queue, Containers, SSH file actions, Identity (beside its own log), ETL, Automation, Git hosts
+- [x] The viewer: a `DataTable` with filters by tool, connection, environment and time, the picked row's detail, Export, and Clear behind a typed confirmation; a palette command and a shortcut
+- [x] Test: a write is recorded and a read is not; a refused write on a protected environment is recorded as refused; a secret written by a test is not in the data folder afterwards (grep)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a write in three tools on the bench, each seen in the viewer; filter, export, Clear; the viewer through *Checking a screen*
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0197 · Shell: nothing tells the log redactor a secret
+
+- **State:** Completed · **Spec:** docs/06-security.md §9 and its addendum of 2026-12-28
+- **Branch:** batch/v0.30.0
+- **Source:** found on 2026-12-28 while reading for FEAT-0228
+- **Scope:** `logging::Redactor` replaces the secrets it knows, and no code calls its `add`, so a secret in a log line would be written as it is. The vault store adds each value it gives out or takes in; the log and the audit log share the redactor. No line with a secret in it has been seen.
+- [x] The vault store feeds the redactor on read and on write
+- [x] Test: a secret read from the vault and then logged is `***` in the file (grep of the data folder)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a connection with a password used; the log and the audit folder searched for it
+- [x] Docs: spec · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0198 · Git: a host that never answers its version holds the repositories back
+
+- **State:** Completed · **Spec:** docs/tools/git.md
+- **Branch:** batch/v0.30.0
+- **Source:** found on 2026-12-28: `a_host_is_asked_its_version_only_where_it_has_one` hung once Windows' Simple TCP/IP Services listened on port 9 of this machine
+- **Scope:** `HostTab::fetch` awaits `hosts::version` before `hosts::list_projects`, and `ai::http_client` gives a silent connection 120 s. The version request gets a limit of 10 s; no version is an empty header item, as before.
+- [x] The version request has its own time limit
+- [x] Test: the existing test, unchanged, ends on a port that takes a connection and never answers
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a host on a silent port gives its error, not two minutes of waiting for the version
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
 
 ### FEAT-0229 · Shell: presentation mode
 

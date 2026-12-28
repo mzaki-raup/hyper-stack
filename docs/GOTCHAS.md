@@ -907,6 +907,12 @@ Known mistakes and their fixes. Read the section for your area before starting w
   index has no stage 2 to check out. Look at `git ls-files -u` first and
   `git rm` for a side that is not there (`hs_git::conflict::keep`,
   FEAT-0221).
+- **A nicety asked before the work holds the work up (BUG-0198).** A host's
+  version was awaited before its repositories, with a client that gives a
+  silent connection two minutes. Give a request nobody waits for its own
+  short `.timeout(..)`. It showed when Windows' Simple TCP/IP Services
+  (`simptcp`) was on: port 9 then takes a connection and never answers,
+  and `127.0.0.1:9` in a test is no longer "nothing listens there".
 
 ## Tool-Specific: NoSQL (tool-nosql)
 

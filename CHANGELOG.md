@@ -11,7 +11,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- **Audit log**: each write and destructive command the app sends, in any activity, is recorded on this computer with its time, connection, environment, target and outcome, and so is each one it refused; a statement is kept without its values, and reads are not recorded. Settings -> Audit Log (Ctrl+Alt+Shift+A) lists, filters, exports and clears it, and sets how many months are kept (FEAT-0228)
+- The log file and the dock's Output replace every secret the vault has given out with `***`; nothing told them any before (BUG-0197)
+- Git: a host that takes a connection and never answers its version no longer holds back the list of repositories for two minutes; the version is given ten seconds (BUG-0198)
+- **Presentation mode** (Ctrl+Alt+Shift+P, or the command palette): host names, user names and IP addresses in tabs, headers, lists, cards, the palette, toasts and the status bar read as `host-1` and `user-1`, for screen sharing. Off at every start (FEAT-0229)
 
 ## 0.191.0 — 2026-12-28
 

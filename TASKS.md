@@ -310,7 +310,7 @@ Change Request : CR-0125
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
 - [ ] App: `--data-dir` on a scratch folder — each of the three routes by hand, and a drag over the tab strip
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** a remote file is opened by the tool that listed it, not sent as an `OpenRequest`: only that tool can read it. A connection is not dragged; docs/02 names no route for one. An SSH file as a source has no test (it needs a server), and the shell's own part - the outline and which tab gets the drop - is only seen in the app. The gate's first run failed on one new test, which ran its query before the session was up; after that test's fix, format, clippy and the app crate's suite were run again, not the whole gate
+- **Notes:** a remote file is opened by the tool that listed it, not sent as an `OpenRequest`: only that tool can read it. A connection is not dragged; docs/02 names no route for one. An SSH file as a source has no test (it needs a server), and the shell's own part - the outline and which tab gets the drop - is only seen in the app. The gate's first run failed on one new test, which ran its query before the session was up; after that test's fix, format, clippy and the app crate's suite were run again, not the whole gate. CI run 949 then failed on the project tree's drag test: it expected `%TEMP%`'s spelling of the folder, not the disk's. Corrected with the owner's yes; the whole gate and the app's tests with both spellings passed on 2026-12-28
 
 ### FEAT-0224 · Shell: Search Everywhere finds the saved items of every tool
 

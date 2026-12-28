@@ -387,7 +387,12 @@ fn a_file_dragged_from_the_project_tree_is_offered_to_a_listing() {
     }
     let row = h.get_by_label("notes.txt").rect().center();
     let item = drag(&mut h, row).expect("a file can be dragged");
-    assert_eq!(item, DragItem::Files(vec![project.join("notes.txt")]));
+    // The tree shows the folder as the disk spells it, which need not be
+    // how `%TEMP%` does (`C:\windows` on the runner).
+    let on_disk = std::fs::canonicalize(project.join("notes.txt")).unwrap();
+    let on_disk = on_disk.to_string_lossy();
+    let on_disk = on_disk.strip_prefix(r"\\?\").unwrap_or(&on_disk);
+    assert_eq!(item, DragItem::Files(vec![PathBuf::from(on_disk)]));
     let (url, _) = share();
     assert!(store(s, &url, None).drop_hint(&item, s).is_some());
 }

@@ -211,7 +211,8 @@ variables block Send with an inline fix.
   HAR (P1), curl (single). Postman JavaScript tests and pre-request scripts
   are kept as they are and run on the `pm` shim (ADR-020); nothing is
   translated.
-- Export: Postman v2.1, OpenAPI 3 (P2), curl per request, Markdown docs.
+- Export: Postman v2.1, OpenAPI 3 (FEAT-0225; see its addendum), curl per
+  request, Markdown docs.
 
 ## 8. Tests and scripts (P1)
 
@@ -365,6 +366,8 @@ environment's default `api` connection applies.
 | Ctrl+Alt+E | set variable from selected response value |
 | Ctrl+Shift+D | duplicate request |
 | Alt+1…6 | request sub-tabs |
+| Ctrl+Alt+Shift+O | export the collection as OpenAPI |
+| Ctrl+Alt+Shift+G | save the response as an example |
 | Ctrl+F6 | run collection (runner). Ctrl+Shift+R, first written here, is Database's Refresh Schema, and no two defaults share a key |
 
 ## 16. Tests
@@ -841,3 +844,71 @@ than a pixel, so the cursor can sit a few pixels off its character.
 A Database result let go on a request becomes its body, as JSON or as
 text, and the Body tab opens. A request that has a body asks first. A
 GraphQL request and a WebSocket do not take one (docs/04).
+
+## Addendum (2026-12-28): saved examples and the OpenAPI export (FEAT-0225)
+
+### Saved examples
+
+A request keeps **examples**: responses to show in the export and for the
+mock server (§13) to answer with. One is a name, a status, headers and a
+text body, in the request's `examples` (left out of the file while there
+are none).
+
+- **Save as Example** in the response panel keeps the response on screen,
+  named after its status; the request's **Examples** tab lists them, adds
+  one by hand and edits or removes them. Like every other field, they are
+  written by Save.
+- Headers that belong to one exchange are not kept (`Date`,
+  `Content-Length`, `Content-Encoding`, `Transfer-Encoding`, `Connection`,
+  `Server`, `Set-Cookie`). In a JSON body, a text value whose key names a secret
+  (`hs_core::secrets::looks_secret`) is kept as `***`: the collection's
+  file is plain text. Other bodies are kept as they came.
+- A body that is not text, or is over 1 MB, is refused with a message.
+- Postman's saved responses (`response` of an item) are read into examples
+  and written back.
+
+### Export as OpenAPI
+
+**Export as OpenAPI…** is in a collection's and a folder's menu, beside
+the Postman export, and in the palette (`api.export_openapi`). The file's
+extension picks the format: `.json`, else YAML. The document is OpenAPI
+3.0.3, which more tools read than 3.1.
+
+| The collection's | In the document |
+|---|---|
+| name, docs | `info.title`, `info.description`; the version is `1.0.0` |
+| the base most requests start with | `servers[0]`; a request with another base has its own `servers` |
+| `{{variable}}` in a base | its value in the collection; one without a value there stays a server variable |
+| folder path | the operation's tag, `Orders / Refunds`; its docs are the tag's |
+| request | one operation: `summary`, `description`, an `operationId` made from the name, unique in the document |
+| `{{id}}`, `:id` in the path | a path parameter `{id}` |
+| query rows | query parameters; an unticked row is not `required` |
+| ticked header rows | header parameters, without `Accept`, `Authorization`, `Content-Type` and `Cookie`, which OpenAPI says elsewhere |
+| body | `requestBody` with the media type, a schema read from the example, and the example |
+| saved examples | `responses` by status, with their headers and bodies; `default` when there are none |
+| Basic, Bearer, API key, OAuth 2.0 | `components.securitySchemes` and `security`, resolved through the folders |
+
+- **Two requests with one method and path** are one operation, since a
+  document holds only one: the first gives its name, the others add their
+  parameters, bodies and responses as further named examples, and a host of
+  their own as a further server.
+- **Left out**, having no place in OpenAPI: scripts, assertions, package
+  libraries, a request's Settings, AWS signing, WebSocket requests and
+  methods OpenAPI does not know. The message after the export says how many
+  requests were left out or put together.
+- **No secret goes out.** A credential is never written, only its scheme.
+  A parameter or JSON value whose key names a secret goes out without its
+  value, unless that is a `{{variable}}`. The active environment's values
+  are not used either: an internal host is not put in a shared file.
+
+### The importer reads back what the export writes
+
+- YAML is read by `serde_norway`, as in Devtools and Automation; the small
+  reader of 2026-10-18 misread quoted keys and flow mappings.
+- `{id}` in a path becomes `{{id}}`, which a send fills in; its example
+  becomes the collection's variable when there is none of that name.
+- Form and multipart examples become rows; response examples become saved
+  examples; `security` becomes the auth kind, its credentials empty.
+- An exported collection comes back with the same requests. What changes:
+  the base variable is called `baseUrl`, a nested folder is one folder
+  named by its path, and what the table above leaves out.

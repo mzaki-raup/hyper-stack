@@ -12,7 +12,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::model::{Auth, AuthKind, Body, BodyKind, Collection, Folder, Item, Kv, Request};
+use crate::model::{
+    Auth, AuthKind, Body, BodyKind, Collection, Example, Folder, Item, Kv, Request,
+};
 
 /// Import whatever `path` holds. Postman first, since that is what the
 /// button has always taken, then the others by what the file looks like.
@@ -532,7 +534,7 @@ pub mod openapi {
     pub fn import(text: &str) -> Option<Result<Collection, String>> {
         let v: Value = match serde_json::from_str(text) {
             Ok(v) => v,
-            Err(_) => super::yaml::to_json(text)?,
+            Err(_) => serde_norway::from_str(text).ok()?,
         };
         if !s(&v, "openapi").starts_with('3') {
             return None;
@@ -542,23 +544,23 @@ pub mod openapi {
 
     fn build(v: &Value) -> Result<Collection, String> {
         let info = v.get("info").cloned().unwrap_or(Value::Null);
-        let server = v
-            .get("servers")
-            .and_then(|a| a.as_array())
-            .and_then(|a| a.first())
-            .map(|srv| s(srv, "url"))
-            .unwrap_or_default();
+        let server = server_of(v);
         let mut c = Collection {
             name: {
                 let n = s(&info, "title");
                 if n.is_empty() { "OpenAPI".into() } else { n }
             },
-            docs: s(&info, "description"),
+            // A YAML text block ends with the newline of its last line.
+            docs: s(&info, "description").trim_end().to_string(),
             ..Default::default()
         };
-        if !server.is_empty() {
+        // A server that is itself a variable stays that variable.
+        let base = if server.is_empty() || server.contains("{{") {
+            server
+        } else {
             c.variables.push(Kv::new("baseUrl", &server));
-        }
+            "{{baseUrl}}".to_string()
+        };
         let paths = v
             .get("paths")
             .and_then(|p| p.as_object())
@@ -577,7 +579,10 @@ pub mod openapi {
                 {
                     continue;
                 }
-                let req = request_of(path, &m, op, !server.is_empty());
+                let own = server_of(op);
+                let base = if own.is_empty() { &base } else { &own };
+                let mut req = request_of(path, &m, op, base, &mut c.variables);
+                req.auth = auth_of(v, op);
                 let tag = op
                     .get("tags")
                     .and_then(|t| t.as_array())
@@ -602,7 +607,147 @@ pub mod openapi {
         Ok(c)
     }
 
-    fn request_of(path: &str, method: &str, op: &Value, has_server: bool) -> Request {
+    /// The first server of a document or an operation; a variable it
+    /// leaves without a default is one of the app's.
+    fn server_of(v: &Value) -> String {
+        let Some(server) = v
+            .get("servers")
+            .and_then(|a| a.as_array())
+            .and_then(|a| a.first())
+        else {
+            return String::new();
+        };
+        let mut url = s(server, "url");
+        if let Some(vars) = server.get("variables").and_then(|x| x.as_object()) {
+            for (name, var) in vars {
+                let known = s(var, "default");
+                let value = if known.is_empty() {
+                    format!("{{{{{name}}}}}")
+                } else {
+                    known
+                };
+                url = url.replace(&format!("{{{name}}}"), &value);
+            }
+        }
+        url.trim_end_matches('/').to_string()
+    }
+
+    /// The kind of sign-in an operation asks for, or the document does;
+    /// the credentials are the user's to fill in.
+    fn auth_of(doc: &Value, op: &Value) -> Auth {
+        let need = op.get("security").or_else(|| doc.get("security"));
+        let scheme = need
+            .and_then(|n| n.as_array())
+            .and_then(|n| n.first())
+            .and_then(|n| n.as_object())
+            .and_then(|n| n.keys().next())
+            .and_then(|name| doc.get("components")?.get("securitySchemes")?.get(name));
+        let Some(scheme) = scheme else {
+            return Auth::default();
+        };
+        let mut auth = Auth::default();
+        match (s(scheme, "type").as_str(), s(scheme, "scheme").as_str()) {
+            ("http", "basic") => auth.kind = AuthKind::Basic,
+            ("http", "bearer") => auth.kind = AuthKind::Bearer,
+            ("apiKey", _) => {
+                auth.kind = AuthKind::ApiKey;
+                auth.key = s(scheme, "name");
+                auth.add_to = s(scheme, "in");
+            }
+            ("oauth2", _) => {
+                let flow = |name: &str| scheme.get("flows").and_then(|f| f.get(name));
+                let (grant, flow) = match (flow("clientCredentials"), flow("password")) {
+                    (Some(f), _) => ("client_credentials", f),
+                    (None, Some(f)) => ("password", f),
+                    (None, None) => return auth,
+                };
+                auth.kind = AuthKind::OAuth2;
+                auth.grant = grant.to_string();
+                auth.token_url = s(flow, "tokenUrl");
+                if let Some(scopes) = flow.get("scopes").and_then(|x| x.as_object()) {
+                    let names: Vec<&str> = scopes.keys().map(String::as_str).collect();
+                    auth.scope = names.join(" ");
+                }
+            }
+            _ => {}
+        }
+        auth
+    }
+
+    /// A value as the text a field holds.
+    fn text_of(v: &Value) -> String {
+        match v {
+            Value::String(t) => t.clone(),
+            Value::Null => String::new(),
+            other => other.to_string(),
+        }
+    }
+
+    /// The first example of a media type, or every one with its name.
+    fn examples_of(media: &Value) -> Vec<(String, Value)> {
+        if let Some(e) = media.get("example") {
+            return vec![(String::new(), e.clone())];
+        }
+        let named = media.get("examples").and_then(|e| e.as_object());
+        named
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, e)| Some((name.clone(), e.get("value")?.clone())))
+            .collect()
+    }
+
+    fn body_text(v: &Value) -> String {
+        match v {
+            Value::String(t) => t.clone(),
+            other => serde_json::to_string_pretty(other).unwrap_or_default(),
+        }
+    }
+
+    /// The saved examples of an operation's responses.
+    fn responses_of(op: &Value) -> Vec<Example> {
+        let mut out = Vec::new();
+        let all = op.get("responses").and_then(|r| r.as_object());
+        for (status, r) in all.into_iter().flatten() {
+            let Ok(status) = status.parse::<u16>() else {
+                continue;
+            };
+            let headers: Vec<Kv> = r
+                .get("headers")
+                .and_then(|h| h.as_object())
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, h)| Some(Kv::new(k, &text_of(h.get("example")?))))
+                .collect();
+            let content = r.get("content").and_then(|c| c.as_object());
+            for (mime, media) in content.into_iter().flatten() {
+                for (name, body) in examples_of(media) {
+                    let mut all = vec![Kv::new("Content-Type", mime)];
+                    all.extend(headers.iter().cloned());
+                    out.push(Example {
+                        name: if name.is_empty() {
+                            s(r, "description")
+                        } else {
+                            name
+                        },
+                        status,
+                        headers: all,
+                        body: body_text(&body),
+                    });
+                }
+            }
+            if content.is_none_or(|c| c.is_empty()) {
+                out.push(Example {
+                    name: s(r, "description"),
+                    status,
+                    headers,
+                    body: String::new(),
+                });
+            }
+        }
+        out
+    }
+
+    fn request_of(path: &str, method: &str, op: &Value, base: &str, vars: &mut Vec<Kv>) -> Request {
         let name = {
             let summary = s(op, "summary");
             if !summary.is_empty() {
@@ -619,24 +764,16 @@ pub mod openapi {
         let mut req = Request {
             name,
             method: method.to_string(),
-            url: if has_server {
-                format!("{{{{baseUrl}}}}{path}")
-            } else {
-                path.to_string()
-            },
-            docs: s(op, "description"),
+            // `{id}` is a variable here, which a send fills in.
+            url: format!("{base}{}", path.replace('{', "{{").replace('}', "}}")),
+            docs: s(op, "description").trim_end().to_string(),
+            examples: responses_of(op),
             ..Default::default()
         };
         if let Some(params) = op.get("parameters").and_then(|p| p.as_array()) {
             for p in params {
                 let name = s(p, "name");
-                let example = p
-                    .get("example")
-                    .map(|e| match e {
-                        Value::String(t) => t.clone(),
-                        other => other.to_string(),
-                    })
-                    .unwrap_or_default();
+                let example = p.get("example").map(text_of).unwrap_or_default();
                 match s(p, "in").as_str() {
                     "query" => req.params.push(Kv {
                         key: name,
@@ -650,6 +787,9 @@ pub mod openapi {
                         enabled: true,
                         description: s(p, "description"),
                     }),
+                    "path" if !example.is_empty() && !vars.iter().any(|v| v.key == name) => {
+                        vars.push(Kv::new(&name, &example));
+                    }
                     _ => {}
                 }
             }
@@ -660,174 +800,30 @@ pub mod openapi {
             .and_then(|c| c.as_object())
             && let Some((mime, media)) = content.iter().next()
         {
-            {
-                req.body.kind = kind_of_mime(mime);
-                let example = media.get("example").cloned().or_else(|| {
-                    media
-                        .get("examples")
-                        .and_then(|e| e.as_object())
-                        .and_then(|e| e.values().next())
-                        .and_then(|e| e.get("value").cloned())
-                });
-                if let Some(ex) = example {
-                    req.body.text = match ex {
-                        Value::String(t) => t,
-                        other => serde_json::to_string_pretty(&other).unwrap_or_default(),
-                    };
+            req.body.kind = kind_of_mime(mime);
+            let example = examples_of(media).into_iter().next().map(|(_, v)| v);
+            let schema = media.get("schema");
+            if schema.is_some_and(|x| s(x, "format") == "binary") {
+                req.body.kind = BodyKind::Binary;
+            }
+            match (req.body.kind, example) {
+                (BodyKind::Form | BodyKind::Multipart, Some(Value::Object(rows))) => {
+                    for (k, v) in rows {
+                        let file = schema
+                            .and_then(|x| x.get("properties")?.get(&k))
+                            .is_some_and(|x| s(x, "format") == "binary");
+                        let mut kv = Kv::new(&k, &text_of(&v));
+                        if file {
+                            kv.description = "file:".into();
+                        }
+                        req.body.form.push(kv);
+                    }
                 }
+                (_, Some(v)) => req.body.text = body_text(&v),
+                (_, None) => {}
             }
         }
         req
-    }
-}
-
-/// A small YAML reader for OpenAPI documents: enough for the shapes those
-/// use (mappings, sequences, scalars, block scalars), turned into JSON.
-mod yaml {
-    use serde_json::Value;
-
-    pub fn to_json(text: &str) -> Option<Value> {
-        let lines: Vec<&str> = text
-            .lines()
-            .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
-            .collect();
-        if lines.is_empty() {
-            return None;
-        }
-        let mut i = 0;
-        let v = parse_block(&lines, &mut i, 0)?;
-        Some(v)
-    }
-
-    fn indent_of(l: &str) -> usize {
-        l.len() - l.trim_start().len()
-    }
-
-    fn scalar(t: &str) -> Value {
-        let t = t.trim();
-        if let Some(q) = t
-            .strip_prefix('"')
-            .and_then(|r| r.strip_suffix('"'))
-            .or_else(|| t.strip_prefix('\'').and_then(|r| r.strip_suffix('\'')))
-        {
-            return Value::String(q.to_string());
-        }
-        match t {
-            "true" => return Value::Bool(true),
-            "false" => return Value::Bool(false),
-            "null" | "~" => return Value::Null,
-            _ => {}
-        }
-        if let Ok(n) = t.parse::<i64>() {
-            return Value::Number(n.into());
-        }
-        if let Ok(f) = t.parse::<f64>()
-            && let Some(n) = serde_json::Number::from_f64(f)
-        {
-            return Value::Number(n);
-        }
-        Value::String(t.to_string())
-    }
-
-    /// A mapping or a sequence at `indent`, read until the indentation
-    /// drops below it.
-    fn parse_block(lines: &[&str], i: &mut usize, indent: usize) -> Option<Value> {
-        let first = lines.get(*i)?;
-        if first.trim_start().starts_with("- ") || first.trim() == "-" {
-            let mut arr = Vec::new();
-            while *i < lines.len() {
-                let l = lines[*i];
-                if indent_of(l) != indent || !(l.trim_start().starts_with("- ") || l.trim() == "-")
-                {
-                    break;
-                }
-                let rest = l.trim_start()[1..].trim_start();
-                *i += 1;
-                if rest.is_empty() {
-                    arr.push(
-                        parse_block(lines, i, next_indent(lines, *i, indent))
-                            .unwrap_or(Value::Null),
-                    );
-                } else if rest.contains(": ") || rest.ends_with(':') {
-                    // A mapping that starts on the dash line: re-read it as
-                    // if it were indented past the dash.
-                    let inner_indent = indent + 2;
-                    let mut map = serde_json::Map::new();
-                    insert_pair(&mut map, rest, lines, i, inner_indent);
-                    while *i < lines.len() && indent_of(lines[*i]) == inner_indent {
-                        let l = lines[*i].trim_start();
-                        *i += 1;
-                        insert_pair(&mut map, l, lines, i, inner_indent);
-                    }
-                    arr.push(Value::Object(map));
-                } else {
-                    arr.push(scalar(rest));
-                }
-            }
-            return Some(Value::Array(arr));
-        }
-        let mut map = serde_json::Map::new();
-        while *i < lines.len() {
-            let l = lines[*i];
-            if indent_of(l) != indent {
-                if indent_of(l) < indent {
-                    break;
-                }
-                *i += 1;
-                continue;
-            }
-            *i += 1;
-            insert_pair(&mut map, l.trim_start(), lines, i, indent);
-        }
-        Some(Value::Object(map))
-    }
-
-    fn next_indent(lines: &[&str], i: usize, at_least: usize) -> usize {
-        lines.get(i).map(|l| indent_of(l)).unwrap_or(at_least)
-    }
-
-    /// `key: value` or `key:` followed by a nested block or a block scalar.
-    fn insert_pair(
-        map: &mut serde_json::Map<String, Value>,
-        line: &str,
-        lines: &[&str],
-        i: &mut usize,
-        indent: usize,
-    ) {
-        let Some((k, v)) = line.split_once(':') else {
-            return;
-        };
-        let key = k.trim().trim_matches('"').trim_matches('\'').to_string();
-        let v = v.trim();
-        if v.is_empty() {
-            if *i < lines.len() && indent_of(lines[*i]) > indent {
-                let child = next_indent(lines, *i, indent + 1);
-                let val = parse_block(lines, i, child).unwrap_or(Value::Null);
-                map.insert(key, val);
-            } else {
-                map.insert(key, Value::Null);
-            }
-        } else if v == "|" || v == ">" || v == "|-" || v == ">-" {
-            let mut text = String::new();
-            let block_indent = next_indent(lines, *i, indent + 1);
-            while *i < lines.len() && indent_of(lines[*i]) >= block_indent {
-                text.push_str(&lines[*i][block_indent..]);
-                text.push(if v.starts_with('>') { ' ' } else { '\n' });
-                *i += 1;
-            }
-            map.insert(key, Value::String(text.trim_end().to_string()));
-        } else if v == "[]" {
-            map.insert(key, Value::Array(Vec::new()));
-        } else if v == "{}" {
-            map.insert(key, Value::Object(serde_json::Map::new()));
-        } else if let Some(inner) = v.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
-            map.insert(
-                key,
-                Value::Array(inner.split(',').map(|t| scalar(t.trim())).collect()),
-            );
-        } else {
-            map.insert(key, scalar(v));
-        }
     }
 }
 

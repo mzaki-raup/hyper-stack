@@ -193,21 +193,23 @@ Change Request : CR-0125
 
 ---
 
-## v0.29.0 — Planned
+## v0.29.0 — In-Progress
 
 > The owner, 2026-12-26: "Phase 3 - Reach … gRPC, mock server, OpenAPI export". Fifth of the six batches filed that day. "New dependencies: gRPC (B3) … Carry on."
 
 ### FEAT-0225 · API: export a collection as OpenAPI 3
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §7
+- **State:** Completed · **Spec:** docs/tools/api-client.md §7
 - **Branch:** batch/v0.29.0
 - **Scope:** a collection (or folder) written as an OpenAPI 3 document, JSON or YAML: one operation per request, `servers` from the base URL variable, parameters, request body and saved examples. Export beside the Postman export in Manage Collection.
-- [ ] Spec first: what maps to what, and what a collection holds that OpenAPI cannot say (scripts, auth helpers) and is left out
-- [ ] `exporters::openapi` with JSON and YAML writers; the Export menu entry, a palette command
-- [ ] Test: a collection exported and read back by the existing importer gives the same requests; two requests on one path with different methods share a path item; a name that is not a valid `operationId` is made one
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — export a collection both ways, import the file again
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: what maps to what, and what a collection holds that OpenAPI cannot say (scripts, auth helpers) and is left out
+- [x] `openapi_export` with JSON and YAML writers; the Export menu entry, a palette command
+- [x] Saved examples on a request (moved here from FEAT-0226): the model, Save as Example, the Examples tab, Postman both ways
+- [x] Test: a collection exported and read back by the existing importer gives the same requests; two requests on one path with different methods share a path item; a name that is not a valid `operationId` is made one
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28
+- [x] App: `--data-dir` on a scratch folder — export a collection both ways, import the file again — 2026-12-28
+- [x] Docs: spec · README (text and a screenshot) · CHANGELOG · CHECKLIST
+- **Notes:** the entry is in the collection's and the folder's menu, where the Postman export is; Manage Collection has no export. No OpenAPI validator is on this machine: the document was read by PyYAML and by the importer, not checked against the official schema. No new mistake for GOTCHAS
 
 ### FEAT-0226 · API: the mock server
 
@@ -217,7 +219,7 @@ Change Request : CR-0125
 - **Scope:** a local HTTP server made from a collection's saved examples or an OpenAPI file: matching by method and path (path parameters, then query and header rules), templated values (`{{$uuid}}` and the request's own parts), a request log, run as a Job with Stop. Bound to 127.0.0.1 unless the user chooses another address, behind a warning.
 - [ ] Spec first: where an example is saved, the matching order, the templates, what the log keeps, the bind address rule
 - [ ] ADR for the server crate (`hyper` is already in the tree through `reqwest`); `cargo deny check`
-- [ ] Saved examples on a request, if the model has none yet
+- [x] Saved examples on a request: done in FEAT-0225
 - [ ] The server on the runtime, the Mock tab (port, Start / Stop, the routes, the log as a `DataTable`), palette commands
 - [ ] Test: over a real socket — a route matched by method and path parameter, the most specific rule wins, a templated body, an unmatched request answered 404 and logged, Stop frees the port
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test

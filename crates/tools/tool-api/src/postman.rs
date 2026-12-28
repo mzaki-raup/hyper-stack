@@ -5,7 +5,9 @@
 
 use serde_json::{Value, json};
 
-use crate::model::{Auth, AuthKind, Body, BodyKind, Collection, Folder, Item, Kv, Request};
+use crate::model::{
+    Auth, AuthKind, Body, BodyKind, Collection, Example, Folder, Item, Kv, Request,
+};
 
 fn s(v: &Value, key: &str) -> String {
     v.get(key)
@@ -324,8 +326,27 @@ fn item_of(v: &Value) -> Item {
         pre_script: script_of(v.get("event"), "prerequest"),
         post_script: script_of(v.get("event"), "test"),
         docs,
+        examples: v
+            .get("response")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().map(example_of).collect())
+            .unwrap_or_default(),
         ..Default::default()
     })
+}
+
+/// A saved response of a Postman item.
+fn example_of(v: &Value) -> Example {
+    Example {
+        name: s(v, "name"),
+        status: v
+            .get("code")
+            .and_then(Value::as_u64)
+            .and_then(|c| u16::try_from(c).ok())
+            .unwrap_or(200),
+        headers: kv_list(v.get("header")),
+        body: s(v, "body"),
+    }
 }
 
 /// A collection from Postman v2.1 JSON.
@@ -635,7 +656,19 @@ fn request_json(r: &Request) -> Value {
     if !r.docs.is_empty() {
         req["description"] = Value::String(r.docs.clone());
     }
-    let mut item = json!({ "name": r.name, "request": req, "response": [] });
+    let responses: Vec<Value> = r
+        .examples
+        .iter()
+        .map(|e| {
+            json!({
+                "name": e.name,
+                "code": e.status,
+                "header": kv_json(&e.headers),
+                "body": e.body,
+            })
+        })
+        .collect();
+    let mut item = json!({ "name": r.name, "request": req, "response": responses });
     // Postman has no assertions table: its rows go out as tests, ahead of
     // the request's own.
     let mut tests = crate::assertions::to_script(&r.assertions);

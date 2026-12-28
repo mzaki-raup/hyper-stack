@@ -16,6 +16,7 @@ mod gql_tab;
 pub mod graphql;
 pub mod importers;
 pub mod model;
+pub mod openapi_export;
 pub(crate) mod plan;
 pub mod postman;
 pub mod runner;
@@ -130,6 +131,11 @@ pub(crate) type FetchSlot = Arc<Mutex<Option<Result<String, String>>>>;
 pub(crate) enum ApiAsk {
     /// Where to write this collection's Postman export.
     Export(String),
+    /// Where to write this collection, or its folder, as OpenAPI.
+    ExportOpenApi {
+        collection: String,
+        folder: Option<String>,
+    },
     /// A collection file to import.
     Import,
     /// A run's data file.
@@ -151,7 +157,13 @@ pub(crate) type ImportSlot = Arc<Mutex<Option<ImportDone>>>;
 /// A library file being read off the UI thread: its path and text, or why
 /// not (BUG-0164).
 pub(crate) type LibraryRead = hs_core::runtime::Offload<Result<(PathBuf, String), String>>;
-pub(crate) type ExportSlot = Arc<Mutex<Option<Result<PathBuf, String>>>>;
+/// A file written, and what of the collection it could not hold as it is.
+pub(crate) struct Exported {
+    path: PathBuf,
+    left_out: usize,
+    merged: usize,
+}
+pub(crate) type ExportSlot = Arc<Mutex<Option<Result<Exported, String>>>>;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -229,8 +241,10 @@ pub struct ApiTool {
     /// A collection or environment import being read and parsed off the UI
     /// thread; `poll` applies it.
     pub(crate) import_pending: Option<ImportSlot>,
-    /// A Postman export being written off the UI thread.
+    /// An export being written off the UI thread.
     pub(crate) export_pending: Option<ExportSlot>,
+    /// The saved example open under the Examples table.
+    pub(crate) example_open: usize,
     /// The file dialog asked for and what it was for; `poll` takes the
     /// answer (BUG-0098).
     pub(crate) file_ask: hs_core::file_dialog::FileAsk<ApiAsk>,
@@ -358,6 +372,7 @@ impl ApiTool {
             library_reading: None,
             import_pending: None,
             export_pending: None,
+            example_open: 0,
             file_ask: Default::default(),
             api_dir,
             filter: String::new(),
@@ -827,6 +842,14 @@ impl ApiTool {
         }
     }
 
+    /// The collection this tab is about, whatever the tab shows.
+    fn current_collection(&self) -> Option<String> {
+        match &self.state.mode {
+            TabMode::Manage(c) | TabMode::Runner { collection: c, .. } => Some(c.clone()),
+            _ => self.state.collection.clone(),
+        }
+    }
+
     /// Ask where to put the export, then serialise and write it off the UI
     /// thread; `poll` reports the outcome.
     pub(crate) fn export_postman(&mut self, collection: &str) {
@@ -852,17 +875,95 @@ impl ApiTool {
             return;
         };
         let c = c.clone();
+        self.write_export(cx, move || {
+            std::fs::write(&path, postman::export_collection(&c)).map_err(|e| e.to_string())?;
+            Ok(Exported {
+                path,
+                left_out: 0,
+                merged: 0,
+            })
+        });
+    }
+
+    /// The collection's OpenAPI export, or one folder's: ask where to.
+    pub(crate) fn export_openapi(&mut self, collection: &str, folder: Option<&str>) {
+        let Some(c) = self.collections.iter().find(|c| c.id == collection) else {
+            return;
+        };
+        let title = folder.and_then(|f| c.folder_name(f)).unwrap_or(&c.name);
+        let name = format!("{}.openapi.yaml", hs_core::storage::slug(title));
+        let ask = ApiAsk::ExportOpenApi {
+            collection: collection.to_string(),
+            folder: folder.map(str::to_string),
+        };
+        self.file_ask.ask(ask, || {
+            hs_core::file_dialog::Dialog::new()
+                .set_file_name(name)
+                .add_filter("OpenAPI YAML", &["yaml", "yml"])
+                .add_filter("OpenAPI JSON", &["json"])
+                .save_file()
+        });
+    }
+
+    /// The OpenAPI export, once its place is picked.
+    fn export_openapi_to(
+        &mut self,
+        collection: &str,
+        folder: Option<String>,
+        path: PathBuf,
+        cx: &mut ToolContext,
+    ) {
+        let Some(c) = self.collections.iter().find(|c| c.id == collection) else {
+            return;
+        };
+        let c = c.clone();
+        self.write_export(cx, move || {
+            let e = openapi_export::export(&c, folder.as_deref());
+            std::fs::write(&path, e.text(&path)?).map_err(|e| e.to_string())?;
+            Ok(Exported {
+                path,
+                left_out: e.left_out,
+                merged: e.merged,
+            })
+        });
+    }
+
+    /// Keep the response on screen with the request (FEAT-0225); Save
+    /// writes it, as it does every other field.
+    pub(crate) fn save_example(&mut self, s: &Services) {
+        let answer = self.last.as_ref().and_then(|o| o.exchange.as_ref().ok());
+        let toast = match answer {
+            None => (ToastLevel::Info, "api-example-none"),
+            Some(ex) => {
+                let status = format!("{} {}", ex.status, ex.status_text);
+                let name = unique_example_name(status.trim(), &self.request.examples);
+                match model::Example::of(&name, ex.status, &ex.headers, &ex.body) {
+                    Some(e) => {
+                        self.example_open = self.request.examples.len();
+                        self.request.examples.push(e);
+                        self.set_req_tab(ui::EXAMPLES_TAB);
+                        (ToastLevel::Success, "api-example-saved")
+                    }
+                    None => (ToastLevel::Warning, "api-example-refused"),
+                }
+            }
+        };
+        self.copy_pending_toast = Some((toast.0, s.t(toast.1)));
+    }
+
+    /// Write an export off the UI thread; `poll` reports the outcome.
+    fn write_export(
+        &mut self,
+        cx: &mut ToolContext,
+        write: impl FnOnce() -> Result<Exported, String> + Send + 'static,
+    ) {
         let slot: ExportSlot = Arc::new(Mutex::new(None));
         let out = slot.clone();
         let waker = cx.services.runtime.waker();
         cx.services.runtime.spawn(async move {
-            let r = tokio::task::spawn_blocking(move || {
-                std::fs::write(&path, postman::export_collection(&c))
-                    .map(|()| path)
-                    .map_err(|e| e.to_string())
-            })
-            .await
-            .unwrap_or_else(|e| Err(e.to_string()));
+            let r = tokio::task::spawn_blocking(write)
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
             *out.lock() = Some(r);
             waker.request_repaint();
         });
@@ -1133,6 +1234,9 @@ impl ApiTool {
             Some((ApiAsk::Export(collection), path)) => {
                 self.export_postman_to(&collection, path, cx)
             }
+            Some((ApiAsk::ExportOpenApi { collection, folder }, path)) => {
+                self.export_openapi_to(&collection, folder, path, cx)
+            }
             Some((ApiAsk::Import, path)) => self.import_postman_file(&path, cx),
             Some((ApiAsk::RunData, path)) => self.runner.read_data(path, cx),
             Some((ApiAsk::RunReport, path)) => self.runner.export(path, cx),
@@ -1149,12 +1253,21 @@ impl ApiTool {
         if let Some(r) = exported {
             self.export_pending = None;
             match r {
-                Ok(path) => cx.toast(
-                    ToastLevel::Success,
-                    cx.services
-                        .i18n
-                        .t_args("api-exported", &[("path", &path.display().to_string())]),
-                ),
+                Ok(e) => {
+                    let i18n = &cx.services.i18n;
+                    let path = e.path.display().to_string();
+                    let mut text = i18n.t_args("api-exported", &[("path", &path)]);
+                    for (key, n) in [
+                        ("api-export-left-out", e.left_out),
+                        ("api-export-merged", e.merged),
+                    ] {
+                        if n > 0 {
+                            text.push(' ');
+                            text.push_str(&i18n.t_args(key, &[("n", &n.to_string())]));
+                        }
+                    }
+                    cx.toast(ToastLevel::Success, text)
+                }
                 Err(e) => cx.toast(ToastLevel::Error, e),
             }
         }
@@ -1633,6 +1746,16 @@ impl Tool for ApiTool {
                 "API: Run Collection",
                 Some("api.run_collection"),
             ),
+            c(
+                "api.export_openapi",
+                "API: Export Collection as OpenAPI…",
+                Some("api.export_openapi"),
+            ),
+            c(
+                "api.save_example",
+                "API: Save Response as Example",
+                Some("api.save_example"),
+            ),
             c("api.cookies", "API: Manage Cookies", None),
             c("api.ai", "AI: Toggle Assistant", None),
         ]
@@ -1703,13 +1826,19 @@ impl Tool for ApiTool {
                 );
                 true
             }
+            "api.export_openapi" => {
+                match self.current_collection() {
+                    Some(c) => self.export_openapi(&c, None),
+                    None => cx.toast(ToastLevel::Info, cx.services.t("api-export-pick")),
+                }
+                true
+            }
+            "api.save_example" => {
+                self.save_example(cx.services);
+                true
+            }
             "api.run_collection" => {
-                // The collection this tab is about, whatever the tab shows.
-                let collection = match &self.state.mode {
-                    TabMode::Manage(c) | TabMode::Runner { collection: c, .. } => Some(c.clone()),
-                    _ => self.state.collection.clone(),
-                };
-                match collection {
+                match self.current_collection() {
                     Some(c) => cx.open(
                         "api",
                         Some(OpenRequest::File {
@@ -2096,6 +2225,17 @@ fn request_item(c: &str, r: &str) -> String {
 /// The saved-item key of a package library's tab.
 fn library_item(id: &str) -> String {
     format!("api://library/{id}")
+}
+
+/// `200 OK`, then `200 OK 2`: the export's examples go by their names.
+fn unique_example_name(name: &str, taken: &[model::Example]) -> String {
+    let mut out = name.to_string();
+    let mut n = 2;
+    while taken.iter().any(|e| e.name == out) {
+        out = format!("{name} {n}");
+        n += 1;
+    }
+    out
 }
 
 #[cfg(test)]

@@ -989,3 +989,53 @@ fn every_view_of_a_large_response_is_drawn_without_holding_the_frame() {
     }
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// FEAT-0225: Save as Example keeps the response on screen with the
+/// request, Save writes it, and a token in it reaches no file.
+#[test]
+fn a_response_is_kept_as_an_example_without_its_token() {
+    use egui_kittest::kittest::Queryable;
+    use hs_core::tool::Tool;
+
+    const KEY: &str = "t-83ab20c4-not-for-disk";
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+    let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+    let s = &boot.services;
+    let body = format!(r#"{{"id": 7, "access_token": "{KEY}"}}"#);
+    let url = serve(body.into_bytes(), "application/json");
+    let mut h = open_tab(s, &url);
+    send_and_wait(&mut h);
+
+    h.get_by_label_contains(&s.t("api-save-example")).click();
+    for _ in 0..4 {
+        h.step();
+    }
+    assert_eq!(h.state().tool.request().examples.len(), 1);
+    // The Examples tab came to the front with the new one open.
+    assert!(h.query_by_label_contains("Examples (1)").is_some());
+    // Its name over its headers and body, beside the response's own line.
+    assert_eq!(h.query_all_by_label("200 OK").count(), 2);
+    let st = h.state_mut();
+    let mut cx = ToolContext {
+        services: st.services,
+        tab_id: 1,
+        env_id: None,
+        actions: &mut st.actions,
+        is_home: false,
+    };
+    assert!(st.tool.run_command("file.save", &mut cx));
+
+    let mut all = vec![tmp.path().to_path_buf()];
+    let mut kept = false;
+    while let Some(p) = all.pop() {
+        if p.is_dir() {
+            all.extend(std::fs::read_dir(&p).unwrap().flatten().map(|e| e.path()));
+        } else if let Ok(bytes) = std::fs::read(&p) {
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(!text.contains(KEY), "the token is in {}", p.display());
+            kept |= text.contains("\"examples\"") && text.contains("access_token");
+        }
+    }
+    assert!(kept, "the example is in the collection's file");
+}

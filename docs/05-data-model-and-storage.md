@@ -357,7 +357,7 @@ startup when more than 20 % free.
 | `.env` files | environment variables | option to mark keys matching `/(pass|secret|token|key)/i` as secrets |
 
 Exports: whole workspace folder (already files), Postman collection JSON,
-OpenAPI from a collection (P1), CSV/JSON/SQL from results.
+OpenAPI from a collection (FEAT-0225), CSV/JSON/SQL from results.
 
 ## 5. Migrations
 

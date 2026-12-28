@@ -37,6 +37,12 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-28: saved examples (FEAT-0225, batch v0.29.0)
+
+- `api-examples.png` - the debug build on a scratch `--data-dir`: a request
+  to a small local server, its response kept twice with Save as Example,
+  the Examples tab in front.
+
 ## 2026-12-27: folding, the minimap, snippets, formatters and the merge editor (FEAT-0217 to FEAT-0221, batch v0.27.0)
 
 - `editor-formatters.png` - new: Settings → Editor → Formatters with two

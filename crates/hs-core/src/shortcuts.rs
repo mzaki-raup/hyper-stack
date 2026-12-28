@@ -266,6 +266,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("run", "Ctrl+Enter"),
     ("run.alt", "F5"),
     ("api.run_collection", "Ctrl+F6"),
+    ("api.export_openapi", "Ctrl+Alt+Shift+O"),
+    ("api.save_example", "Ctrl+Alt+Shift+G"),
     ("db.run_script", "Ctrl+Shift+Enter"),
     ("db.explain", "Ctrl+Shift+Q"),
     ("db.refresh_schema", "Ctrl+Shift+R"),

@@ -175,6 +175,111 @@ pub struct Request {
     /// of the file while there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<SavedMessage>,
+    /// Saved responses, for the OpenAPI export and the mock server
+    /// (FEAT-0225); left out of the file while there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub examples: Vec<Example>,
+}
+
+/// A response kept with a request.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Example {
+    pub name: String,
+    pub status: u16,
+    pub headers: Vec<Kv>,
+    pub body: String,
+}
+
+impl Default for Example {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            status: 200,
+            headers: vec![Kv::new("Content-Type", "application/json")],
+            body: String::new(),
+        }
+    }
+}
+
+/// The longest body an example keeps: it is written into the collection's
+/// file, which is read whole.
+pub const EXAMPLE_BODY_MAX: usize = 1024 * 1024;
+
+/// Headers that belong to one exchange and say nothing about the next.
+const EXCHANGE_HEADERS: [&str; 7] = [
+    "connection",
+    "content-encoding",
+    "content-length",
+    "date",
+    "server",
+    "set-cookie",
+    "transfer-encoding",
+];
+
+impl Example {
+    /// A response worth keeping, or `None` for a body that is not text or
+    /// is over [`EXAMPLE_BODY_MAX`]. The secrets of a JSON body are masked:
+    /// the collection's file is plain text.
+    pub fn of(name: &str, status: u16, headers: &[(String, String)], body: &[u8]) -> Option<Self> {
+        if body.len() > EXAMPLE_BODY_MAX {
+            return None;
+        }
+        let text = std::str::from_utf8(body)
+            .ok()
+            .filter(|t| !t.contains('\0'))?;
+        let headers = headers
+            .iter()
+            .filter(|(k, _)| !EXCHANGE_HEADERS.contains(&k.to_ascii_lowercase().as_str()))
+            .map(|(k, v)| {
+                let secret = hs_core::secrets::looks_secret(k);
+                Kv::new(k, if secret { MASK } else { v })
+            })
+            .collect();
+        let mut body = text.to_string();
+        if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(text)
+            && mask_secrets(&mut v)
+        {
+            body = serde_json::to_string_pretty(&v).unwrap_or_default();
+        }
+        Some(Self {
+            name: name.to_string(),
+            status,
+            headers,
+            body,
+        })
+    }
+}
+
+/// What stands for a secret's value in a file that is plain text.
+pub const MASK: &str = "***";
+
+/// Replace the text values whose key names a secret with [`MASK`], at any
+/// depth; a `{{variable}}` stays. Whether anything was replaced.
+pub fn mask_secrets(v: &mut serde_json::Value) -> bool {
+    use serde_json::Value;
+    match v {
+        Value::Object(o) => {
+            let mut any = false;
+            for (k, v) in o.iter_mut() {
+                match v {
+                    Value::String(t) => {
+                        if hs_core::secrets::looks_secret(k)
+                            && !t.is_empty()
+                            && !t.trim_start().starts_with("{{")
+                        {
+                            *t = MASK.to_string();
+                            any = true;
+                        }
+                    }
+                    _ => any |= mask_secrets(v),
+                }
+            }
+            any
+        }
+        Value::Array(a) => a.iter_mut().fold(false, |any, v| mask_secrets(v) | any),
+        _ => false,
+    }
 }
 
 /// What stands for a method in a WebSocket request, whose handshake is
@@ -268,6 +373,7 @@ impl Default for Request {
             docs: String::new(),
             settings: RequestSettings::default(),
             messages: Vec::new(),
+            examples: Vec::new(),
         }
     }
 }
@@ -590,6 +696,18 @@ impl Collection {
         }
         let mut stack = Vec::new();
         walk(&self.items, id, &mut stack).map(|r| (r, stack))
+    }
+
+    /// The name of a folder at any depth.
+    pub fn folder_name(&self, id: &str) -> Option<&str> {
+        fn walk<'a>(items: &'a [Item], id: &str) -> Option<&'a str> {
+            items.iter().find_map(|it| match it {
+                Item::Folder(f) if f.id == id => Some(f.name.as_str()),
+                Item::Folder(f) => walk(&f.items, id),
+                Item::Request(_) => None,
+            })
+        }
+        walk(&self.items, id)
     }
 
     pub fn find_mut(&mut self, id: &str) -> Option<&mut Request> {

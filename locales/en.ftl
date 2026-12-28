@@ -3361,6 +3361,33 @@ api-tab-assertions = Assertions
 api-tab-settings = Settings
 api-tab-message = Message
 
+# Saved examples and the OpenAPI export (FEAT-0225)
+api-tab-examples = Examples
+api-save-example = Save as Example
+api-save-example-tip = Keep this response with the request, for the OpenAPI export. Secrets in a JSON body are masked
+api-example-saved = Kept with the request. Save the request to write it.
+api-example-none = Send the request first; its response is what is kept.
+api-example-refused = This response cannot be kept: its body is not text, or is over 1 MB.
+api-example-hint = Responses kept with this request. The OpenAPI export writes them as the operation's responses.
+api-example-empty = This request has no examples yet.
+api-example-add = Add Example
+api-example-new = New Example
+api-example-edit = Edit this example's headers and body
+api-example-remove = Remove this example
+api-example-col-name = Name
+api-example-col-status = Status
+api-example-col-size = Body
+api-export-openapi = Export as OpenAPI…
+api-export-pick = Open a request of the collection to export first.
+api-export-left-out = { $n ->
+    [one] 1 request was left out: OpenAPI has no place for it.
+   *[other] { $n } requests were left out: OpenAPI has no place for them.
+}
+api-export-merged = { $n ->
+    [one] 1 request was put together with another of the same method and path.
+   *[other] { $n } requests were put together with others of the same method and path.
+}
+
 # WebSocket requests (FEAT-0204)
 api-ws-connect = Connect
 api-ws-disconnect = Disconnect

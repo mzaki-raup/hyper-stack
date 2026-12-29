@@ -32,6 +32,7 @@ pub mod env_path;
 pub mod environments;
 pub mod events;
 pub mod favicon;
+pub mod fielddiff;
 pub mod file_dialog;
 pub mod fmt;
 pub mod fuzzy;

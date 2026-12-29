@@ -25,6 +25,7 @@ harfrust = { workspace = true }
 tiny-skia = { workspace = true }
 image = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 egui_kittest = { workspace = true }

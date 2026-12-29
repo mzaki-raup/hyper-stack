@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Added: compare two NoSQL documents field by field (FEAT-0236).
 
 ## 0.195.0 — 2026-12-29
 

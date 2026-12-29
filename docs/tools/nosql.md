@@ -1015,3 +1015,12 @@ Refresh Health (FEAT-0171, 2026-12-04; elk.md §8).
 The documents of a run are shared, not copied, and what the Table, Tree and
 JSON views show of them is worked out once for each run. The JSON view and
 the CQL console draw only the lines on screen.
+
+## Addendum (2026-12-29): compare two documents (FEAT-0236)
+
+**Compare** beside the open document's Save puts it, as it stands in its
+editor, beside another: any document of the results on screen, or one
+that is pasted. Fields are compared by path, so the order of keys is no
+difference; the table is the API Client's (`hs_ui::diffview`). It reads
+nothing from the server and writes nothing. Pasted text is compared once
+it is complete JSON. `nosql.compare` (Ctrl+Alt+Shift+F8) opens it.

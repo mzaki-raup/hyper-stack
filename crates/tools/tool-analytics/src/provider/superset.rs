@@ -895,24 +895,31 @@ fn uri_parts(uri: &str) -> (String, String, String) {
     (host.to_string(), port.to_string(), db.to_string())
 }
 
-/// SQL Lab is read-only here (§6): a statement that is not a read is refused
-/// before it is sent. Comments and a trailing semicolon are ignored; more
-/// than one statement is refused.
-pub fn read_only_sql(sql: &str) -> Result<()> {
+/// Words that change something wherever they stand in a statement:
+/// `WITH d AS (DELETE …)` and `EXPLAIN ANALYZE DELETE …` start as reads.
+const CHANGES: &[&str] = &[
+    "insert", "update", "delete", "merge", "drop", "alter", "create", "truncate", "grant",
+    "revoke", "call", "exec", "execute", "into",
+];
+
+/// `sql` without its comments, and with every string and quoted name as a
+/// blank; `None` when it holds something this cannot read for certain: a
+/// dollar-quoted string, or a comment MySQL runs. `escapes` says whether a
+/// backslash in a string escapes, which depends on the database.
+fn code_of(sql: &str, escapes: bool) -> Option<String> {
     let mut text = String::with_capacity(sql.len());
     let mut chars = sql.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '-' if chars.peek() == Some(&'-') => {
-                for n in chars.by_ref() {
-                    if n == '\n' {
-                        break;
-                    }
-                }
+                chars.by_ref().find(|n| *n == '\n');
                 text.push(' ');
             }
             '/' if chars.peek() == Some(&'*') => {
                 chars.next();
+                if chars.peek() == Some(&'!') {
+                    return None;
+                }
                 let mut prev = ' ';
                 for n in chars.by_ref() {
                     if prev == '*' && n == '/' {
@@ -922,31 +929,76 @@ pub fn read_only_sql(sql: &str) -> Result<()> {
                 }
                 text.push(' ');
             }
+            // A doubled quote reads as two strings side by side.
+            '\'' | '"' | '`' => {
+                while let Some(n) = chars.next() {
+                    if n == c {
+                        break;
+                    }
+                    if n == '\\' && escapes && c != '`' {
+                        chars.next();
+                    }
+                }
+                text.push_str(" _ ");
+            }
+            '$' if chars.clone().find(|n| !n.is_alphanumeric() && *n != '_') == Some('$') => {
+                return None;
+            }
             other => text.push(other),
         }
     }
-    let body = text.trim().trim_end_matches(';').trim();
+    Some(text)
+}
+
+/// SQL Lab is read-only here (§6): a statement that is not a read is refused
+/// before it is sent. Comments and a trailing semicolon are ignored; more
+/// than one statement is refused, and so is a changing word anywhere
+/// outside strings and quoted names (BUG-0211). It is read both ways a
+/// backslash can be meant, and must be a read in both.
+pub fn read_only_sql(sql: &str) -> Result<()> {
+    for escapes in [false, true] {
+        let Some(code) = code_of(sql, escapes) else {
+            return Err("SQL Lab here only reads, and this statement has a dollar-quoted string or a /*! comment, which cannot be checked.".into());
+        };
+        reads(&code)?;
+    }
+    Ok(())
+}
+
+fn reads(code: &str) -> Result<()> {
+    let body = code.trim().trim_end_matches(';').trim();
     if body.is_empty() {
         return Err("Write a statement to run.".into());
     }
     if body.contains(';') {
         return Err("Run one statement at a time.".into());
     }
+    let words: Vec<String> = body
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
     let first = body
         .split_whitespace()
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if matches!(
-        first.as_str(),
-        "select" | "with" | "show" | "describe" | "desc" | "explain" | "values"
-    ) {
-        Ok(())
-    } else {
-        Err(format!(
+    // SHOW CREATE TABLE and DESCRIBE only read.
+    if matches!(first.as_str(), "show" | "describe" | "desc") {
+        return Ok(());
+    }
+    if !matches!(first.as_str(), "select" | "with" | "explain" | "values") {
+        return Err(format!(
             "SQL Lab here only reads: a statement must start with SELECT, WITH, SHOW, DESCRIBE or EXPLAIN, not {}.",
             first.to_uppercase()
-        ))
+        ));
+    }
+    match words.iter().find(|w| CHANGES.contains(&w.as_str())) {
+        Some(w) => Err(format!(
+            "SQL Lab here only reads, and this statement has {}. Quote it if it is a column's name.",
+            w.to_uppercase()
+        )),
+        None => Ok(()),
     }
 }
 
@@ -1311,6 +1363,33 @@ mod tests {
                 .unwrap_err()
                 .contains("TRUNCATE")
         );
+    }
+
+    /// BUG-0211: a change behind a read's first word, or hidden from the
+    /// check by a string, and reads that only mention such a word.
+    #[test]
+    fn a_change_behind_a_read_is_refused() {
+        for bad in [
+            "WITH d AS (DELETE FROM sales RETURNING *) SELECT * FROM d",
+            "EXPLAIN ANALYZE DELETE FROM sales",
+            "SELECT * INTO copy_of FROM sales",
+            "SELECT '--' ; DROP TABLE sales",
+            "SELECT '/*', 1; DELETE FROM sales --*/'",
+            r"SELECT '\' ; DELETE FROM sales --'",
+            r"SELECT 'a\'' ; DELETE FROM sales --'",
+            "SELECT 1 /*! INTO OUTFILE 'x' */",
+            "SELECT $$'$$; DELETE FROM sales --'",
+        ] {
+            assert!(read_only_sql(bad).is_err(), "{bad}");
+        }
+        for ok in [
+            "SELECT 'delete; drop' AS note FROM sales",
+            "SELECT \"update\", updated_at FROM sales -- delete",
+            "SELECT 'it''s' FROM sales",
+            "SHOW CREATE TABLE sales",
+        ] {
+            assert!(read_only_sql(ok).is_ok(), "{ok}");
+        }
     }
 
     #[test]

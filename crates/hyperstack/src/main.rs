@@ -53,6 +53,7 @@ mod stall_tests;
 mod tabspace;
 #[cfg(test)]
 mod tabspace_tests;
+mod timeline_ui;
 mod tools;
 mod vault_work;
 mod window_state;

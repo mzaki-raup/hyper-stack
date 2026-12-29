@@ -2890,7 +2890,9 @@ impl DbTool {
                             ui.checkbox(&mut imp.opts.empty_as_null, s.t("db-import-empty-null"));
                             ui.separator();
                             ui.label(s.t("db-import-batch"));
-                            ui.add(egui::DragValue::new(&mut imp.opts.batch).range(1..=5000));
+                            ui.add(hs_ui::scroll::Wheel(
+                                egui::DragValue::new(&mut imp.opts.batch).range(1..=5000),
+                            ));
                         });
                         if imp.opts != before {
                             imp.preview = import::preview(&imp.path, &imp.opts, 5);

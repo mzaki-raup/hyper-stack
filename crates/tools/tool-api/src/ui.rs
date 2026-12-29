@@ -1965,7 +1965,9 @@ fn examples_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme)
                     ui.add(form::line_edit(&mut e.name).desired_width(w));
                 }
                 1 => {
-                    ui.add(egui::DragValue::new(&mut e.status).range(100..=599));
+                    ui.add(hs_ui::scroll::Wheel(
+                        egui::DragValue::new(&mut e.status).range(100..=599),
+                    ));
                 }
                 2 => {
                     ui.label(human_size(e.body.len()));

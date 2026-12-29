@@ -638,7 +638,9 @@ impl RedisTool {
             hs_ui::toolbar::label(ui, s.t("redis-bigkeys-pattern"));
             ui.add(hs_ui::form::line_edit(&mut self.depth.bigkeys_pattern).desired_width(200.0));
             hs_ui::toolbar::label(ui, s.t("redis-bigkeys-top"));
-            ui.add(egui::DragValue::new(&mut self.depth.bigkeys_top).range(5..=500));
+            ui.add(hs_ui::scroll::Wheel(
+                egui::DragValue::new(&mut self.depth.bigkeys_top).range(5..=500),
+            ));
             if running {
                 ui.spinner();
                 ui.label(
@@ -1012,7 +1014,9 @@ impl RedisTool {
                     .desired_width(220.0),
             );
             hs_ui::toolbar::label(ui, s.t("redis-streams-last"));
-            ui.add(egui::DragValue::new(&mut self.depth.stream_count).range(10..=1000));
+            ui.add(hs_ui::scroll::Wheel(
+                egui::DragValue::new(&mut self.depth.stream_count).range(10..=1000),
+            ));
             if let Some(k) = picked {
                 self.depth.stream_key = k.clone();
                 self.send(Cmd::StreamInfo {

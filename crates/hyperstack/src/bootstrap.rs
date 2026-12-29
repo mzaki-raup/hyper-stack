@@ -84,6 +84,7 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
         search: hs_core::search::SearchRegistry::new(),
         compare: Default::default(),
         runbook: Default::default(),
+        timeline: Default::default(),
         paths,
         settings: Arc::new(RwLock::new(settings)),
         runtime,
@@ -132,6 +133,14 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
     services
         .compare
         .register(Arc::new(tool_queue::compare::Destinations));
+    // What the incident timeline asks, in the order of its lanes
+    // (FEAT-0235).
+    let timeline = &services.timeline;
+    timeline.register(Arc::new(tool_logs::timeline::Errors));
+    timeline.register(Arc::new(tool_automation::timeline::Builds));
+    timeline.register(Arc::new(tool_git::timeline::Commits));
+    timeline.register(Arc::new(tool_containers::timeline::Events));
+    timeline.register(Arc::new(hs_core::timeline::AuditLog));
     services.runbook.register(Arc::new(tool_db::runbook::Sql));
     services
         .runbook

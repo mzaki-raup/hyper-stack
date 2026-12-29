@@ -302,6 +302,12 @@ pub fn containers(engine: &Engine) -> Result<Vec<model::Container>> {
     Ok(model::parse_containers(&text))
 }
 
+/// What containers did between two times (Unix seconds).
+pub fn container_events(engine: &Engine, from: i64, to: i64) -> Result<Vec<model::ContainerEvent>> {
+    let text = output(&engine.container_events(from, to), &engine.env())?;
+    Ok(model::parse_container_events(&text))
+}
+
 pub fn images(engine: &Engine) -> Result<Vec<model::Image>> {
     let text = output(&engine.list_images(), &engine.env())?;
     Ok(model::parse_images(&text))

@@ -427,6 +427,51 @@ pub fn parse_port_string(s: &str) -> Vec<Port> {
     out
 }
 
+/// One line of an engine's `events`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContainerEvent {
+    /// Unix milliseconds.
+    pub at_ms: i64,
+    /// `start`, `die`, `oom`, `restart` …; Podman's `died` is `die`.
+    pub action: String,
+    pub name: String,
+    pub image: String,
+    pub exit_code: Option<i64>,
+}
+
+/// `docker events` nests what it says under `Actor.Attributes`; Podman has
+/// it on the line itself.
+pub fn parse_container_events(text: &str) -> Vec<ContainerEvent> {
+    records(text)
+        .iter()
+        .filter_map(|v| {
+            let of = v.pointer("/Actor/Attributes").unwrap_or(v);
+            let number = |v: &serde_json::Value, keys: &[&str]| {
+                keys.iter().find_map(|k| {
+                    let n = v.get(*k)?;
+                    n.as_i64().or_else(|| n.as_str()?.parse().ok())
+                })
+            };
+            let at_ms = match number(v, &["timeNano", "TimeNano"]) {
+                Some(nanos) => nanos / 1_000_000,
+                None => number(v, &["time", "Time"])? * 1000,
+            };
+            let action = text_of(v, &["Action", "status", "Status"]);
+            Some(ContainerEvent {
+                at_ms,
+                action: if action == "died" {
+                    "die".into()
+                } else {
+                    action
+                },
+                name: text_of(of, &["name", "Name"]),
+                image: text_of(of, &["image", "Image"]),
+                exit_code: number(of, &["exitCode", "ContainerExitCode"]),
+            })
+        })
+        .collect()
+}
+
 /// Containers from `docker ps --format '{{json .}}'` or
 /// `podman ps --format json`.
 pub fn parse_containers(text: &str) -> Vec<Container> {
@@ -569,6 +614,26 @@ mod tests {
         assert_eq!(p.status, "Up 13 hours");
         assert_eq!(p.health, Health::None, "\"none\" is not healthy");
         assert!(p.state.is_running());
+    }
+
+    #[test]
+    fn what_containers_did_is_read_from_both_engines() {
+        let docker = r#"{"status":"die","id":"af48","from":"shop/web:2","Type":"container","Action":"die","Actor":{"ID":"af48","Attributes":{"exitCode":"137","image":"shop/web:2","name":"web"}},"scope":"local","time":1766999000,"timeNano":1766999000500000000}
+{"Type":"container","Action":"start","Actor":{"ID":"af48","Attributes":{"image":"shop/web:2","name":"web"}},"time":1766999003}
+not json"#;
+        let got = parse_container_events(docker);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].at_ms, 1_766_999_000_500);
+        assert_eq!(
+            (got[0].action.as_str(), got[0].name.as_str()),
+            ("die", "web")
+        );
+        assert_eq!(got[0].exit_code, Some(137));
+        assert_eq!((got[1].at_ms, got[1].exit_code), (1_766_999_003_000, None));
+        let podman = r#"{"ID":"af48","Image":"shop/web:2","Name":"web","Status":"died","Type":"container","ContainerExitCode":1,"time":1766999000,"timeNano":1766999000000000001}"#;
+        let got = parse_container_events(podman);
+        assert_eq!((got[0].action.as_str(), got[0].exit_code), ("die", Some(1)));
+        assert_eq!(got[0].image, "shop/web:2");
     }
 
     #[test]

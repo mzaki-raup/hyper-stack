@@ -95,7 +95,7 @@ pub fn slider(ui: &mut egui::Ui, theme: &Theme, slider: egui::Slider<'_>) -> egu
         let widgets = &mut ui.visuals_mut().widgets;
         widgets.inactive.bg_fill = theme.border;
         widgets.hovered.bg_fill = theme.surface_hover;
-        ui.add(slider.trailing_fill(true))
+        ui.add(crate::scroll::Wheel(slider.trailing_fill(true)))
     })
     .inner
 }

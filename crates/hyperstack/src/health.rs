@@ -241,6 +241,7 @@ pub enum Asked {
     Open { kind: String, id: String },
     AddConnection,
     Compare,
+    Timeline,
 }
 
 /// Draw the board, and carry its checks on. `ask` starts a round, as Check
@@ -299,6 +300,14 @@ pub fn show(
             .clicked()
         {
             asked = Some(Asked::Compare);
+        }
+        ui.add_space(hs_ui::form::BUTTON_GAP);
+        let history = ph::CLOCK_COUNTER_CLOCKWISE;
+        if hs_ui::form::button(ui, theme, history, &s.t("timeline-button"))
+            .tip(s.t("timeline-button-tip"))
+            .clicked()
+        {
+            asked = Some(Asked::Timeline);
         }
         if list.is_empty() {
             return;

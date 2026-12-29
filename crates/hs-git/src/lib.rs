@@ -487,6 +487,22 @@ pub fn log(root: &Path, skip: usize, limit: usize) -> Result<Vec<Commit>> {
     }
 }
 
+/// The commits of every branch committed between two times (Unix seconds,
+/// both included), newest first and at most `limit`. [`Commit::time`] is
+/// when it was committed here, not when it was written: a commit made last
+/// week and rebased an hour ago arrived an hour ago.
+pub fn commits_between(root: &Path, from: i64, to: i64, limit: usize) -> Result<Vec<Commit>> {
+    let format = LOG_FORMAT.replace("%at", "%ct");
+    let since = format!("--since=@{from}");
+    let until = format!("--until=@{to}");
+    let limit = format!("--max-count={limit}");
+    match git(root, &["log", "--all", &format, &since, &until, &limit]) {
+        Ok(out) => Ok(parse_log(&String::from_utf8_lossy(&out))),
+        Err(GitError::Failed { message, .. }) if message.contains("any commits") => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
 /// Every branch's history (`--all`, topological order) or one file's,
 /// for the Git activity's graph: `path` limits the log to the commits
 /// that touched it (File History), `all` takes every ref rather than the

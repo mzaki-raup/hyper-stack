@@ -47,18 +47,23 @@ pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
 };
 
 /// What the Home page asks the shell to do.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum HomeRequest {
     OpenTool(String),
     ReopenClosed(usize),
     ForgetClosed(Option<usize>),
-    OpenConnection { tool: String, id: String },
+    OpenConnection {
+        tool: String,
+        id: String,
+    },
     OpenFolderAsProject,
     NewConnection,
     NewWorkspace,
     SwitchWorkspace(String),
     OpenSettingsPage(&'static str),
     RunAction(&'static str),
+    /// An event of the timeline, in its tool.
+    Go(hs_core::timeline::Goto),
 }
 
 #[derive(Default)]
@@ -74,6 +79,10 @@ pub struct HomeHub {
     pub check_health: bool,
     /// The shell's Compare Environments: Home shows that page instead.
     pub compare: bool,
+    /// The shell's Incident Timeline, likewise.
+    pub timeline: bool,
+    /// The moment it is asked for, until Home has been drawn with it.
+    pub timeline_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 pub type SharedHome = std::sync::Arc<parking_lot::Mutex<HomeHub>>;
@@ -92,6 +101,7 @@ impl ToolFactory for HomeFactory {
             launcher: LauncherState::default(),
             health: Default::default(),
             compare: Default::default(),
+            timeline: Default::default(),
         })
     }
 }
@@ -101,6 +111,7 @@ pub struct HomeTool {
     launcher: LauncherState,
     health: crate::health::Board,
     compare: crate::compare_ui::Page,
+    timeline: crate::timeline_ui::Page,
 }
 
 impl Tool for HomeTool {
@@ -322,6 +333,18 @@ impl Tool for HomeTool {
             }
             return;
         }
+        if hub.timeline {
+            use crate::timeline_ui::Asked;
+            if let Some(at) = hub.timeline_at.take() {
+                self.timeline.around(at);
+            }
+            match crate::timeline_ui::show(ui, &theme, s, &mut self.timeline) {
+                Some(Asked::Back) => hub.timeline = false,
+                Some(Asked::Go(to)) => hub.requests.push(HomeRequest::Go(to)),
+                None => {}
+            }
+            return;
+        }
         egui::ScrollArea::vertical()
             .id_salt("hs-home")
             .auto_shrink([false, false])
@@ -347,6 +370,7 @@ impl Tool for HomeTool {
                                 hub.requests.push(HomeRequest::NewConnection)
                             }
                             Some(crate::health::Asked::Compare) => hub.compare = true,
+                            Some(crate::health::Asked::Timeline) => hub.timeline = true,
                             None => {}
                         }
                         ui.add_space(12.0);

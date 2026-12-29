@@ -81,7 +81,9 @@ impl SchemaTab {
         ui.add_space(form::PANE_GAP);
         hs_ui::toolbar::sub_strip(ui, |ui| {
             hs_ui::toolbar::label(ui, s.t("nosql-schema-size"));
-            ui.add(egui::DragValue::new(&mut self.size).range(1..=MAX_SAMPLE));
+            ui.add(hs_ui::scroll::Wheel(
+                egui::DragValue::new(&mut self.size).range(1..=MAX_SAMPLE),
+            ));
             if kind.samples_at_random() {
                 ui.checkbox(&mut self.random, s.t("nosql-schema-random"))
                     .tip(s.t("nosql-schema-random-tip"));

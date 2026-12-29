@@ -66,6 +66,7 @@ pub mod shortcuts;
 pub mod sniff;
 pub mod storage;
 pub mod stt;
+pub mod timeline;
 pub mod tls;
 pub mod tool;
 pub mod tts;

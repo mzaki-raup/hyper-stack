@@ -526,6 +526,7 @@ impl HyperStackApp {
         hs_ui::theme::install(&cc.egui_ctx, &services.settings.read().appearance);
         hs_ui::fonts::install(&cc.egui_ctx, &font_choice(&services));
         hs_ui::emoji::install(&cc.egui_ctx, emoji_style(&services));
+        hs_ui::scroll::install(&cc.egui_ctx);
         // `{{name}}` references show their value on hover in every shared
         // field and editor (owner, 2026-11-07).
         hs_ui::varpeek::install(&cc.egui_ctx, &services);
@@ -1426,6 +1427,17 @@ impl HyperStackApp {
         }
     }
 
+    /// Home's Incident Timeline, around a moment when one is given.
+    fn show_timeline(&mut self, at: Option<chrono::DateTime<chrono::Utc>>) {
+        self.select_group("home");
+        let mut home = self.home.lock();
+        home.compare = false;
+        home.timeline = true;
+        if at.is_some() {
+            home.timeline_at = at;
+        }
+    }
+
     /// Focus an existing tab and hand it the request (jump to a line,
     /// reconnect a dropped connection).
     /// Focus the tab a Problems row came from and show that record
@@ -1707,12 +1719,16 @@ impl HyperStackApp {
                 self.select_group("home");
                 let mut home = self.home.lock();
                 home.compare = false;
+                home.timeline = false;
                 home.check_health = true;
             }
             "home.compare" => {
                 self.select_group("home");
-                self.home.lock().compare = true;
+                let mut home = self.home.lock();
+                home.compare = true;
+                home.timeline = false;
             }
+            "home.timeline" => self.show_timeline(None),
             "tts.stop" => self.tts.stop(),
             "snip.tab" => self.request_snip(Snip::Tab),
             "snip.window" => self.request_snip(Snip::Window),
@@ -1998,6 +2014,10 @@ impl HyperStackApp {
                     if ws != self.services.workspace.read().meta.name {
                         self.switching = Some((ws.to_string(), false));
                     }
+                } else if let Some(at) = other.strip_prefix("home.timeline:") {
+                    if let Ok(at) = chrono::DateTime::parse_from_rfc3339(at) {
+                        self.show_timeline(Some(at.to_utc()));
+                    }
                 } else if let Some(tool) = other.strip_prefix("open:") {
                     self.open_tool(tool, None);
                 } else if let Some(i) = other.strip_prefix("saved:") {
@@ -2152,6 +2172,11 @@ impl HyperStackApp {
                         "home.compare",
                         "cmd-compare-envs",
                         hs_ui::icons::ph::ARROWS_LEFT_RIGHT,
+                    ),
+                    (
+                        "home.timeline",
+                        "cmd-timeline",
+                        hs_ui::icons::ph::CLOCK_COUNTER_CLOCKWISE,
                     ),
                     (
                         "app.audit",
@@ -4488,6 +4513,14 @@ impl HyperStackApp {
                 self.open_settings(settings_ui::Page::by_key(key));
             }
             HomeRequest::RunAction(a) => self.run_action(a),
+            HomeRequest::Go(to) => {
+                use hs_core::timeline::Goto;
+                match to {
+                    Goto::Tab(origin) => self.jump_to_problem(&origin),
+                    Goto::Tool(jump) => self.open_tool(&jump.tool, Some(jump.request)),
+                    Goto::AuditLog => self.run_action("app.audit"),
+                }
+            }
         }
     }
 

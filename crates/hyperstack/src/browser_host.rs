@@ -585,7 +585,9 @@ mod imp {
             let window_focused = ctx.input(|i| i.focused);
             self.address_focused = typing || self.tool_address_focused;
             self.enforce_keyboard(frame);
-            if (pressed && !over_view && !window_focused) || (typing && !window_focused) {
+            if takes_focus_back(pressed && !over_view, typing, window_focused, || {
+                in_front(frame)
+            }) {
                 refocus_parent(frame);
                 ctx.request_repaint();
             }
@@ -702,6 +704,32 @@ mod imp {
         }
     }
 
+    /// Whether the main window should take the keyboard back from a page.
+    /// Only while it is the window in front: behind another program it is
+    /// without the focus as well, and asking then drew a frame after a
+    /// frame for as long as the cursor was in a field (BUG-0217).
+    fn takes_focus_back(
+        pressed: bool,
+        typing: bool,
+        focused: bool,
+        in_front: impl FnOnce() -> bool,
+    ) -> bool {
+        (pressed || typing) && !focused && in_front()
+    }
+
+    /// Whether the main window is the one the user has in front.
+    fn in_front(frame: &eframe::Frame) -> bool {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        unsafe extern "system" {
+            fn GetForegroundWindow() -> isize;
+        }
+        // SAFETY: a plain user32 call without arguments.
+        let front = unsafe { GetForegroundWindow() };
+        frame
+            .window_handle()
+            .is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Win32(w) if w.hwnd.get() == front))
+    }
+
     /// Give keyboard focus back to the main window: a WebView2 child keeps
     /// it even when hidden, and every keystroke would vanish into it.
     fn refocus_parent(frame: &eframe::Frame) {
@@ -729,6 +757,22 @@ mod imp {
                 (r.width() * ppp).round().max(1.0) as u32,
                 (r.height() * ppp).round().max(1.0) as u32,
             )),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::takes_focus_back;
+
+        /// BUG-0217: with the cursor in a field, the focus is taken back
+        /// from a page, not from another program.
+        #[test]
+        fn the_focus_is_taken_back_only_while_the_window_is_in_front() {
+            assert!(takes_focus_back(false, true, false, || true));
+            assert!(takes_focus_back(true, false, false, || true));
+            assert!(!takes_focus_back(false, true, false, || false));
+            assert!(!takes_focus_back(false, true, true, || true));
+            assert!(!takes_focus_back(false, false, false, || true));
         }
     }
 }

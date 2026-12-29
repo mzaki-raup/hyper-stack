@@ -450,6 +450,7 @@ the bench's seeded sample set.
 | `email.mark-unread` | — | Email: Mark Unread |
 | `email.browser` | — | Email: Open in Browser |
 | `email.save` | — | Email: Save Message as .eml… |
+| `email.compare` | Ctrl+Alt+Shift+F12 | Email: Compare Message… |
 | `email.add` | — | Email: Add Mail Server… |
 | `email.ai` | — | Email: AI Assistant |
 
@@ -687,3 +688,22 @@ lets writes through (a protected server keeps the flag as it was). Both
 kinds are in Settings → Email with their default addresses (`:5000`,
 `:9000`), Test Connection with their versions, the launcher and the marks
 (an envelope in smtp4dev's blue and Inbucket's orange).
+
+## Addendum (2026-12-29): compare two messages (FEAT-0241)
+
+**Compare** in a message's action row puts it beside another message of
+the list's page.
+
+- **Headers** are compared by name (a second `Received` with the second).
+- **Links** are named by their address without the query, so a changed
+  token is one changed link and a new page an added one.
+- **The text** is compared by line; a message with no text part by the
+  text of its HTML.
+- The other message is read from the mail server when it is picked, which
+  marks it read on Mailpit as opening it does. Nothing the messages link
+  to is loaded, pictures included.
+- `email.compare` is Ctrl+Alt+Shift+F12.
+
+**The preview at phone and desktop width** is not built. It needs the
+mail's own HTML drawn by the web view, which the preview here has never
+done (§10), so it waits for the owner's decision.

@@ -17,6 +17,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
   (FEAT-0238).
 - Added: copy an API request as Java, JavaScript, Python or Go (FEAT-0239).
 - Added: chart a Database result as bars or lines (FEAT-0240).
+- Added: compare two caught mails by headers, links and text (FEAT-0241).
 
 ## 0.195.0 — 2026-12-29
 

@@ -232,6 +232,11 @@ fn message(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme:
                 cx.open("browser", Some(OpenRequest::Url { url }));
             }
         }
+        Some(Ask::Compare) => {
+            tool.comparing = view
+                .read()
+                .map(|read| super::compare::CompareDialog::new(&read, &tool.list.summaries, s));
+        }
         Some(Ask::OpenLink(url)) => cx.open("browser", Some(OpenRequest::Url { url })),
         Some(Ask::SaveRaw) => {
             let name = format!("{}.eml", short_name(view));
@@ -579,6 +584,11 @@ pub fn commands() -> Vec<CommandDescriptor> {
         c("email.mark-unread", "Email: Mark Unread", None),
         c("email.browser", "Email: Open in Browser", None),
         c("email.save", "Email: Save Message as .eml…", None),
+        c(
+            "email.compare",
+            "Email: Compare Message…",
+            Some("email.compare"),
+        ),
         c("email.add", "Email: Add Mail Server…", None),
         c("email.ai", "Email: AI Assistant", None),
     ]
@@ -633,12 +643,12 @@ pub fn run_command(tool: &mut EmailTool, id: &str, cx: &mut ToolContext) -> bool
         }
         // The message column's own verbs, from the palette: done on its
         // next frame, as its buttons do.
-        "email.browser" | "email.save" => {
+        "email.browser" | "email.save" | "email.compare" => {
             if let Some(m) = &mut tool.message {
-                m.queued = Some(if id == "email.browser" {
-                    Ask::Browser
-                } else {
-                    Ask::SaveRaw
+                m.queued = Some(match id {
+                    "email.browser" => Ask::Browser,
+                    "email.compare" => Ask::Compare,
+                    _ => Ask::SaveRaw,
                 });
             }
             true

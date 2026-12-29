@@ -689,6 +689,7 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Ctrl+Alt+Shift+A | Settings → Audit Log ([06](06-security.md)) |
 | Ctrl+Alt+Shift+P | presentation mode on or off ([06](06-security.md) §7) |
 | Ctrl+Alt+Shift+L | check the active environment's connections, on Home |
+| Ctrl+Alt+Shift+T | compare two environments, on Home |
 | F1 | shortcuts page |
 | Ctrl+S | save (editor, request, query) |
 | Ctrl+Enter / F5 | run (query, request) |
@@ -1885,3 +1886,45 @@ no card.
 A list of rows of one height that is no table draws only the rows on screen:
 `hs_ui::table::visible_rows` where the list has the scroll area to itself,
 and `hs_ui::tree` leaves out what is off screen by itself.
+
+## Addendum (2026-12-29): compare two environments (FEAT-0233)
+
+**Compare** beside Check Now on Home, and **Compare Environments** in the
+palette, open a page in the Home tab: two environments side by side. The
+left one is the active environment, the right one the next in the list; both
+can be picked, and Swap turns them around. Only what differs is listed until
+**Show What Is the Same** is on.
+
+- **Variables** are what each environment ends up with: its own, its
+  parent's and the globals.
+- **Connections** are paired by kind and by name, with the environment's own
+  words left out (`Shop DB dev` and `Shop DB (Production)` are one pair). What
+  is left with one of a kind on either side is a pair as well. The fields are
+  compared with their variables filled in. A connection of no environment
+  belongs to both, and has a pair of its own when a field of it uses a
+  variable.
+- **Containers, Redis and queues** are read from the servers of each pair,
+  and only when **Read Servers** is pressed: each read is a sign-in, as with
+  Check Now. It is a job that can be stopped, four reads at a time and 30
+  seconds each. A Kubernetes workload, a Compose or Swarm service or a
+  container is compared by its image; a Redis key by its type, of the first
+  20,000 keys; a queue or topic by its settings, never by how many messages
+  wait in it.
+  A thing one side does not have is one line, whatever it is made of.
+- **Schemas** stay in Database, where the compare already is: a line's menu
+  opens its connection in either environment.
+
+What it says of a line: Same, Different, Only in one of the two, or Not
+Known, or No Answer. Not Known is for what cannot be told: the vault is locked, or a key
+is missing on a side whose scan stopped at the limit. A server that does not
+answer is an error in its pair's place, never an empty list.
+
+**Secrets:** a value from the vault, one whose name says it is a secret
+(`looks_secret`), one that carries such a part (`Password=…`, `?token=…`) and
+a sign-in inside an address are compared in memory
+and shown as "Secret" or `***`. No line, tooltip or copied row holds one.
+Every read is made read-only, whatever the connection allows.
+
+**How a tool answers:** it registers a `hs_core::compare::Comparer` on
+`Services`, as it does a `Searcher`. The shell asks by connection kind and
+knows no tool's store or driver.

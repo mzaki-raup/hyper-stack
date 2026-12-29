@@ -14,6 +14,7 @@ mod bootstrap;
 mod browser_host;
 #[cfg(test)]
 mod columns_tests;
+mod compare_ui;
 mod conn_test;
 mod credentials;
 #[cfg(test)]

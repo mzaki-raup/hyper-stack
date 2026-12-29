@@ -48,6 +48,9 @@ pub struct Destination {
     /// Messages waiting, for the dashboard's total: ready messages, a
     /// stream's length. `None` where the kind has no such figure.
     pub depth: Option<u64>,
+    /// How it is set up, as `en.ftl` key and value: what Compare
+    /// Environments compares, where the figures only say how busy it is.
+    pub settings: Vec<(&'static str, String)>,
 }
 
 /// One message as Peek shows it.

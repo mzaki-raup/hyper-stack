@@ -240,6 +240,7 @@ impl Board {
 pub enum Asked {
     Open { kind: String, id: String },
     AddConnection,
+    Compare,
 }
 
 /// Draw the board, and carry its checks on. `ask` starts a round, as Check
@@ -292,6 +293,13 @@ pub fn show(
                 .size(13.5)
                 .color(theme.text_muted),
         );
+        ui.add_space(hs_ui::form::BUTTON_GAP);
+        if hs_ui::form::button(ui, theme, ph::ARROWS_LEFT_RIGHT, &s.t("compare-button"))
+            .tip(s.t("compare-button-tip"))
+            .clicked()
+        {
+            asked = Some(Asked::Compare);
+        }
         if list.is_empty() {
             return;
         }

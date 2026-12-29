@@ -591,24 +591,25 @@ Change Request : CR-0125
 
 ---
 
-## v0.32.0 — Planned
+## v0.32.0 — Done 2026-12-29
 
 > Shell: compare environments. Second of the top five. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 
 ### FEAT-0233 · Shell: compare two environments
 
-- **State:** Pending · **Spec:** docs/04-ui-design.md, docs/06-security.md, docs/tools/containers.md, docs/tools/redis.md, docs/tools/queue.md
+- **State:** Completed · **Spec:** docs/04-ui-design.md, docs/06-security.md, docs/tools/containers.md, docs/tools/redis.md, docs/tools/queue.md
 - **Branch:** batch/v0.32.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** two environments side by side, only the differences by default: variables, connections, container image versions, Redis keys and queues. The schema compare of Database stays where it is and is linked. Read-only on both sides.
-- [ ] Spec first
-- [ ] A registry on `Services` that a tool answers through (as `Searcher` does), so the shell reads no tool's store
-- [ ] Variables and connection fields; a secret says same, different or missing, never its value
-- [ ] Container images by workload, Redis keys and types by a capped scan, queues or topics and their settings
-- [ ] Test: pairing by kind and name; a secret's value is in no row, export or file (grep); a side that does not answer is an error, not an empty list
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — two environments on the bench with known differences in each section; one server stopped
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] A registry on `Services` that a tool answers through (as `Searcher` does), so the shell reads no tool's store
+- [x] Variables and connection fields; a secret says same, different or missing, never its value
+- [x] Container images by workload, Redis keys and types by a capped scan, queues or topics and their settings
+- [x] Test: pairing by kind and name; a secret's value is in no row, export or file (grep); a side that does not answer is an error, not an empty list
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — two environments on the bench with known differences in each section; one server stopped
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29), on stand-in servers and not the bench: Redis, RabbitMQ's management API and a Kubernetes API for each of two environments, with known differences in each section; one server refusing (No Answer, with its reason) and one hanging (Stop ended the read). 26,000 keys on one side stopped at 20,000 and a key missing there read Not Known; no wait over 100 ms with 20,011 lines. The servers saw reads only. **Not exercised:** a Docker or Podman engine, for want of its command line here (the grouping by service has a test), Kafka, NATS, Redis Streams and MQTT. The right-click menu is covered by a headless test of the real page, since scripted right-clicks open no menu here. Read for security: values are compared in memory and turned into Same or Different in one module; a secret is in no line, copied row or file (test, and a grep of the data folder); connections are opened read-only. Read for speed: comparing runs off the UI thread, at most four servers are read at once for 30 s each, lines are worked out only when something changes and 5,000 are drawn.
 
 ---
 

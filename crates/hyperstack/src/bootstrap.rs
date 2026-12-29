@@ -82,6 +82,7 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
         open_tabs: hs_core::open_tabs::OpenTabs::new(),
         problems: hs_core::problems::Problems::new(),
         search: hs_core::search::SearchRegistry::new(),
+        compare: Default::default(),
         paths,
         settings: Arc::new(RwLock::new(settings)),
         runtime,
@@ -120,6 +121,16 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
     services
         .search
         .register(Arc::new(tool_logs::searcher::TabSearcher));
+    // What Compare Environments reads from servers (FEAT-0233).
+    services
+        .compare
+        .register(Arc::new(tool_containers::compare::Images));
+    services
+        .compare
+        .register(Arc::new(tool_redis::compare::Keys));
+    services
+        .compare
+        .register(Arc::new(tool_queue::compare::Destinations));
     Ok(Boot {
         services,
         registry,

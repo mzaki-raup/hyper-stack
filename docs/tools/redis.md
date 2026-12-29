@@ -329,3 +329,9 @@ The Duration cell wears the shared log-level colours through
 
 The Keys tab's key list is a resizable column that can be hidden from
 the toolbar's first item (palette **Redis: Toggle Key Column**).
+
+## Addendum (2026-12-29): what Compare Environments reads (FEAT-0233)
+
+`compare::Keys` reads the names and types of the first 20,000 keys of the
+connection's database, with `SCAN` and `TYPE`. A scan that stopped there says
+so, and a key missing on that side is Not Known. No value is read.

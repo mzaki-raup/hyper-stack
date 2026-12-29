@@ -93,6 +93,16 @@ fn publish_targets_from(exchanges: &Value, bindings: &Value) -> PublishTargets {
     PublishTargets { targets, keys }
 }
 
+fn settings(q: &Value) -> Vec<(&'static str, String)> {
+    let of = |k: &str| q.get(k).map(text_of).unwrap_or_default();
+    vec![
+        ("queue-set-type", of("type")),
+        ("queue-set-durable", of("durable")),
+        ("queue-set-auto-delete", of("auto_delete")),
+        ("queue-col-arguments", of("arguments")),
+    ]
+}
+
 fn num(v: &Value, k: &str) -> u64 {
     v.get(k).and_then(Value::as_u64).unwrap_or(0)
 }
@@ -250,6 +260,7 @@ impl Driver for Rabbit {
                                     .to_string(),
                             ],
                             depth: Some(ready),
+                            settings: settings(q),
                         }
                     })
                     .collect()

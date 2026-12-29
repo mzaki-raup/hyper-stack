@@ -12,6 +12,7 @@
 
 pub mod action;
 pub mod cluster;
+pub mod compare;
 pub mod configs;
 pub mod docker;
 

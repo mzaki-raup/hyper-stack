@@ -2,6 +2,7 @@
 //! runs - RabbitMQ, Kafka, Redis Streams, NATS and MQTT - behind one
 //! [`driver::Driver`] trait, one tab per broker.
 
+pub mod compare;
 pub mod driver;
 pub mod kafka;
 pub mod kafka_groups;

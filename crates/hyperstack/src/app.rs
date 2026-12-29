@@ -429,6 +429,8 @@ pub struct HyperStackApp {
     /// preference (a sidebar drag, mostly) waiting for the layout save.
     meta_dirty: bool,
     pending_actions: Vec<Action>,
+    /// The Notes menu of the header band (FEAT-0242).
+    notes_menu: crate::tools::note_links::NotesMenu,
     fallback_notice_open: bool,
     first_frame_done: bool,
     /// The CJK fallback font has been installed, or there is none
@@ -621,6 +623,7 @@ impl HyperStackApp {
             layout_dirty_since: None,
             meta_dirty: false,
             pending_actions: Vec::new(),
+            notes_menu: Default::default(),
             first_frame_done: false,
             fallback_fonts_installed: false,
             confirm_revert: false,
@@ -1695,6 +1698,24 @@ impl HyperStackApp {
                 }
             }
             "tab.reopen" => self.reopen_closed(None),
+            "tab.note" => {
+                use crate::tools::note_links;
+                let services = self.services.clone();
+                let about = self
+                    .tabs
+                    .active
+                    .and_then(|a| self.tabs.tabs.iter().find(|t| t.id == a))
+                    .and_then(|t| note_links::subject(&services, &t.factory_id, t.tool.as_ref()));
+                match about {
+                    Some(link) => {
+                        note_links::new_note(&services, link, &mut self.pending_actions);
+                    }
+                    None => self.pending_actions.push(Action::Toast {
+                        level: ToastLevel::Info,
+                        text: services.t("notes-nothing"),
+                    }),
+                }
+            }
             "tab.next" | "tab.cycle" => self.cycle_tab(1),
             "tab.prev" | "tab.cycle_back" => self.cycle_tab(-1),
             "activity.next" => self.cycle_activity(1),
@@ -2134,6 +2155,7 @@ impl HyperStackApp {
                         "cmd-reopen-tab",
                         hs_ui::icons::ph::ARROW_COUNTER_CLOCKWISE,
                     ),
+                    ("tab.note", "cmd-note-tab", hs_ui::icons::ph::NOTE),
                     ("tab.next", "cmd-next-tab", hs_ui::icons::ph::ARROW_RIGHT),
                     ("tab.prev", "cmd-prev-tab", hs_ui::icons::ph::ARROW_LEFT),
                     (
@@ -3877,7 +3899,14 @@ impl HyperStackApp {
             // The band that says what this tab is looking at, above the
             // toolbar and drawn the same way for every activity.
             if let Some(h) = t.tool.header() {
-                hs_ui::header::work_header(ui, &self.theme, &h);
+                use crate::tools::note_links;
+                let about = note_links::subject(&services, &t.factory_id, t.tool.as_ref());
+                hs_ui::header::work_header(ui, &self.theme, &h, |ui| {
+                    if let Some(link) = &about {
+                        self.notes_menu
+                            .show(ui, &services, &self.theme, link, &mut actions);
+                    }
+                });
             }
             if !t.tool.draws_toolbar() {
                 self.pending_actions.extend(actions);

@@ -37,6 +37,15 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-29: quick wins (FEAT-0236 to FEAT-0242, batch v0.35.0)
+
+The debug build on a scratch `--data-dir`, against servers of this machine
+with made-up data: `nosql-compare.png`, `redis-watch.png`,
+`api-compare.png`, `db-chart.png`, `email-compare.png` (a stand-in that
+answers as Mailpit does) and `scratchpad-links.png`. The Notes menu they
+show in the header band is on every tab with a connection; the older
+pictures were not retaken for it.
+
 ## 2026-12-29: Compare Environments (FEAT-0233, batch v0.32.0)
 
 `home-compare.png`: two made-up environments on stand-in servers of this

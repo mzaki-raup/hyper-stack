@@ -58,6 +58,8 @@ pub enum Ask {
     RemoteImages(Vec<String>),
     /// The server's rendering, in the Browser activity.
     Browser,
+    /// This message beside another of the list (FEAT-0241).
+    Compare,
     /// One of the message's links, in the Browser activity.
     OpenLink(String),
 }
@@ -350,6 +352,16 @@ impl MessageView {
             });
             self.remote.insert(url, r);
         }
+    }
+
+    /// The message and its headers as they were read, once they are here.
+    pub fn read(&self) -> Option<Read> {
+        let headers = self
+            .header_rows
+            .iter()
+            .filter_map(|r| Some((r.first()?.clone(), r.get(1)?.clone())))
+            .collect();
+        Some((self.message.clone()?, headers))
     }
 
     /// The link Copy Link copies: the one picked on the HTML tab.
@@ -867,6 +879,12 @@ impl MessageView {
                 .clicked()
             {
                 ask = Some(Ask::SaveRaw);
+            }
+            if form::button(ui, theme, ph::ARROWS_LEFT_RIGHT, &i18n.t("email-compare"))
+                .tip(i18n.t("email-compare-tip"))
+                .clicked()
+            {
+                ask = Some(Ask::Compare);
             }
             let link = self.picked().map(String::from);
             let copy_link = action_button(

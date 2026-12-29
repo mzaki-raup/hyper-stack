@@ -529,6 +529,8 @@ pub struct NoSqlTool {
     indexes_table: TableState,
     /// The document being edited, and its text.
     editing: Option<(Document, String)>,
+    /// The open document beside another (FEAT-0236).
+    comparing: Option<crate::compare_ui::CompareDialog>,
     /// `true` while the editor holds a new document.
     inserting: bool,
     popup: Option<Popup>,
@@ -627,6 +629,7 @@ impl NoSqlTool {
             table: TableState::default(),
             indexes_table: TableState::default(),
             editing: None,
+            comparing: None,
             inserting: false,
             popup: None,
             seen_run: 0,
@@ -1449,6 +1452,10 @@ impl Tool for NoSqlTool {
                 ..c("nosql.explain", "NoSQL: Explain the Query")
             },
             CommandDescriptor {
+                shortcut_action: Some("nosql.compare".into()),
+                ..c("nosql.compare", "NoSQL: Compare the Open Document")
+            },
+            CommandDescriptor {
                 shortcut_action: Some("nosql.export".into()),
                 ..c("nosql.export", "NoSQL: Export the Collection")
             },
@@ -1587,6 +1594,12 @@ impl Tool for NoSqlTool {
                 } else {
                     self.state.tab = Tab::Indexes;
                     self.new_index();
+                }
+                true
+            }
+            "nosql.compare" => {
+                if !self.open_compare() {
+                    cx.toast(ToastLevel::Info, cx.services.t("nosql-compare-none"));
                 }
                 true
             }
@@ -3097,6 +3110,25 @@ impl NoSqlTool {
             });
     }
 
+    /// Put the open document beside another; `false` when none is open.
+    fn open_compare(&mut self) -> bool {
+        let Some((doc, text)) = &self.editing else {
+            return false;
+        };
+        let name = if doc.id.is_empty() {
+            "#".to_string()
+        } else {
+            doc.id.clone()
+        };
+        let docs = self.shared.lock().docs.clone();
+        self.comparing = Some(crate::compare_ui::CompareDialog::new(
+            name,
+            text.clone(),
+            docs,
+        ));
+        true
+    }
+
     /// The open document's JSON, in the column right of the results
     /// (owner, 2026-11-07): edit, save, delete or close it.
     fn editor_pane(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
@@ -3132,6 +3164,7 @@ impl NoSqlTool {
         let mut save = false;
         let mut delete = false;
         let mut close = false;
+        let mut compare = false;
         let height = ui.available_height() - 36.0 - 2.0 * form::PANE_GAP;
         json_editor(ui, text, height);
         ui.add_space(form::PANE_GAP);
@@ -3150,10 +3183,19 @@ impl NoSqlTool {
             {
                 delete = true;
             }
+            if form::button(ui, theme, ph::ARROWS_LEFT_RIGHT, &s.t("nosql-compare"))
+                .tip(s.t("nosql-compare-tip"))
+                .clicked()
+            {
+                compare = true;
+            }
             if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
                 close = true;
             }
         });
+        if compare {
+            self.open_compare();
+        }
         if save {
             let text = self
                 .editing
@@ -3916,6 +3958,11 @@ impl NoSqlTool {
     fn dialogs(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
         let s = cx.services;
         let theme = Theme::from_settings(&s.settings.read().appearance);
+        if let Some(c) = &mut self.comparing
+            && !c.show(ui.ctx(), s, &theme)
+        {
+            self.comparing = None;
+        }
         // A planned write waits for its review; a reviewed write that ran
         // reads the page on screen again.
         let (review, written, last_write, unchanged) = {

@@ -19,6 +19,8 @@ use hs_ui::theme::Theme;
 use hs_ui::tip::TipExt;
 use serde::{Deserialize, Serialize};
 
+use super::note_links;
+
 pub static DESCRIPTOR: ToolDescriptor = ToolDescriptor {
     id: "scratchpad",
     title_key: "tool-scratchpad",
@@ -123,6 +125,7 @@ impl Scratchpad {
             filter: String::new(),
             last_edit: None,
             confirm_delete: None,
+            gone: Default::default(),
             material: services
                 .settings
                 .read()
@@ -221,9 +224,11 @@ pub struct Scratchpad {
     /// band wears the same note picture as the tab; `header()` is handed
     /// no services, so it is read in `ui()`.
     material: bool,
+    /// Files the notes' links name that the last walk did not find.
+    gone: std::collections::HashSet<String>,
 }
 
-fn notes_dir(s: &Services) -> PathBuf {
+pub(super) fn notes_dir(s: &Services) -> PathBuf {
     s.workspace.read().root().join("notes")
 }
 
@@ -292,6 +297,21 @@ fn collect_notes(dir: &Path, folder: &str, out: &mut Vec<NoteMeta>) {
     }
 }
 
+/// Every note's id and title, newest first, for the Notes menu.
+pub(super) fn titles(dir: &Path, untitled: &str) -> Vec<(String, String)> {
+    list_notes(dir)
+        .into_iter()
+        .map(|n| {
+            let title = if n.title.is_empty() {
+                untitled.to_string()
+            } else {
+                n.title
+            };
+            (n.id, title)
+        })
+        .collect()
+}
+
 /// What a walk of the notes folder finds: everything the sidebar and the
 /// dashboard are drawn from.
 struct Scan {
@@ -301,6 +321,8 @@ struct Scan {
     orders: std::collections::HashMap<String, Vec<String>>,
     collapsed: std::collections::HashSet<String>,
     notes: Vec<NoteMeta>,
+    /// Files the notes' links name that are gone (FEAT-0242).
+    gone: std::collections::HashSet<String>,
 }
 
 /// Walk `dir`: every folder, every note's first 4 KB for its title, and
@@ -320,6 +342,10 @@ fn scan(dir: &Path) -> Scan {
         .collect();
     let collapsed = load_collapsed(dir);
     let notes = order_notes(list_notes(dir), &pins, &order);
+    let gone = dir
+        .parent()
+        .map(|root| note_links::gone(root, &note_links::read(dir)))
+        .unwrap_or_default();
     Scan {
         pins,
         order,
@@ -327,6 +353,7 @@ fn scan(dir: &Path) -> Scan {
         orders,
         collapsed,
         notes,
+        gone,
     }
 }
 
@@ -1267,6 +1294,7 @@ impl Scratchpad {
         self.orders = found.orders;
         self.collapsed = found.collapsed;
         self.notes = found.notes;
+        self.gone = found.gone;
     }
 
     /// The keys of level `folder` in the order it is drawn.
@@ -1460,6 +1488,7 @@ impl Scratchpad {
         }
         // Every note's tab goes with the folder (BUG-0139).
         for id in &inside {
+            note_links::forget(&root, id);
             cx.actions.push(hs_core::tool::Action::CloseTabsShowing {
                 item: note_item(id),
             });
@@ -1571,6 +1600,7 @@ impl Scratchpad {
         cx.actions.push(hs_core::tool::Action::CloseTabsShowing {
             item: note_item(id),
         });
+        note_links::forget(&dir, id);
         if self.state.id.as_deref() == Some(id) {
             self.state.id = None;
             self.state.text.clear();
@@ -1746,6 +1776,93 @@ impl Scratchpad {
         .tip(s.t("runbook-add-tip"));
         if let Some((lang, on)) = add {
             self.add_step(lang, &on);
+        }
+    }
+
+    /// Link To: the connections this note can be about. An issue or a saved
+    /// query is linked from its own tab (docs §8).
+    fn link_menu(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
+        let s = cx.services;
+        let mut picked = None;
+        ui.menu_button(format!("{} {}", ph::LINK, s.t("scratchpad-link")), |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = form::MENU_ROW_GAP;
+                    for c in s.connections.read().all() {
+                        let mark = form::Mark::conn(hs_ui::icons::profile_conn_icon(c), theme);
+                        if form::mark_selectable(ui, false, mark, &c.name).clicked() {
+                            picked = Some(c.id.clone());
+                            ui.close();
+                        }
+                    }
+                });
+            ui.separator();
+            ui.colored_label(theme.text_muted, s.t("scratchpad-link-hint"));
+        })
+        .response
+        .tip(s.t("scratchpad-link-tip"));
+        // A note never saved has no id for the link to be kept by.
+        if let Some(link) = picked.and_then(|id| note_links::connection(s, &id))
+            && (self.state.id.is_some() || self.save(cx))
+            && let Some(id) = &self.state.id
+            && let Err(e) = note_links::add(&notes_dir(s), id, link)
+        {
+            cx.toast(ToastLevel::Error, e.to_string());
+        }
+    }
+
+    /// What the note is about, above its text: each opens where it lives.
+    /// A deleted connection or query takes its link along; the note stays.
+    fn links_row(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
+        let s = cx.services;
+        let Some(id) = self.state.id.clone() else {
+            return;
+        };
+        let dir = notes_dir(s);
+        let all = note_links::read(&dir);
+        let Some(of) = all.get(&id) else {
+            return;
+        };
+        let (live, dead): (Vec<_>, Vec<_>) = of
+            .iter()
+            .partition(|l| note_links::is_there(s, l, &self.gone));
+        // No connection at all is more likely a file that was not read
+        // than every one deleted: hidden then, but kept.
+        let mut drop: Vec<String> = Vec::new();
+        if !s.connections.read().all().is_empty() {
+            drop.extend(dead.iter().map(|l| l.about.uri.clone()));
+        }
+        if !live.is_empty() {
+            ui.add_space(form::PANE_GAP);
+            form::centred_row_wrapped(ui, |ui| {
+                ui.add_space(form::PANE_MARGIN);
+                hs_ui::toolbar::label(ui, s.t("scratchpad-about"));
+                for link in live {
+                    let mark = note_links::mark(s, theme, link);
+                    let title = hs_core::presentation::shown(&link.about.title).to_string();
+                    if form::mark_selectable(ui, false, mark, title)
+                        .tip(s.t("scratchpad-about-open"))
+                        .clicked()
+                    {
+                        cx.open(&link.tool, Some(note_links::request(link)));
+                    }
+                    if form::icon_button(ui, theme, ph::X, 12.0, false)
+                        .tip(s.t("scratchpad-about-remove"))
+                        .clicked()
+                    {
+                        drop.push(link.about.uri.clone());
+                    }
+                    ui.add_space(form::ROW_GAP);
+                }
+            });
+            ui.add_space(form::PANE_GAP);
+            ui.separator();
+        }
+        if !drop.is_empty()
+            && let Err(e) = note_links::retain(&dir, &id, |l| !drop.contains(&l.about.uri))
+        {
+            cx.toast(ToastLevel::Error, e.to_string());
         }
     }
 
@@ -2171,6 +2288,7 @@ impl Tool for Scratchpad {
             }
         }
         self.add_step_menu(ui, &theme, s);
+        self.link_menu(ui, &theme, cx);
         if hs_ui::toolbar::btn(ui, &theme, ph::DOWNLOAD_SIMPLE, &s.t("download"))
             .tip(s.t("scratchpad-download-tip"))
             .clicked()
@@ -2256,6 +2374,7 @@ impl Tool for Scratchpad {
         // room for the note and steps aside in a narrow window, instead of a
         // fixed 390 px cut that left the column looking like it floated.
         let (mut main, panel) = hs_ui::ai_assistant::split_for_assistant(ui, self.assistant.open);
+        self.links_row(&mut main, &theme, cx);
         let mut link: Option<String> = None;
         match self.state.view {
             View::Edit => self.editor(&mut main),
@@ -2636,6 +2755,83 @@ mod tests {
         assert_eq!(ids, ["inner", "top"]);
         assert_eq!(pad.folders, ["Work"]);
         assert!(pad.scanning.is_none());
+    }
+
+    /// FEAT-0242: a note shows what it is about; a deleted connection takes
+    /// the link along and leaves the note.
+    #[test]
+    fn a_deleted_connection_drops_the_link_and_leaves_the_note() {
+        use std::sync::Arc;
+
+        use hs_core::connections::ConnectionProfile;
+        use hs_core::paths::DataDir;
+        use hs_core::runtime::NoopWaker;
+        use hs_core::secrets::KdfParams;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+        let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+        let s = &boot.services;
+        let conn = |name: &str| {
+            let p = ConnectionProfile {
+                name: name.into(),
+                kind: "redis".into(),
+                ..Default::default()
+            };
+            s.connections.write().upsert(p.clone()).unwrap();
+            p.id
+        };
+        let (cache, other) = (conn("Shop Cache"), conn("Other"));
+        let mut actions = Vec::new();
+        let link = note_links::connection(s, &cache).unwrap();
+        assert_eq!(link.tool, "redis");
+        note_links::new_note(s, link, &mut actions);
+        let dir = notes_dir(s);
+        let id = list_notes(&dir)[0].id.clone();
+        assert_eq!(list_notes(&dir)[0].title, "Shop Cache");
+        note_links::add(&dir, &id, note_links::connection(s, &other).unwrap()).unwrap();
+
+        let text = std::fs::read_to_string(note_path(&dir, &id)).unwrap();
+        let state = State {
+            id: Some(id.clone()),
+            text,
+            view: View::Edit,
+            environment: None,
+        };
+        let pad = Scratchpad::new(s, state, None);
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 600.0))
+            .build_ui_state(
+                |ui, (pad, fonts): &mut (Scratchpad, bool)| {
+                    if !*fonts {
+                        hs_ui::fonts::install(ui.ctx(), &Default::default());
+                        *fonts = true;
+                        return;
+                    }
+                    let mut actions = Vec::new();
+                    let mut cx = ToolContext {
+                        services: s,
+                        tab_id: 1,
+                        env_id: None,
+                        actions: &mut actions,
+                        is_home: false,
+                    };
+                    pad.ui(ui, &mut cx);
+                },
+                (pad, false),
+            );
+        use egui_kittest::kittest::Queryable;
+        h.run_steps(3);
+        assert!(h.query_by_label("Shop Cache").is_some());
+        assert!(h.query_by_label("Other").is_some());
+
+        s.connections.write().remove(&cache).unwrap();
+        h.run_steps(3);
+        assert!(h.query_by_label("Shop Cache").is_none());
+        assert!(h.query_by_label("Other").is_some());
+        let kept = std::fs::read_to_string(dir.join("links.json")).unwrap();
+        assert!(!kept.contains(&cache) && kept.contains(&other), "{kept}");
+        assert!(note_path(&dir, &id).is_file(), "the note stays");
     }
 
     /// A save looks for the note only when it is no longer where it was.

@@ -18,5 +18,6 @@ pub mod profile;
 pub mod runner;
 pub mod ui;
 pub mod value;
+pub mod watch;
 
 pub use ui::{DESCRIPTOR, RedisFactory, RedisTool, State};

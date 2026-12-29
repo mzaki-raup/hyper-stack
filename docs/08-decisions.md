@@ -1215,7 +1215,9 @@ crate: the Logs time strip and Redis sparklines are hand-painted.
 - Metabase through `/api/…` with an API key (`x-api-key`, v0.49+) or a
   session from `/api/session`; supported v0.48 to current, gated from
   `/api/session/properties`.
-- `egui_plot` in `[workspace.dependencies]`, used by `tool-analytics` only;
+- `egui_plot` in `[workspace.dependencies]`, used by `tool-analytics` only
+  (since 2026-12-29 by `hs-ui`, whose `chart` draws for Analytics and
+  Database, FEAT-0240);
   `cargo deny` before it lands.
 - Read-only for both providers (owner, 2026-11-20): no write at all,
   Tableau's extract Refresh Now included.

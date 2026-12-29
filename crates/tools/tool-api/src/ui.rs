@@ -1858,6 +1858,20 @@ pub fn main(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
                 });
                 ui.close();
             }
+            ui.menu_button(format!("{} {}", ph::CODE, s.t("api-copy-code")), |ui| {
+                ui.spacing_mut().item_spacing.y = form::MENU_ROW_GAP;
+                for lang in crate::codegen::Lang::ALL {
+                    let mark = form::Mark::image(egui::Image::new(hs_ui::fileicons::for_file(
+                        lang.file(),
+                    )));
+                    if ui.button((mark.atom(), lang.name())).clicked() {
+                        cx.actions.push(hs_core::tool::Action::RunCommand {
+                            id: lang.command().into(),
+                        });
+                        ui.close();
+                    }
+                }
+            });
             if ui
                 .button(format!(
                     "{} {}",
@@ -2724,6 +2738,9 @@ fn insert_library_directive(target: &mut String, name: &str) {
     };
 }
 
+/// The response's Compare tab, by its place in the row.
+pub(crate) const COMPARE_TAB: usize = 5;
+
 fn response_panel(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
     let resp_tab = t.state.resp_tab;
     let mut new_tab = None;
@@ -2832,6 +2849,7 @@ fn response_panel(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Them
                     (ph::COOKIE, "api-resp-cookies", cookies),
                     (ph::CHECK_SQUARE, "api-resp-tests", last.tests.len()),
                     (ph::TERMINAL, "api-resp-console", last.logs.len()),
+                    (ph::ARROWS_LEFT_RIGHT, "api-resp-compare", 0),
                 ]
                 .iter()
                 .enumerate()
@@ -2917,6 +2935,7 @@ fn response_panel(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Them
                             }
                         });
                 }
+                COMPARE_TAB => crate::compare_tab::show(&mut t.answers, &t.request, ui, s, theme),
                 _ => console(ui, theme, &last.logs, &last.log_levels),
             }
         }

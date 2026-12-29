@@ -9,6 +9,8 @@
 pub mod assertions;
 pub mod assist;
 pub mod client;
+pub mod codegen;
+mod compare_tab;
 pub mod cookies;
 mod cookies_tab;
 pub mod env_export;
@@ -44,8 +46,8 @@ use std::sync::Arc;
 use hs_core::Services;
 use hs_core::events::Event;
 use hs_core::tool::{
-    Accept, Action, CommandDescriptor, DragItem, OpenRequest, Printable, SavedItem, SavedReader,
-    Speakable, ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
+    Accept, CommandDescriptor, DragItem, OpenRequest, Printable, SavedItem, SavedReader, Speakable,
+    ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
 };
 use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
@@ -124,6 +126,8 @@ struct State {
     draft: Option<Request>,
     req_tab: usize,
     resp_tab: usize,
+    /// The language a request was last copied as.
+    code_lang: codegen::Lang,
     /// What this tab shows: a request (the default), a package library
     /// editor, or a collection's management page.
     mode: TabMode,
@@ -305,6 +309,7 @@ pub struct ApiTool {
     /// Text to copy on the next frame (commands have no `egui::Context`).
     pub(crate) copy_pending: Option<String>,
     /// A toast raised by a UI helper that had no `ToolContext`.
+    pub(crate) answers: compare_tab::Answers,
     pub(crate) copy_pending_toast: Option<(ToastLevel, String)>,
     pub(crate) assistant: hs_ui::ai_assistant::AssistantPanel,
     /// What the assistant's context was last built from, so the (long)
@@ -420,6 +425,7 @@ impl ApiTool {
             sent_title: String::new(),
             sent_secrets: Vec::new(),
             copy_pending: None,
+            answers: Default::default(),
             copy_pending_toast: None,
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
             assistant_key: None,
@@ -513,6 +519,7 @@ impl ApiTool {
             self.body_view.set_text_pretty(&r.body.text, r.body.kind);
             self.request = r;
             self.last = None;
+            self.answers = Default::default();
             self.ws = Default::default();
         }
     }
@@ -578,6 +585,7 @@ impl ApiTool {
         self.request = Request::default();
         self.body_view.set_text("", BodyKind::None);
         self.last = None;
+        self.answers = Default::default();
         self.ws = Default::default();
     }
 
@@ -1034,6 +1042,32 @@ impl ApiTool {
         self.copy_pending_toast = Some((toast.0, s.t(toast.1)));
     }
 
+    /// Copy the open request as a curl command, or as code.
+    fn copy_request(&mut self, cx: &mut ToolContext, lang: Option<codegen::Lang>) {
+        let s = cx.services;
+        let mut scopes = self.scopes(s);
+        // A WebSocket or gRPC call is not a request these can send.
+        if lang.is_some() && (self.is_ws(s, &scopes) || self.is_grpc(s, &scopes)) {
+            cx.toast(ToastLevel::Info, s.t("api-code-http-only"));
+            return;
+        }
+        let (mut logs, mut err) = (Vec::new(), None);
+        match self.prepare(s, &mut scopes, &mut logs, &mut err) {
+            Ok((p, _)) => {
+                let (code, said) = match lang {
+                    Some(l) => (
+                        codegen::generate(l, &p),
+                        s.i18n.t_args("api-code-copied", &[("lang", l.name())]),
+                    ),
+                    None => (send::as_curl(&p), s.t("api-curl-copied")),
+                };
+                cx.toast(ToastLevel::Success, said);
+                self.copy_pending = Some(code);
+            }
+            Err(e) => cx.toast(ToastLevel::Error, e),
+        }
+    }
+
     /// Write an export off the UI thread; `poll` reports the outcome.
     fn write_export(
         &mut self,
@@ -1445,6 +1479,9 @@ impl ApiTool {
             if let Some(shown) = outcome.shown.take() {
                 self.resp_view.set(shown);
             }
+            if let Ok(ex) = &outcome.exchange {
+                self.answers.add(cx.services, ex);
+            }
             self.last = Some(outcome);
         }
     }
@@ -1846,7 +1883,21 @@ impl Tool for ApiTool {
                 None,
             ),
             c("api.curl", "API: Import curl Command…", None),
+            c(
+                "api.compare_response",
+                "API: Compare Response",
+                Some("api.compare_response"),
+            ),
             c("api.copy_curl", "API: Copy as curl", None),
+            c("api.copy_java", "API: Copy as Java", None),
+            c("api.copy_javascript", "API: Copy as JavaScript", None),
+            c("api.copy_python", "API: Copy as Python", None),
+            c("api.copy_go", "API: Copy as Go", None),
+            c(
+                "api.copy_code",
+                "API: Copy as Code Again",
+                Some("api.copy_code"),
+            ),
             c(
                 "api.run_collection",
                 "API: Run Collection",
@@ -2008,22 +2059,29 @@ impl Tool for ApiTool {
                 true
             }
             "api.copy_curl" => {
-                let mut scopes = self.scopes(cx.services);
-                let mut logs = Vec::new();
-                let mut err = None;
-                match self.prepare(cx.services, &mut scopes, &mut logs, &mut err) {
-                    Ok((p, _)) => {
-                        cx.actions.push(Action::Toast {
-                            level: ToastLevel::Success,
-                            text: cx.services.t("api-curl-copied"),
-                        });
-                        self.copy_pending = Some(send::as_curl(&p));
-                    }
-                    Err(e) => cx.toast(ToastLevel::Error, e),
+                self.copy_request(cx, None);
+                true
+            }
+            "api.compare_response" => {
+                if self.last.is_some() {
+                    self.state.resp_tab = ui::COMPARE_TAB;
+                } else {
+                    cx.toast(ToastLevel::Info, cx.services.t("api-response-empty"));
                 }
                 true
             }
-            _ => false,
+            "api.copy_code" => {
+                self.copy_request(cx, Some(self.state.code_lang));
+                true
+            }
+            id => match codegen::Lang::ALL.into_iter().find(|l| l.command() == id) {
+                Some(lang) => {
+                    self.state.code_lang = lang;
+                    self.copy_request(cx, Some(lang));
+                    true
+                }
+                None => false,
+            },
         }
     }
 
@@ -2202,6 +2260,7 @@ impl Tool for ApiTool {
             draft: None,
             req_tab: self.state.req_tab,
             resp_tab: self.state.resp_tab,
+            code_lang: self.state.code_lang,
             mode: TabMode::Request,
             mock_port: None,
         };

@@ -8,6 +8,7 @@
 //! what a filter matches counts first and asks for the environment typed.
 
 pub mod cassandra;
+mod compare_ui;
 pub mod copy;
 mod copy_ui;
 pub mod couch;

@@ -450,102 +450,109 @@ Change Request : CR-0125
 
 ---
 
-## v0.35.0 — Planned
+## v0.35.0 — In-Progress
 
 > Quick wins. Small and separate items. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 
 ### FEAT-0236 · NoSQL: compare two documents
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md
+- **State:** In-Progress · **Spec:** docs/tools/nosql.md
 - **Branch:** batch/v0.35.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** two documents side by side with their differences, from the results list.
-- [ ] Spec first
-- [ ] Pick two rows, or a document and one pasted; fields compared by path, not by line order
-- [ ] Test: added, removed and changed paths; key order is no difference
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Spec first
+- [x] Pick two rows, or a document and one pasted; fields compared by path, not by line order
+- [x] Test: added, removed and changed paths; key order is no difference
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — two documents of a MongoDB and a CouchDB database
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Compare beside the open document's Save, or `nosql.compare`: with a document of the results or a pasted one. The comparison is `hs_core::fielddiff`, the table `hs_ui::diffview`, shared with the API Client and Email. App: MongoDB 7 on a scratch server, two orders (a line put at the front of a list is one difference; a swapped key order none) and pasted JSON. Not done: the same on CouchDB, whose image is not on this machine. Security: nothing is read from or written to the server, nothing kept. Speed: the comparison runs off the UI thread, at most 5,000 rows, a text over 4 MiB is only said to differ.
 
 ### FEAT-0237 · Redis: watch a key
 
-- **State:** Pending · **Spec:** docs/tools/redis.md
+- **State:** Completed · **Spec:** docs/tools/redis.md
 - **Branch:** batch/v0.35.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** the open key's value and TTL read again on a set beat, with what changed highlighted. Today the TTL is read once and counted down.
-- [ ] Spec first
-- [ ] Watch toggle with its beat; it stops when the tab is not in front
-- [ ] Test: changes found per type; no read while off or in the background
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a string, a hash and a list changed from another client
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Watch toggle with its beat; it stops when the tab is not in front
+- [x] Test: changes found per type; no read while off or in the background
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a string, a hash and a list changed from another client
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: Redis 7 on a scratch server; a hash (one field changed, one added, one removed, a TTL set), a string and a list changed by redis-cli. The server's own command counts went up every 2 s with the tab in front and stayed the same for 6 s with Home in front. Security: reads only, nothing kept on disk. Speed: one read out at a time, the first page only.
 
 ### FEAT-0238 · API: compare a response
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md §5
+- **State:** Completed · **Spec:** docs/tools/api-client.md §5
 - **Branch:** batch/v0.35.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a response beside the one before it, or beside a saved example. The spec has promised it since the start (§5, "Not yet").
-- [ ] Spec first
-- [ ] The previous response kept in memory per request; the diff by field for JSON, by line otherwise
-- [ ] Test: JSON and text; a header difference; a masked secret stays masked
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a request sent twice, and against a saved example
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] The previous response kept in memory per request; the diff by field for JSON, by line otherwise
+- [x] Test: JSON and text; a header difference; a masked secret stays masked
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a request sent twice, and against a saved example
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** The masked test: `a_response_is_compared_with_the_last_and_with_an_example`. App: a request sent twice (7 differences) and against a saved example (4; its masked token is none). Security: the previous response is kept in memory only; what is shown goes through the redactor. Speed: as FEAT-0236.
 
 ### FEAT-0239 · API: copy a request as code
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md
+- **State:** Completed · **Spec:** docs/tools/api-client.md
 - **Branch:** batch/v0.35.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** Java, JavaScript, Python and Go beside today's cURL.
-- [ ] Spec first
-- [ ] One generator per language over the same prepared request as `as_curl`
-- [ ] Test: method, headers, query, JSON and form bodies and quoting in each language
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — each copied and run once where its runtime is here
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] One generator per language over the same prepared request as `as_curl`
+- [x] Test: method, headers, query, JSON and form bodies and quoting in each language
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — each copied and run once where its runtime is here
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: each language copied from the menu; Java, JavaScript and Python run and their requests received. Go was copied and read but not run: there is no Go here. Before that, nine generated programs (three languages by JSON, form and multipart body) sent the exact request. Limit: a body over 65,535 bytes does not compile in Java. Security: as with Copy as curl, a credential of the request is in what is copied, and goes to the clipboard only.
 
 ### FEAT-0240 · Database: chart a result
 
-- **State:** Pending · **Spec:** docs/tools/database.md
+- **State:** Completed · **Spec:** docs/tools/database.md
 - **Branch:** batch/v0.35.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a bar or line chart of the result in front. The chart code is Analytics' own today and has to move to a shared crate first.
-- [ ] Spec first
-- [ ] The planner and the drawing moved to a shared crate, Analytics unchanged on screen
-- [ ] A Chart view beside the grid: which column is the axis, which are the values
-- [ ] Test: the plan for typical results; nulls; too many rows
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a grouped query and one over dates
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] The planner and the drawing moved to a shared crate, Analytics unchanged on screen
+- [x] A Chart view beside the grid: which column is the axis, which are the values
+- [x] Test: the plan for typical results; nulls; too many rows
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a grouped query and one over dates
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Moved to `hs_ui::chart`; Analytics' own chart tests pass unchanged, its screen was not opened on a server again. App: a grouped query as bars and one over dates as a line, on SQLite. Found in the app and fixed: SQLite's dates are text, and the smaller series had no axis drawn for their scale. Speed: the picture is planned when the rows or choices change, from at most 2,000 rows. Security: nothing is sent.
 
 ### FEAT-0241 · Email: compare two messages, and a preview by width
 
-- **State:** Pending · **Spec:** docs/tools/email.md
+- **State:** In-Progress · **Spec:** docs/tools/email.md
 - **Branch:** batch/v0.35.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** two versions of a mail compared, and the mail at phone and desktop width. The preview is cleaned text today, so the width view needs the web view and is decided in the spec first.
-- [ ] Spec first
-- [ ] Compare by text, headers and links
+- [x] Spec first
+- [x] Compare by text, headers and links
 - [ ] The width view: whether a mail's HTML may be drawn at all, and with what blocked
-- [ ] Test: the compare; nothing remote is loaded by the preview
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: the compare; nothing remote is loaded by the preview
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — two mails on Mailpit
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** The compare is built; the width view waits for the owner's decision and is not. App: two mails on a stand-in that answers as Mailpit does (its image is not here), so the real server is still to be tried; the stand-in saw no request for the mails' picture. Security: nothing the mails link to is loaded; nothing kept.
 
 ### FEAT-0242 · Scratchpad: link a note to a connection, issue or query
 
-- **State:** Pending · **Spec:** docs/tools/scratchpad.md
+- **State:** Completed · **Spec:** docs/tools/scratchpad.md
 - **Branch:** batch/v0.35.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a note says what it is about, and that thing shows the note.
-- [ ] Spec first
-- [ ] Links in the note's metadata; a Notes row where the linked item is shown
-- [ ] Test: a deleted item leaves the note and drops the link
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a note linked to a connection and opened from it
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Links in the note's metadata; a Notes row where the linked item is shown
+- [x] Test: a deleted item leaves the note and drops the link
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a note linked to a connection and opened from it
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Links are in `notes/links.json`, not in the note's text. The Notes menu is in the header band of a tab with a connection. App: a note made from a Redis connection, an issue (a stand-in that answers as Redmine does) and a saved query, each opened from the note. Security: names and addresses only, no credential. Speed: the links are read from disk when they change, not each frame; the files behind them are looked for on the Scratchpad's background walk.
 
 ---
 
@@ -977,6 +984,17 @@ Change Request : CR-0125
 - [ ] Test: an untrusted repository's filter does not run; a trusted one's does
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: such a repository in the Git and Editor activities
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0224 · Database: only the query tab in front keeps its unsaved text over a restart
+
+- **State:** Pending · **Spec:** docs/tools/database.md
+- **Source:** found while checking FEAT-0240 in the app, 2026-12-29
+- **Scope:** Medium. The query tabs come back after a restart, but `save_state` writes only the front one's text, so the others are empty and nothing asked before it was lost.
+- [ ] Spec first: which text is kept, and up to what size
+- [ ] Test: three unsaved query tabs come back with their text
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — three query tabs over a restart
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ---

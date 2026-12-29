@@ -1661,7 +1661,8 @@ impl Mark {
         self.paint(ui, rect.left_center(), ui.visuals().text_color());
     }
 
-    fn atom(self) -> egui::Atom<'static> {
+    /// The mark for a button of the caller's own.
+    pub fn atom(self) -> egui::Atom<'static> {
         let size = egui::vec2(self.size, self.size);
         match self.image {
             Some(img) => img.fit_to_exact_size(size).into(),

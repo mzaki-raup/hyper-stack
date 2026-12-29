@@ -783,6 +783,9 @@ impl TrackerTool {
     }
 }
 
+/// The address of an issue: this, its connection's id and its key.
+const ISSUE_URI: &str = "issue://";
+
 impl Tool for TrackerTool {
     fn wants_home_tab(&self) -> bool {
         true
@@ -810,6 +813,28 @@ impl Tool for TrackerTool {
 
     fn current_connection(&self) -> Option<&str> {
         self.state.conn_id.as_deref()
+    }
+
+    /// The open issue, for the notes about it (FEAT-0242).
+    fn note_subject(&self) -> Option<hs_core::tool::NoteSubject> {
+        let conn = self.state.conn_id.clone()?;
+        let key = self.state.item.clone()?;
+        let title = match self.detail() {
+            Some(d) => format!("{key} {}", d.item.summary),
+            None => key.clone(),
+        };
+        Some(hs_core::tool::NoteSubject {
+            uri: format!("{ISSUE_URI}{conn}/{key}"),
+            title,
+            connection: Some(conn),
+            file: None,
+        })
+    }
+
+    /// A tab on an issue's connection takes the request for the issue.
+    fn uri_affinity(&self, uri: &str) -> Option<u8> {
+        let (conn, _) = uri.strip_prefix(ISSUE_URI)?.split_once('/')?;
+        (self.state.conn_id.as_deref() == Some(conn)).then_some(0)
     }
 
     fn header(&self) -> Option<hs_core::tool::ToolHeader> {
@@ -902,6 +927,29 @@ impl Tool for TrackerTool {
                 self.comment.clear();
                 self.connect(cx.services);
                 true
+            }
+            // An issue a note is about: conn id, then its key.
+            OpenRequest::File { uri, .. } => {
+                let Some((conn, key)) = uri
+                    .strip_prefix(ISSUE_URI)
+                    .and_then(|rest| rest.split_once('/'))
+                else {
+                    return false;
+                };
+                if self.state.conn_id.as_deref() == Some(conn) {
+                    self.select(key.to_string());
+                    return true;
+                }
+                let known = cx.services.connections.read().by_id(conn).is_some();
+                if known {
+                    self.state = State {
+                        conn_id: Some(conn.to_string()),
+                        item: Some(key.to_string()),
+                        ..Default::default()
+                    };
+                    self.connect(cx.services);
+                }
+                known
             }
             _ => false,
         }

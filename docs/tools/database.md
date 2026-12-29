@@ -795,3 +795,28 @@ A cell, a row (by its number) or every row shown (by the `#`) can be
 dragged onto an API request, where it becomes the body: the cell's value,
 a JSON object, a JSON list. The values are those the server returned, as
 Copy Cell gives them, not an edit that is still pending (docs/04).
+
+## Addendum (2026-12-29): chart a result (FEAT-0240)
+
+**Chart** in the result's footer draws the rows shown - with the grid's
+filter and sort - as bars or lines in place of the grid.
+
+- **Chart**, **Axis** and **Values** pick the kind, the column along the
+  axis and the columns drawn. To begin with, a date column (as a line) or
+  the first text column (as bars) is the axis and up to eight number
+  columns are the values; a key (`id`, `…_id`) is left out while there is
+  another number.
+- A NULL is a gap, never a zero. Two columns of one name are two series.
+- Series far smaller than the largest are drawn against a second axis at
+  the right, and named so in the legend.
+- A text column whose every value begins with a day as `2026-12-29`
+  (SQLite's dates) counts as a date column.
+- The first 2,000 rows are drawn and a line says so when there are more.
+  When an axis value is there more than once, a line says that its marks
+  lie on one another.
+- Nothing is sent to the server. The picture is made when the rows or the
+  choices change, not on every frame.
+- `db.chart` is Ctrl+Alt+Shift+F11.
+
+The planner and the drawing are `hs_ui::chart`, moved there from
+`tool-analytics`, which draws its cards with it as before.

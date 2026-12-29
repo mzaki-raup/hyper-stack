@@ -128,6 +128,10 @@ pub enum Cmd {
     Open {
         key: String,
     },
+    /// The open key's header and first page again, for its watch.
+    Watch {
+        key: String,
+    },
     /// Another page of the open key.
     More {
         key: String,
@@ -195,6 +199,9 @@ pub enum Cmd {
     },
 }
 
+/// What a watched key's read brought, by the key it was of.
+pub type Watched = (String, Result<(KeyInfo, ValuePage), String>);
+
 /// What the UI reads each frame.
 #[derive(Default)]
 pub struct Shared {
@@ -211,6 +218,7 @@ pub struct Shared {
     pub scanned: u64,
     pub open_key: Option<KeyInfo>,
     pub page: Option<ValuePage>,
+    pub watched: Option<Watched>,
     /// Pages loaded after the first, appended to `page`.
     pub loading_page: bool,
     pub console: Vec<Entry>,
@@ -509,6 +517,16 @@ async fn serve(
                 sh.fail("read", &e);
             }
         },
+        Cmd::Watch { key } => {
+            let read = async {
+                let info = session.key_info(&key).await?;
+                let kind = info.kind.clone().unwrap_or(KeyType::None);
+                let page = session.read(&key, &kind, 0, 0, false).await?;
+                Ok::<_, Error>((info, page))
+            };
+            let read = read.await.map_err(|e| e.to_string());
+            shared.lock().watched = Some((key, read));
+        }
         Cmd::More {
             key,
             kind,

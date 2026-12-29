@@ -950,13 +950,13 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| NoSQL: compare two documents (FEAT-0236) | Pending | |
-| Redis: watch a key (FEAT-0237) | Pending | |
-| API: compare a response (FEAT-0238) | Pending | |
-| API: copy a request as code (FEAT-0239) | Pending | |
-| Database: chart a result (FEAT-0240) | Pending | |
-| Email: compare two messages, and a preview by width (FEAT-0241) | Pending | |
-| Scratchpad: link a note to a connection, issue or query (FEAT-0242) | Pending | |
+| NoSQL: compare two documents (FEAT-0236) | In-Progress | CouchDB not tried: its image is not on this machine |
+| Redis: watch a key (FEAT-0237) | Completed | |
+| API: compare a response (FEAT-0238) | Completed | |
+| API: copy a request as code (FEAT-0239) | Completed | |
+| Database: chart a result (FEAT-0240) | Completed | |
+| Email: compare two messages, and a preview by width (FEAT-0241) | In-Progress | The compare is built; the width view waits for the owner |
+| Scratchpad: link a note to a connection, issue or query (FEAT-0242) | Completed | |
 
 ### v0.36.0 — Data tools (`batch/v0.36.0`)
 

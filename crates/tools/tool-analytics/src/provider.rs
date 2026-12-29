@@ -300,33 +300,7 @@ pub struct Found {
     pub total: usize,
 }
 
-/// What a column holds, as far as the screens format and align it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ColumnKind {
-    Integer,
-    Decimal,
-    Text,
-    /// A date or a date and time, as the server wrote it.
-    Time,
-    Bool,
-    Other,
-}
-
-impl ColumnKind {
-    pub fn is_number(self) -> bool {
-        matches!(self, ColumnKind::Integer | ColumnKind::Decimal)
-    }
-}
-
-/// One column of a result.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Column {
-    /// The name the query gave it (what a chart's settings refer to).
-    pub name: String,
-    /// The title the server shows.
-    pub title: String,
-    pub kind: ColumnKind,
-}
+pub use hs_ui::chart::{Column, ColumnKind};
 
 /// A question's result: its columns and rows, read once and kept.
 #[derive(Debug, Clone, Default, PartialEq)]

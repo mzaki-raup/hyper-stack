@@ -860,7 +860,7 @@ Change Request : CR-0125
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: both, in a local shell and over SSH
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** Read for security and speed (2026-12-29): the escape characters are taken out once, in the paste.
+- **Notes:** in the app (2026-12-29): the clipboard sequence in a local shell wrote nothing. The paste and SSH are covered by the tests only. Read for security and speed (2026-12-29): the escape characters are taken out once, in the paste.
 
 ### BUG-0209 · SFTP: a file that claims a huge size ends the app
 
@@ -917,15 +917,16 @@ Change Request : CR-0125
 
 ### BUG-0222 · Shell: the notifications panel hides all but one entry
 
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md
+- **State:** Completed · **Spec:** docs/04-ui-design.md
 - **Branch:** batch/v0.31.1
 - **Source:** found while checking FEAT-0231 in the app, 2026-12-29
 - **Scope:** opened once with one entry, the panel keeps that height: the entries under a long first one were there but out of sight.
 - [x] The list asks for its own height
 - [x] No unit test: one line of layout, seen in the app instead
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: the panel after an export and a query
+- [x] App: the panel after an export and a query
 - [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): opened with one entry, then with four: all four show. Read for security and speed: a height, nothing else.
 
 ### BUG-0221 · Git: a repository's own filter commands run without a question
 

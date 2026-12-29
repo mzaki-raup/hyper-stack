@@ -910,7 +910,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Service clients: an API key follows a redirect to another host (BUG-0210) | In-Progress | |
 | Analytics: Superset SQL Lab checks only the first word (BUG-0211) | In-Progress | |
 | Small gaps found by the review (BUG-0212) | In-Progress | |
-| Shell: the notifications panel hides all but one entry (BUG-0222) | In-Progress | |
+| Shell: the notifications panel hides all but one entry (BUG-0222) | Completed | |
 | Git: a repository's own filter commands run without a question (BUG-0221) | Pending | Not in this batch: needs a trust question |
 
 ### v0.31.2 — Speed review (`batch/v0.31.2`)

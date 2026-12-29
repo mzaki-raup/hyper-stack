@@ -648,6 +648,11 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 - **A panel shrinks to what its first frame draws.** The message pane beside a conversation opened at its 260 px floor, not the 45 % it asks for: its first frame is a spinner, and egui stores a panel's width from its content. Copy and Save were then drawn over Preview. A frame that shows only a spinner calls `ui.set_min_width(ui.available_width())` first, and the response's header gives its actions a row of their own when it is narrow (FEAT-0227).
 - **Protobuf's JSON is canonical, not what was typed.** A duration sent as `"1.5s"` comes back as `"1.500s"`, and 64-bit numbers as text. A test that compares a round trip writes the canonical form (FEAT-0227).
+- **A doc comment is no guard: "secrets never appear here"** (BUG-0205,
+  2026-12-29). `model.rs` said so from the first day while every typed Auth
+  secret was written to three files. Say it with a test that types one, saves,
+  sends and greps the folder. And a `resolve` that leaves a reference as it is
+  when the vault is locked sends the reference: it must stop the send.
 
 ## Tool-Specific: Browser (tool-browser + browser_host)
 - **A message from a page is not a key press.** `window.ipc.postMessage` is open to any script on the page, so the first version of the key hand-back let a page fire the listed actions on a timer, twenty in a frame, and queue them while the Browser was hidden. The host now takes `hs-key:` only while the keys it names are down on the keyboard (`GetAsyncKeyState`, which a script cannot arrange) and only from the page showing; the tool acts on one a frame. A side effect to know when testing: `SendKeys` releases Ctrl within microseconds, before the page's message arrives, and about one press in three is refused - hold the keys the way a hand does (`keybd_event` down, wait, up) and every one lands (FEAT-0159).
@@ -1128,6 +1133,17 @@ Known mistakes and their fixes. Read the section for your area before starting w
   `add`. The test gave it the value by hand, which is the step that was
   missing. Test such a guard from the far end: put a secret in the vault,
   write a line that holds it, and read the file.
+- **reqwest takes only `Authorization` and cookies off a redirect to another
+  host (BUG-0210, 2026-12-29).** `X-Api-Key`, `PRIVATE-TOKEN` and every other
+  header of our own is sent on. A client that carries a key is built with
+  `service_http::same_server_redirects()`, never the default policy.
+- **A guard on the button is asked before the question, and the answer comes
+  later (BUG-0206).** In between the environment can change. Ask it again in
+  the function that starts the write; a second caller is then covered too.
+- **A session opened read-only stays so (BUG-0212).** DynamoDB's store refused
+  by the flag it was opened with, but only Cassandra was reopened after Allow
+  Writes, so the unlock did nothing. A store with such a flag belongs in
+  `bakes_read_only`.
 
 ## Cross-Platform
 

@@ -3397,6 +3397,15 @@ api-url-hint = https://api.example.com/v1/orders or {"{{"}base_url{"}}"}/ordersâ
 api-send = Send
 api-cancel = Cancel
 api-saved = Request saved.
+api-secrets-sealed = { $n ->
+    [one] A password or token was moved to the vault; the file keeps only its reference.
+   *[other] { $n } passwords or tokens were moved to the vault; the file keeps only their references.
+}
+api-secrets-locked = Not saved: a password or token is typed under Auth, and it is kept only in the vault. Unlock the vault, or use a variable.
+api-send-vault-locked = Unlock the vault first: this request uses a secret that is in it.
+api-send-secret-gone = This request uses a secret that is not in this vault. Type it again, or use a variable.
+api-auth-in-vault = Kept in the vault
+api-auth-replace = Replace
 api-save-as = Save Asâ€¦
 api-more = More
 api-copy-curl = Copy as curl
@@ -3825,7 +3834,7 @@ api-auth-region = Region
 api-auth-service = Service
 api-auth-hint-oauth2 = The token is fetched from the token URL when the request is sent (client credentials, password or refresh-token grant; the client authenticates with HTTP Basic) and reused until a minute before it expires. Refresh Token Now forgets the cached tokens.
 api-auth-hint-sigv4 = Signed with AWS Signature Version 4 over the final body: host, x-amz-date, x-amz-content-sha256 and the session token, if any, are signed. Service is the AWS service name, such as execute-api, s3, lambda or sts.
-api-auth-hint = Inherit uses the folder's or the collection's auth. Values may be {"{{"}variables{"}}"} and secret references; the vault resolves them when the request is sent.
+api-auth-hint = Inherit uses the folder's or the collection's auth. Values may be {"{{"}variables{"}}"} and secret references; the vault resolves them when the request is sent. A password or token typed here goes to the vault when the request is saved; until then it is kept in this tab only, and is gone when the app closes.
 api-scripts-hint = JavaScript with the pm API: pm.environment / pm.globals / pm.collectionVariables / pm.variables, pm.request (editable before sending), pm.response, pm.test and pm.expect, console.log. A collection's libraries run first.
 api-pre-script = Pre-request Script
 api-pre-script-hint = // runs before the request is sent

@@ -889,8 +889,8 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Shell: notify when long work is done (FEAT-0231) | In-Progress | |
-| Home: environment health (FEAT-0232) | In-Progress | |
+| Shell: notify when long work is done (FEAT-0231) | Completed | |
+| Home: environment health (FEAT-0232) | Completed | |
 
 ### v0.31.1 — Security review (`batch/v0.31.1`)
 
@@ -910,6 +910,8 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Service clients: an API key follows a redirect to another host (BUG-0210) | Pending | |
 | Analytics: Superset SQL Lab checks only the first word (BUG-0211) | Pending | |
 | Small gaps found by the review (BUG-0212) | Pending | |
+| Shell: the notifications panel hides all but one entry (BUG-0222) | In-Progress | |
+| Git: a repository's own filter commands run without a question (BUG-0221) | Pending | Not in this batch: needs a trust question |
 
 ### v0.31.2 — Speed review (`batch/v0.31.2`)
 

@@ -1061,3 +1061,32 @@ extension picks the format: `.json`, else YAML. The document is OpenAPI
 - An exported collection comes back with the same requests. What changes:
   the base variable is called `baseUrl`, a nested folder is one folder
   named by its path, and what the table above leaves out.
+
+## Addendum (2026-12-29): what is typed under Auth is kept in the vault (BUG-0205)
+
+The secret fields of Auth - password, token, the API key's value, client
+secret, AWS secret key and session token - were written as typed into the
+collection's file, `history.jsonl` and `layout.json`, against docs/05.
+
+- **Save** moves each typed secret into the vault (`Collection::seal`) and
+  the file keeps `secret:<ulid>`. One value used by several requests of a
+  save is one entry, labelled `API: <name>`. The field then says *Kept in
+  the vault*, with **Replace** to type another. A `{{variable}}` is left as
+  it is, and is shown unmasked.
+- **With the vault locked** a save that would add a typed secret to the
+  file is refused with the reason. One that adds none (a rename in a file
+  from before) goes through.
+- **Send** works with a typed secret that is not saved. The history entry,
+  its URL and a restored draft never hold it: an unsaved request asks for
+  it again after a restart.
+- **Older files** are cleaned the first time the collection is saved with
+  the vault open; older history entries at the next send. A toast says how
+  many secrets moved. A file already committed to Git keeps them in its
+  history: those secrets should be changed.
+- **A reference is never sent.** With the vault locked, or with an entry it
+  does not have (a colleague's file), the send stops with a sentence.
+  `secret:<ulid>` itself went out before.
+- **A Postman export** leaves these fields empty, unless they hold a
+  variable.
+- A secret typed anywhere else - a header, a parameter, the body - is still
+  saved as text: use a secret variable there.

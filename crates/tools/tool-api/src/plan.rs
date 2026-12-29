@@ -454,11 +454,7 @@ impl Plan<'_> {
         client.http1 = ws;
         client.http2 = grpc;
         if !missing.is_empty() {
-            missing.sort();
-            missing.dedup();
-            return Err(s
-                .i18n
-                .t_args("api-missing-vars", &[("names", &missing.join(", "))]));
+            return Err(unresolved(s, missing));
         }
         // A proxy that cannot be used stops the send here, with the
         // reason. The client itself is built at the send, on the runtime:
@@ -623,7 +619,29 @@ pub(crate) fn resolve(
             text.to_string()
         }
     };
-    resolve_secrets(s, &out)
+    let (out, left) = resolve_secrets(s, &out);
+    if left {
+        missing.push(IN_VAULT.to_string());
+    }
+    out
+}
+
+/// In `missing`: a reference into the vault that gave no value.
+const IN_VAULT: &str = "secret:";
+
+/// Why a request is not sent: the names [`resolve`] left in `missing`. A
+/// reference is never sent in the secret's place (BUG-0205).
+pub(crate) fn unresolved(s: &Services, mut missing: Vec<String>) -> String {
+    if missing.iter().any(|m| m == IN_VAULT) {
+        return s.t(match s.secrets.is_locked() {
+            true => "api-send-vault-locked",
+            false => "api-send-secret-gone",
+        });
+    }
+    missing.sort();
+    missing.dedup();
+    s.i18n
+        .t_args("api-missing-vars", &[("names", &missing.join(", "))])
 }
 
 /// What the response made of a send: the table's checks and the scripts'
@@ -798,11 +816,13 @@ pub(crate) fn secret_values_in(
     out
 }
 
-/// Replace every `secret:<id>` with its vault value (when unlocked).
-fn resolve_secrets(s: &Services, text: &str) -> String {
-    if !text.contains("secret:") || s.secrets.is_locked() {
-        return text.to_string();
+/// Replace every `secret:<id>` with its vault value; `true` with it when
+/// one gave none, the vault being locked or without that entry.
+fn resolve_secrets(s: &Services, text: &str) -> (String, bool) {
+    if !text.contains("secret:") {
+        return (text.to_string(), false);
     }
+    let mut left = false;
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find("secret:") {
@@ -815,10 +835,14 @@ fn resolve_secrets(s: &Services, text: &str) -> String {
         let token = &after[..end];
         match hs_core::secrets::SecretRef::parse(token).and_then(|r| s.secrets.get(&r).ok()) {
             Some(v) => out.push_str(secrecy::ExposeSecret::expose_secret(&v)),
-            None => out.push_str(token),
+            // Text that only looks like a reference is sent as it is.
+            None => {
+                left |= crate::model::is_vault_ref(token);
+                out.push_str(token);
+            }
         }
         rest = &after[end..];
     }
     out.push_str(rest);
-    out
+    (out, left)
 }

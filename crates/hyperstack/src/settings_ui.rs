@@ -2975,6 +2975,9 @@ fn variable_set_detail(
                     {
                         Some(mut c) => {
                             c.variables = values;
+                            // What Auth holds from before goes to the vault
+                            // when it is open; nothing new is typed here.
+                            let _ = c.seal(&dir, s.secrets.as_ref());
                             c.save(&dir).map(|()| {
                                 // Every API tab reloads its collections;
                                 // the payload names no tab, so none skips it.

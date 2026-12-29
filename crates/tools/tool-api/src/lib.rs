@@ -655,6 +655,8 @@ impl ApiTool {
         let dir = self.collections_dir();
         for (i, c) in self.collections.iter_mut().enumerate() {
             c.order = i as i32;
+            // Only the place changed: secrets a file has from before stay as
+            // they are until the collection itself is saved.
             if let Err(e) = c.save(&dir) {
                 cx.toast(hs_core::tool::ToastLevel::Error, e.to_string());
                 return;
@@ -663,14 +665,31 @@ impl ApiTool {
         self.announce(cx);
     }
 
-    pub(crate) fn save_collection(&self, id: &str, cx: &mut ToolContext) {
-        if let Some(c) = self.collections.iter().find(|c| c.id == id)
-            && let Err(e) = c.save(&self.collections_dir())
-        {
-            cx.toast(ToastLevel::Error, e.to_string());
-            return;
+    /// Write a collection, its typed secrets moved to the vault first
+    /// (BUG-0205). `false` when it was not written; the reason is a toast.
+    pub(crate) fn save_collection(&mut self, id: &str, cx: &mut ToolContext) -> bool {
+        let dir = self.collections_dir();
+        if let Some(c) = self.collections.iter_mut().find(|c| c.id == id) {
+            match c.seal(&dir, cx.services.secrets.as_ref()) {
+                Ok(0) => {}
+                Ok(n) => cx.toast(
+                    ToastLevel::Info,
+                    cx.services
+                        .i18n
+                        .t_args("api-secrets-sealed", &[("n", &n.to_string())]),
+                ),
+                Err(e) => {
+                    cx.toast(ToastLevel::Error, seal_error(cx.services, &e));
+                    return false;
+                }
+            }
+            if let Err(e) = c.save(&dir) {
+                cx.toast(ToastLevel::Error, e.to_string());
+                return false;
+            }
         }
         self.announce(cx);
+        true
     }
 
     /// Say that the collections on disk changed, so every other API tab
@@ -698,8 +717,18 @@ impl ApiTool {
                 {
                     *slot = req.clone();
                 }
-                self.save_collection(&cid, cx);
-                self.saved = Some(req);
+                if !self.save_collection(&cid, cx) {
+                    return;
+                }
+                // As it was written: a typed secret is a reference now.
+                let written = self
+                    .collections
+                    .iter()
+                    .find(|c| c.id == cid)
+                    .and_then(|c| c.find(&rid))
+                    .map(|(r, _)| r.clone());
+                self.request = written.unwrap_or(req);
+                self.saved = Some(self.request.clone());
                 cx.toast(ToastLevel::Success, cx.services.t("api-saved"));
             }
             _ => {
@@ -726,6 +755,19 @@ impl ApiTool {
     ) {
         self.request.body.text = self.body_view.text();
         let mut req = self.request.clone();
+        let label = format!("API: {name}");
+        let sealed = match req.auth.typed_secrets().is_empty() {
+            true => Ok(()),
+            false => req.auth.seal(
+                &label,
+                cx.services.secrets.as_ref(),
+                &mut Default::default(),
+            ),
+        };
+        if let Err(e) = sealed {
+            cx.toast(ToastLevel::Error, seal_error(cx.services, &e));
+            return;
+        }
         req.id = hs_core::new_id();
         req.name = name.to_string();
         let id = req.id.clone();
@@ -1106,7 +1148,11 @@ impl ApiTool {
             plan.collection
                 .map(|c| serde_json::to_string(c).unwrap_or_default()),
         );
-        let sent_secrets = plan::secret_values_in(s, written, &scopes);
+        let mut sent_secrets = plan::secret_values_in(s, written, &scopes);
+        for typed in plan.effective_auth().typed_secrets() {
+            sent_secrets.push(send::urlencode(&typed));
+            sent_secrets.push(typed);
+        }
         self.sent_secrets = sent_secrets;
         self.apply_changes(s, &pre_changes, cx);
         self.sent_title = format!("{} {}", prepared.method, prepared.url);
@@ -1381,7 +1427,8 @@ impl ApiTool {
                         r.body.text = self.body_view.text();
                         r
                     },
-                };
+                }
+                .without_typed();
                 // The list here has the entry at once; the file is read
                 // and written back on the blocking pool (BUG-0128).
                 let path = self.api_dir.join("history.jsonl");
@@ -2165,6 +2212,7 @@ impl Tool for ApiTool {
         if st.request_id.is_none() {
             let mut d = self.request.clone();
             d.body.text = self.body_view.text();
+            d.auth = d.auth.without_typed();
             st.draft = Some(d);
         }
         serde_json::to_value(st).unwrap_or(serde_json::Value::Null)
@@ -2292,6 +2340,14 @@ fn _assert_types(_: Body) {}
 pub(crate) fn unique_name(base: &str, existing: impl Iterator<Item = String>) -> String {
     let taken: Vec<String> = existing.collect();
     model::free_name(base.trim(), &taken)
+}
+
+/// Why a secret typed into Auth could not be kept (BUG-0205).
+fn seal_error(s: &Services, e: &hs_core::secrets::SecretError) -> String {
+    match e {
+        hs_core::secrets::SecretError::Locked => s.t("api-secrets-locked"),
+        e => e.to_string(),
+    }
 }
 
 /// What a package library wears in the sidebar and on its tab (CR-0048):

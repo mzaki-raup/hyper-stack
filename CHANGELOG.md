@@ -20,7 +20,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Security: a file name or key from an SFTP or S3 server can no longer be saved outside its folder; one that cannot be a name here is refused (BUG-0203)
 - Security: Read-Only on an S3 or SSH connection refuses every write to files, and a presigned PUT is not made where writes are refused (BUG-0204)
 - Security: a program in a terminal cannot write the clipboard, and pasted text cannot end its own paste (BUG-0208)
+- Security: a password or token typed under Auth in the API Client goes to the vault on Save; the collection's file, the history and saved tabs never hold it, and older files are cleaned at their next save (BUG-0205)
+- Security: an API request that uses a secret is not sent while the vault is locked, where its bare reference went out before (BUG-0205)
+- Security: a Database or Containers write whose question was open while its environment became protected is refused when the question is answered (BUG-0206)
+- Security: a failed API request names the host only, never the address with its key; a pasted JWT is not saved with the tab; a secret copied from the variable popup leaves the clipboard after the time set in Settings → Security (BUG-0207)
+- Security: an API key is not sent on when a server redirects to another host; a file kept there is read without it, and a write is not sent on (BUG-0210)
+- Security: Superset's SQL Lab refuses a statement with a changing word anywhere outside strings and quoted names, such as `WITH d AS (DELETE …)` (BUG-0211)
+- Security: an SSH host that shows a key of another type than the one on file is asked about as changed, not as a first connection (BUG-0212)
+- Security: printing Markdown runs nothing the file holds: its HTML prints as text (BUG-0212)
+- Security: Redis asks before `EVAL`, `EVALSHA` and `FCALL` as it does before `FLUSHALL`; Redis and NoSQL ask the read-only guard again when a queued write is sent (BUG-0212)
+- Fixed: Allow Writes on a DynamoDB connection of a protected environment allows them; the session kept refusing (BUG-0212)
+- Fixed: a CouchDB database or Qdrant collection with a slash or a question mark in its name opens (BUG-0212)
+- Fixed: a cut percent sign in an API URL no longer ends the app (BUG-0212)
 - Fixed: a file that claims a huge size on an SFTP host no longer ends the app, and downloads go to disk as they arrive (BUG-0209)
+- Fixed: the notifications panel shows more than its first entry (BUG-0222)
 
 ## 0.192.0 — 2026-12-28
 

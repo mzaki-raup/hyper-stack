@@ -766,7 +766,7 @@ Change Request : CR-0125
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High. `core.fsmonitor` in a repository received as a zip or from a share is run by the first `git status`. docs/06 says that opening a workspace never runs anything.
 - [ ] `core.fsmonitor` is off for the commands the app runs
-- [ ] Decide what to do about `filter.*` and textconv commands of such a repository; they need a trust question
+- [x] Decided: textconv commands are off for every diff, log and blame the app reads; `filter.*` needs a trust question and is BUG-0221
 - [ ] Test: a repository with such a config is read and its command does not run
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: open one in the Git and Editor activities
@@ -901,15 +901,38 @@ Change Request : CR-0125
 - [ ] App: the host key question, Print, and `EVAL` on an unlocked protected tab
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
+### BUG-0222 · Shell: the notifications panel hides all but one entry
+
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md
+- **Branch:** batch/v0.31.1
+- **Source:** found while checking FEAT-0231 in the app, 2026-12-29
+- **Scope:** opened once with one entry, the panel keeps that height: the entries under a long first one were there but out of sight.
+- [x] The list asks for its own height
+- [ ] Test: with several long entries the list is taller than one
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: the panel after an export and a query
+- [ ] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0221 · Git: a repository's own filter commands run without a question
+
+- **State:** Pending · **Spec:** docs/06-security.md §1, docs/tools/git-activity.md
+- **Source:** split from BUG-0202, 2026-12-29
+- **Scope:** Medium. `filter.<name>.clean` and `.smudge` set in the `.git/config` of a repository received as a zip or from a share are run by git when it compares, stages or checks out a file. They cannot be turned off for everyone: git-crypt and LFS are such filters, and without them an encrypted file would be committed in plain text.
+- [ ] Spec first: a trust question for a repository whose own config names a command, and what works before the answer
+- [ ] Test: an untrusted repository's filter does not run; a trusted one's does
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: such a repository in the Git and Editor activities
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
 ---
 
-## v0.31.0 — In-Progress
+## v0.31.0 — Done 2026-12-29
 
 > Shell: done and healthy. First of the top five. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 
 ### FEAT-0231 · Shell: notify when long work is done
 
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md, docs/03-architecture.md
+- **State:** Completed · **Spec:** docs/04-ui-design.md, docs/03-architecture.md
 - **Branch:** batch/v0.31.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** when work that took longer than a set time (10 s by default) ends while the HyperStack window is not in front, the taskbar button asks for attention and the bell has an entry that opens the tab it came from. Counted: every Job, a Database run, and a bell in a terminal or SSH tab. `Event::JobFinished` exists and nothing publishes it.
@@ -918,14 +941,14 @@ Change Request : CR-0125
 - [x] A Database run and a terminal or SSH bell reach the same place, from a tab in the background too
 - [x] Settings → General: on or off, and the shortest time
 - [x] Test: a long job with the window away asks once, a short one, a cancelled one, a server job and one with the window in front do not; a failure says it failed
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a long query and an export with another window in front, one that fails, the setting off
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the end of one terminal command cannot be known without shell integration (FEAT-0248); until then a terminal asks through its bell. `Event::JobFinished` was not used: it carries no time, and it still has no publisher. In the app (2026-12-29): a query of 11 s, one stopped by its 30 s limit, a PowerShell bell, a click on an entry (it did nothing at first: the selectable text took the click; fixed) and the setting off. Read for security and speed: titles only, never the statement; at most one entry a tab until the user is back; nothing repaints an idle window.
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a long query and an export with another window in front, one that fails, the setting off
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** gate: the full local gate with the first v0.31.1 fixes on top, and CI on the branch itself. The end of one terminal command cannot be known without shell integration (FEAT-0248); until then a terminal asks through its bell. `Event::JobFinished` was not used: it carries no time, and it still has no publisher. In the app (2026-12-29): a query of 11 s, one stopped by its 30 s limit, a PowerShell bell, a click on an entry (it did nothing at first: the selectable text took the click; fixed) the setting off, and an export of 29 s with another window in front; its entry was below the export's own message in a panel too short to show both (BUG-0222). Read for security and speed: titles only, never the statement; at most one entry a tab until the user is back; nothing repaints an idle window.
 
 ### FEAT-0232 · Home: environment health
 
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md, docs/06-security.md
+- **State:** Completed · **Spec:** docs/04-ui-design.md, docs/06-security.md
 - **Branch:** batch/v0.31.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a board on Home for the active environment: each of its connections as up, slow, down or not checked, with the time it took and what the server said; a click opens it in its tool. It asks through the code behind Test Connection (`conn_test`), which covers every kind that has a server.
@@ -934,10 +957,10 @@ Change Request : CR-0125
 - [x] A few at a time, each with a time limit; a refused sign-in is not repeated by itself, so an account is never locked by the board
 - [x] Empty, checking, vault-locked and missing-variable states in words; presentation mode masks the names
 - [x] Test: the states from their outcomes; only the active environment's connections; the limit on how many run at once; a refused sign-in is not repeated; a switch of environment drops the old answers
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — connections up, down, slow and with a wrong password on the bench; a switch of environment; a narrow window
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** read for security and speed (2026-12-29). A check is a real sign-in, so none is made unasked and a failed one is never repeated by itself; the answers stay in memory only. The connection list is copied and sorted once a second, not for every frame; four checks at once, ten seconds each. In the app: up, slow, down, a missing key, the repeat, a switch to a protected environment and a card opening its tab. The bench was not up on this machine: SQLite, and stand-ins for Redis and Qdrant on the loopback address, answered.
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — connections up, down, slow and with a wrong password on the bench; a switch of environment; a narrow window
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** read for security and speed (2026-12-29). A check is a real sign-in, so none is made unasked and a failed one is never repeated by itself; the answers stay in memory only. The connection list is copied and sorted once a second, not for every frame; four checks at once, ten seconds each. In the app: up, slow, down, a missing key, a refused password, the repeat, a switch to a protected environment and a card opening its tab. The bench was not up on this machine: SQLite, and stand-ins for Redis and Qdrant on the loopback address, answered.
 
 ---
 

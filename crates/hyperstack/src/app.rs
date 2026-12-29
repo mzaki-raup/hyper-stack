@@ -526,6 +526,7 @@ impl HyperStackApp {
         hs_ui::theme::install(&cc.egui_ctx, &services.settings.read().appearance);
         hs_ui::fonts::install(&cc.egui_ctx, &font_choice(&services));
         hs_ui::emoji::install(&cc.egui_ctx, emoji_style(&services));
+        hs_ui::scroll::install(&cc.egui_ctx);
         // `{{name}}` references show their value on hover in every shared
         // field and editor (owner, 2026-11-07).
         hs_ui::varpeek::install(&cc.egui_ctx, &services);

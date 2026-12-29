@@ -239,7 +239,9 @@ fn quick_bar(
         ui.label(&words.size);
         ui.add_sized(
             [SIZE_WIDTH, form::field_height(ui)],
-            egui::DragValue::new(size).range(1..=search::MAX_RESULT_WINDOW as u32),
+            hs_ui::scroll::Wheel(
+                egui::DragValue::new(size).range(1..=search::MAX_RESULT_WINDOW as u32),
+            ),
         );
         let b = form::button(ui, theme, ph::LIGHTNING, &words.run).tip(&words.run_tip);
 

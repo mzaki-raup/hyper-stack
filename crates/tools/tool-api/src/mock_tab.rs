@@ -312,7 +312,7 @@ fn body(
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         hs_ui::toolbar::label(ui, s.t("api-mock-port"));
         let mut port = t.state.mock_port();
-        let field = egui::DragValue::new(&mut port).range(1..=u16::MAX);
+        let field = hs_ui::scroll::Wheel(egui::DragValue::new(&mut port).range(1..=u16::MAX));
         if ui.add_enabled(!running, field).changed() {
             t.state.mock_port = Some(port);
         }

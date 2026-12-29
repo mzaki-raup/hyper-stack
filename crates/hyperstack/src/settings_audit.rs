@@ -180,7 +180,9 @@ pub fn page(
     form::section(ui, theme, &s.t("audit-keeping"), |ui| {
         form::field_grid(ui, "audit-keeping", |ui| {
             form::label(ui, &s.t("settings-audit-months"));
-            let months = egui::DragValue::new(&mut settings.security.audit_months).range(0..=120);
+            let months = hs_ui::scroll::Wheel(
+                egui::DragValue::new(&mut settings.security.audit_months).range(0..=120),
+            );
             if ui.add(months).changed() {
                 effects.push(SettingsEffect::SettingsChanged);
             }

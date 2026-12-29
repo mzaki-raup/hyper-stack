@@ -2069,16 +2069,16 @@ impl DiagramState {
                                             .desired_width(86.0),
                                     )
                                     .changed();
-                                let from = ui.add(
+                                let from = ui.add(hs_ui::scroll::Wheel(
                                     egui::DragValue::new(&mut fragment.from)
                                         .range(0..=last)
                                         .prefix(s.t("gfx-frag-from")),
-                                );
-                                let to = ui.add(
+                                ));
+                                let to = ui.add(hs_ui::scroll::Wheel(
                                     egui::DragValue::new(&mut fragment.to)
                                         .range(0..=last)
                                         .prefix(s.t("gfx-frag-to")),
-                                );
+                                ));
                                 if from.changed() || to.changed() {
                                     fragment.to = fragment.to.max(fragment.from);
                                     fragment_changed = true;

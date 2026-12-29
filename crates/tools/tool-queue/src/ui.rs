@@ -1558,7 +1558,9 @@ impl QueueTool {
         };
         hs_ui::form::centred_row(ui, |ui| {
             ui.label(s.t("queue-peek-count"));
-            ui.add(egui::DragValue::new(&mut self.peek_count).range(1..=driver::PEEK_MAX));
+            ui.add(hs_ui::scroll::Wheel(
+                egui::DragValue::new(&mut self.peek_count).range(1..=driver::PEEK_MAX),
+            ));
             if caps.peek_from {
                 ui.label(s.t(match self.kind.as_str() {
                     "kafka" => "queue-peek-from-offset",

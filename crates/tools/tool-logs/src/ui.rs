@@ -4206,11 +4206,11 @@ impl LogsTool {
                                 .small()
                                 .color(theme.text_muted),
                         );
-                        ui.add(
+                        ui.add(hs_ui::scroll::Wheel(
                             egui::DragValue::new(&mut self.diff_threshold)
                                 .range(1..=10_000)
                                 .speed(0.25),
-                        );
+                        ));
                     });
                 });
                 if rows.is_empty() {
@@ -4777,11 +4777,11 @@ impl LogsTool {
                                 // control that moves is harder to find.
                                 ui.add_enabled_ui(h.report, |ui| {
                                     changed |= ui
-                                        .add(
+                                        .add(hs_ui::scroll::Wheel(
                                             egui::DragValue::new(&mut h.cooldown_secs)
                                                 .range(0..=3600)
                                                 .suffix("s"),
-                                        )
+                                        ))
                                         .tip(s.t("logs-highlight-cooldown-tip"))
                                         .changed();
                                 });
@@ -6169,7 +6169,9 @@ impl LogsTool {
                                 form::text_field(ui, &mut a.path, "/var/log/app/app.log");
                                 ui.end_row();
                                 form::label(ui, &s.t("logs-tail-lines"));
-                                ui.add(egui::DragValue::new(&mut a.tail_lines).range(0..=100_000));
+                                ui.add(hs_ui::scroll::Wheel(
+                                    egui::DragValue::new(&mut a.tail_lines).range(0..=100_000),
+                                ));
                                 ui.end_row();
                             } else {
                                 form::label(ui, &s.t("logs-command"));
@@ -6233,7 +6235,9 @@ impl LogsTool {
                             form::text_field(ui, &mut a.unit, "nginx.service");
                             ui.end_row();
                             form::label(ui, &s.t("logs-tail-lines"));
-                            ui.add(egui::DragValue::new(&mut a.tail_lines).range(0..=100_000));
+                            ui.add(hs_ui::scroll::Wheel(
+                                egui::DragValue::new(&mut a.tail_lines).range(0..=100_000),
+                            ));
                             ui.end_row();
                         }
                         7 => {
@@ -6336,15 +6340,17 @@ impl LogsTool {
                             form::label(ui, &s.t("logs-follow"));
                             hs_ui::form::centred_row(ui, |ui| {
                                 ui.checkbox(&mut a.follow, "");
-                                ui.add(
+                                ui.add(hs_ui::scroll::Wheel(
                                     egui::DragValue::new(&mut a.follow_secs)
                                         .range(1..=30)
                                         .suffix(" s"),
-                                );
+                                ));
                             });
                             ui.end_row();
                             form::label(ui, &s.t("logs-tail-lines"));
-                            ui.add(egui::DragValue::new(&mut a.tail_lines).range(1..=5000));
+                            ui.add(hs_ui::scroll::Wheel(
+                                egui::DragValue::new(&mut a.tail_lines).range(1..=5000),
+                            ));
                             ui.end_row();
                         }
                         8 => {
@@ -6367,15 +6373,17 @@ impl LogsTool {
                             form::label(ui, &s.t("logs-follow"));
                             hs_ui::form::centred_row(ui, |ui| {
                                 ui.checkbox(&mut a.follow, "");
-                                ui.add(
+                                ui.add(hs_ui::scroll::Wheel(
                                     egui::DragValue::new(&mut a.follow_secs)
                                         .range(1..=30)
                                         .suffix(" s"),
-                                );
+                                ));
                             });
                             ui.end_row();
                             form::label(ui, &s.t("logs-tail-lines"));
-                            ui.add(egui::DragValue::new(&mut a.tail_lines).range(1..=100_000));
+                            ui.add(hs_ui::scroll::Wheel(
+                                egui::DragValue::new(&mut a.tail_lines).range(1..=100_000),
+                            ));
                             ui.end_row();
                             form::row_hint(ui, theme, &s.t("logs-http-lines-hint"));
                             let (busy, answer) = {
@@ -6501,18 +6509,18 @@ impl LogsTool {
                             form::label(ui, &s.t("logs-follow"));
                             hs_ui::form::centred_row(ui, |ui| {
                                 ui.checkbox(&mut a.follow, "");
-                                ui.add(
+                                ui.add(hs_ui::scroll::Wheel(
                                     egui::DragValue::new(&mut a.follow_secs)
                                         .range(1..=30)
                                         .suffix(" s"),
-                                );
+                                ));
                             });
                             ui.end_row();
                             form::label(ui, &s.t("logs-tail-lines"));
-                            ui.add(
+                            ui.add(hs_ui::scroll::Wheel(
                                 egui::DragValue::new(&mut a.tail_lines)
                                     .range(1..=crate::elastic::MAX_LINES),
-                            );
+                            ));
                             ui.end_row();
                             form::row_hint(ui, theme, &s.t("logs-elastic-lines-hint"));
                             if edited {
@@ -6558,7 +6566,9 @@ impl LogsTool {
                             form::pick_field(ui, theme, &mut a.log_name, &channels, "Application");
                             ui.end_row();
                             form::label(ui, &s.t("logs-tail-lines"));
-                            ui.add(egui::DragValue::new(&mut a.tail_lines).range(0..=100_000));
+                            ui.add(hs_ui::scroll::Wheel(
+                                egui::DragValue::new(&mut a.tail_lines).range(0..=100_000),
+                            ));
                             ui.end_row();
                         }
                         _ => {}

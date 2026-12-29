@@ -1147,19 +1147,19 @@ fn window_size(ui: &mut egui::Ui, theme: &Theme, s: &Services) {
         let mut w = inner.x.round();
         let mut h = inner.y.round();
         hs_ui::form::centred_row(ui, |ui| {
-            let a = ui.add(
+            let a = ui.add(hs_ui::scroll::Wheel(
                 egui::DragValue::new(&mut w)
                     .speed(1.0)
                     .range(WindowState::MIN_SIZE[0]..=ceiling.x)
                     .suffix(" px"),
-            );
+            ));
             ui.label("\u{d7}");
-            let b = ui.add(
+            let b = ui.add(hs_ui::scroll::Wheel(
                 egui::DragValue::new(&mut h)
                     .speed(1.0)
                     .range(WindowState::MIN_SIZE[1]..=ceiling.y)
                     .suffix(" px"),
-            );
+            ));
             if a.changed() || b.changed() {
                 resize = Some(egui::vec2(w, h));
             }
@@ -1391,10 +1391,10 @@ fn accessibility(
             .changed();
             form::sub_label(ui, &s.t("settings-tts-rate"));
             changed |= ui
-                .add(egui::Slider::new(
+                .add(hs_ui::scroll::Wheel(egui::Slider::new(
                     &mut settings.accessibility.tts_rate,
                     -10..=10,
-                ))
+                )))
                 .changed();
             ui.end_row();
             form::control_row(ui, |ui| {
@@ -1454,10 +1454,10 @@ fn accessibility(
             ui.end_row();
             form::sub_label(ui, &s.t("settings-stt-max"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::Slider::new(&mut settings.accessibility.stt_max_secs, 5..=600)
                         .suffix(" s"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("settings-stt-max-hint"));
@@ -2010,11 +2010,11 @@ fn appearance(
             form::row_hint(ui, theme, &s.t("settings-emoji-hint"));
             form::label(ui, &s.t("settings-font-size"));
             if ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::Slider::new(&mut settings.appearance.ui_font_size, 11.0..=22.0)
                         .step_by(0.5)
                         .suffix(" px"),
-                )
+                ))
                 .changed()
             {
                 theme_changed = true;
@@ -2023,7 +2023,9 @@ fn appearance(
             form::row_hint(ui, theme, &s.t("settings-font-size-hint"));
             form::label(ui, &s.t("settings-ui-zoom"));
             if ui
-                .add(egui::Slider::new(&mut settings.appearance.ui_zoom, 0.75..=2.0).step_by(0.05))
+                .add(hs_ui::scroll::Wheel(
+                    egui::Slider::new(&mut settings.appearance.ui_zoom, 0.75..=2.0).step_by(0.05),
+                ))
                 .changed()
             {
                 theme_changed = true;
@@ -2067,47 +2069,49 @@ fn appearance(
         form::field_grid(ui, "appearance-tabs", |ui| {
             form::label(ui, &s.t("settings-min-tab-width"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::Slider::new(&mut settings.appearance.min_tab_width, 60.0..=240.0)
                         .suffix(" px"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("settings-min-file-tab-width"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::Slider::new(&mut settings.appearance.min_file_tab_width, 80.0..=320.0)
                         .suffix(" px"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("settings-min-file-tab-width-hint"));
             form::label(ui, &s.t("settings-tab-height"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::Slider::new(
                         &mut settings.appearance.tab_height,
                         hs_core::settings::TAB_HEIGHT_RANGE,
                     )
                     .suffix(" px"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("settings-sub-tab-height"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::Slider::new(
                         &mut settings.appearance.sub_tab_height,
                         hs_core::settings::SUB_TAB_HEIGHT_RANGE,
                     )
                     .suffix(" px"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("settings-sub-tab-height-hint"));
             form::label(ui, &s.t("settings-tab-gap"));
             changed |= ui
-                .add(egui::Slider::new(&mut settings.appearance.tab_gap, 0.0..=24.0).suffix(" px"))
+                .add(hs_ui::scroll::Wheel(
+                    egui::Slider::new(&mut settings.appearance.tab_gap, 0.0..=24.0).suffix(" px"),
+                ))
                 .changed();
             ui.end_row();
         });
@@ -3793,11 +3797,11 @@ fn container_defaults(
         form::field_grid(ui, "container-limits", |ui| {
             form::label(ui, &s.t("settings-container-refresh"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut c.refresh_secs)
                         .range(1..=300)
                         .suffix("s"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("settings-container-stream-stats"));
@@ -3808,12 +3812,16 @@ fn container_defaults(
             ui.end_row();
             form::label(ui, &s.t("settings-container-page-size"));
             changed |= ui
-                .add(egui::DragValue::new(&mut c.page_size).range(20..=5000))
+                .add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut c.page_size).range(20..=5000),
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("settings-container-log-tail"));
             changed |= ui
-                .add(egui::DragValue::new(&mut c.log_tail_lines).range(50..=100_000))
+                .add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut c.log_tail_lines).range(50..=100_000),
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("settings-container-dry-run-first"));
@@ -4174,25 +4182,27 @@ fn queue(
         form::field_grid(ui, "queue-limits", |ui| {
             form::label(ui, &s.t("settings-queue-peek-count"));
             changed |= ui
-                .add(egui::DragValue::new(&mut q.peek_count).range(1..=50))
+                .add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut q.peek_count).range(1..=50),
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("settings-queue-poll"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut q.poll_secs)
                         .range(1..=300)
                         .suffix("s"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("settings-queue-mqtt-window"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut q.mqtt_window_secs)
                         .range(1..=60)
                         .suffix("s"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("settings-queue-limits-hint"));
@@ -4320,20 +4330,20 @@ fn automation(
         form::field_grid(ui, "automation-limits", |ui| {
             form::label(ui, &s.t("settings-automation-poll"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut a.poll_secs)
                         .range(2..=600)
                         .suffix("s"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("settings-automation-log"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut a.log_mb)
                         .range(1..=100)
                         .suffix(" MB"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("settings-automation-limits-hint"));
@@ -4460,11 +4470,11 @@ fn tracker(
         form::field_grid(ui, "tracker-limits", |ui| {
             form::label(ui, &s.t("settings-tracker-poll"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut t.poll_secs)
                         .range(10..=3600)
                         .suffix("s"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("settings-tracker-limits-hint"));
@@ -4587,19 +4597,19 @@ fn identity(
         form::field_grid(ui, "identity-limits", |ui| {
             form::label(ui, &s.t("settings-identity-page-size"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut d.page_size)
                         .range(tool_idm::provider::PAGE_MIN..=tool_idm::provider::PAGE_MAX),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("settings-identity-timeout"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut d.timeout_secs)
                         .range(5..=120)
                         .suffix("s"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("settings-identity-limits-hint"));
@@ -4724,21 +4734,25 @@ fn analytics(
         form::field_grid(ui, "analytics-limits", |ui| {
             form::label(ui, &s.t("settings-analytics-rows"));
             changed |= ui
-                .add(egui::DragValue::new(&mut d.rows_per_run).range(100..=50_000))
+                .add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut d.rows_per_run).range(100..=50_000),
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("settings-analytics-timeout"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut d.timeout_secs)
                         .range(5..=300)
                         .suffix("s"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("settings-analytics-cards"));
             changed |= ui
-                .add(egui::DragValue::new(&mut d.cards_at_once).range(1..=8))
+                .add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut d.cards_at_once).range(1..=8),
+                ))
                 .changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("settings-analytics-limits-hint"));
@@ -4861,25 +4875,27 @@ fn email(
         form::field_grid(ui, "email-limits", |ui| {
             form::label(ui, &s.t("settings-email-live"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut d.live_secs)
                         .range(1..=300)
                         .suffix(" s"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("settings-email-page"));
             changed |= ui
-                .add(egui::DragValue::new(&mut d.page_size).range(10..=500))
+                .add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut d.page_size).range(10..=500),
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("settings-email-preview"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut d.preview_mb)
                         .range(1..=100)
                         .suffix(" MB"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("settings-email-limits-hint"));
@@ -4995,16 +5011,18 @@ fn etl(
         form::field_grid(ui, "etl-limits", |ui| {
             form::label(ui, &s.t("settings-etl-max-file"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut d.max_file_mb)
                         .range(1..=256)
                         .suffix(" MB"),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("settings-etl-max-nodes"));
             changed |= ui
-                .add(egui::DragValue::new(&mut d.max_nodes).range(100..=20_000))
+                .add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut d.max_nodes).range(100..=20_000),
+                ))
                 .changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("settings-etl-limits-hint"));
@@ -6163,18 +6181,18 @@ fn security(
         form::field_grid(ui, "security-timers", |ui| {
             form::label(ui, &s.t("settings-vault-relock"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut settings.security.relock_after_minutes)
                         .range(0..=600),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("settings-clipboard-clear"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut settings.security.clear_clipboard_after_seconds)
                         .range(0..=600),
-                )
+                ))
                 .changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("settings-timers-hint"));
@@ -7371,11 +7389,11 @@ fn terminal(
             }
             form::label(ui, &s.t("settings-terminal-scrollback"));
             changed |= ui
-                .add(
+                .add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut settings.terminal.scrollback)
                         .range(100..=200_000)
                         .speed(100),
-                )
+                ))
                 .changed();
             ui.end_row();
         });
@@ -7396,7 +7414,11 @@ fn terminal(
             ui.end_row();
             form::label(ui, &s.t("settings-terminal-font-size"));
             changed |= ui
-                .add(egui::Slider::new(&mut settings.terminal.font_size, 9.0..=24.0).suffix(" px"))
+                .add(hs_ui::scroll::Wheel(
+                    egui::Slider::new(&mut settings.terminal.font_size, 9.0..=24.0)
+                        .step_by(0.5)
+                        .suffix(" px"),
+                ))
                 .changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("settings-terminal-font-size-hint"));
@@ -9611,7 +9633,11 @@ fn editor(
             ui.end_row();
             form::label(ui, &s.t("settings-editor-font-size"));
             changed |= ui
-                .add(egui::Slider::new(&mut settings.editor.font_size, 9.0..=28.0).suffix(" px"))
+                .add(hs_ui::scroll::Wheel(
+                    egui::Slider::new(&mut settings.editor.font_size, 9.0..=28.0)
+                        .step_by(0.5)
+                        .suffix(" px"),
+                ))
                 .changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("settings-editor-font-size-hint"));
@@ -10989,7 +11015,9 @@ fn ssh_form(
                 ui.label(s.t("conn-ssh-port"));
                 let mut port = f.port as i64;
                 if ui
-                    .add(egui::DragValue::new(&mut port).range(1..=65535))
+                    .add(hs_ui::scroll::Wheel(
+                        egui::DragValue::new(&mut port).range(1..=65535),
+                    ))
                     .changed()
                 {
                     f.port = port as u16;
@@ -11467,7 +11495,9 @@ fn container_form(
                         ui.end_row();
                         form::label(ui, &s.t("conn-port"));
                         changed |= ui
-                            .add(egui::DragValue::new(&mut f.port).range(1..=65535))
+                            .add(hs_ui::scroll::Wheel(
+                                egui::DragValue::new(&mut f.port).range(1..=65535),
+                            ))
                             .changed();
                         ui.end_row();
                         // Over TCP the client on this computer talks to the
@@ -11574,7 +11604,9 @@ fn container_form(
         form::field_grid(ui, "container-common", |ui| {
             form::label(ui, &s.t("conn-container-timeout"));
             changed |= ui
-                .add(egui::DragValue::new(&mut f.connect_timeout_secs).range(1..=300))
+                .add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut f.connect_timeout_secs).range(1..=300),
+                ))
                 .changed();
             ui.end_row();
             form::label(ui, &s.t("conn-container-insecure-tls"));
@@ -13924,7 +13956,9 @@ fn ldap_form(
             );
             form::label(ui, &s.t("conn-ldap-page-size"));
             changed |= ui
-                .add(egui::DragValue::new(&mut f.page_size).range(10..=1000))
+                .add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut f.page_size).range(10..=1000),
+                ))
                 .changed();
             ui.end_row();
             form::row_hint(ui, theme, &s.t("conn-ldap-page-size-hint"));

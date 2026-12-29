@@ -2730,7 +2730,9 @@ impl NoSqlTool {
                 DEFAULT_LIMIT
             };
             if ui
-                .add(egui::DragValue::new(&mut limit).range(1..=1000))
+                .add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut limit).range(1..=1000),
+                ))
                 .changed()
             {
                 self.state.limit = limit;

@@ -528,3 +528,28 @@ fn draws_one_button(lines: &[&str], at: usize) -> bool {
         _ => false,
     }
 }
+
+/// FEAT-0263: the wheel changes a number while the pointer is on it. egui
+/// has no hook for that, so every number field is drawn through `Wheel`;
+/// `form::slider` has it built in, and a bare slider goes through it too.
+#[test]
+fn every_number_field_turns_with_the_wheel() {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    rust_sources(&crates, &mut files);
+    let needles = [
+        concat!("egui::Drag", "Value::new("),
+        concat!(".add(egui::Slid", "er::new("),
+    ];
+    let mut found = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("a source file reads");
+        for (at, _) in needles.iter().flat_map(|n| text.match_indices(n)) {
+            if !text[..at].trim_end().ends_with("Wheel(") {
+                let line = text[..at].lines().count();
+                found.push(format!("{}:{line}", file.display()));
+            }
+        }
+    }
+    assert!(found.is_empty(), "not in a scroll::Wheel: {found:#?}");
+}

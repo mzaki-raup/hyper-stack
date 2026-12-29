@@ -285,7 +285,9 @@ pub fn ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
             );
             ui.end_row();
             form::label(ui, &s.t("dt-jasypt-iterations"));
-            ui.add(egui::DragValue::new(&mut st.cfg.iterations).range(1..=100_000));
+            ui.add(hs_ui::scroll::Wheel(
+                egui::DragValue::new(&mut st.cfg.iterations).range(1..=100_000),
+            ));
             ui.end_row();
             form::label(ui, &s.t("dt-jasypt-iv"));
             let iv_name = |random: bool| {

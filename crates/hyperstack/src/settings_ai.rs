@@ -1153,11 +1153,11 @@ fn fal_section(ui: &mut egui::Ui, theme: &Theme, s: &Services, d: &mut Draft) {
             }
             let w = &mut d.provider.image;
             form::label(ui, &s.t("ai-upscale-factor"));
-            ui.add(
+            ui.add(hs_ui::scroll::Wheel(
                 egui::DragValue::new(&mut w.upscale_factor)
                     .range(1..=8)
                     .suffix("x"),
-            );
+            ));
             ui.end_row();
             form::label(ui, &s.t("ai-enhance-denoise"));
             form::slider(
@@ -1234,15 +1234,17 @@ fn workflow_section(ui: &mut egui::Ui, theme: &Theme, s: &Services, d: &mut Draf
             );
             ui.end_row();
             form::label(ui, &s.t("ai-steps"));
-            ui.add(egui::DragValue::new(&mut w.steps).range(1..=150));
+            ui.add(hs_ui::scroll::Wheel(
+                egui::DragValue::new(&mut w.steps).range(1..=150),
+            ));
             ui.end_row();
             form::label(ui, &s.t("ai-cfg-scale"));
-            ui.add(
+            ui.add(hs_ui::scroll::Wheel(
                 egui::DragValue::new(&mut w.cfg_scale)
                     .range(0.0..=30.0)
                     .speed(0.1)
                     .fixed_decimals(1),
-            );
+            ));
             ui.end_row();
             form::label(ui, &s.t("ai-sampler"));
             form::text_field(
@@ -1258,7 +1260,9 @@ fn workflow_section(ui: &mut egui::Ui, theme: &Theme, s: &Services, d: &mut Draf
             form::text_field(ui, &mut w.scheduler, &s.t("ai-scheduler-hint"));
             ui.end_row();
             form::label(ui, &s.t("ai-seed"));
-            ui.add(egui::DragValue::new(&mut w.seed).range(-1..=i64::MAX));
+            ui.add(hs_ui::scroll::Wheel(
+                egui::DragValue::new(&mut w.seed).range(-1..=i64::MAX),
+            ));
             ui.end_row();
             form::row_hint(ui, theme, &s.t("ai-seed-hint"));
         });
@@ -1341,18 +1345,22 @@ fn upscale_section(ui: &mut egui::Ui, theme: &Theme, s: &Services, d: &mut Draft
             form::row_hint(ui, theme, &s.t("ai-upscale-mode-hint"));
             if w.upscale_mode == UpscaleMode::Ratio {
                 form::label(ui, &s.t("ai-upscale-factor"));
-                ui.add(
+                ui.add(hs_ui::scroll::Wheel(
                     egui::DragValue::new(&mut w.upscale_factor)
                         .range(1..=8)
                         .suffix("x"),
-                );
+                ));
                 ui.end_row();
             } else {
                 form::label(ui, &s.t("ai-upscale-width"));
-                ui.add(egui::DragValue::new(&mut w.upscale_width).range(0..=16384));
+                ui.add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut w.upscale_width).range(0..=16384),
+                ));
                 ui.end_row();
                 form::label(ui, &s.t("ai-upscale-height"));
-                ui.add(egui::DragValue::new(&mut w.upscale_height).range(0..=16384));
+                ui.add(hs_ui::scroll::Wheel(
+                    egui::DragValue::new(&mut w.upscale_height).range(0..=16384),
+                ));
                 ui.end_row();
                 form::row_hint(ui, theme, &s.t("ai-upscale-size-hint"));
             }
@@ -1386,7 +1394,9 @@ fn enhance_section(ui: &mut egui::Ui, theme: &Theme, s: &Services, d: &mut Draft
             ui.end_row();
             form::row_hint(ui, theme, &s.t("ai-enhance-denoise-hint"));
             form::label(ui, &s.t("ai-enhance-steps"));
-            ui.add(egui::DragValue::new(&mut w.enhance_steps).range(0..=150));
+            ui.add(hs_ui::scroll::Wheel(
+                egui::DragValue::new(&mut w.enhance_steps).range(0..=150),
+            ));
             ui.end_row();
             form::row_hint(ui, theme, &s.t("ai-enhance-steps-hint"));
             form::label(ui, &s.t("ai-enhance-face"));

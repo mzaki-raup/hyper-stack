@@ -483,6 +483,9 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **A thread wakes the window when it is done; the view does not ask in turn** (FEAT-0216, 2026-12-27). While a file was parsed in a thread the view asked for a repaint every 30 ms: frames for nothing, and every UI test that runs until the window is still failed (`Harness::run exceeded max_steps`) in four crates. The thread calls `request_repaint_of` once, after it has sent its result.
 - **A tree-sitter match in range can have captures outside it** (FEAT-0216, 2026-12-27). `QueryCursor::set_byte_range` picks the matches that touch the range, and a match on a JSON pair names a key ten lines above. Taking lines apart from it overflowed as soon as the first line drawn was not the file's first. Leave such captures out, and test from every line, not only from the top.
 - **A syntax tree wraps one thing in several nodes** (FEAT-0217, 2026-12-27). Rust's `if` used as a statement is an `if_expression` inside an `expression_statement` of the same extent, so "the longest range that begins on the line" took the wrapper and folded the `else` away with the `if`. A node whose first child covers all of it is left to that child (`fold::range_of`).
+- **`alacritty_terminal`'s default takes clipboard writes from any program**
+  (`Osc52::OnlyCopy`, BUG-0208). A default of a library is not the spec's:
+  name each one the spec speaks of.
 
 ## Tool-Specific: Databases (tool-db)
 
@@ -510,6 +513,11 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **`Arc<T>` does not serialise without serde's `rc` feature.** Sharing the catalogue as `Arc<Catalog>` (BUG-0088) broke `serde_json::to_string(&catalog)` where it is written to its cache file; pass the value itself, `&*catalog`, rather than turning the feature on for one call.
 
 - **A Save button's file dialog answers in the frame, so its write runs in the frame too.** `hs_core::file_dialog::one` hands back the picked path inside the closure that drew the button, and the cell viewer wrote the bytes right there with `std::fs::write` - a large binary cell or a slow share held the window (BUG-0158). Hand the write to `AppRuntime::offload` and toast its answer from `drain`; a source test (`the_cell_viewer_writes_no_file_on_the_ui_thread`) keeps file writes out of the dialog's arm. The ERD's SVG export (`take_file_answer`, `DbAsk::Erd`) wrote in the frame the same way; it was left at first as a few kilobytes of text, but a slow share holds the window whatever the size, so it now goes through the same `write_cell` (BUG-0160, with `the_erd_export_writes_no_file_on_the_ui_thread`). A frame that takes a file dialog's answer is still a frame: no file I/O in it, small or not.
+- **A read-only guard that looks for the verb at the start of a statement is
+  not one** (BUG-0199). T-SQL needs no `;`, MySQL runs what `/*! … */` holds,
+  and a session set read-only is switched back with `BEGIN READ WRITE`,
+  `set_config` or `DISCARD ALL`. Classify every place a verb can run from, and
+  where that cannot be known, count it anywhere.
 
 ## Tool-Specific: Logs (tool-logs)
 
@@ -700,6 +708,17 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **Test Connection read the text box, not the form.** Settings built the profile it tests from the TOML text beside the form (`fields_text`) for every kind not on an exception list; the NoSQL form edits the draft's fields and never writes that text, so for MongoDB, CouchDB, Qdrant and Cassandra an unsaved edit was not what got tested - the saved profile was. It showed when Add a Translation replaced a row and the test still went to the old address (BUG-0104). A kind with a form of its own belongs in `settings_ui::test_profile`'s list; check a new form there (2026-12-04).
 - **Vault-locked forms.** `store_typed_secrets` used to warn and continue when the vault was locked, so the typed password was saved in the TOML. It now returns `false`, and the form must not save. Any new form must check that result before `upsert`.
 - **SSH Follow Shell Folder** reads the xterm title (`user@host: dir`). A remote prompt that doesn't set it leaves the file pane where it is.
+- **`Path::join` with a name from a server can leave the folder** (BUG-0203,
+  2026-12-29). `base.join(r"C:\x")` is `C:\x`, `..` climbs, and a Linux host
+  may name a file either way; `trim_start_matches('/')` stops neither. Every
+  server name goes through `hs_core::storage::local_under`.
+- **A size a server states is not a size to reserve** (BUG-0209, 2026-12-29).
+  `Vec::with_capacity(size)` aborts the process when it cannot be had - no
+  `Result`, every tab's work gone. Read to the end and let the buffer grow, or
+  write to disk as it arrives.
+- **A box on the shared connection form is a promise every activity keeps**
+  (BUG-0204, 2026-12-29). Read-Only was drawn for S3 and SSH, and neither read
+  it. A new flag on the form needs a reader in each tool it is shown for.
 
 ## Tool-Specific: S3 (tool-s3)
 - **"Protected" that only makes a delete harder is not read-only.** S3 asked for the bucket's name before a delete and SFTP asked before an overwrite, and both read the environment live - but neither had an Allow Writes at all, so Upload, New Folder, Rename, Permissions and the editor's save back ran on a protected environment unasked. The rule is "read-only until Allow Writes, in every tool; a new action is not covered by an old one": a tab with no session flag asks `Environments::write_lock` where a write is offered and again where it is sent. In SFTP every write job goes through `with_sftp_write`, and a test reads the source to keep it so (CR-0105).
@@ -923,6 +942,15 @@ Known mistakes and their fixes. Read the section for your area before starting w
   short `.timeout(..)`. It showed when Windows' Simple TCP/IP Services
   (`simptcp`) was on: port 9 then takes a connection and never answers,
   and `127.0.0.1:9` in a test is no longer "nothing listens there".
+- **A plain `credential.helper` answers for every host** (BUG-0200), so
+  `fetch --all` hands the token to any remote. Use
+  `credential.<scheme://host>.helper`, after the empty value that clears the
+  list.
+- **Paths after `--` are still patterns** (BUG-0201): `[id].tsx` also means
+  `i.tsx`. Set `GIT_LITERAL_PATHSPECS=1` for the commands that take paths, not
+  for `commit`, whose hooks would inherit it.
+- **`git status` runs `core.fsmonitor` from the repository's own config**
+  (BUG-0202). Every command the app starts passes `-c core.fsmonitor=false`.
 
 ## Tool-Specific: NoSQL (tool-nosql)
 

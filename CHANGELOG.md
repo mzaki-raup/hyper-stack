@@ -17,7 +17,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Security: a saved Git token is given to its own server only, not to every remote (BUG-0200)
 - Fixed: Discard, Delete and Stage of a file such as `[id].tsx` leave other files alone (BUG-0201)
 - Security: opening a repository no longer runs the file monitor command its config names (BUG-0202)
+- Security: a file name or key from an SFTP or S3 server can no longer be saved outside its folder; one that cannot be a name here is refused (BUG-0203)
+- Security: Read-Only on an S3 or SSH connection refuses every write to files, and a presigned PUT is not made where writes are refused (BUG-0204)
 - Security: a program in a terminal cannot write the clipboard, and pasted text cannot end its own paste (BUG-0208)
+- Fixed: a file that claims a huge size on an SFTP host no longer ends the app, and downloads go to disk as they arrive (BUG-0209)
 
 ## 0.192.0 — 2026-12-28
 

@@ -23,3 +23,6 @@ parking_lot = { workspace = true }
 secrecy = { workspace = true }
 tokio = { workspace = true }
 chrono = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

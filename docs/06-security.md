@@ -96,6 +96,11 @@ existing workspace keeps exactly the protection it had.
 | Tracker | the tab is read-only: Change Status, Edit, Comment and New Item are disabled with the reason, and the driver refuses them as well; the toolbar's unlock asks, naming the environment, before it allows them for that tab (CR-0111) (docs/tools/tracker.md §6) |
 | Identity | the tab opens read-only: every write control is drawn disabled with the reason, and the provider refuses a write that reaches it anyway (`Guarded`); **Allow Writes** asks, naming the environment, and lasts until the tab reconnects or closes; delete, regenerate a secret and log out all sessions still ask for the name to be typed (docs/tools/idm.md §6) |
 
+**A connection's own Read-Only box is stronger** (BUG-0204): S3 and the
+SFTP pane refuse the same verbs for it in every environment, and no Allow
+Writes is offered. A presigned S3 PUT counts as a write under both guards.
+The box cannot limit what is typed in a shell.
+
 The whole main area gets a 2 px frame in the environment colour, and the title
 bar, the banner and Settings → Environments show the red shield in place of
 the tier's icon (docs/04 §5).

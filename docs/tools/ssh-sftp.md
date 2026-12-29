@@ -91,6 +91,17 @@ with backoff when follow-type consumers exist (logs, tunnels); shells show a
   still open, and closes a write dialog that was open. Listing, download, copy and the shell are
   not touched - the shell is the shell. The overwrite and delete
   confirmations above stay, on top of the lock.
+- **A connection marked Read-Only** refuses the same verbs in every
+  environment and offers no Allow Writes: the toolbar says Read-Only
+  (BUG-0204). It is about files only; what is typed in the shell still runs,
+  and the label's tooltip says so.
+- **A name from the host is never trusted as a path** (BUG-0203): Open in
+  Editor, Copy and Download as Zip save a file only when each part of its
+  name can be a file name here (`hs_core::storage::local_under`), else they
+  stop with that name.
+- **A size from the host is never trusted either** (BUG-0209): no memory is
+  reserved from it, and a download is written as it arrives, to a
+  `.part` file that takes the real name once it is whole.
 
 ## 6. Shell
 

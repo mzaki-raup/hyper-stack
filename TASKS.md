@@ -559,14 +559,44 @@ Change Request : CR-0125
 - **Branch:** batch/v0.34.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a window of time and what happened in it, on one line of time: errors in open logs, builds, commits, pod events and restarts, and the audit log. A click opens the event in its tool.
-- [ ] Spec first
-- [ ] A registry of sources on `Services`, beside Find Everywhere's `SearchRegistry`
-- [ ] Sources: Logs, Automation, Git, Containers, the audit log
-- [ ] The strip and the list, filters by source, and Open Timeline Here from a log record
-- [ ] Test: events in order across time zones; a source that fails is named; a cap says what it left out
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a made-up incident on the bench seen from all five sources; a window with nothing in it
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] A registry of sources on `Services`, beside Find Everywhere's `SearchRegistry`
+- [x] Sources: Logs, Automation, Git, Containers, the audit log
+- [x] The strip and the list, filters by source, and Open Timeline Here from a log record
+- [x] Test: events in order across time zones; a source that fails is named; a cap says what it left out
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a made-up incident on the bench seen from all five sources; a window with nothing in it
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29) on made-up servers (a Jenkins and a Kubernetes stand-in, a log, a repository): Open Timeline Here from a record; errors, builds, commits, pod events and audit records on one line; a server that is not there named with its reason; an event opened at its record; a day without events; idle 0 % of a core, no wait over 1 ms. A commit opens its repository and a build its server, not the commit or the run itself. Not tried: a Docker or Podman engine's events (their formats are tested), a cluster behind a real sign-in. Read for security and speed: nothing signs in until Read Servers is pressed, only the active environment's and shared connections are asked, each read-only; texts are masked by the vault's redactor and log lines by the workspace's rules, seen in the app on a made-up password; nothing found is stored. Four places at once, 30 s each, 2,000 events a place, 5,000 rows; the strip and rows are worked out when an answer or a filter changes, not each frame.
+
+### BUG-0223 · Logs: a jump picks another record while a filter is on
+
+- **State:** Completed · **Spec:** docs/tools/logs.md
+- **Branch:** batch/v0.34.0
+- **Source:** found while building FEAT-0235, 2026-12-29
+- **Scope:** a jump to a line (Problems, Find Everywhere, the timeline) selects the wrong record when a filter leaves others out, and Find Everywhere looks up the id of another record. A record the filter hides opens its tab and says nothing.
+- [x] One meaning for the selection: the record's place in the window
+- [x] A hidden record is said to be hidden
+- [x] Test: a jump behind a filter, seen failing first
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a jump from the timeline to a filtered log
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): with a log filtered to its errors, an event of the timeline opened it at the record it names (the 291st, fifth in the list). The message about a hidden record is the test's. Read for security and speed: an index, nothing else.
+
+### FEAT-0263 · Shell: drag to scroll, and the wheel over sliders and numbers
+
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md, .claude/rules/ui.md
+- **Branch:** batch/v0.34.0
+- **Source:** the owner, 2026-12-29: click and drag to scroll in a scrollable area, up and down and sideways, dropdown lists too if possible; the mouse wheel over a slider or a number field changes it
+- **Scope:** every scroll area, table and dropdown list in every activity, through one plugin; every slider and number field.
+- [x] Spec first
+- [x] Drag to scroll; what takes drags itself keeps them; only the area it began in scrolls
+- [x] The wheel over a value; a page being scrolled leaves values alone
+- [x] Test: both directions, no click, an area left, a dropdown, the wheel's step and range, a page scrolled past a value
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a list, a table, a dropdown, a slider and a number field
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): Home, the log list, the Audit Log's table and the terminal font's dropdown scroll by dragging; nothing is pressed or chosen. **App stays open for the wheel over a slider and a number field:** the driver's pointer leaves the window before the wheel arrives, so only the tests have shown it. A closed dropdown does not turn with the wheel, on purpose. Read for security and speed: a page scrolled past a setting never changes it; the plugin looks at a frame's input events only and asks for no frame of its own but while a value is stepping.
 
 ---
 

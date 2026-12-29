@@ -1007,6 +1007,20 @@ connection refuses it, and each write is in the audit log.
 
 ![A runbook: steps with their results under them](docs/screenshots/scratchpad-runbook.png)
 
+**Scrolling by hand**: press and drag inside any page, list, table or open
+dropdown to scroll it, up and down or sideways, and turn the mouse wheel over
+a slider or a number field to change it.
+
+**Incident Timeline** (Timeline on Home, Ctrl+Alt+Shift+I, or **Open
+Timeline Here** on a log record) puts a window of time on one line: the
+errors in the open logs, builds, commits, pod and container events, and your
+own writes from the audit log. What is on this computer shows at once;
+**Read Servers** asks the active environment's servers. Pick a moment on the
+strip, filter by source or by errors and warnings, and open an event in its
+tool. It is read-only and keeps nothing.
+
+![Incident Timeline: errors, a build, commits and container events of three hours](docs/screenshots/home-timeline.png)
+
 **Compare Environments** (Compare on Home, Ctrl+Alt+Shift+T) puts two
 environments side by side and lists what differs: variables, connections
 and, after Read Servers, the images that run, Redis keys and their types,

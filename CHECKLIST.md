@@ -942,7 +942,9 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Shell: incident timeline (FEAT-0235) | Pending | |
+| Shell: incident timeline (FEAT-0235) | Completed | Checked on stand-in servers; a Docker or Podman engine's events not tried |
+| Logs: a jump picks another record while a filter is on (BUG-0223) | Completed | |
+| Shell: drag to scroll, and the wheel over sliders and numbers (FEAT-0263) | In-Progress | Drag checked in the app; the wheel over a value shown by tests only |
 
 ### v0.35.0 — Quick wins (`batch/v0.35.0`)
 

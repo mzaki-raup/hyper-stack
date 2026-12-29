@@ -2700,7 +2700,7 @@ impl Tool for LogsTool {
                 match found {
                     Some(pos) => {
                         self.scroll_to = Some(pos);
-                        self.selected = Some(pos);
+                        self.selected = self.filtered.get(pos).copied();
                         // Following would scroll straight back to the
                         // newest line and undo the jump.
                         self.state.follow = false;
@@ -2708,7 +2708,10 @@ impl Tool for LogsTool {
                     }
                     // The record has been filtered out or has aged out of
                     // the window; saying so beats silently doing nothing.
-                    None => false,
+                    None => {
+                        cx.toast(ToastLevel::Info, cx.services.t("logs-not-listed"));
+                        false
+                    }
                 }
             }
             OpenRequest::Text { mime, body } if mime == SPEC_MIME => {
@@ -2770,10 +2773,10 @@ impl Tool for LogsTool {
             c("logs.save_investigation", "Logs: Save Investigation…"),
             c("logs.highlights", "Logs: Highlight Rules…"),
             c("logs.find_everywhere", "Logs: Find Everywhere"),
+            c("logs.timeline", "Logs: Open Timeline Here"),
             c("logs.clear_chips", "Logs: Clear Filters"),
             c("logs.load_older", "Logs: Load Older"),
             c("logs.open_kibana", "Logs: Open in Kibana"),
-            c("logs.timeline", "Logs: Open Timeline Here"),
             c("logs.toggle_folders", "Logs: Toggle Folder Column"),
             c("logs.refresh_folders", "Logs: Refresh Folders"),
         ]
@@ -2801,9 +2804,6 @@ impl Tool for LogsTool {
                 }
                 true
             }
-            "logs.highlights" => {
-                self.highlights_open = true;
-                true
             "logs.timeline" => {
                 let at = self
                     .selected
@@ -2814,6 +2814,9 @@ impl Tool for LogsTool {
                 }
                 true
             }
+            "logs.highlights" => {
+                self.highlights_open = true;
+                true
             }
             "logs.merge" => {
                 self.sync_lists();
@@ -4551,8 +4554,7 @@ impl LogsTool {
     /// for: a field named like a correlation id, or a selected run of
     /// text that looks like one.
     fn id_token(&self) -> Option<String> {
-        let pos = self.selected?;
-        let i = *self.filtered.get(pos)?;
+        let i = self.selected?;
         let sh = self.shared.lock();
         let r = sh.records.get(i)?;
         // A named field first: it says what it is, so no guessing.
@@ -5942,8 +5944,6 @@ impl LogsTool {
             {
                 self.toggle_bookmark();
             }
-            if let Some(c) = PATH_LINE.captures(&rec.raw)
-                && ui
             if let Some(at) = rec.ts
                 && ui
                     .small_button(format!(
@@ -5956,6 +5956,8 @@ impl LogsTool {
             {
                 cx.actions.push(timeline_at(at));
             }
+            if let Some(c) = PATH_LINE.captures(&rec.raw)
+                && ui
                     .small_button(format!("{} {}", ph::FILE_TEXT, s.t("logs-open-in-editor")))
                     .tip(c.get(0).map(|m| m.as_str().to_string()).unwrap_or_default())
                     .clicked()

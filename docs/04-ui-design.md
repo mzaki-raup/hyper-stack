@@ -1930,3 +1930,68 @@ Every read is made read-only, whatever the connection allows.
 **How a tool answers:** it registers a `hs_core::compare::Comparer` on
 `Services`, as it does a `Searcher`. The shell asks by connection kind and
 knows no tool's store or driver.
+
+## Addendum (2026-12-29): incident timeline (FEAT-0235)
+
+**Timeline** beside Compare on Home, and **Incident Timeline** in the palette,
+open a page in the Home tab: a window of time and what happened in it.
+
+- **The window** is 15 minutes to 7 days long and ends now, or lies around a
+  moment typed as a date and a time (local). **Open Timeline Here** on a log
+  record, and in the palette, opens it around that record's time.
+- **The sources**, each a lane of its own colour:
+
+  | Source | Events | A click opens |
+  |---|---|---|
+  | Log Errors | ERROR and FATAL records of the open Logs tabs, by their own time | the record in its tab |
+  | Builds | runs that started in the window, of the 40 jobs that ran last | the server in Automation |
+  | Commits | commits of every branch of the repositories saved in Git, by when they were committed | the repository in Git |
+  | Containers | a cluster's events, once each at their last time with their count; an engine's start, die, oom and restart | the cluster or host |
+  | Audit Log | the writes this app sent or refused in this workspace | Settings → Audit Log |
+
+- **What is on this machine is read at once** (logs, commits, the audit log).
+  Servers wait for **Read Servers**, since each read is a sign-in, as with
+  Check Now; only those of the active environment and the shared ones are
+  asked. Another window is another question: they wait again. Reading is a
+  job that can be stopped, four places at a time and 30 seconds each.
+- **The strip** has a lane for each source: a tick is a slice of time with
+  something in it, taller with more, in the colour of the worst (yellow for
+  a warning, red for an error). Its tooltip counts; a click lists only that
+  slice, another click lists all.
+- **The list** is in order of time, narrowed by source, by *Only Errors and
+  Warnings* and by a filter. The chosen event shows its text whole below,
+  with **Open in Its Tool**; a double-click and the menu do the same.
+- A place that does not answer is a line with its reason, first in the list.
+  A place keeps its newest 2,000 events and the list draws the last 5,000;
+  the line under it says what was left out.
+
+What it cannot show: a log line without a time, a log that is not open, and
+what a server has forgotten (a cluster keeps its events for an hour unless it
+is told otherwise, an engine its last few hundred).
+
+**Guards:** every read is read-only. A text goes through the vault's
+redactor, and a log line through the workspace's masking rules too, before it
+is cut and shown. Nothing found is written down.
+
+**How a tool answers:** it registers a `hs_core::timeline::Source` on
+`Services`, as it does a `Searcher`: a list of places, each with a read of its
+own and whether it signs in. The shell knows no tool's store or driver.
+
+## Addendum (2026-12-29): drag to scroll, and the wheel over a value (FEAT-0263)
+
+- **Drag to scroll.** Pressing and dragging in anything that scrolls - a
+  page, a list, a table, a dropdown's list - moves its content with the
+  hand, in both directions where it scrolls both ways. Nothing is pressed
+  when the button is let go. A drag that leaves the area goes on scrolling
+  that area and no other.
+- **What keeps its own drag:** text that can be selected, a terminal, the
+  code editor, a canvas, sliders and number fields, scroll bars, the edge
+  of a column, a row that can be moved, cells picked by dragging.
+- **The wheel over a slider or a number field** changes the value by its own
+  step, up for more, within its range; the page stays. Ctrl and the wheel
+  still zoom.
+- **Scrolling a page never changes a setting:** a value that comes under the
+  pointer while the wheel scrolls is passed over until the pointer moves to
+  it and the wheel has rested.
+- **A dropdown does not turn with the wheel** while it is closed: choosing an
+  environment or a server by accident costs more than a click.

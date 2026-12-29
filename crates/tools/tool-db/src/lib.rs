@@ -10,6 +10,7 @@
 //! WHERE, DROP/TRUNCATE and admin statements ask first, and on a protected
 //! environment ask for the object's name to be typed.
 
+pub mod chart;
 pub mod compare;
 pub mod complete;
 pub mod ddlgen;
@@ -574,6 +575,8 @@ pub struct DbTool {
     active_result: usize,
     grids: Vec<GridState>,
     seen_run: u64,
+    /// The results shown as a chart, by their place (FEAT-0240).
+    charts: std::collections::HashMap<usize, chart::ResultChart>,
     popup: Option<Popup>,
     dialog: Option<Dialog>,
     history: Arc<history::History>,
@@ -858,6 +861,7 @@ impl DbTool {
             active_result: 0,
             grids: Vec::new(),
             seen_run: 0,
+            charts: Default::default(),
             popup: None,
             dialog: None,
             history: Arc::new(history::History::new(services.paths.history_db())),
@@ -1943,6 +1947,7 @@ impl DbTool {
             self.seen_run = run_id;
             self.active_result = 0;
             self.grids.clear();
+            self.charts.clear();
             self.edits.clear();
             self.not_editable.clear();
             self.plans.retain(|(run, _), _| *run == run_id);
@@ -2215,6 +2220,12 @@ impl DbTool {
             shown = order.len();
             total = r.rows.len();
             ui.allocate_ui(egui::vec2(ui.available_width(), grid_h), |ui| {
+                if let Some(chart) = self.charts.get_mut(&i).filter(|c| c.on) {
+                    ui.set_min_height(grid_h);
+                    let (filter, sort) = (&state.filter, state.sort);
+                    chart.show(ui, s, theme, &r.columns, &r.rows, &order, filter, sort);
+                    return;
+                }
                 let resp = grid::show(
                     ui,
                     egui::Id::new(("db-grid", self.seen_run, i)),
@@ -2301,6 +2312,9 @@ impl DbTool {
                         }
                     }
                 });
+                let text = format!("{} {}", ph::CHART_BAR, s.t("db-chart"));
+                form::toggle_button(ui, &mut self.charts.entry(i).or_default().on, &text)
+                    .tip(s.t("db-chart-tip"));
                 ui.separator();
                 // The filter gives up its width before anything else,
                 // down to a box still worth typing in.
@@ -6682,6 +6696,11 @@ impl DbTool {
             c("db.new_schema", "Database: New Schema", None),
             c("db.new_database", "Database: New Database", None),
             c("db.explain_analyze", "Database: Explain Analyze", None),
+            c(
+                "db.chart",
+                "Database: Show the Result as a Chart",
+                Some("db.chart"),
+            ),
             c("db.export_xlsx", "Database: Export Result as Excel", None),
             c("db.cancel", "Database: Cancel", None),
             c("db.commit", "Database: Commit", Some("db.commit")),
@@ -6729,6 +6748,10 @@ impl DbTool {
             "db.run_script" | "run.alt" => self.run(RunMode::Script, s),
             "db.explain" => self.run(RunMode::Explain, s),
             "db.explain_analyze" => self.run(RunMode::ExplainAnalyze, s),
+            "db.chart" => {
+                let chart = self.charts.entry(self.active_result).or_default();
+                chart.on = !chart.on;
+            }
             "db.export_xlsx" => {
                 let i = self.active_result;
                 if i < self.shared.lock().results.len() {

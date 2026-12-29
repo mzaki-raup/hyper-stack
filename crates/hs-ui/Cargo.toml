@@ -18,6 +18,7 @@ futures-util = { workspace = true }
 hs-core = { workspace = true }
 egui = { workspace = true }
 egui_extras = { workspace = true }
+egui_plot = { workspace = true }
 egui-phosphor = { workspace = true }
 ttf-parser = { workspace = true }
 skrifa = { workspace = true }

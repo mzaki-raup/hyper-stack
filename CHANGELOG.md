@@ -16,6 +16,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Added: compare an API response with the previous one or a saved example
   (FEAT-0238).
 - Added: copy an API request as Java, JavaScript, Python or Go (FEAT-0239).
+- Added: chart a Database result as bars or lines (FEAT-0240).
 
 ## 0.195.0 — 2026-12-29
 

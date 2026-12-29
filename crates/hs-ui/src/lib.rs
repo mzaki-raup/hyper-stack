@@ -2,6 +2,7 @@
 
 pub mod ai_assistant;
 pub mod badge;
+pub mod chart;
 pub mod dashboard;
 pub mod datefield;
 pub mod dialog;

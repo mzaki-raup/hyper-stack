@@ -284,6 +284,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("api.compare_response", "Ctrl+Alt+Shift+U"),
     ("nosql.compare", "Ctrl+Alt+Shift+F8"),
     ("redis.watch", "Ctrl+Alt+Shift+Z"),
+    ("db.chart", "Ctrl+Alt+Shift+F11"),
     ("db.run_script", "Ctrl+Shift+Enter"),
     ("db.explain", "Ctrl+Shift+Q"),
     ("db.refresh_schema", "Ctrl+Shift+R"),

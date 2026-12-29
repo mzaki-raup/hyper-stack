@@ -229,6 +229,10 @@ disabled with the reason, never hidden). The trait's questions:
 
 ### 4.4 Charts
 
+> Since 2026-12-29 the planner and the drawing are `hs_ui::chart`, shared
+> with Database (FEAT-0240). `chart.rs` hands them a card's settings.
+
+
 Drawn with `egui_plot` (ADR-034) in the theme's colours; the series
 colours follow the card's `series_settings` colour where set, else the
 shared palette of eight. Hover shows the point's values as Metabase's

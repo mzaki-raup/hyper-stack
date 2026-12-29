@@ -133,7 +133,10 @@ trait LogSource: Send {
   second; backward paging reads blocks lazily.
 - **Window**: the UI keeps a bounded window of parsed `Record`s (default
   200 k) around the viewport; older records are dropped and re-parsed on
-  demand from the index.
+  demand from the index. Records are cut from the front in blocks and lines
+  read in blocks of 1,000, the window's lock let go between them; what has
+  been looked at (alerts, problem reports) is a mark counted from the first
+  record ever read, so it goes on once the window is full (BUG-0213).
 - **Follow**: new bytes are parsed incrementally; when the user is scrolled to
   the bottom the view sticks; otherwise a "▲ N new lines" badge appears and
   clicking it jumps down. Pause stops rendering but keeps reading.

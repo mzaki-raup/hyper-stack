@@ -79,7 +79,7 @@ enum Right {
 #[derive(Default)]
 pub struct RepoPane {
     root: Option<PathBuf>,
-    status: Option<Status>,
+    status: Option<Arc<Status>>,
     /// A merge, rebase or cherry-pick that git has paused on.
     op_state: Option<hs_git::OperationState>,
     op_state_slot: Slot<Option<hs_git::OperationState>>,
@@ -116,7 +116,7 @@ pub struct RepoPane {
     /// the next one.
     output: Option<String>,
     right: Right,
-    diff: Option<FileDiff>,
+    diff: Option<Arc<FileDiff>>,
     /// (path, Some(side) for a work diff / None for a commit's, result).
     diff_slot: Slot<(String, Option<Side>, Result<FileDiff, String>)>,
     message: String,
@@ -591,7 +591,7 @@ impl RepoPane {
                     {
                         self.right = Right::Nothing;
                     }
-                    self.status = Some(st);
+                    self.status = Some(Arc::new(st));
                     self.status_error = None;
                 }
                 Err(e) => self.status_error = Some(e),
@@ -616,7 +616,7 @@ impl RepoPane {
             };
             if wanted {
                 match d {
-                    Ok(d) => self.diff = Some(d),
+                    Ok(d) => self.diff = Some(Arc::new(d)),
                     Err(e) => cx.toast(ToastLevel::Error, e),
                 }
             }
@@ -1566,18 +1566,12 @@ impl RepoPane {
         };
         let filter = self.filter.to_lowercase();
         let shown = |f: &FileStatus| filter.is_empty() || f.path.to_lowercase().contains(&filter);
-        let unstaged: Vec<FileStatus> = st
+        let unstaged: Vec<&FileStatus> = st
             .files
             .iter()
             .filter(|f| (f.unstaged() || f.kind != Kind::Changed) && shown(f))
-            .cloned()
             .collect();
-        let staged: Vec<FileStatus> = st
-            .files
-            .iter()
-            .filter(|f| f.staged() && shown(f))
-            .cloned()
-            .collect();
+        let staged: Vec<&FileStatus> = st.files.iter().filter(|f| f.staged() && shown(f)).collect();
         let busy = self.busy.is_some();
 
         // The commit box takes the bottom; the lists share what is left.
@@ -1637,7 +1631,8 @@ impl RepoPane {
                         ui.label(egui::RichText::new(s.t("git-clean")).color(theme.text_muted));
                     });
                 }
-                for f in &unstaged {
+                hs_ui::table::visible_rows(ui, FILE_ROW, unstaged.len(), |ui, i| {
+                    let f = unstaged[i];
                     let side = if f.kind == Kind::Untracked {
                         Side::Untracked
                     } else {
@@ -1656,7 +1651,7 @@ impl RepoPane {
                         RowAction::History => file_history = Some(f.path.clone()),
                         RowAction::Unstage | RowAction::None => {}
                     }
-                }
+                });
                 ui.add_space(8.0);
                 // Staged
                 list_header(ui, theme, &s.t("git-staged"), staged.len(), |ui| {
@@ -1679,7 +1674,8 @@ impl RepoPane {
                         );
                     });
                 }
-                for f in &staged {
+                hs_ui::table::visible_rows(ui, FILE_ROW, staged.len(), |ui, i| {
+                    let f = staged[i];
                     let is_sel = selected.as_ref() == Some(&(f.path.clone(), Side::Staged));
                     let act = file_row(ui, theme, f, is_sel, busy, RowVerbs::Staged, &tips);
                     match act {
@@ -1689,7 +1685,7 @@ impl RepoPane {
                         RowAction::History => file_history = Some(f.path.clone()),
                         _ => {}
                     }
-                }
+                });
             });
         ui.separator();
         self.commit_box(ui, theme, cx, &st, staged.len());
@@ -1980,6 +1976,9 @@ struct RowTips {
     material: bool,
 }
 
+/// How tall a file of the two lists is.
+const FILE_ROW: f32 = 26.0;
+
 /// One file in a list: its status letter, its path, and the verbs for
 /// its side in a fixed column (owner's rule on aligned row actions).
 /// Right-click offers Blame and File History.
@@ -1993,9 +1992,8 @@ fn file_row(
     tips: &RowTips,
 ) -> RowAction {
     let mut action = RowAction::None;
-    let height = 26.0;
     let (rect, resp) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), height),
+        egui::vec2(ui.available_width(), FILE_ROW),
         egui::Sense::click(),
     );
     let fill = if selected {

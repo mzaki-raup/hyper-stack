@@ -242,6 +242,68 @@ fn result_columns(values: &[serde_json::Value], order: &[String]) -> Vec<String>
     columns
 }
 
+/// What the views draw of one page of results, made when a view first
+/// needs it and kept while the page is the same one (BUG-0218).
+struct Built {
+    /// The page. Holding it is what makes a change of it a new one.
+    docs: Arc<Vec<Document>>,
+    order: Vec<String>,
+    table: Option<(Vec<String>, Vec<Vec<String>>)>,
+    /// The documents' JSON by line, and the longest line's length.
+    json: Option<(Vec<String>, usize)>,
+}
+
+impl Built {
+    fn keep<'a>(
+        kept: &'a mut Option<Built>,
+        docs: &Arc<Vec<Document>>,
+        order: &[String],
+    ) -> &'a mut Built {
+        if !kept
+            .as_ref()
+            .is_some_and(|b| Arc::ptr_eq(&b.docs, docs) && b.order == order)
+        {
+            *kept = None;
+        }
+        kept.get_or_insert_with(|| Built {
+            docs: docs.clone(),
+            order: order.to_vec(),
+            table: None,
+            json: None,
+        })
+    }
+
+    fn table(&mut self) -> &(Vec<String>, Vec<Vec<String>>) {
+        self.table.get_or_insert_with(|| {
+            let values: Vec<serde_json::Value> = self.docs.iter().map(|d| d.json.clone()).collect();
+            let columns = result_columns(&values, &self.order);
+            let rows = flatten::rows(&values, &columns)
+                .into_iter()
+                .map(|r| {
+                    r.into_iter()
+                        .map(|c| if c.missing { String::new() } else { c.text })
+                        .collect()
+                })
+                .collect();
+            (columns, rows)
+        })
+    }
+
+    fn json(&mut self) -> &(Vec<String>, usize) {
+        self.json.get_or_insert_with(|| {
+            let mut lines: Vec<String> = Vec::new();
+            for d in self.docs.iter() {
+                if let Some(last) = lines.last_mut() {
+                    last.push(',');
+                }
+                lines.extend(flatten::pretty(&d.json).lines().map(str::to_string));
+            }
+            let widest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+            (lines, widest)
+        })
+    }
+}
+
 /// The column a flattened path belongs to: `c_udt.length_cm` is `c_udt`.
 fn top_level(path: &str) -> &str {
     path.split('.').next().unwrap_or(path)
@@ -471,6 +533,7 @@ pub struct NoSqlTool {
     inserting: bool,
     popup: Option<Popup>,
     seen_run: u64,
+    built: Option<Built>,
     /// Cancels the read in flight; dropped with the tab, which cancels it
     /// too.
     cancel: Option<runner::Cancel>,
@@ -567,6 +630,7 @@ impl NoSqlTool {
             inserting: false,
             popup: None,
             seen_run: 0,
+            built: None,
             cancel: None,
             pages: vec![None],
             page_no: 1,
@@ -2937,7 +3001,10 @@ impl NoSqlTool {
                 }),
             );
         }
-        let values: Vec<serde_json::Value> = docs.iter().map(|d| d.json.clone()).collect();
+        // The store's own column order (Cassandra: the key first); an empty
+        // page still shows its header.
+        let order = summary.as_ref().map(|s| &s.columns[..]).unwrap_or(&[]);
+        let built = Built::keep(&mut self.built, &docs, order);
         // A Cassandra page with no rows keeps its header and says so under it.
         let empty_hint = cql.then(|| s.t("nosql-cql-empty-table"));
         egui::ScrollArea::both()
@@ -2945,14 +3012,9 @@ impl NoSqlTool {
             .auto_shrink([false, false])
             .show(ui, |ui| match self.state.view {
                 View::Table => {
-                    // The store's own column order (Cassandra: the key
-                    // first), and its key columns marked; an empty page
-                    // still shows its header.
-                    let (order, keys) = summary
-                        .as_ref()
-                        .map(|s| (s.columns.clone(), s.keys.clone()))
-                        .unwrap_or_default();
-                    let columns = result_columns(&values, &order);
+                    // The key columns are marked.
+                    let keys = summary.as_ref().map(|s| &s.keys[..]).unwrap_or(&[]);
+                    let (columns, rows) = built.table();
                     let specs: Vec<ColumnSpec> = columns
                         .iter()
                         .map(|c| {
@@ -2964,18 +3026,10 @@ impl NoSqlTool {
                             ColumnSpec::new(title, 160.0)
                         })
                         .collect();
-                    let rows: Vec<Vec<String>> = flatten::rows(&values, &columns)
-                        .into_iter()
-                        .map(|r| {
-                            r.into_iter()
-                                .map(|c| if c.missing { String::new() } else { c.text })
-                                .collect()
-                        })
-                        .collect();
                     let table = DataTable {
                         theme,
                         columns: &specs,
-                        rows: &rows,
+                        rows,
                         row_height: hs_ui::table::ROW_HEIGHT,
                         show_filter: false,
                         copy_row_label: &s.t("nosql-copy-row"),
@@ -3025,17 +3079,18 @@ impl NoSqlTool {
                     }
                 }
                 View::Json => {
-                    let mut text = docs
-                        .iter()
-                        .map(|d| flatten::pretty(&d.json))
-                        .collect::<Vec<_>>()
-                        .join(",\n");
-                    ui.add(
-                        egui::TextEdit::multiline(&mut text)
-                            .code_editor()
-                            .interactive(false)
-                            .desired_width(f32::INFINITY),
-                    );
+                    let (lines, widest) = built.json();
+                    let font = egui::TextStyle::Monospace.resolve(ui.style());
+                    let (row, wide) =
+                        ui.fonts_mut(|f| (f.row_height(&font), f.glyph_width(&font, '0')));
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.set_min_width(*widest as f32 * wide);
+                    hs_ui::table::visible_rows(ui, row, lines.len(), |ui, i| {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&lines[i]).font(font.clone()))
+                                .extend(),
+                        );
+                    });
                 }
             });
     }
@@ -4417,6 +4472,25 @@ fn json_editor(ui: &mut egui::Ui, text: &mut String, height: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0218: a page's rows and text are made once, and again when a
+    /// document of it was saved.
+    #[test]
+    fn a_page_is_laid_out_once() {
+        let doc = |n: i64| Document::new(serde_json::json!({ "n": n }), n.to_string(), None);
+        let mut docs = Arc::new(vec![doc(1), doc(2)]);
+        let mut kept = None;
+        let first = Built::keep(&mut kept, &docs, &[]).table().1.as_ptr();
+        let again = Built::keep(&mut kept, &docs, &[]);
+        assert_eq!(again.table().1.as_ptr(), first);
+        let (lines, widest) = again.json();
+        assert_eq!(lines.join("\n"), "{\n  \"n\": 1\n},\n{\n  \"n\": 2\n}");
+        assert_eq!(*widest, 8);
+        Arc::make_mut(&mut docs)[0] = doc(9);
+        let after = Built::keep(&mut kept, &docs, &[]);
+        assert_eq!(after.table().1[0], ["9"]);
+        assert!(after.json().0[1].ends_with('9'));
+    }
 
     /// A click anywhere in the editor's column puts the keyboard in it,
     /// far below the document's last line too (BUG-0151).

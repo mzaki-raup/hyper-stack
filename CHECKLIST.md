@@ -910,21 +910,21 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Service clients: an API key follows a redirect to another host (BUG-0210) | In-Progress | |
 | Analytics: Superset SQL Lab checks only the first word (BUG-0211) | In-Progress | |
 | Small gaps found by the review (BUG-0212) | In-Progress | |
-| Shell: the notifications panel hides all but one entry (BUG-0222) | In-Progress | |
+| Shell: the notifications panel hides all but one entry (BUG-0222) | Completed | |
 | Git: a repository's own filter commands run without a question (BUG-0221) | Pending | Not in this batch: needs a trust question |
 
 ### v0.31.2 — Speed review (`batch/v0.31.2`)
 
 | Item | State | Notes |
 |---|---|---|
-| Logs: a full window freezes the app and stops alerting (BUG-0213) | Pending | |
-| Editor: a busy language server holds the window (BUG-0214) | Pending | |
-| Redis: Pub/Sub and a scan go on after their tab closes (BUG-0215) | Pending | |
-| Redis: the key tree draws every row on every frame (BUG-0216) | Pending | |
-| Browser: the window may redraw without pause in the background (BUG-0217) | Pending | |
-| NoSQL: results are copied and formatted on every frame (BUG-0218) | Pending | |
-| Git and shared tree: every line and file is drawn (BUG-0219) | Pending | |
-| Editor: rename, long lines and debugger output (BUG-0220) | Pending | |
+| Logs: a full window freezes the app and stops alerting (BUG-0213) | Completed | |
+| Editor: a busy language server holds the window (BUG-0214) | Completed | |
+| Redis: Pub/Sub and a scan go on after their tab closes (BUG-0215) | Completed | |
+| Redis: the key tree draws every row on every frame (BUG-0216) | Completed | |
+| Browser: the window may redraw without pause in the background (BUG-0217) | Completed | |
+| NoSQL: results are copied and formatted on every frame (BUG-0218) | Completed | |
+| Git and shared tree: every line and file is drawn (BUG-0219) | Completed | |
+| Editor: rename, long lines and debugger output (BUG-0220) | In-Progress | |
 
 ### v0.32.0 — Shell: compare environments (`batch/v0.32.0`)
 

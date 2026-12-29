@@ -1009,3 +1009,9 @@ Open in Kibana where the profile names a Kibana URL (FEAT-0170,
 2026-12-04; elk.md §7). The dashboard's card for an Elasticsearch
 profile shows the cluster's health, asked once per showing and on
 Refresh Health (FEAT-0171, 2026-12-04; elk.md §8).
+
+## Addendum (2026-12-29): large results (BUG-0218)
+
+The documents of a run are shared, not copied, and what the Table, Tree and
+JSON views show of them is worked out once for each run. The JSON view and
+the CQL console draw only the lines on screen.

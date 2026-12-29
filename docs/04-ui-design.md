@@ -1879,3 +1879,9 @@ no card.
 - Presentation mode masks the names and what the servers said.
 - **Check Environment Health** in the palette (Ctrl+Alt+Shift+L) goes to
   Home and asks.
+
+## Addendum (2026-12-29): long lists of plain rows (BUG-0219)
+
+A list of rows of one height that is no table draws only the rows on screen:
+`hs_ui::table::visible_rows` where the list has the scroll area to itself,
+and `hs_ui::tree` leaves out what is off screen by itself.

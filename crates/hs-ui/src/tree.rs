@@ -224,41 +224,44 @@ fn show_node(
     }
     let selected = state.selected.as_deref() == Some(node.id.as_str());
     let expanded = state.expanded.contains(&node.id);
-    let x0 = paint_row_start(
-        ui,
-        theme,
-        rect,
-        depth,
-        (!node.leaf).then_some(expanded),
-        selected,
-        r.hovered(),
-    );
-    let glyph_colour = node.icon_tint.unwrap_or(theme.text_muted);
-    paint_row_icon(ui, x0, rect.center().y, &node.icon, glyph_colour);
-    let label_rect = ui.painter().text(
-        egui::pos2(x0 + LABEL_X, rect.center().y),
-        Align2::LEFT_CENTER,
-        &node.label,
-        egui::FontId::proportional(LABEL_FONT),
-        node.tint.unwrap_or(theme.text),
-    );
     let mut r = r;
-    if let Some(b) = node.badge.as_ref().filter(|b| !b.is_empty()) {
-        // Drawn only where it fits beside the label; otherwise on hover.
-        let galley = ui.painter().layout_no_wrap(
-            b.clone(),
-            egui::FontId::proportional(11.0),
-            node.tint.unwrap_or(theme.text_muted),
+    // A row off screen keeps its room and nothing more (BUG-0219).
+    if ui.is_rect_visible(rect) {
+        let x0 = paint_row_start(
+            ui,
+            theme,
+            rect,
+            depth,
+            (!node.leaf).then_some(expanded),
+            selected,
+            r.hovered(),
         );
-        let left = rect.right() - 6.0 - galley.size().x;
-        if left > label_rect.right() + 8.0 {
-            ui.painter().galley(
-                egui::pos2(left, rect.center().y - galley.size().y / 2.0),
-                galley,
+        let glyph_colour = node.icon_tint.unwrap_or(theme.text_muted);
+        paint_row_icon(ui, x0, rect.center().y, &node.icon, glyph_colour);
+        let label_rect = ui.painter().text(
+            egui::pos2(x0 + LABEL_X, rect.center().y),
+            Align2::LEFT_CENTER,
+            &node.label,
+            egui::FontId::proportional(LABEL_FONT),
+            node.tint.unwrap_or(theme.text),
+        );
+        if let Some(b) = node.badge.as_ref().filter(|b| !b.is_empty()) {
+            // Drawn only where it fits beside the label; otherwise on hover.
+            let galley = ui.painter().layout_no_wrap(
+                b.clone(),
+                egui::FontId::proportional(11.0),
                 node.tint.unwrap_or(theme.text_muted),
             );
-        } else {
-            r = r.tip(b);
+            let left = rect.right() - 6.0 - galley.size().x;
+            if left > label_rect.right() + 8.0 {
+                ui.painter().galley(
+                    egui::pos2(left, rect.center().y - galley.size().y / 2.0),
+                    galley,
+                    node.tint.unwrap_or(theme.text_muted),
+                );
+            } else {
+                r = r.tip(b);
+            }
         }
     }
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &node.label));

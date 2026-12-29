@@ -23,5 +23,6 @@ pub mod shape;
 pub mod source;
 pub mod ui;
 pub mod views;
+pub mod window;
 
 pub use ui::{DESCRIPTOR, GOTO_MIME, LogsFactory, LogsTool, SPEC_MIME, State};

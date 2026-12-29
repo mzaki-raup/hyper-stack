@@ -171,6 +171,10 @@ and enables them again the moment the field gives the keyboard up
 once, because the web view only has to win one message to take the
 keyboard back.
 
+The host takes the focus back only while HyperStack is the window in front.
+Behind another program it is without the focus too, and asking for it drew
+frame after frame for as long as the cursor was in any field (BUG-0217).
+
 One consequence worth knowing: while the address bar is focused the page is
 not clickable, so the first click on the page is the one that returns the
 keyboard to it and the second reaches the page. That is the same two-step

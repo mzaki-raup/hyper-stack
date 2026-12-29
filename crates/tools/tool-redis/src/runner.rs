@@ -202,6 +202,11 @@ pub struct Shared {
     pub tree: KeyTree,
     /// The scan is still walking the keyspace.
     pub scanning: bool,
+    /// The scan stopped at [`MAX_KEYS`]; there are more.
+    pub capped: bool,
+    /// The tab is gone, or connected again: whatever still runs for it ends
+    /// (BUG-0215).
+    pub closed: bool,
     /// Keys seen by the scan so far, including those a filter hid.
     pub scanned: u64,
     pub open_key: Option<KeyInfo>,
@@ -257,6 +262,10 @@ impl Shared {
     }
 }
 
+/// How many keys the tree holds before a scan stops: a filter finds the
+/// rest, and a keyspace of millions does not fill this machine's memory.
+pub const MAX_KEYS: usize = 200_000;
+
 /// Set while a scan should keep going; cleared to stop it.
 pub type ScanFlag = Arc<AtomicBool>;
 
@@ -296,6 +305,11 @@ pub fn spawn(
         shared.lock().keyspace = keyspace;
         waker.request_repaint();
         while let Some(cmd) = rx.recv().await {
+            // What was asked for before the tab closed is still in the
+            // queue.
+            if shared.lock().closed {
+                return;
+            }
             if refused(&cmd, &shared, &audit) {
                 waker.request_repaint();
                 continue;
@@ -435,12 +449,13 @@ async fn serve(
                 let mut sh = shared.lock();
                 sh.tree.clear();
                 sh.scanned = 0;
+                sh.capped = false;
                 sh.scanning = true;
             }
             flag.store(true, Ordering::Relaxed);
             let mut cursor = 0u64;
             loop {
-                if !flag.load(Ordering::Relaxed) {
+                if !flag.load(Ordering::Relaxed) || shared.lock().closed {
                     break;
                 }
                 let page = match session.scan(cursor, &pattern, SCAN_COUNT).await {
@@ -458,6 +473,10 @@ async fn serve(
                         sh.tree.insert(k, types.get(i).cloned());
                     }
                     sh.scanned += page.keys.len() as u64;
+                    if sh.tree.len() >= MAX_KEYS && cursor != 0 {
+                        sh.capped = true;
+                        break;
+                    }
                 }
                 waker.request_repaint();
                 if cursor == 0 {
@@ -867,7 +886,11 @@ async fn big_keys(
     let mut cursor = 0u64;
     let mut failed: Option<Error> = None;
     loop {
-        if shared.lock().bigkeys_stop {
+        let stop = {
+            let sh = shared.lock();
+            sh.bigkeys_stop || sh.closed
+        };
+        if stop {
             break;
         }
         let page = match session.scan(cursor, pattern, SCAN_COUNT).await {
@@ -1001,6 +1024,10 @@ async fn subscribe(
     let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
     {
         let mut sh = shared.lock();
+        // The tab closed while this was connecting.
+        if sh.closed {
+            return;
+        }
         sh.pubsub_stop = Some(stop_tx);
         sh.pubsub_on = true;
     }

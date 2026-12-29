@@ -4193,6 +4193,7 @@ redis-scan = Scan
 redis-stop = Stop
 redis-scanning = Scanning… { $n } keys so far
 redis-key-count = { $n } keys
+redis-scan-capped = The first { $n } keys. Filter to find the others.
 redis-no-keys = No keys matched. Change the filter and scan again.
 redis-no-key-open = Pick a key in the list to see what is in it.
 redis-tab-keys = Keys

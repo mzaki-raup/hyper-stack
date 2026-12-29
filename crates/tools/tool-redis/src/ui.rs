@@ -146,6 +146,9 @@ pub struct RedisTool {
     fields: RedisFields,
     /// Expanded group paths in the key tree.
     open_groups: std::collections::HashSet<String>,
+    /// The tree's rows, and the tree they were made from; `None` after a
+    /// group was opened or closed (BUG-0216).
+    tree_rows: Option<(u64, Arc<Vec<keytree::Row>>)>,
     /// The string editor's buffer, and whether it differs from the server.
     editor: String,
     editing: bool,
@@ -168,6 +171,12 @@ pub struct RedisTool {
     show_keys: bool,
 }
 
+impl Drop for RedisTool {
+    fn drop(&mut self) {
+        self.let_go();
+    }
+}
+
 impl RedisTool {
     fn new(state: State) -> RedisTool {
         RedisTool {
@@ -188,6 +197,7 @@ impl RedisTool {
             env_name: String::new(),
             fields: RedisFields::default(),
             open_groups: Default::default(),
+            tree_rows: None,
             editor: String::new(),
             editing: false,
             popup: None,
@@ -302,14 +312,43 @@ impl RedisTool {
         self.shared.lock().read_only = self.read_only();
     }
 
+    /// End what runs for this tab: its session, a scan, the big-key finder
+    /// and a subscription. Each holds `shared`, so none ends by itself
+    /// (BUG-0215).
+    fn let_go(&mut self) {
+        self.cmd = None;
+        if let Some(f) = self.scan_flag.take() {
+            f.store(false, Ordering::Relaxed);
+        }
+        let mut sh = self.shared.lock();
+        sh.closed = true;
+        sh.pubsub_stop = None;
+    }
+
+    /// The tree's rows, made again only when the tree or its open groups
+    /// have changed.
+    fn tree_rows(&mut self) -> Arc<Vec<keytree::Row>> {
+        let sh = self.shared.lock();
+        let version = sh.tree.version();
+        if let Some((at, rows)) = &self.tree_rows
+            && *at == version
+        {
+            return rows.clone();
+        }
+        let rows = Arc::new(sh.tree.rows(&|p| self.open_groups.contains(p)));
+        self.tree_rows = Some((version, rows.clone()));
+        rows
+    }
+
     fn connect(&mut self, s: &Services) {
-        self.cmd = None; // closes the old session
+        self.let_go();
         self.shared = Arc::new(Mutex::new(Shared::default()));
         self.conn_error = None;
         self.waiting_for_vault = false;
         self.popup = None;
         self.allow_ask.cancel();
         self.open_groups.clear();
+        self.tree_rows = None;
         let Some(id) = self.state.conn_id.clone() else {
             return;
         };
@@ -1306,7 +1345,11 @@ impl RedisTool {
                 }
             });
         });
-        let count_text = if scanning {
+        let capped = self.shared.lock().capped;
+        let count_text = if capped {
+            s.i18n
+                .t_args("redis-scan-capped", &[("n", &found.to_string())])
+        } else if scanning {
             s.i18n
                 .t_args("redis-scanning", &[("n", &found.to_string())])
         } else {
@@ -1338,28 +1381,24 @@ impl RedisTool {
             return;
         }
         // The tree itself.
-        let rows = {
-            let sh = self.shared.lock();
-            sh.tree.rows(&|p| self.open_groups.contains(p))
-        };
+        let rows = self.tree_rows();
+        // The row is the name button's height before it opens, so the
+        // caret, picture, name and badge share one middle line; set inside
+        // the row, the 16 px picture was centred on a shorter row and sat
+        // high (owner, 2026-11-07).
+        let row_h =
+            ui.text_style_height(&egui::TextStyle::Body) + 2.0 * ui.spacing().button_padding.y;
         let selected = self.state.open_key.clone();
         let mut to_open: Option<String> = None;
         let mut toggle: Option<String> = None;
         let mut popup: Option<Popup> = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for row in &rows {
+            .show_rows(ui, row_h, rows.len(), |ui, range| {
+                for row in rows.get(range).unwrap_or_default() {
                     // One step per level, from the column's own left edge.
                     let indent = 14.0 * row.depth as f32;
                     let is_selected = !row.is_group && selected.as_deref() == Some(&row.path);
-                    // The row is the name button's height before it opens,
-                    // so the caret, picture, name and badge share one middle
-                    // line; set inside the row, the 16 px picture was
-                    // centred on a shorter row and sat high (owner,
-                    // 2026-11-07).
-                    let row_h = ui.text_style_height(&egui::TextStyle::Body)
-                        + 2.0 * ui.spacing().button_padding.y;
                     let saved_h = ui.spacing().interact_size.y;
                     ui.spacing_mut().interact_size.y = row_h;
                     ui.horizontal(|ui| {
@@ -1512,10 +1551,11 @@ impl RedisTool {
                     form::hint(ui, &theme, &s.t("redis-no-keys"));
                 }
             });
-        if let Some(p) = toggle
-            && !self.open_groups.remove(&p)
-        {
-            self.open_groups.insert(p);
+        if let Some(p) = toggle {
+            self.tree_rows = None;
+            if !self.open_groups.remove(&p) {
+                self.open_groups.insert(p);
+            }
         }
         if let Some(k) = to_open {
             self.open_key(&k);
@@ -2609,6 +2649,41 @@ impl RedisTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0215: closing a tab ends its scan and its subscription, which
+    /// hold the tab's state themselves.
+    #[test]
+    fn closing_a_tab_ends_what_runs_for_it() {
+        let mut t = RedisTool::new(State::default());
+        let flag: ScanFlag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        t.scan_flag = Some(flag.clone());
+        let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
+        t.shared.lock().pubsub_stop = Some(stop);
+        let shared = t.shared.clone();
+        drop(t);
+        assert!(!flag.load(Ordering::Relaxed));
+        assert!(shared.lock().closed);
+        assert!(
+            matches!(
+                stopped.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+            ),
+            "the subscriber is told"
+        );
+    }
+
+    /// BUG-0216: the rows of a tree that has not changed are the same ones.
+    #[test]
+    fn the_tree_is_walked_once_until_it_changes() {
+        let mut t = RedisTool::new(State::default());
+        t.shared.lock().tree = keytree::KeyTree::new(":");
+        t.shared.lock().tree.insert("a:b", None);
+        let first = t.tree_rows();
+        assert!(Arc::ptr_eq(&first, &t.tree_rows()));
+        t.shared.lock().tree.insert("c", None);
+        let second = t.tree_rows();
+        assert_eq!((first.len(), second.len()), (1, 2));
+    }
 
     /// CR-0111: the toolbar's unlock asks first. The click allows
     /// nothing; Allow Writes on the question does; Cancel does not; and

@@ -29,6 +29,7 @@ pub struct KeyTree {
     delimiter: String,
     root: Node,
     len: usize,
+    version: u64,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -46,6 +47,7 @@ impl KeyTree {
             delimiter: delimiter.to_string(),
             root: Node::default(),
             len: 0,
+            version: 0,
         }
     }
 
@@ -62,13 +64,20 @@ impl KeyTree {
         self.len == 0
     }
 
+    /// Changes with every change of the tree, so its rows can be kept.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
     pub fn clear(&mut self) {
+        self.version += 1;
         self.root = Node::default();
         self.len = 0;
     }
 
     /// Add one key. Adding the same key twice counts once.
     pub fn insert(&mut self, key: &str, kind: Option<KeyType>) {
+        self.version += 1;
         let segments = self.split(key);
         let mut node = &mut self.root;
         let mut fresh = true;
@@ -182,6 +191,7 @@ impl KeyTree {
 
     /// Record the type of a key the scan already found.
     pub fn set_kind(&mut self, key: &str, kind: KeyType) {
+        self.version += 1;
         let segments = self.split(key);
         let mut node = &mut self.root;
         for seg in segments {
@@ -197,6 +207,7 @@ impl KeyTree {
 
     /// Drop one key, after a delete.
     pub fn remove(&mut self, key: &str) {
+        self.version += 1;
         if !self.contains(key) {
             return;
         }

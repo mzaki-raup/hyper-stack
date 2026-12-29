@@ -57,7 +57,11 @@ server (Dragonfly, Garnet) on a best-effort basis.
 
 - `SCAN cursor MATCH pattern COUNT 500` on a background job; results stream
   into the tree; a cancel button stops long scans. Cluster mode scans each
-  master node.
+  master node. A scan stops at 200,000 keys and says so over the tree: a
+  filter finds the others. Closing the tab ends its scan, its big-key
+  search and its subscriptions (BUG-0215).
+- The tree's rows are worked out when the keys, their types or the open
+  groups change, and only those on screen are drawn (BUG-0216).
 - Grouping is purely client-side on the delimiter; a group node shows the count
   of children discovered so far and a ≈ sign when the scan is incomplete.
 - Flat list mode toggles grouping off. Sorting: name, type, TTL, size (size

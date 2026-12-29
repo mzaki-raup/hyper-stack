@@ -54,6 +54,7 @@ pub mod presentation;
 pub mod problems;
 pub mod projects;
 pub mod prompts;
+pub mod runbook;
 pub mod runtime;
 pub mod search;
 pub mod secrets;

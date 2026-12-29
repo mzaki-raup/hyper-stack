@@ -35,6 +35,8 @@ mod launcher;
 mod logs_tests;
 #[cfg(test)]
 mod nosql_tests;
+#[cfg(test)]
+mod runbook_tests;
 mod saved;
 #[cfg(test)]
 mod saved_tests;

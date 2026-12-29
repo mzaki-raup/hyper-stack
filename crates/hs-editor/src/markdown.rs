@@ -165,6 +165,61 @@ pub fn parse_doc(text: &str, style: &MarkdownStyle) -> MarkdownDoc {
     }
 }
 
+/// A fenced block at the top level of a note: where it stands in the
+/// text, its info string and its code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fence {
+    pub range: std::ops::Range<usize>,
+    pub info: String,
+    pub code: String,
+}
+
+/// The fenced blocks of `text`, in order. One inside a list or a quote is
+/// part of that and is not given.
+pub fn fences(text: &str) -> Vec<Fence> {
+    let (mut out, mut open) = (Vec::new(), None::<Fence>);
+    let mut depth = 0usize;
+    for (ev, range) in Parser::new_ext(text, options()).into_offset_iter() {
+        match ev {
+            Event::Start(tag) => {
+                if depth == 0
+                    && let Tag::CodeBlock(CodeBlockKind::Fenced(info)) = &tag
+                {
+                    open = Some(Fence {
+                        range,
+                        info: info.to_string(),
+                        code: String::new(),
+                    });
+                }
+                depth += 1;
+            }
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    out.extend(open.take());
+                }
+            }
+            Event::Text(t) => {
+                if let Some(f) = &mut open {
+                    f.code.push_str(&t);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A document that is one block of code, as it is written.
+pub fn code_doc(lang: &str, code: &str) -> MarkdownDoc {
+    MarkdownDoc {
+        blocks: vec![Block::Code {
+            lang: lang.to_string(),
+            text: code.to_string(),
+        }],
+    }
+}
+
 /// Draw a document [`parse_doc`] parsed.
 pub fn render_doc(ui: &mut egui::Ui, doc: &MarkdownDoc, style: &MarkdownStyle) -> MarkdownResponse {
     let mut clicked: Option<String> = None;
@@ -503,6 +558,11 @@ fn json_pretty(text: &str) -> Option<String> {
     hs_core::fmt::pretty_json(t)
 }
 
+/// What the preview reads beyond plain Markdown.
+fn options() -> Options {
+    Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
+}
+
 fn parse(text: &str, style: &MarkdownStyle, _width: f32) -> Vec<Block> {
     // A note or file that is itself JSON previews as a laid-out json block,
     // not as one run of minified text.
@@ -512,10 +572,7 @@ fn parse(text: &str, style: &MarkdownStyle, _width: f32) -> Vec<Block> {
             text: pretty,
         }];
     }
-    let mut opts = Options::empty();
-    opts.insert(Options::ENABLE_TABLES);
-    opts.insert(Options::ENABLE_STRIKETHROUGH);
-    opts.insert(Options::ENABLE_TASKLISTS);
+    let opts = options();
     let parser = Parser::new_ext(text, opts);
     let mut blocks = Vec::new();
     let mut job = Rich::default();
@@ -777,6 +834,25 @@ pub fn to_html(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     /// BUG-0212: a file's own markup never runs in the printed page.
+    #[test]
+    fn fences_are_the_blocks_of_the_top_level() {
+        let md = "a\n\n```sql run on=\"x\"\nselect 1;\n\nselect 2\n```\n\n- b\n\n  ```sql run\n  no\n  ```\n\n> ```sql run\n> no\n> ```\n\n    ```sql run\n\n~~~sh run\nls\n~~~\n";
+        let f = fences(md);
+        let got: Vec<_> = f
+            .iter()
+            .map(|f| (f.info.as_str(), f.code.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("sql run on=\"x\"", "select 1;\n\nselect 2\n"),
+                ("sh run", "ls\n")
+            ]
+        );
+        assert!(md[f[0].range.clone()].starts_with("```sql"));
+        assert!(md[f[0].range.clone()].trim_end().ends_with("```"));
+    }
+
     #[test]
     fn a_printed_file_brings_no_script_of_its_own() {
         let page = super::to_html(

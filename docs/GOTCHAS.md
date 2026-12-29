@@ -1157,6 +1157,15 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Logs and subprocesses
 
+- **A remote command without an exit status did not succeed (FEAT-0234,
+  2026-12-29).** `hs-ssh`'s exec started its status at 0, so a program ended
+  by a signal, or cut off with the connection, came back as `0`. A killed
+  one says `ExitSignal` and a lost one says nothing: both are 255 now, as
+  `ssh` itself has it. The same exec went on for a caller that had gone, so
+  Stop only hid the work: it now waits on the receiver being dropped too and
+  closes the channel. A test server that knows `killed` and `sleep`
+  (`hs_ssh::testserver`) holds both.
+
 - **A command line typed into PowerShell is not one for `cmd` (BUG-0195,
   2026-12-28).** `mvnw.cmd x` in the folder that holds it is "not
   recognized" without `.\`; `"C:\a b\mvn" x` is a parse error without

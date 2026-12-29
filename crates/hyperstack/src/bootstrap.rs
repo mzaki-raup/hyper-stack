@@ -83,6 +83,7 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
         problems: hs_core::problems::Problems::new(),
         search: hs_core::search::SearchRegistry::new(),
         compare: Default::default(),
+        runbook: Default::default(),
         paths,
         settings: Arc::new(RwLock::new(settings)),
         runtime,
@@ -131,6 +132,14 @@ pub fn services(paths: DataDir, waker: Arc<dyn UiWaker>, kdf: KdfParams) -> Resu
     services
         .compare
         .register(Arc::new(tool_queue::compare::Destinations));
+    services.runbook.register(Arc::new(tool_db::runbook::Sql));
+    services
+        .runbook
+        .register(Arc::new(tool_ssh::runbook::Shell));
+    services.runbook.register(Arc::new(tool_api::runbook::Http));
+    services
+        .runbook
+        .register(Arc::new(tool_containers::runbook::Restart));
     Ok(Boot {
         services,
         registry,

@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use russh::server::{Auth, Msg, Session};
 use russh::{Channel, ChannelId};
@@ -125,6 +126,8 @@ type SharedFs = Arc<Mutex<Fs>>;
 /// The listening server; keep it alive for as long as clients should connect.
 pub struct TestServer {
     pub port: u16,
+    /// `sleep` commands that nobody has ended yet.
+    pub sleeping: Arc<AtomicUsize>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -143,13 +146,21 @@ impl TestServer {
             ..Default::default()
         });
         let fs: SharedFs = Arc::new(Mutex::new(Fs::seeded()));
-        let mut server = ServerFactory { fs };
+        let sleeping = Arc::new(AtomicUsize::new(0));
+        let mut server = ServerFactory {
+            fs,
+            sleeping: sleeping.clone(),
+        };
         let task = tokio::spawn(async move {
             use russh::server::Server as _;
             let running = server.run_on_socket(config, &listener);
             let _ = running.await;
         });
-        Self { port, task }
+        Self {
+            port,
+            sleeping,
+            task,
+        }
     }
 
     pub fn stop(self) {
@@ -169,6 +180,7 @@ pub fn host_key() -> russh::keys::PrivateKey {
 #[derive(Clone)]
 struct ServerFactory {
     fs: SharedFs,
+    sleeping: Arc<AtomicUsize>,
 }
 
 impl russh::server::Server for ServerFactory {
@@ -176,6 +188,8 @@ impl russh::server::Server for ServerFactory {
     fn new_client(&mut self, _: Option<std::net::SocketAddr>) -> Self::Handler {
         ClientSession {
             fs: self.fs.clone(),
+            sleeping: self.sleeping.clone(),
+            sleeps: HashSet::new(),
             channels: HashMap::new(),
             sftp_channels: HashSet::new(),
             cwd: HOME.into(),
@@ -186,6 +200,8 @@ impl russh::server::Server for ServerFactory {
 
 struct ClientSession {
     fs: SharedFs,
+    sleeping: Arc<AtomicUsize>,
+    sleeps: HashSet<ChannelId>,
     channels: HashMap<ChannelId, Channel<Msg>>,
     /// Channels handed to the SFTP subsystem or a `direct-tcpip` stream:
     /// russh still calls `data` for them, so the shell handler must ignore
@@ -252,6 +268,46 @@ impl russh::server::Handler for ClientSession {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         session.channel_success(channel)?;
+        Ok(())
+    }
+
+    /// `sleep` never ends by itself, `killed` ends as a signal ends a
+    /// program, `false` fails; anything else is echoed.
+    async fn exec_request(
+        &mut self,
+        channel: ChannelId,
+        data: &[u8],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        session.channel_success(channel)?;
+        let line = String::from_utf8_lossy(data).trim().to_string();
+        match line.as_str() {
+            "sleep" => {
+                self.sleeps.insert(channel);
+                self.sleeping.fetch_add(1, Ordering::SeqCst);
+                return Ok(());
+            }
+            "killed" => {
+                session.exit_signal_request(channel, russh::Sig::KILL, false, "", "")?;
+            }
+            _ => {
+                session.data(channel, format!("ran {line}\n").into_bytes())?;
+                session.exit_status_request(channel, u32::from(line == "false"))?;
+            }
+        }
+        session.eof(channel)?;
+        session.close(channel)?;
+        Ok(())
+    }
+
+    async fn channel_close(
+        &mut self,
+        channel: ChannelId,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if self.sleeps.remove(&channel) {
+            self.sleeping.fetch_sub(1, Ordering::SeqCst);
+        }
         Ok(())
     }
 

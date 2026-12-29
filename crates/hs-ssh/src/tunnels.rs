@@ -381,7 +381,7 @@ impl Tunnels for TunnelManager {
         command: &str,
         input: Option<secrecy::SecretString>,
     ) -> oneshot::Receiver<ExecResult> {
-        let (tx, rx) = oneshot::channel();
+        let (mut tx, rx) = oneshot::channel();
         let inner = self.inner.clone();
         let (ssh_id, command) = (ssh_id.to_string(), command.to_string());
         self.inner.runtime.handle().spawn(async move {
@@ -396,6 +396,12 @@ impl Tunnels for TunnelManager {
                 let (mut out, mut err) = (Vec::new(), Vec::new());
                 let mut status = 0;
                 while let Some(chunk) = stream.next().await {
+                    if out.len() + err.len() > EXEC_MAX {
+                        return Err(TunnelError::Other(format!(
+                            "more than {} MB of output",
+                            EXEC_MAX >> 20
+                        )));
+                    }
                     match chunk {
                         ExecChunk::Stdout(b) => out.extend(b),
                         ExecChunk::Stderr(b) => err.extend(b),
@@ -410,14 +416,18 @@ impl Tunnels for TunnelManager {
             };
             // A command that never ends (a host that stops answering) must
             // not hold its caller's worker for ever.
-            let answer = tokio::time::timeout(EXEC_TIMEOUT, answer)
-                .await
-                .unwrap_or_else(|_| {
-                    Err(TunnelError::Other(format!(
-                        "no answer within {} seconds",
-                        EXEC_TIMEOUT.as_secs()
-                    )))
-                });
+            let answer = tokio::time::timeout(EXEC_TIMEOUT, answer);
+            // Nobody waits for it any more: the channel closes with it.
+            let answer = tokio::select! {
+                a = answer => a,
+                () = tx.closed() => return,
+            };
+            let answer = answer.unwrap_or_else(|_| {
+                Err(TunnelError::Other(format!(
+                    "no answer within {} seconds",
+                    EXEC_TIMEOUT.as_secs()
+                )))
+            });
             let _ = tx.send(answer);
         });
         rx
@@ -426,3 +436,6 @@ impl Tunnels for TunnelManager {
 
 /// How long [`Tunnels::exec`] waits for a command to finish.
 const EXEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The most output [`Tunnels::exec`] holds in memory.
+const EXEC_MAX: usize = 64 << 20;

@@ -1337,3 +1337,9 @@ picture; the two SSH hosts are `example.com` names, never connected.
 `batch/v0.31.0` on a scratch `--data-dir`, quantised with
 `magick -colors 256 -depth 8`. The servers that answer are stand-ins on the
 loopback address; the hosts are `example.com` names, never connected.
+
+## 2026-12-29: runbooks (FEAT-0234)
+
+`scratchpad-runbook.png`, from the debug build of `batch/v0.33.0` on a
+scratch `--data-dir`, quantised with `magick -colors 256 -depth 8`. The
+note, its SQLite file and the API behind it are made up.

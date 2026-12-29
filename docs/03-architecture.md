@@ -384,6 +384,7 @@ colour, group }`.
 | `Shortcuts` | keymap, conflict detection, per-tool scopes | TOML |
 | `Update` | current `VersionInfo`, scheduled/manual check, candidate release, download Job, verification, install/revert state machine, `update/state.toml` | `reqwest`, `minisign-verify`, `sha2`, `semver` |
 | `Tunnels` | SSH port-forward manager used by DB and API tools transparently; trait in `hs-core::tunnels`, implemented by `hs_ssh::tunnels::TunnelManager` (local forwards) | `russh` |
+| `Runbook` | who runs a step of a note: each tool registers a `hs_core::runbook::Runner` for its own languages at start-up, so Scratchpad depends on no tool (docs/tools/scratchpad.md §7) | in-memory |
 | `Transfers` | shared transfer queue for SFTP, S3 and local copies (resume, verify, conflict rules) | tokio tasks |
 
 All services are `Arc<…>` with interior `RwLock`/`Mutex` or are actor tasks with

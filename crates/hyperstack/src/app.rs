@@ -373,6 +373,8 @@ pub struct HyperStackApp {
     /// frame start, because a toast may only be pushed from the UI
     /// thread (ADR-013).
     background_said: std::sync::Arc<parking_lot::Mutex<Vec<(ToastLevel, String)>>>,
+    /// Which ends of work are told while another window is in front.
+    away: crate::away::Away,
     /// The native file dialog the shell asked for and what it was for;
     /// the answer is taken at the start of a frame (BUG-0098).
     file_ask: hs_core::file_dialog::FileAsk<ShellAsk>,
@@ -594,6 +596,7 @@ impl HyperStackApp {
             saved_reading: None,
             toasts: Toasts::default(),
             background_said: Default::default(),
+            away: Default::default(),
             file_ask: Default::default(),
             file_work: Vec::new(),
             copies: Vec::new(),
@@ -1700,6 +1703,10 @@ impl HyperStackApp {
             "app.presentation" => self.toggle_presentation(),
             "app.audit" => self.open_settings(Some(settings_ui::Page::Audit)),
             "home.show" => self.select_group("home"),
+            "home.health" => {
+                self.select_group("home");
+                self.home.lock().check_health = true;
+            }
             "tts.stop" => self.tts.stop(),
             "snip.tab" => self.request_snip(Snip::Tab),
             "snip.window" => self.request_snip(Snip::Window),
@@ -2134,6 +2141,7 @@ impl HyperStackApp {
                         "cmd-presentation",
                         hs_ui::icons::ph::PRESENTATION,
                     ),
+                    ("home.health", "cmd-health", hs_ui::icons::ph::HEARTBEAT),
                     (
                         "app.audit",
                         "cmd-audit",
@@ -4266,6 +4274,53 @@ impl HyperStackApp {
         self.pending_actions.extend(actions);
     }
 
+    /// Long work that ended while another window was in front: the taskbar
+    /// asks for attention, and the notifications say what it was
+    /// (FEAT-0231).
+    fn tell_finished(&mut self, ctx: &egui::Context) {
+        let here = ctx.input(|i| i.focused);
+        if here {
+            self.toasts.back();
+        }
+        let ended = self.services.jobs.take_finished();
+        let rule = {
+            let g = &self.services.settings.read().general;
+            crate::away::Rule {
+                on: g.notify_done,
+                after: Duration::from_secs(u64::from(g.notify_done_after)),
+            }
+        };
+        let mut told = false;
+        for f in self.away.worth_telling(ended, here, rule) {
+            let (level, text) = crate::away::words(&self.services.i18n, &f);
+            let opens = hs_ui::toast::Opens {
+                tool: f.tool,
+                tab: f.tab,
+            };
+            self.toasts.push_away(level, text, opens);
+            told = true;
+        }
+        if told {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
+        }
+    }
+
+    /// Bring the tab a notification came from to the front, or its activity
+    /// when the tab is gone or was never known.
+    fn open_notified(&mut self, opens: &hs_ui::toast::Opens) {
+        let tab = opens
+            .tab
+            .and_then(|id| self.tabs.tabs.iter().find(|t| t.id == id))
+            .map(|t| (t.id, t.factory_id.clone()));
+        match tab {
+            Some((id, factory)) => self.focus_and_open(id, &factory, None),
+            None if self.factory_index(&opens.tool).is_some() => self.select_group(&opens.tool),
+            None => {}
+        }
+    }
+
     /// Turn presentation mode on or off (docs/06-security.md §7).
     fn toggle_presentation(&mut self) {
         let on = !presentation::on();
@@ -5122,6 +5177,7 @@ impl HyperStackApp {
         let mut close = false;
         let mut clear = false;
         let mut remove: Option<usize> = None;
+        let mut open: Option<hs_ui::toast::Opens> = None;
         let just_opened = std::mem::take(&mut self.notifications_opened_this_frame);
         let response = egui::Area::new(egui::Id::new("hs-notifications"))
             .order(egui::Order::Foreground)
@@ -5200,49 +5256,70 @@ impl HyperStackApp {
                                             ui.colored_label(colour, icon);
                                             ui.vertical(|ui| {
                                                 let text = hs_core::presentation::shown(&item.text);
-                                                ui.add(egui::Label::new(text).wrap());
+                                                // Text that can be selected takes
+                                                // the click from its row.
+                                                let label = egui::Label::new(text).wrap();
+                                                ui.add(match item.opens {
+                                                    Some(_) => label.selectable(false),
+                                                    None => label,
+                                                });
                                                 let elapsed =
                                                     item.at.elapsed().as_secs().to_string();
                                                 let relative = self.services.i18n.t_args(
                                                     "notifications-seconds-ago",
                                                     &[("n", &elapsed)],
                                                 );
-                                                ui.label(
+                                                let relative = egui::Label::new(
                                                     egui::RichText::new(relative)
                                                         .small()
                                                         .color(theme.text_muted),
                                                 );
+                                                ui.add(match item.opens {
+                                                    Some(_) => relative.selectable(false),
+                                                    None => relative,
+                                                });
                                             });
                                         });
                                         // Remove one, or Clear All behind its
                                         // confirmation, from a right-click
                                         // (CR-0067).
-                                        row.response.interact(egui::Sense::click()).context_menu(
-                                            |ui| {
-                                                if ui
-                                                    .button(format!(
-                                                        "{} {}",
-                                                        hs_ui::icons::ph::TRASH,
-                                                        self.services.t("remove")
-                                                    ))
-                                                    .clicked()
-                                                {
-                                                    remove = Some(count - 1 - k);
-                                                    ui.close();
+                                        let row = row.response.interact(egui::Sense::click());
+                                        let row = match &item.opens {
+                                            Some(o) => {
+                                                let row = row
+                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                    .tip(self.services.t("notifications-open"));
+                                                if row.clicked() {
+                                                    open = Some(o.clone());
                                                 }
-                                                if ui
-                                                    .button(format!(
-                                                        "{} {}",
-                                                        hs_ui::icons::ph::BROOM,
-                                                        self.services.t("notifications-clear")
-                                                    ))
-                                                    .clicked()
-                                                {
-                                                    clear = true;
-                                                    ui.close();
-                                                }
-                                            },
-                                        );
+                                                row
+                                            }
+                                            None => row,
+                                        };
+                                        row.context_menu(|ui| {
+                                            if ui
+                                                .button(format!(
+                                                    "{} {}",
+                                                    hs_ui::icons::ph::TRASH,
+                                                    self.services.t("remove")
+                                                ))
+                                                .clicked()
+                                            {
+                                                remove = Some(count - 1 - k);
+                                                ui.close();
+                                            }
+                                            if ui
+                                                .button(format!(
+                                                    "{} {}",
+                                                    hs_ui::icons::ph::BROOM,
+                                                    self.services.t("notifications-clear")
+                                                ))
+                                                .clicked()
+                                            {
+                                                clear = true;
+                                                ui.close();
+                                            }
+                                        });
                                         ui.separator();
                                     }
                                 });
@@ -5259,6 +5336,10 @@ impl HyperStackApp {
         }
         if clear {
             self.confirm_clear_notifications = true;
+        }
+        if let Some(o) = open {
+            self.open_notified(&o);
+            close = true;
         }
         if close {
             self.notifications_open = false;
@@ -5294,6 +5375,11 @@ impl eframe::App for HyperStackApp {
             raw_input.hovered_files.clear();
             raw_input.dropped_files.clear();
         }
+    }
+
+    /// Runs for a hidden window too, which `ui` does not.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tell_finished(ctx);
     }
 
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {

@@ -990,6 +990,18 @@ columns and panels are left out of the picture.
 |---|---|
 | ![A maximized Editor tab](docs/screenshots/shell-maximized-tab.png) | ![Snip Work Pane: the tab in front alone](docs/screenshots/shell-snip-work-pane.png) |
 
+**Environment Health** on Home shows which connections of the active
+environment are up, slow or down, with the time each took. Check Now
+(Ctrl+Alt+Shift+L) signs in to each once; Repeat asks again every 1, 5 or
+15 minutes while Home is open, and leaves out what failed, so a wrong
+password never locks an account. A click opens the connection.
+
+**Notify When Long Work Is Done** (Settings → General): when a query, an
+export or another job of ten seconds or more ends while you are in another
+window, the taskbar button flashes and the bell lists what ended and how it
+went; a click there opens it. A terminal or SSH tab that rings its bell does
+the same.
+
 **Presentation mode** (Ctrl+Alt+Shift+P) is for sharing the window: host
 names, user names and IP addresses in the tabs, headers, lists, cards,
 palette, toasts and status bar read as `host-1` and `user-1`, the same one

@@ -33,14 +33,23 @@ pub struct Listener {
     events: Arc<Mutex<Vec<TermEvent>>>,
     pty_writes: Arc<Mutex<Vec<Vec<u8>>>>,
     waker: Arc<dyn Fn() + Send + Sync>,
+    on_bell: Arc<Mutex<Option<BellHook>>>,
 }
+
+/// See [`Session::on_bell`].
+pub type BellHook = Box<dyn Fn() + Send + Sync>;
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         match event {
             Event::Title(t) => self.events.lock().push(TermEvent::Title(t)),
             Event::ResetTitle => self.events.lock().push(TermEvent::Title(String::new())),
-            Event::Bell => self.events.lock().push(TermEvent::Bell),
+            Event::Bell => {
+                self.events.lock().push(TermEvent::Bell);
+                if let Some(ring) = &*self.on_bell.lock() {
+                    ring();
+                }
+            }
             Event::Exit => self.events.lock().push(TermEvent::Exit),
             Event::ClipboardStore(_, text) => {
                 self.events.lock().push(TermEvent::ClipboardStore(text))
@@ -127,6 +136,7 @@ impl Session {
             events: Arc::new(Mutex::new(Vec::new())),
             pty_writes: Arc::new(Mutex::new(Vec::new())),
             waker,
+            on_bell: Arc::default(),
         };
         let config = Config {
             scrolling_history: scrollback,
@@ -321,6 +331,17 @@ impl Session {
 
     pub fn kill(&self) {
         self.pty.lock().kill();
+    }
+
+    /// Call `ring` for each bell, from the thread that reads the shell, so a
+    /// bell is heard while the tab is behind another or the window is not
+    /// drawn at all.
+    pub fn on_bell(&self, ring: BellHook) {
+        *self.listener.on_bell.lock() = Some(ring);
+    }
+
+    pub fn has_bell_hook(&self) -> bool {
+        self.listener.on_bell.lock().is_some()
     }
 
     /// Events since the last call; titles are applied to `self.title`.

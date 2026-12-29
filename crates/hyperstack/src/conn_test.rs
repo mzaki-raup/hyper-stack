@@ -15,6 +15,7 @@ use parking_lot::Mutex;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// What the form shows under the buttons. Each variant carries data, not a
 /// sentence — the wording is Fluent's job.
@@ -41,6 +42,20 @@ pub enum Outcome {
     /// No access key to sign with (S3).
     NoKeys,
     UnknownEngine(String),
+}
+
+/// Why nothing was tried, in words; empty for an outcome that is an answer.
+pub fn blocked_words(o: &Outcome, i18n: &hs_core::i18n::I18n) -> String {
+    match o {
+        Outcome::UnknownHostKey(f) => i18n.t_args("conn-test-host-key", &[("fingerprint", f)]),
+        Outcome::NotTestable => i18n.t("conn-test-not-testable"),
+        Outcome::VaultLocked => i18n.t("conn-test-vault-locked"),
+        Outcome::MissingVariables(names) => i18n.t_args("conn-test-missing", &[("names", names)]),
+        Outcome::NoPassword => i18n.t("conn-test-no-password"),
+        Outcome::NoKeys => i18n.t("conn-test-no-keys"),
+        Outcome::UnknownEngine(x) => i18n.t_args("db-unknown-engine", &[("engine", x)]),
+        Outcome::Running | Outcome::Ok(_) | Outcome::Failed(_) => String::new(),
+    }
 }
 
 fn db_error(e: tool_db::profile::ProfileError) -> Outcome {
@@ -295,9 +310,20 @@ type Probe = Pin<Box<dyn Future<Output = Outcome> + Send>>;
 /// substitution and the vault lookup — happens here on the UI thread, which
 /// is cheap; only the connect goes to the runtime.
 pub fn start(s: &Services, profile: &ConnectionProfile) -> Test {
+    start_timed(s, profile).0
+}
+
+/// How long the answer took: zero until it is there, or when nothing was
+/// asked.
+pub type Took = Arc<Mutex<Duration>>;
+
+/// [`start`], with the time the server takes to answer.
+pub fn start_timed(s: &Services, profile: &ConnectionProfile) -> (Test, Took) {
     let slot = Arc::new(Mutex::new(Outcome::Running));
     let realms = Arc::new(Mutex::new(Vec::new()));
     let lists = Arc::new(Mutex::new(ServerLists::default()));
+    let took = Took::default();
+    let timed = took.clone();
     let mut test = Test {
         profile_id: profile.id.clone(),
         slot: slot.clone(),
@@ -309,7 +335,9 @@ pub fn start(s: &Services, profile: &ConnectionProfile) -> Test {
         Ok(fut) => {
             let waker = s.runtime.waker();
             let handle = s.runtime.spawn(async move {
+                let started = Instant::now();
                 let outcome = fut.await;
+                *took.lock() = started.elapsed();
                 *slot.lock() = outcome;
                 waker.request_repaint();
             });
@@ -319,7 +347,7 @@ pub fn start(s: &Services, profile: &ConnectionProfile) -> Test {
         // Nothing to await: a resolution failure is already the answer.
         Err(outcome) => *slot.lock() = outcome,
     }
-    test
+    (test, timed)
 }
 
 fn probe(

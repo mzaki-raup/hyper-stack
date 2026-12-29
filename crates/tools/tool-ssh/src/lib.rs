@@ -3201,6 +3201,16 @@ impl Tool for SshTool {
                     wake,
                 ) {
                     Ok(sess) => {
+                        let jobs = s.jobs.clone();
+                        let (tab, title) = (cx.tab_id, self.conn_name.clone());
+                        sess.on_bell(Box::new(move || {
+                            jobs.report(hs_core::jobs::Finished {
+                                kind: hs_core::jobs::FinishedKind::Bell,
+                                tool: "ssh".into(),
+                                title: title.clone(),
+                                tab: Some(tab),
+                            });
+                        }));
                         if let Some(id) = &self.state.conn_id {
                             broadcast::register(self.serial, id, sess.writer());
                         }

@@ -158,6 +158,789 @@ Change Request : CR-0125
 
 ---
 
+## v0.39.0 — Planned
+
+> Shell comfort. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0260 · Shell: row density
+
+- **State:** Pending · **Spec:** docs/04-ui-design.md, .claude/rules/ui.md
+- **Branch:** batch/v0.39.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** Comfortable or Compact rows in tables, lists and trees.
+- [ ] Spec first
+- [ ] One value in `hs_ui` in place of the row-height constants
+- [ ] Test: both densities in the shared table; cells stay centred
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — the main screens in both at the smallest window
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0261 · Shell: a first-run guide
+
+- **State:** Pending · **Spec:** docs/04-ui-design.md, docs/05-data-model-and-storage.md
+- **Branch:** batch/v0.39.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** one page that offers the importers there are: SSH hosts, database connections, API collections, settings.
+- [ ] Spec first
+- [ ] Shown for an empty workspace, and from the palette; it reads nothing before it is asked to
+- [ ] Test: an importer that finds nothing; not shown twice
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — an empty data folder
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0262 · Shell: undo a delete
+
+- **State:** Pending · **Spec:** docs/04-ui-design.md, docs/05-data-model-and-storage.md
+- **Branch:** batch/v0.39.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a toast with Undo after a saved item is deleted, in place of nothing to go back to.
+- [ ] Spec first
+- [ ] A toast that takes one action; the item held until the toast is gone
+- [ ] What becomes of its secret meanwhile
+- [ ] Test: undo puts the item back in its place; a secret whose item stayed deleted is gone from the vault
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a note, a request and a connection
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+## v0.38.0 — Planned
+
+> Developer tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0253 · Editor: Local History
+
+- **State:** Pending · **Spec:** docs/tools/editor.md
+- **Branch:** batch/v0.38.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** earlier versions of a file without Git, kept on save, compared and restored.
+- [ ] Spec first
+- [ ] Kept under the data folder with a cap by age and size; `.env` and key files left out
+- [ ] Test: a restore is one undo step; the cap; a left-out file is not kept (grep)
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a file changed, compared and restored
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0254 · Editor: run one test
+
+- **State:** Pending · **Spec:** docs/tools/editor.md §18
+- **Branch:** batch/v0.38.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** an icon beside a test, and a tree of what passed and failed.
+- [ ] Spec first
+- [ ] Which languages first: Java and Rust; found from the syntax tree
+- [ ] The result read from the runner's report
+- [ ] Test: tests found in both; a failure leads to its line
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a Maven and a Cargo project
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0255 · Git: bisect
+
+- **State:** Pending · **Spec:** docs/tools/git-activity.md
+- **Branch:** batch/v0.38.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a guided search for the commit that broke something: good, bad, skip, and the answer.
+- [ ] Spec first
+- [ ] Start, mark and stop; a dirty tree is refused; closing the app leaves a bisect that is picked up again
+- [ ] Test: found in a made-up repository; stop goes back to the branch
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — the same in the app
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0256 · Tracker: start work on an issue
+
+- **State:** Pending · **Spec:** docs/tools/tracker.md
+- **Branch:** batch/v0.38.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** from an issue: a branch named after it, its status moved, its project opened.
+- [ ] Spec first
+- [ ] The status moved by the transition the tab already has (`tracker.transition`)
+- [ ] The branch through `Services`, not by a tool depending on Git
+- [ ] Test: the branch name; a refused transition; read-only
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — Redmine or Forgejo issues on the bench
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0257 · Browser: send a captured request to the API client
+
+- **State:** Pending · **Spec:** docs/tools/browser.md
+- **Branch:** batch/v0.38.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a request a page made, opened as an API request. Inspect shows the page's elements only, so capturing comes first.
+- [ ] Spec first
+- [ ] Whether the web view gives the requests on each platform, before anything else
+- [ ] What is kept, and that it is not written to disk
+- [ ] Test: a request with a body and headers becomes the same API request
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a page on the bench
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0258 · Devtools: chains
+
+- **State:** Pending · **Spec:** docs/tools/devtools.md
+- **Branch:** batch/v0.38.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** the output of one tool into the next, saved under a name.
+- [ ] Spec first
+- [ ] Which tools take and give text; a step that fails names itself
+- [ ] Test: Base64 to gzip to JSON; a saved chain
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — the same in the app
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0259 · Graphics: a diagram from Compose or a namespace
+
+- **State:** Pending · **Spec:** docs/tools/graphics.md
+- **Branch:** batch/v0.38.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** an architecture diagram of a Compose file, or of a Kubernetes namespace, to edit after.
+- [ ] Spec first
+- [ ] Compose services, ports, networks and depends_on; workloads, services and ingresses
+- [ ] Passed as an `OpenRequest`: no tool depends on another
+- [ ] Test: a Compose file with networks; a value from its environment is never drawn
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — the bench's own Compose file
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+## v0.37.0 — Planned
+
+> Operations tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0248 · Terminal: commands, their output and their time
+
+- **State:** Pending · **Spec:** docs/tools/terminal.md (OSC 133)
+- **Branch:** batch/v0.37.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** jump between commands, copy the output of one, and see how long it took and its exit code.
+- [ ] Spec first
+- [ ] Shell integration for PowerShell, bash and zsh, off where a prompt cannot take it
+- [ ] Joins Notify When Done (FEAT-0231)
+- [ ] Test: the marks parsed; a shell without them works as before
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — the three shells here
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0249 · SSH: one command on many hosts
+
+- **State:** Pending · **Spec:** docs/tools/ssh-sftp.md
+- **Branch:** batch/v0.37.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a command run on chosen hosts, its results in a table with exit code and output, and the odd ones out marked.
+- [ ] Spec first
+- [ ] A Job per host, a few at a time, with cancel; protected hosts need the same confirmation as a write
+- [ ] Test: grouping of equal outputs; a host that does not answer
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — three containers with SSH
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0250 · Logs: patterns
+
+- **State:** Pending · **Spec:** docs/tools/logs.md
+- **Branch:** batch/v0.37.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** similar errors as one row with a count, first and last seen, and new since a chosen time. Collapse Repeats folds only neighbours, and Compare Windows needs two windows.
+- [ ] Spec first
+- [ ] Built on `shape::key`; a click filters to the pattern
+- [ ] Test: counts; first seen; a large file stays off the UI thread
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a real log with repeated errors
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0251 · Containers: why did it restart
+
+- **State:** Pending · **Spec:** docs/tools/containers.md
+- **Branch:** batch/v0.37.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** one page with the last exit code and reason, the log of the run before, the events and the memory limit.
+- [ ] Spec first
+- [ ] The last state, limits and previous log read from Kubernetes and Docker
+- [ ] Test: out of memory, a failing command and a failing probe
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — the three on a local cluster
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0252 · Automation: compare a failed run with the last good one
+
+- **State:** Pending · **Spec:** docs/tools/automation.md
+- **Branch:** batch/v0.37.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** what differs: commits, parameters, time and the first line of the log that departs.
+- [ ] Spec first
+- [ ] The last good run found per driver; what a driver cannot give is said
+- [ ] Test: the log compare without times and ids; no good run at all
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — Jenkins and Forgejo on the bench
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+## v0.36.0 — Planned
+
+> Data tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0243 · Database: pin a result and compare the next run
+
+- **State:** Pending · **Spec:** docs/tools/database.md
+- **Branch:** batch/v0.36.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a pinned result kept beside later runs, with rows added, removed and changed.
+- [ ] Spec first
+- [ ] Pin on a result; the compare by the key columns, chosen where none is known
+- [ ] Reuses the row compare of `compare.rs`
+- [ ] Test: with and without a key; a changed column list
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a query before and after an update
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0244 · S3: storage map
+
+- **State:** Pending · **Spec:** docs/tools/s3.md
+- **Branch:** batch/v0.36.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** which folders use the space: a size per prefix and a map of areas.
+- [ ] Spec first
+- [ ] A walk as a Job with progress, cancel and a cap that says so
+- [ ] Test: sizes per prefix; a cancelled walk; the cap
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a bucket of nested folders on MinIO
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0245 · Queue: send dead letters back
+
+- **State:** Pending · **Spec:** docs/tools/queue.md
+- **Branch:** batch/v0.36.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** messages of a dead-letter queue sent back to where they came from, with a preview.
+- [ ] Spec first
+- [ ] Which brokers can say where a message came from, and what is done where they cannot
+- [ ] Behind the read-only guard and a typed confirmation; in the audit log
+- [ ] Test: a message is never lost when the publish fails; refused on a protected environment
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — RabbitMQ on the bench, with a failure half-way
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0246 · Identity: why does this user have this role
+
+- **State:** Pending · **Spec:** docs/tools/idm.md
+- **Branch:** batch/v0.36.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** the path that gives a user a role: directly, through a group or through a composite. Effective roles are shown today without the path.
+- [ ] Spec first
+- [ ] The path worked out from groups and composites, read-only
+- [ ] Test: several paths; nested groups; a composite in a composite
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — Keycloak on the bench
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0247 · ETL: which pipelines read or write a table
+
+- **State:** Pending · **Spec:** docs/tools/etl.md
+- **Branch:** batch/v0.36.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** lineage by table across a project.
+- [ ] Spec first
+- [ ] Table names read from each transform's fields, and what cannot be read said so
+- [ ] Test: input, output and SQL transforms; variables in a name
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — the bench's Hop project
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+## v0.35.0 — Planned
+
+> Quick wins. Small and separate items. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0236 · NoSQL: compare two documents
+
+- **State:** Pending · **Spec:** docs/tools/nosql.md
+- **Branch:** batch/v0.35.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** two documents side by side with their differences, from the results list.
+- [ ] Spec first
+- [ ] Pick two rows, or a document and one pasted; fields compared by path, not by line order
+- [ ] Test: added, removed and changed paths; key order is no difference
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — two documents of a MongoDB and a CouchDB database
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0237 · Redis: watch a key
+
+- **State:** Pending · **Spec:** docs/tools/redis.md
+- **Branch:** batch/v0.35.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** the open key's value and TTL read again on a set beat, with what changed highlighted. Today the TTL is read once and counted down.
+- [ ] Spec first
+- [ ] Watch toggle with its beat; it stops when the tab is not in front
+- [ ] Test: changes found per type; no read while off or in the background
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a string, a hash and a list changed from another client
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0238 · API: compare a response
+
+- **State:** Pending · **Spec:** docs/tools/api-client.md §5
+- **Branch:** batch/v0.35.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a response beside the one before it, or beside a saved example. The spec has promised it since the start (§5, "Not yet").
+- [ ] Spec first
+- [ ] The previous response kept in memory per request; the diff by field for JSON, by line otherwise
+- [ ] Test: JSON and text; a header difference; a masked secret stays masked
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a request sent twice, and against a saved example
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0239 · API: copy a request as code
+
+- **State:** Pending · **Spec:** docs/tools/api-client.md
+- **Branch:** batch/v0.35.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** Java, JavaScript, Python and Go beside today's cURL.
+- [ ] Spec first
+- [ ] One generator per language over the same prepared request as `as_curl`
+- [ ] Test: method, headers, query, JSON and form bodies and quoting in each language
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — each copied and run once where its runtime is here
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0240 · Database: chart a result
+
+- **State:** Pending · **Spec:** docs/tools/database.md
+- **Branch:** batch/v0.35.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a bar or line chart of the result in front. The chart code is Analytics' own today and has to move to a shared crate first.
+- [ ] Spec first
+- [ ] The planner and the drawing moved to a shared crate, Analytics unchanged on screen
+- [ ] A Chart view beside the grid: which column is the axis, which are the values
+- [ ] Test: the plan for typical results; nulls; too many rows
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a grouped query and one over dates
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0241 · Email: compare two messages, and a preview by width
+
+- **State:** Pending · **Spec:** docs/tools/email.md
+- **Branch:** batch/v0.35.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** two versions of a mail compared, and the mail at phone and desktop width. The preview is cleaned text today, so the width view needs the web view and is decided in the spec first.
+- [ ] Spec first
+- [ ] Compare by text, headers and links
+- [ ] The width view: whether a mail's HTML may be drawn at all, and with what blocked
+- [ ] Test: the compare; nothing remote is loaded by the preview
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — two mails on Mailpit
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### FEAT-0242 · Scratchpad: link a note to a connection, issue or query
+
+- **State:** Pending · **Spec:** docs/tools/scratchpad.md
+- **Branch:** batch/v0.35.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a note says what it is about, and that thing shows the note.
+- [ ] Spec first
+- [ ] Links in the note's metadata; a Notes row where the linked item is shown
+- [ ] Test: a deleted item leaves the note and drops the link
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a note linked to a connection and opened from it
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+## v0.34.0 — Planned
+
+> Shell: incident timeline. Fourth of the top five. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0235 · Shell: incident timeline
+
+- **State:** Pending · **Spec:** docs/04-ui-design.md, docs/tools/logs.md, docs/03-architecture.md
+- **Branch:** batch/v0.34.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a window of time and what happened in it, on one line of time: errors in open logs, builds, commits, pod events and restarts, and the audit log. A click opens the event in its tool.
+- [ ] Spec first
+- [ ] A registry of sources on `Services`, beside Find Everywhere's `SearchRegistry`
+- [ ] Sources: Logs, Automation, Git, Containers, the audit log
+- [ ] The strip and the list, filters by source, and Open Timeline Here from a log record
+- [ ] Test: events in order across time zones; a source that fails is named; a cap says what it left out
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a made-up incident on the bench seen from all five sources; a window with nothing in it
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+## v0.33.0 — Planned
+
+> Scratchpad: runbooks. Third of the top five. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0234 · Scratchpad: runbooks
+
+- **State:** Pending · **Spec:** docs/tools/scratchpad.md, docs/06-security.md, docs/03-architecture.md
+- **Branch:** batch/v0.33.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a note whose fenced blocks can be run: a SQL statement, an API request, an SSH command, a container restart. Each block names its connection and shows its result under itself, with the time and how it went. Steps run one at a time, by hand.
+- [ ] Spec first
+- [ ] The block's form in Markdown, readable without HyperStack
+- [ ] A runner registry on `Services`; each tool runs its own kind through its own guards and the audit log
+- [ ] A write asks first; a protected environment refuses as in the tool; a note opened from elsewhere never runs by itself
+- [ ] Test: the parser; a write asked for and refused on a protected environment; a run is in the audit log; a result holds no secret (grep)
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — one note with the four kinds of step on the bench; a failing step; a protected environment
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+## v0.32.0 — Planned
+
+> Shell: compare environments. Second of the top five. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0233 · Shell: compare two environments
+
+- **State:** Pending · **Spec:** docs/04-ui-design.md, docs/06-security.md, docs/tools/containers.md, docs/tools/redis.md, docs/tools/queue.md
+- **Branch:** batch/v0.32.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** two environments side by side, only the differences by default: variables, connections, container image versions, Redis keys and queues. The schema compare of Database stays where it is and is linked. Read-only on both sides.
+- [ ] Spec first
+- [ ] A registry on `Services` that a tool answers through (as `Searcher` does), so the shell reads no tool's store
+- [ ] Variables and connection fields; a secret says same, different or missing, never its value
+- [ ] Container images by workload, Redis keys and types by a capped scan, queues or topics and their settings
+- [ ] Test: pairing by kind and name; a secret's value is in no row, export or file (grep); a side that does not answer is an error, not an empty list
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — two environments on the bench with known differences in each section; one server stopped
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+## v0.31.2 — Planned
+
+> Speed: what the review of the existing code found. Filed 2026-12-29, before Compare Environments. Each was checked against the code when it was filed.
+
+### BUG-0213 · Logs: a full window freezes the app and stops alerting
+
+- **State:** Pending · **Spec:** docs/tools/logs.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. Past 200,000 lines each new line moves the whole list under the lock the window needs, and every batch filters all of it again and loses the selected row; a large file opens the same way. Alerts and problem reports remember a count that no longer grows, so new lines never alert again.
+- [ ] Old lines are dropped in blocks, and lines are read before the lock is taken
+- [ ] The filter, the open rows and the selection follow what was dropped
+- [ ] Alerts and reports count from the first line ever read
+- [ ] Test: an alert after the window is full; the selection is kept; a timed push past the window
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: a 64 MB file, and a fast source followed past 200,000 lines
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0214 · Editor: a busy language server holds the window
+
+- **State:** Pending · **Spec:** docs/tools/editor.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. The whole document is written to the server's input on the UI thread; a server that does not read stops the window with no time limit.
+- [ ] One writer thread for each client, keeping only the newest text of a file
+- [ ] Test: a server that never reads does not hold the caller
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: typing in a large file with a stopped server
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0215 · Redis: Pub/Sub and a scan go on after their tab closes
+
+- **State:** Pending · **Spec:** docs/tools/redis.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. Neither is told to stop; the scan keeps every key it finds with no limit.
+- [ ] Closing the tab stops both
+- [ ] A scan stops at a limit and says so
+- [ ] Test: both end when the tab is dropped; the limit
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: close a tab under each and watch the server's client list
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0216 · Redis: the key tree draws every row on every frame
+
+- **State:** Pending · **Spec:** docs/tools/redis.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High from some thousand visible keys.
+- [ ] Rows are kept until the tree or its open groups change, and only those on screen are drawn
+- [ ] Test: the rows are built once for an unchanged tree
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: 50,000 keys on the bench
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0217 · Browser: the window may redraw without pause in the background
+
+- **State:** Pending · **Spec:** docs/tools/browser.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium, to be confirmed in the app: with the cursor in any field and another program in front, `browser_host` asks for a new frame on every frame.
+- [ ] Confirm it, then ask only when a page is shown
+- [ ] Test: the condition
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: CPU of an idle window behind another
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0218 · NoSQL: results are copied and formatted on every frame
+
+- **State:** Pending · **Spec:** docs/tools/nosql.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. Matters at a few hundred documents or some large ones.
+- [ ] Documents are shared, and rows and text are built once for each run
+- [ ] Test: built once for an unchanged run
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: 1,000 documents in each view
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0219 · Git and shared tree: every line and file is drawn
+
+- **State:** Pending · **Spec:** docs/tools/git-activity.md, docs/04-ui-design.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. The Git diff draws all its lines, both changed-file lists all their files, and the shared tree all its open rows.
+- [ ] Only what is on screen is drawn, and the data is shared, not copied
+- [ ] Test: a diff of 50,000 lines lays out only its visible ones
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: a regenerated lock file; an ignored build folder taken out of `.gitignore`
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0220 · Editor: rename, long lines and debugger output
+
+- **State:** Pending · **Spec:** docs/tools/editor.md
+- **Branch:** batch/v0.31.2
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium to low. A rename writes the files that are not open on the UI thread; the longest line is counted again after each edit; a debugged program's output is kept without limit while another tab is in front.
+- [ ] Each of the three
+- [ ] Test: one for each
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: a rename over 50 files; typing in a file of 150,000 lines; a chatty program behind another tab
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+## v0.31.1 — Planned
+
+> Security: what the review of the existing code found. Filed 2026-12-29, before Compare Environments. Each was checked against the code when it was filed.
+
+### BUG-0199 · Database: a write can pass as a read on a read-only connection
+
+- **State:** Pending · **Spec:** docs/tools/database.md, docs/06-security.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. T-SQL needs no `;` between statements, so `SELECT 1 DELETE FROM dbo.orders` is one statement of class Read, and SQL Server has no read-only session behind it. On PostgreSQL and MySQL the session refuses, but `BEGIN READ WRITE`, `SET transaction_read_only`, `set_config(…)`, `PREPARE … AS DELETE` with `EXPLAIN ANALYZE EXECUTE`, and a MySQL `/*! … */` comment (which the server runs) get round it.
+- [ ] SQL Server: a changing verb counts wherever it stands, unquoted
+- [ ] A statement that makes the session writable is a write; so is what PREPARE prepares and what EXPLAIN ANALYZE executes
+- [ ] MySQL and MariaDB: what an executable comment holds is read
+- [ ] Test: each statement above is refused; `MERGE JOIN`, `REPLACE()`, quoted names and strings are still reads
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: a read-only SQL Server, PostgreSQL and MySQL on the bench refuse them, and the audit log has the refusal
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0200 · Git: a saved token is given to any host
+
+- **State:** Pending · **Spec:** docs/tools/git-activity.md, docs/06-security.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. The credential helper of a fetch, pull, push or clone answers for every host, so Fetch (`--all`) hands a GitHub token to any other remote that asks for a sign-in.
+- [ ] The helper is set for the credential's own address only (`credential.<url>.helper`)
+- [ ] Test: `git credential fill` answers for the host and not for another
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: fetch a repository with two HTTP remotes on the bench
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0201 · Git: Discard and Delete treat a file name as a pattern
+
+- **State:** Pending · **Spec:** docs/tools/git-activity.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High, loses work. Discard on `[id].tsx` also throws away the changes in `i.tsx` and `d.tsx`; Delete of an untracked `[cd].tmp` also deletes `c.tmp` and `d.tmp`.
+- [ ] Paths are literal in every git command that takes them
+- [ ] Test: stage, unstage, discard and delete of a bracketed name leave its look-alikes alone
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: Discard on such a file in the Git and Editor panes
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0202 · Git: opening a folder can run a command from its .git/config
+
+- **State:** Pending · **Spec:** docs/06-security.md §1
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. `core.fsmonitor` in a repository received as a zip or from a share is run by the first `git status`. docs/06 says that opening a workspace never runs anything.
+- [ ] `core.fsmonitor` is off for the commands the app runs
+- [ ] Decide what to do about `filter.*` and textconv commands of such a repository; they need a trust question
+- [ ] Test: a repository with such a config is read and its command does not run
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: open one in the Git and Editor activities
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0203 · SFTP and S3: a name from the server can write outside its folder
+
+- **State:** Pending · **Spec:** docs/tools/ssh-sftp.md, docs/tools/s3.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. A file on a Linux host may be named `C:\…` or `..\..\x`, and an S3 key may hold the same; on Windows, copying a folder, Open in Editor and Sync Down then write there.
+- [ ] One check in `hs-core` for a name used as a local path: no separators, drive, `..`, control character, reserved device name, or trailing dot or space
+- [ ] SFTP folder copy and Open in Editor, S3 Open in Editor and Sync Down use it; a refused name is an error the user sees
+- [ ] Test: each kind of bad name; a good one with spaces and other scripts passes
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: a folder with such a file on the bench host
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0204 · S3 and SSH: Read-Only on a connection does nothing
+
+- **State:** Pending · **Spec:** docs/tools/s3.md, docs/tools/ssh-sftp.md, docs/06-security.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. The box is on the form, but both activities ask only the environment. S3 also signs an upload address (presigned PUT) while the tab is locked.
+- [ ] The write guard of both asks the connection first, with no Allow Writes for it
+- [ ] A presigned PUT is a write
+- [ ] Test: every write verb is refused on a read-only connection and recorded
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: upload, delete, rename and a presigned PUT on a read-only S3 and SFTP
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0205 · API: a typed password or token is saved in plain text
+
+- **State:** Pending · **Spec:** docs/tools/api-client.md, docs/05-data-model-and-storage.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** High. What is typed into Auth goes into the collection file (which a team commits), `history.jsonl` and `layout.json`. docs/05 says never in plain text.
+- [ ] Spec first: what Save, Send and closing the tab do with a typed secret, with the vault locked too
+- [ ] A typed secret is moved to the vault and kept as `secret:<ulid>`; drafts and history never hold it
+- [ ] Files saved before are cleaned when they are next saved, and the user is told
+- [ ] Token, key value and session token are masked fields
+- [ ] Test: save, send, close and reopen, then grep the data folder and the collection
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: each auth kind, vault open and locked
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0206 · Database and Containers: a confirmed write does not ask the guard again
+
+- **State:** Pending · **Spec:** docs/06-security.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. If the environment becomes protected while the question is on screen, Run Anyway, Import and the container, cluster and Compose verbs still go through.
+- [ ] The refusal is asked again where the write starts
+- [ ] Test: a protected environment set between the question and the answer refuses
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: both activities
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0207 · API, Devtools and variables: a secret shown, kept or left behind
+
+- **State:** Pending · **Spec:** docs/06-security.md, docs/tools/api-client.md, docs/tools/devtools.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. A failed request shows the whole address with an API key in it; a pasted JWT is saved in `layout.json`; a secret copied from the variable popup stays on the clipboard.
+- [ ] The error is redacted
+- [ ] The JWT is not saved
+- [ ] The popup clears the clipboard as Settings does
+- [ ] Test: one for each, with a grep of the data folder for the JWT
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: each of the three
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0208 · Terminal and SSH: a host can write the clipboard, and a paste can run a command
+
+- **State:** Pending · **Spec:** docs/tools/terminal.md, docs/tools/ssh-sftp.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. OSC 52 is on although the spec says off, and text with the end-of-paste sequence in it leaves bracketed paste, so the shell runs what follows.
+- [ ] OSC 52 is off
+- [ ] Escape characters are taken out of a bracketed paste
+- [ ] Test: the clipboard sequence raises no event; a paste holds one end marker
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: both, in a local shell and over SSH
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0209 · SFTP: a file that claims a huge size ends the app
+
+- **State:** Pending · **Spec:** docs/tools/ssh-sftp.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. The room for a download is reserved from the size the server gives; one that cannot be reserved ends the process, with the unsaved work of every tab. A download is also held whole in memory.
+- [ ] No reservation from the server's number
+- [ ] A download is written as it arrives
+- [ ] Test: a claimed size of 100 TB is read to its real end
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: a sparse file on the bench host; a large download
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0210 · Service clients: an API key follows a redirect to another host
+
+- **State:** Pending · **Spec:** docs/06-security.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. Only `Authorization` and cookies are taken off by the HTTP library; `X-Api-Key`, `PRIVATE-TOKEN`, `X-Redmine-API-Key`, `api-key` and `X-ClickHouse-Key` are sent on.
+- [ ] One redirect rule for the shared client, Qdrant and ClickHouse: stop where scheme, host or port changes, and say so
+- [ ] Test: a server that redirects to another port: the second never sees the key; one on the same host is followed
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: a redirecting address
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0211 · Analytics: Superset SQL Lab checks only the first word
+
+- **State:** Pending · **Spec:** docs/tools/analytics.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Medium. `WITH d AS (DELETE …)` and `EXPLAIN ANALYZE DELETE …` pass as reads.
+- [ ] A changing verb anywhere outside strings and names is refused
+- [ ] Test: both statements, and a read that has such a word in a string
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: SQL Lab, if a Superset is on the bench
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0212 · Small gaps found by the review
+
+- **State:** Pending · **Spec:** docs/06-security.md, docs/tools/nosql.md, docs/tools/redis.md
+- **Branch:** batch/v0.31.1
+- **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
+- **Scope:** Low. A changed SSH host key of another type reads as a first connection; Print of a Markdown preview runs the file's own script; `urldecode` in the API client panics on a cut character; CouchDB database and Qdrant collection names are not encoded; the MongoDB, Qdrant, CouchDB and Redis sessions do not check their own `read_only`; Redis `EVAL` skips the typed confirmation.
+- [ ] Each of the six
+- [ ] Test: one for each
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: the host key question, Print, and `EVAL` on an unlocked protected tab
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
+## v0.31.0 — In-Progress
+
+> Shell: done and healthy. First of the top five. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+
+### FEAT-0231 · Shell: notify when long work is done
+
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md, docs/03-architecture.md
+- **Branch:** batch/v0.31.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** when work that took longer than a set time (10 s by default) ends while the HyperStack window is not in front, the taskbar button asks for attention and the bell has an entry that opens the tab it came from. Counted: every Job, a Database run, and a bell in a terminal or SSH tab. `Event::JobFinished` exists and nothing publishes it.
+- [x] Spec first
+- [x] `Jobs` hands each end over once (`Jobs::take_finished`); the shell decides from the job's time, its outcome and the window's focus
+- [x] A Database run and a terminal or SSH bell reach the same place, from a tab in the background too
+- [x] Settings → General: on or off, and the shortest time
+- [x] Test: a long job with the window away asks once, a short one, a cancelled one, a server job and one with the window in front do not; a failure says it failed
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a long query and an export with another window in front, one that fails, the setting off
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the end of one terminal command cannot be known without shell integration (FEAT-0248); until then a terminal asks through its bell. `Event::JobFinished` was not used: it carries no time, and it still has no publisher. In the app (2026-12-29): a query of 11 s, one stopped by its 30 s limit, a PowerShell bell, a click on an entry (it did nothing at first: the selectable text took the click; fixed) and the setting off. Read for security and speed: titles only, never the statement; at most one entry a tab until the user is back; nothing repaints an idle window.
+
+### FEAT-0232 · Home: environment health
+
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md, docs/06-security.md
+- **Branch:** batch/v0.31.0
+- **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
+- **Scope:** a board on Home for the active environment: each of its connections as up, slow, down or not checked, with the time it took and what the server said; a click opens it in its tool. It asks through the code behind Test Connection (`conn_test`), which covers every kind that has a server.
+- [x] Spec first
+- [x] Checks are asked for: Check Now for all or one; a repeat is off by default and runs only while Home is in front
+- [x] A few at a time, each with a time limit; a refused sign-in is not repeated by itself, so an account is never locked by the board
+- [x] Empty, checking, vault-locked and missing-variable states in words; presentation mode masks the names
+- [x] Test: the states from their outcomes; only the active environment's connections; the limit on how many run at once; a refused sign-in is not repeated; a switch of environment drops the old answers
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — connections up, down, slow and with a wrong password on the bench; a switch of environment; a narrow window
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** read for security and speed (2026-12-29). A check is a real sign-in, so none is made unasked and a failed one is never repeated by itself; the answers stay in memory only. The connection list is copied and sorted once a second, not for every frame; four checks at once, ten seconds each. In the app: up, slow, down, a missing key, the repeat, a switch to a protected environment and a card opening its tab. The bench was not up on this machine: SQLite, and stand-ins for Redis and Qdrant on the loopback address, answered.
+
+---
+
 ## v0.30.0 — Done 2026-12-29
 
 > **Shipped in:** app v0.192.0, 2026-12-29 (CI run 955 on the branch, release run 956 on `main`)

@@ -534,6 +534,8 @@ pub struct DbTool {
     conn_error: Option<String>,
     waiting_for_vault: bool,
     conn_name: String,
+    /// The window tab this is, as the shell last said.
+    tab_id: u64,
     engine: Engine,
     /// `user@host:port` for the header band, or the file for SQLite.
     /// Kept here because `header()` runs every frame with no services.
@@ -833,6 +835,7 @@ impl DbTool {
             conn_error: None,
             waiting_for_vault: false,
             conn_name: String::new(),
+            tab_id: 0,
             session_label: String::new(),
             engine: Engine::Postgres,
             read_only_profile: false,
@@ -1489,6 +1492,13 @@ impl DbTool {
         }
         self.doc_mut().view.error_ranges.clear();
         let begin_first = self.state.manual_tx;
+        let ended = runner::Ended {
+            jobs: s.jobs.clone(),
+            tab: self.tab_id,
+            title: s
+                .i18n
+                .t_args("db-run-title", &[("conn", self.conn_name.as_str())]),
+        };
         if !self.send(
             Cmd::Run {
                 stmts,
@@ -1496,6 +1506,7 @@ impl DbTool {
                 timeout,
                 begin_first,
                 audit: self.audit(s),
+                ended,
             },
             s,
         ) {
@@ -5436,6 +5447,7 @@ impl Tool for DbTool {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
+        self.tab_id = cx.tab_id;
         self.follow_environment(cx.services);
         self.take_file_answer(cx);
         // Keep the editor and the grid clear of the pane's focus border.

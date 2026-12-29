@@ -9,6 +9,7 @@ mod api_runner_tests;
 #[cfg(test)]
 mod api_tests;
 mod app;
+mod away;
 mod bootstrap;
 mod browser_host;
 #[cfg(test)]
@@ -25,6 +26,7 @@ mod drops_tests;
 mod editor_tests;
 #[cfg(test)]
 mod graphics_tests;
+mod health;
 #[cfg(test)]
 mod idm_tests;
 mod launcher;

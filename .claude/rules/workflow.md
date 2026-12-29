@@ -54,11 +54,19 @@ transcript uncached, so the late one is the expensive one.
    [docs-and-release.md](docs-and-release.md).
 2. Verify the feature **in the running app**, not only in tests, before marking
    anything Completed.
-3. Work on a branch. Push it, wait for CI to go green, then merge into `main`
+3. **Read the change once more for security and once for speed** (owner,
+   2026-12-29), and say in the item's Notes what was looked at. Security: no
+   secret on disk, in a log, an error or saved tab state; the guard sits
+   where a write is sent, not only on its button; what a server, a file or a
+   page sent is encoded, bounded and never trusted as a path, a command or
+   markup. Speed: nothing in a draw function grows with the data unless it
+   is cached; no file, process, network or vault work on the UI thread;
+   lists fed by a server have a cap; an idle window does not repaint.
+4. Work on a branch. Push it, wait for CI to go green, then merge into `main`
    and push. Never merge while CI is red — see [git.md](git.md).
-4. Record every new mistake you found and fixed in `docs/GOTCHAS.md`, under the
+5. Record every new mistake you found and fixed in `docs/GOTCHAS.md`, under the
    matching heading.
-5. Summarise what changed, why, and any side effects or follow-ups.
+6. Summarise what changed, why, and any side effects or follow-ups.
 
 ## Phases
 

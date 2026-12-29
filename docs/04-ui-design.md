@@ -688,6 +688,7 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Ctrl+, | settings |
 | Ctrl+Alt+Shift+A | Settings → Audit Log ([06](06-security.md)) |
 | Ctrl+Alt+Shift+P | presentation mode on or off ([06](06-security.md) §7) |
+| Ctrl+Alt+Shift+L | check the active environment's connections, on Home |
 | F1 | shortcuts page |
 | Ctrl+S | save (editor, request, query) |
 | Ctrl+Enter / F5 | run (query, request) |
@@ -1829,3 +1830,52 @@ An item can be dragged out of one tool's tab and let go on another's.
 - A tool never names another: it says what it carries and what it takes,
   and the shell joins the two. A remote file is not dragged to another
   remote place; the transfer queue does that (docs/tools/s3.md).
+
+## Addendum (2026-12-29): notify when long work is done (FEAT-0231)
+
+Long work is left alone, and its end is easily missed from another window.
+
+- **What counts:** a job (docs/03 §5's `Jobs`), a Database run, and the bell
+  of a Terminal or SSH tab. Work counts from Settings → General → Behaviour
+  → Only After (10 s); a bell counts always, once per tab until the user is
+  back. What the user cancelled, and a server that was up until it was
+  stopped, do not count.
+- **When:** only while the HyperStack window is not in front. With it in
+  front, the tool shows its own end as before.
+- **What happens:** the taskbar button flashes until the window is in front
+  again, and the bell's list has a line saying what ended, how it went and
+  how long it took. The toasts of that time are shown on the way back, not
+  to an empty chair. A click on the line opens the tab it came from, or its
+  activity where the tab is closed or not known (a job names its tool only).
+- **How:** `Jobs` keeps what ended until the shell collects it
+  (`take_finished`), and a tool reports what is not a job with `report`. The
+  shell collects in eframe's `logic`, which runs for a minimised window too.
+  A bell is told from the thread that reads the shell, so a tab behind
+  another is heard.
+- **Not covered:** the end of one command in a terminal, which needs shell
+  integration (FEAT-0248), and the Editor's own terminal panel.
+
+## Addendum (2026-12-29): environment health on Home (FEAT-0232)
+
+Home has a board between the workspaces and the tools: a card for each
+connection of the active environment, and for each of none, which every
+environment shares. A kind with no server of its own (an API collection) has
+no card.
+
+- **A card** has the connection's own mark, its name and how it stands: Up
+  with the time the sign-in took, Slow from one second, Down with what the
+  server said, or what is missing (a locked vault, an unset variable). A
+  click opens it in its activity; a right-click checks it alone. The heading
+  counts each standing.
+- **A check is a real sign-in**, through the code behind Test Connection, so
+  none is made unasked. Check Now asks all of them, four at a time, with ten
+  seconds each. **Repeat** (Off, 1, 5 or 15 minutes; Off at first) asks again
+  only while Home is drawn, and only those that answered last time: a wrong
+  password is never sent again by itself, so the board cannot lock an
+  account.
+- **What it forgets:** another environment starts with an empty board, and
+  an edited connection counts as unchecked. Nothing is written to disk but
+  the Repeat setting.
+- Presentation mode masks the names and what the servers said.
+- **Check Environment Health** in the palette (Ctrl+Alt+Shift+L) goes to
+  Home and asks.

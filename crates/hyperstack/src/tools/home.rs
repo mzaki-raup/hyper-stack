@@ -70,6 +70,8 @@ pub struct HomeHub {
     /// Workspace names from the registry, current first.
     pub workspaces: Vec<String>,
     pub requests: Vec<HomeRequest>,
+    /// The shell's Check Environment Health: Home asks when it is drawn.
+    pub check_health: bool,
 }
 
 pub type SharedHome = std::sync::Arc<parking_lot::Mutex<HomeHub>>;
@@ -86,6 +88,7 @@ impl ToolFactory for HomeFactory {
         Box::new(HomeTool {
             hub: self.hub.clone(),
             launcher: LauncherState::default(),
+            health: Default::default(),
         })
     }
 }
@@ -93,6 +96,7 @@ impl ToolFactory for HomeFactory {
 pub struct HomeTool {
     hub: SharedHome,
     launcher: LauncherState,
+    health: crate::health::Board,
 }
 
 impl Tool for HomeTool {
@@ -306,6 +310,21 @@ impl Tool for HomeTool {
                         header(ui, &theme, s);
                         get_started(ui, &theme, s, hub);
                         workspaces(ui, &theme, s, hub);
+                        let ask = std::mem::take(&mut hub.check_health);
+                        match crate::health::show(ui, &theme, s, &mut self.health, ask) {
+                            Some(crate::health::Asked::Open { kind, id }) => {
+                                if let Some(tool) = launcher::tool_for_kind(&kind) {
+                                    hub.requests.push(HomeRequest::OpenConnection {
+                                        tool: tool.to_string(),
+                                        id,
+                                    });
+                                }
+                            }
+                            Some(crate::health::Asked::AddConnection) => {
+                                hub.requests.push(HomeRequest::NewConnection)
+                            }
+                            None => {}
+                        }
                         ui.add_space(12.0);
                         let descs: Vec<&ToolDescriptor> = hub
                             .tools

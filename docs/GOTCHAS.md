@@ -449,6 +449,11 @@ Known mistakes and their fixes. Read the section for your area before starting w
   `scope_builder`: nothing tells the panel, and it shrinks to its minimum.
   Call `ui.expand_to_include_rect(..)` with the room it should have
   (the merge editor's upper texts, FEAT-0221).
+- **Text that can be selected takes the click from the row under it**
+  (FEAT-0231, 2026-12-29). A notification's row was given `Sense::click`, but
+  its labels, drawn on it, swallowed every click that landed on a word. In a
+  row that opens something, its labels are `.selectable(false)`. The row's
+  tooltip still showed, so only a click in the app told.
 
 ## Tool-Specific: Terminal and Editor
 

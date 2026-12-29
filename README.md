@@ -506,6 +506,8 @@ finds. Db2 is not yet verified against a server.
 | **Table designer** — Design Table… or New Table… opens a tab beside the queries: columns, indexes and foreign keys as a form (index and key columns picked from the table's and the referenced table's columns), the ALTER or CREATE script underneath, what the engine cannot do in place said in the script, and Apply through the same guards as a typed script; New Query or a history entry brings its own tab back to the front | **Schemas and databases** — right-click the tree to create, rename or drop a schema (a database on MySQL and ClickHouse), and on PostgreSQL and SQL Server a Databases group does the same for whole databases; a dialog shows the statement first, a drop asks for the name to be typed, CASCADE is an option that starts off, and what an engine cannot do is disabled with the reason |
 | ![Schema compare and migration](docs/screenshots/db-compare.png) | ![Data compare](docs/screenshots/db-data-compare.png) |
 | **Compare Schema** against another saved connection — tables, columns, keys and indexes as New / Missing / Differs with both spellings side by side, and a generated migration whose additive steps are SQL and whose drops are commented out | **Compare Table Data** — one table sampled on both sides by primary key under a row bound, the rows that are new, missing or differ (with the columns that differ named), and generated INSERT / UPDATE with deletes left commented |
+| ![A result as a chart](docs/screenshots/db-chart.png) | |
+| **Chart** (Ctrl+Alt+Shift+F11) - the rows shown as bars or lines: which column is the axis and which are the values is picked for you and can be changed; series of a far smaller scale get an axis of their own at the right | |
 
 ### Redis
 
@@ -517,6 +519,8 @@ finds. Db2 is not yet verified against a server.
 | **Console** - raw commands with history and completion, numbered replies and guards on a protected environment, whose tab is read-only until its unlock is confirmed (it asks first, naming the environment) | **Info** - memory, clients, ops/s, hit rate, keys and uptime as cards with five-minute sparklines, role and persistence, and every raw INFO section folded under them |
 | ![Tools: big keys](docs/screenshots/redis-tools.png) | ![Streams](docs/screenshots/redis-streams.png) |
 | **Tools** - **Slow Log** as a table with the clicked entry's detail below and each duration coloured from DEBUG to ERROR by how slow it was, Client List table (kill is guarded), the **big-key finder** (SCAN + MEMORY USAGE, top N with type, length and TTL, cancellable) and **Bulk Ops** that preview the keys a pattern matches before delete / expire / persist / rename-prefix, with the pattern typed back on a protected environment | **Streams** - length, consumer groups with pending counts, last id and the newest entries; **Pub/Sub** subscribes to channels and patterns on a second connection and publishes |
+| ![Watching a key](docs/screenshots/redis-watch.png) | |
+| **Watch** (Ctrl+Alt+Shift+Z) - the open key read again every 1 to 30 seconds while its tab is in front, with what changed, was added or removed told and coloured | |
 
 ### Logs
 
@@ -708,6 +712,8 @@ One tab per **SMTP catcher** - the server a developer's application "sends" its 
 | **Dashboard** - five saved servers, each with its product's coloured mark, and the messages and unread mail of the servers open in tabs | **A server's tab** - the list (subject first) beside the picked message, here MailCatcher's weekly report on its HTML tab: the sanitised preview in blocks (its links and its source scroll under it), with the action row below |
 | ![An Inbucket mailbox](docs/screenshots/email-inbucket-mailbox.png) | ![A Mailpit tab](docs/screenshots/email-mailpit.png) |
 | **Mailboxes** - Inbucket's `ada` mailbox picked above the search field, the weekly report on its HTML tab | **Mailpit** - the unread and attachment marks beside the subject, the weekly report's HTML preview and the action row |
+| ![Two mails compared](docs/screenshots/email-compare.png) | |
+| **Compare** (Ctrl+Alt+Shift+F12) - a mail beside another of the list: the headers, the links and the text that differ. Nothing the mails link to is loaded | |
 
 - **The list** - the unread mark (where the server keeps the flag) and the attachment mark, then Subject, From, Received, Size and To, newest first, with the status line and paging. The search goes to the server where it searches (Mailpit's `from:`, `to:`, `subject:`, `is:unread`, `has:attachment` …; MailHog's sender, recipient or content; smtp4dev's terms) and is done in HyperStack elsewhere, which the status line says. Click, Ctrl+click and Shift+click select several; the arrow keys walk the list.
 - **Mailboxes** - smtp4dev's are listed by the server; Inbucket cannot list its own, so the connection names the ones to watch (Settings → Email → **Mailboxes**). The Mailbox field above the search picks or types one.
@@ -730,6 +736,8 @@ One tab per **SMTP catcher** - the server a developer's application "sends" its 
 | **Export** and **Import** (Ctrl+Alt+E, Ctrl+Alt+I) - a collection, or what the filter matches, to a JSON array, JSON Lines, MongoDB Extended JSON or CSV; and a file into MongoDB or CouchDB with a preview, a type per CSV column, new documents or replace what matches, and a dry run | **Copy To** (Ctrl+Alt+O; MongoDB and CouchDB) - to another connection, database or name, with fields masked, left out or renamed; one that was stopped goes on from there, and a protected target asks for its environment's name |
 | ![Views](docs/screenshots/nosql-views.png) | ![Replication](docs/screenshots/nosql-replication.png) |
 | **Views** (Ctrl+Alt+W; CouchDB) - a database's views in the browse column, asked by key, start and end key, reduced and grouped, with the document of a row beside it; **New View**, **Edit View** and **Delete View**, where a function CouchDB refuses shows the server's own error and a design document changed meanwhile is not overwritten | **Replication** (Ctrl+Alt+Y; CouchDB) - what the server replicates, with its state, the documents copied and its reason when it fails; **New Replication** from one saved connection to another, once or continuously, and **Cancel** or **Remove**, which ask first |
+| ![Two documents compared](docs/screenshots/nosql-compare.png) | |
+| **Compare** (Ctrl+Alt+Shift+F8) - the open document beside another of the results or a pasted one, field by field; the order of fields is no difference | |
 
 Click a document in Find or Aggregate and its JSON opens in a resizable
 column to the right of the results; the database column can be hidden
@@ -839,8 +847,8 @@ collection keeps its own filter, and a read in flight can be cancelled
 | **Server-Sent Events** - send a request that is answered with an event stream and its events are listed as they arrive; a dropped stream is asked for again from the last event, until Stop | **GraphQL** - a query with its variables; Fetch Schema lists the server's types, fields and arguments beside it, and a server's errors stand above the response |
 | ![Saved examples](docs/screenshots/api-examples.png) | ![Mock server](docs/screenshots/api-mock.png) |
 | **Saved examples** - Save as Example keeps a response with its request, secrets in a JSON body masked; the Examples tab edits its name, status, headers and body, and Export as OpenAPI writes it into the document | **Mock server** - answers on this computer with a collection's saved examples, or an OpenAPI file's: matched by path, method, query and headers, with parts of the request filled in, and every request listed; other computers only when asked for |
-| ![gRPC](docs/screenshots/api-grpc.png) | |
-| **gRPC** - choose GRPC, or type a `grpc://` or `grpcs://` URL: the services come from the server's reflection or from `.proto` files (no `protoc` needed), picking a method fills in an example message, and the message, the metadata, each answer and the status are listed as they come. Unary and server-streaming calls, with Cancel, the request's authentication and the host's client certificate | |
+| ![gRPC](docs/screenshots/api-grpc.png) | ![A response compared](docs/screenshots/api-compare.png) |
+| **gRPC** - choose GRPC, or type a `grpc://` or `grpcs://` URL: the services come from the server's reflection or from `.proto` files (no `protoc` needed), picking a method fills in an example message, and the message, the metadata, each answer and the status are listed as they come. Unary and server-streaming calls, with Cancel, the request's authentication and the host's client certificate | **Compare** (Ctrl+Alt+Shift+U) - a response beside the one before it or a saved example: status, headers and body, JSON field by field. **More → Copy as Code** writes the request as Java, JavaScript, Python or Go, beside Copy as curl |
 
 Collections are JSON files in the workspace; variables resolve through the
 collection, the active environment (vault secrets only when sending) and
@@ -935,6 +943,8 @@ Properties toggle that hides the settings column.
 | **Pinned notes** - right-click a note to pin it above the rest; source and preview share the pane and save a moment after typing stops | **Folders** — notes filed in folders and subfolders at any depth, each a real directory; drag a note by its grip to reorder it or onto a folder to move it in, a taken name gets ` 001`, folders stay collapsed across a restart, and search and Ctrl+P show the folder a note is in |
 | ![Dictation into an assistant](docs/screenshots/ai-dictation.png) | ![Scratchpad Font](docs/screenshots/scratchpad-font.png) |
 | **Dictate to any assistant** — the microphone beside Send runs the operating system's own speech recognition (offline); phrases are typed into the box, a stop keeps the phrase in flight, the session ends on its own after a set time, and nothing is sent until you press Send | **Scratchpad Font** - Settings → Appearance picks the built-in font a note is typed in: Fira Code Nerd Font Mono (the default), JetBrainsMono, BitstromWera or Ubuntu, each with the emoji and icon fonts behind it |
+| ![A note about an issue](docs/screenshots/scratchpad-links.png) | |
+| **What a note is about** - link a note to a connection, an issue or a saved query: the note shows it in its About row, and a tab on it lists the notes about it under **Notes**, where a new one is made (Ctrl+Alt+Shift+F5) | |
 
 ### Browser
 

@@ -884,3 +884,80 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Shell: the log redactor is told the vault's secrets (BUG-0197) | Completed | Built 2026-12-28; the gate green and seen in the app |
 | Git: a host's version has a time limit of its own (BUG-0198) | Completed | Built 2026-12-28; the gate green and seen in the app |
 | Shell: presentation mode (FEAT-0229) | Completed | Built 2026-12-28; the gate green and seen in the app |
+
+### v0.31.0 — Shell: done and healthy (`batch/v0.31.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Shell: notify when long work is done (FEAT-0231) | Pending | |
+| Home: environment health (FEAT-0232) | Pending | |
+
+### v0.32.0 — Shell: compare environments (`batch/v0.32.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Shell: compare two environments (FEAT-0233) | Pending | |
+
+### v0.33.0 — Scratchpad: runbooks (`batch/v0.33.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Scratchpad: runbooks (FEAT-0234) | Pending | |
+
+### v0.34.0 — Shell: incident timeline (`batch/v0.34.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Shell: incident timeline (FEAT-0235) | Pending | |
+
+### v0.35.0 — Quick wins (`batch/v0.35.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| NoSQL: compare two documents (FEAT-0236) | Pending | |
+| Redis: watch a key (FEAT-0237) | Pending | |
+| API: compare a response (FEAT-0238) | Pending | |
+| API: copy a request as code (FEAT-0239) | Pending | |
+| Database: chart a result (FEAT-0240) | Pending | |
+| Email: compare two messages, and a preview by width (FEAT-0241) | Pending | |
+| Scratchpad: link a note to a connection, issue or query (FEAT-0242) | Pending | |
+
+### v0.36.0 — Data tools (`batch/v0.36.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Database: pin a result and compare the next run (FEAT-0243) | Pending | |
+| S3: storage map (FEAT-0244) | Pending | |
+| Queue: send dead letters back (FEAT-0245) | Pending | |
+| Identity: why does this user have this role (FEAT-0246) | Pending | |
+| ETL: which pipelines read or write a table (FEAT-0247) | Pending | |
+
+### v0.37.0 — Operations tools (`batch/v0.37.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Terminal: commands, their output and their time (FEAT-0248) | Pending | |
+| SSH: one command on many hosts (FEAT-0249) | Pending | |
+| Logs: patterns (FEAT-0250) | Pending | |
+| Containers: why did it restart (FEAT-0251) | Pending | |
+| Automation: compare a failed run with the last good one (FEAT-0252) | Pending | |
+
+### v0.38.0 — Developer tools (`batch/v0.38.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Editor: Local History (FEAT-0253) | Pending | |
+| Editor: run one test (FEAT-0254) | Pending | |
+| Git: bisect (FEAT-0255) | Pending | |
+| Tracker: start work on an issue (FEAT-0256) | Pending | |
+| Browser: send a captured request to the API client (FEAT-0257) | Pending | |
+| Devtools: chains (FEAT-0258) | Pending | |
+| Graphics: a diagram from Compose or a namespace (FEAT-0259) | Pending | |
+
+### v0.39.0 — Shell comfort (`batch/v0.39.0`)
+
+| Item | State | Notes |
+|---|---|---|
+| Shell: row density (FEAT-0260) | Pending | |
+| Shell: a first-run guide (FEAT-0261) | Pending | |
+| Shell: undo a delete (FEAT-0262) | Pending | |

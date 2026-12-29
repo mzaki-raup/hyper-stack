@@ -46,6 +46,30 @@ fn is_word_char(c: char) -> bool {
 
 /// Tokenize `text`; comments and whitespace are dropped.
 pub fn tokenize(text: &str, engine: Engine) -> Vec<Token> {
+    tokens(text, engine, false)
+}
+
+/// The length in characters of what opens a comment that MySQL or MariaDB
+/// runs, at `i`: `/*!`, `/*M!` and the version after it.
+fn runs_from(b: &[(usize, char)], i: usize) -> Option<usize> {
+    let at = |k: usize| b.get(i + k).map(|x| x.1);
+    if (at(0), at(1)) != (Some('/'), Some('*')) {
+        return None;
+    }
+    let mut k = match (at(2), at(3)) {
+        (Some('!'), _) => 3,
+        (Some('M'), Some('!')) => 4,
+        _ => return None,
+    };
+    while at(k).is_some_and(|c| c.is_ascii_digit()) {
+        k += 1;
+    }
+    Some(k)
+}
+
+/// [`tokenize`]; with `run`, what a comment that MySQL runs holds is read
+/// as the statement's own text.
+fn tokens(text: &str, engine: Engine, run: bool) -> Vec<Token> {
     let b: Vec<(usize, char)> = text.char_indices().collect();
     let n = b.len();
     let at = |i: usize| b.get(i).map(|x| x.1);
@@ -66,6 +90,14 @@ pub fn tokenize(text: &str, engine: Engine) -> Vec<Token> {
             continue;
         }
         // Comments
+        if run && let Some(k) = runs_from(&b, i) {
+            i += k;
+            continue;
+        }
+        if run && c == '*' && at(i + 1) == Some('/') {
+            i += 2;
+            continue;
+        }
         if c == '-' && at(i + 1) == Some('-') || (hash_comment && c == '#') {
             while i < n && b[i].1 != '\n' {
                 i += 1;
@@ -496,6 +528,22 @@ fn unbounded(toks: &[Token], k: usize) -> bool {
     true
 }
 
+/// Whether a SET, BEGIN or START takes the session or transaction out of
+/// read-only: `READ WRITE`, or any change of the variable behind it.
+fn makes_writable(toks: &[Token]) -> bool {
+    let read_only = |s: &str| {
+        let s = s.to_ascii_lowercase();
+        s.ends_with("transaction_read_only") || s == "tx_read_only"
+    };
+    toks.windows(2)
+        .any(|p| word(&p[0]) == Some("READ") && word(&p[1]) == Some("WRITE"))
+        || toks.iter().any(|t| match &t.tok {
+            Tok::Word { raw, .. } => read_only(raw),
+            Tok::Quoted(q) => read_only(q),
+            _ => false,
+        })
+}
+
 /// Whether a statement changes what the schema browser lists: it creates,
 /// drops, alters or renames a database, schema or object (FEAT-0068). A
 /// `TRUNCATE` empties a table but lists nothing new.
@@ -508,8 +556,16 @@ pub fn changes_catalog(stmt: &str, engine: Engine) -> bool {
 }
 
 /// Classify one statement (as produced by [`split`]).
+///
+/// Where nothing marks the start of a verb, one counts wherever it stands
+/// (BUG-0199): T-SQL needs no `;` between statements, and which part of a
+/// statement with a comment that MySQL runs is run depends on the server's
+/// version. A read that is refused for it can be written another way; a
+/// write that passes cannot be taken back.
 pub fn classify(stmt: &str, engine: Engine) -> Classified {
-    let toks = tokenize(stmt, engine);
+    let runs = engine == Engine::Mysql && (stmt.contains("/*!") || stmt.contains("/*M!"));
+    let anywhere = runs || engine == Engine::Mssql;
+    let toks = tokens(stmt, engine, runs);
     let words: Vec<&str> = toks.iter().filter_map(word).collect();
     let w = |i: usize| words.get(i).copied().unwrap_or("");
     let first = w(0);
@@ -522,17 +578,34 @@ pub fn classify(stmt: &str, engine: Engine) -> Classified {
     // a verb counts when it starts the statement or follows "(".
     let mut worst = Class::Read;
     let mut worst_target = None;
+    // The body of a procedure or trigger runs when it is called, not now.
+    let defines = matches!(first, "CREATE" | "ALTER")
+        && words
+            .iter()
+            .take(5)
+            .any(|x| matches!(*x, "PROCEDURE" | "PROC" | "FUNCTION" | "TRIGGER"));
     for (k, t) in toks.iter().enumerate() {
         let Some(v) = word(t) else { continue };
-        let starts = k == 0 || matches!(toks[k - 1].tok, Tok::LParen) || {
-            // EXPLAIN [ANALYZE] [VERBOSE] verb, WITH … AS (…) verb
-            matches!(toks[k - 1].tok, Tok::RParen)
+        let starts = k == 0
+            || matches!(toks[k - 1].tok, Tok::LParen)
+            || {
+                // EXPLAIN [ANALYZE] [VERBOSE] verb, WITH … AS (…) verb
+                matches!(toks[k - 1].tok, Tok::RParen)
                 || matches!(word(&toks[k - 1]), Some("ANALYZE" | "VERBOSE" | "EXPLAIN"))
-        };
+                // PREPARE p AS verb
+                || (first == "PREPARE" && word(&toks[k - 1]) == Some("AS"))
+            }
+            || (anywhere && !defines);
         if !starts {
             continue;
         }
+        let next = toks.get(k + 1);
         let (class, target) = match v {
+            // T-SQL's REPLACE is a function only, and MERGE also a join hint.
+            "REPLACE" if engine == Engine::Mssql => continue,
+            "MERGE" if matches!(next.and_then(word), Some("JOIN" | "UNION")) => continue,
+            // WHEN MATCHED THEN DELETE is bounded by the MERGE it is in.
+            _ if first == "MERGE" && k > 0 && word(&toks[k - 1]) == Some("THEN") => continue,
             "INSERT" | "REPLACE" | "MERGE" | "UPSERT" => (Class::Write, None),
             "UPDATE" => {
                 let t = name_after(&toks, k + 1, &["ONLY", "LOW_PRIORITY", "IGNORE"]);
@@ -553,6 +626,24 @@ pub fn classify(stmt: &str, engine: Engine) -> Classified {
                 } else {
                     (Class::Write, None)
                 }
+            }
+            // What EXPLAIN ANALYZE runs besides the four above.
+            "EXECUTE" | "CREATE" | "REFRESH" | "CALL" if first == "EXPLAIN" => (Class::Write, None),
+            _ if !anywhere || defines || k == 0 => continue,
+            "DROP" => (
+                Class::DdlDestructive,
+                name_after(&toks, k + 1, OBJECT_WORDS),
+            ),
+            "TRUNCATE" => (Class::DdlDestructive, name_after(&toks, k + 1, &["TABLE"])),
+            "CREATE" | "ALTER" => (Class::Ddl, None),
+            "GRANT" | "REVOKE" | "DENY" | "KILL" | "SHUTDOWN" | "RECONFIGURE" => {
+                (Class::Admin, None)
+            }
+            "EXEC" | "EXECUTE" | "CALL" | "BACKUP" | "RESTORE" | "DBCC" | "WRITETEXT"
+            | "UPDATETEXT" | "OUTFILE" | "DUMPFILE" => (Class::Write, None),
+            // INTO a table; INTO @variable is a read.
+            "INTO" if next.is_some_and(|t| matches!(t.tok, Tok::Word { .. } | Tok::Quoted(_))) => {
+                (Class::Write, None)
             }
             _ => continue,
         };
@@ -587,9 +678,15 @@ pub fn classify(stmt: &str, engine: Engine) -> Classified {
             // `INTO DUMPFILE` write server files.
             let mysql_file = engine == Engine::Mysql
                 && words.iter().any(|w| matches!(*w, "OUTFILE" | "DUMPFILE"));
+            // set_config('transaction_read_only', 'off', false) is a SET.
+            let sets = toks.iter().any(|t| match &t.tok {
+                Tok::Word { upper, .. } => upper == "SET_CONFIG",
+                Tok::Quoted(q) => q == "set_config",
+                _ => false,
+            });
             if admin_fn {
                 of(Class::Admin)
-            } else if (into && engine != Engine::Mysql) || mysql_file {
+            } else if sets || (into && engine != Engine::Mysql) || mysql_file {
                 of(Class::Write)
             } else {
                 of(Class::Read)
@@ -660,9 +757,17 @@ pub fn classify(stmt: &str, engine: Engine) -> Classified {
         "SET" => {
             if matches!(w(1), "GLOBAL" | "PERSIST" | "PERSIST_ONLY" | "PASSWORD") {
                 of(Class::Admin)
+            } else if makes_writable(&toks) {
+                of(Class::Write)
             } else {
                 of(Class::Session)
             }
+        }
+        // DISCARD ALL puts back the server's own setting.
+        "BEGIN" | "START" | "DISCARD"
+            if makes_writable(&toks) || (first == "DISCARD" && w(1) == "ALL") =>
+        {
+            of(Class::Write)
         }
         "BEGIN" | "START" | "COMMIT" | "END" | "ROLLBACK" | "SAVEPOINT" | "RELEASE" | "USE"
         | "DETACH" | "LISTEN" | "UNLISTEN" | "DISCARD" | "DEALLOCATE" | "PREPARE" | "FETCH"
@@ -820,6 +925,100 @@ mod tests {
             classify("PRAGMA journal_mode = wal", Engine::Sqlite).class,
             Class::Write
         );
+    }
+
+    /// T-SQL needs no `;`, and SQL Server has no read-only session behind
+    /// the guard (BUG-0199).
+    #[test]
+    fn a_second_tsql_statement_is_not_hidden_behind_a_read() {
+        let of = |sql: &str| classify(sql, Engine::Mssql).class;
+        for (sql, want) in [
+            ("SELECT 1 DELETE FROM dbo.orders", Class::WriteUnbounded),
+            (
+                "SELECT 1\nDELETE FROM dbo.orders WHERE id = 1",
+                Class::Write,
+            ),
+            ("SELECT 1 DROP TABLE dbo.orders", Class::DdlDestructive),
+            (
+                "SET NOCOUNT ON DELETE FROM dbo.orders",
+                Class::WriteUnbounded,
+            ),
+            ("SET NOCOUNT ON SELECT * INTO b FROM a", Class::Write),
+            ("SELECT 1 EXEC sp_rename 'a', 'b'", Class::Write),
+            ("SELECT 1 GRANT SELECT ON a TO b", Class::Admin),
+            ("USE shop TRUNCATE TABLE a", Class::DdlDestructive),
+        ] {
+            assert_eq!(of(sql), want, "{sql}");
+        }
+        for sql in [
+            "SELECT REPLACE(name, 'a', 'b') FROM t",
+            "SELECT * FROM a INNER MERGE JOIN b ON a.id = b.id",
+            "SELECT * FROM a JOIN b ON a.id = b.id OPTION (MERGE JOIN)",
+            "SELECT [delete], \"drop\", 'exec' FROM [update]",
+        ] {
+            assert_eq!(of(sql), Class::Read, "{sql}");
+        }
+        assert_eq!(
+            of("CREATE PROCEDURE p AS BEGIN DROP TABLE #t END"),
+            Class::Ddl
+        );
+        assert_eq!(
+            of("MERGE a USING b ON a.id = b.id WHEN MATCHED THEN DELETE"),
+            Class::Write
+        );
+        let c = classify("SELECT 1 DROP TABLE dbo.orders", Engine::Mssql);
+        assert_eq!(c.target.as_deref(), Some("dbo.orders"));
+    }
+
+    /// What would take a read-only session out of it, or run a write inside
+    /// a read, is a write (BUG-0199).
+    #[test]
+    fn a_read_only_session_cannot_be_switched_back() {
+        for sql in [
+            "BEGIN READ WRITE",
+            "START TRANSACTION ISOLATION LEVEL SERIALIZABLE, READ WRITE",
+            "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE",
+            "SET default_transaction_read_only = off",
+            "set \"transaction_read_only\" to off",
+            "DISCARD ALL",
+            "SELECT set_config('transaction_read_only', 'off', false)",
+            "SELECT pg_catalog.\"set_config\"('transaction_read_only', 'off', false)",
+            "PREPARE p AS DELETE FROM orders WHERE id = 1",
+            "EXPLAIN ANALYZE EXECUTE p",
+            "EXPLAIN (ANALYZE) CREATE TABLE a AS SELECT 1",
+        ] {
+            assert_eq!(class(sql), Class::Write, "{sql}");
+        }
+        for sql in [
+            "BEGIN READ ONLY",
+            "START TRANSACTION",
+            "PREPARE p AS SELECT 1",
+        ] {
+            assert_eq!(class(sql), Class::Session, "{sql}");
+        }
+        let my = |sql: &str| classify(sql, Engine::Mysql).class;
+        assert_eq!(my("SET SESSION TRANSACTION READ WRITE"), Class::Write);
+        assert_eq!(my("SET @@session.transaction_read_only = 0"), Class::Write);
+        assert_eq!(my("SET tx_read_only = 0"), Class::Write);
+    }
+
+    /// MySQL runs what these comments hold (BUG-0199).
+    #[test]
+    fn a_comment_that_mysql_runs_is_read() {
+        let my = |sql: &str| classify(sql, Engine::Mysql).class;
+        for sql in [
+            "/*!50000 DELETE FROM t WHERE id IN ( */ SELECT 1 /*!50000 ) */",
+            "/*M! DELETE FROM t WHERE id IN ( */ SELECT 1 /*M! ) */",
+            "/*!99999 SELECT */ DELETE FROM t WHERE id = 1",
+            "SELECT 1 /*! INTO OUTFILE '/tmp/x' */",
+        ] {
+            assert_eq!(my(sql), Class::Write, "{sql}");
+        }
+        assert_eq!(my("SELECT /*! STRAIGHT_JOIN */ * FROM a, b"), Class::Read);
+        assert_eq!(my("SELECT 1 /* delete from t */"), Class::Read);
+        assert_eq!(my("SELECT '/*! */ delete'"), Class::Read);
+        // Another engine reads them as the comments they are.
+        assert_eq!(class("SELECT 1 /*! delete from t */"), Class::Read);
     }
 
     #[test]

@@ -13,6 +13,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 - Added: the taskbar flashes and the notifications say so when long work ends while you are in another window (FEAT-0231)
 - Added: Home shows which of the active environment's connections are up, slow or down (FEAT-0232)
+- Security: on SQL Server a second statement behind a read is a write to the read-only guard, and on PostgreSQL and MySQL so is what makes the session writable again or runs in a `/*! */` comment (BUG-0199)
 
 ## 0.192.0 — 2026-12-28
 

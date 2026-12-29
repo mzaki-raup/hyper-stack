@@ -172,7 +172,7 @@ requests, issues and CI status) and M (ELK) are pending.
 - [ ] NoSQL: Cassandra/ScyllaDB (CQL), Firestore/Cosmos/Neo4j evaluation
 - [ ] Git forge integration: project listing, clone and avatars done (Git activity phase 4, 2026-10-29); a tab per host with its repositories and the Files view (FEAT-0100 to FEAT-0102, 2026-11-05); PRs, issues and CI status built 2026-12-03 (depth phase J, FEAT-0162 to FEAT-0166), on-screen checks of the row menus open
 - [ ] Plugin API (WASM via `wasmtime`): devtools utilities and importers first - deferred (owner, 2026-12-26); VS Code extensions in the Editor likewise
-- [ ] Detachable tabs (multiple viewports), session audit log, presentation mode
+- [x] Session audit log, presentation mode — task batch v0.30.0 (FEAT-0228, FEAT-0229), 2026-12-29. Detachable tabs (multiple viewports) are deferred: not needed beside the other tab features (owner, 2026-12-29)
 - [x] Optional AI assistant (bring your own service) in the editor (ADR-019); review-only assistant with Insert in Terminal, SSH, SQL, S3, API client and Graphics (2026-10-15)
 - [x] Graphics tool (`tool-graphics`) and embedded Browser (`tool-browser`, WebView2 on Windows) — owner's requests, 2026-10-15
 - [x] Home tab, theme modes, Read Aloud, Snip/Print, settings bundles — 2026-10-15 (ADR-022)

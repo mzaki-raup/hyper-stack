@@ -366,7 +366,13 @@ pub fn file_diff(root: &Path, path: &str, side: Side) -> Result<FileDiff> {
     match side {
         Side::Untracked => Ok(diff::all_added(path, &root.join(path))),
         Side::Staged | Side::Unstaged => {
-            let mut args = vec!["diff", "--no-ext-diff", "-M"];
+            let mut args = vec![
+                "--literal-pathspecs",
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "-M",
+            ];
             if side == Side::Staged {
                 args.push("--cached");
             }
@@ -494,7 +500,14 @@ pub fn log_with(
 ) -> Result<Vec<Commit>> {
     let skip = format!("--skip={skip}");
     let limit = format!("--max-count={limit}");
-    let mut args = vec!["log", LOG_FORMAT, "--topo-order", &skip, &limit];
+    let mut args = vec![
+        "--literal-pathspecs",
+        "log",
+        LOG_FORMAT,
+        "--topo-order",
+        &skip,
+        &limit,
+    ];
     if all {
         args.push("--all");
     }
@@ -511,7 +524,7 @@ pub fn log_with(
 
 /// Who last touched each line of `path` (the work tree copy, or `rev`'s).
 pub fn blame(root: &Path, path: &str, rev: Option<&str>) -> Result<Vec<blame::BlameLine>> {
-    let mut args = vec!["blame", "--porcelain"];
+    let mut args = vec!["blame", "--no-textconv", "--porcelain"];
     if let Some(r) = rev {
         args.push(r);
     }
@@ -641,12 +654,30 @@ pub fn commit_file_diff(
     }
     let out = match first_parent {
         Some(p) => {
-            let mut args = vec!["diff", "--no-ext-diff", "-M", p, id, "--"];
+            let mut args = vec![
+                "--literal-pathspecs",
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "-M",
+                p,
+                id,
+                "--",
+            ];
             args.extend(paths);
             git(root, &args)?
         }
         None => {
-            let mut args = vec!["show", "--no-ext-diff", "--format=", "-M", id, "--"];
+            let mut args = vec![
+                "--literal-pathspecs",
+                "show",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--format=",
+                "-M",
+                id,
+                "--",
+            ];
             args.extend(paths);
             git(root, &args)?
         }

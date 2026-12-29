@@ -142,7 +142,7 @@ pub enum Cmd {
 #[derive(Debug, Clone, Default)]
 pub struct Console {
     pub running: bool,
-    pub docs: Vec<Document>,
+    pub docs: Arc<Vec<Document>>,
     pub summary: Option<FindSummary>,
     pub error: Option<String>,
     /// Bumped when a run ends, so the grid resets and History records it.
@@ -191,7 +191,7 @@ pub struct Shared {
     pub databases: Load<Vec<String>>,
     /// Containers per database, filled as the tree opens.
     pub containers: HashMap<String, Load<Vec<ContainerInfo>>>,
-    pub docs: Vec<Document>,
+    pub docs: Arc<Vec<Document>>,
     pub summary: Option<FindSummary>,
     pub finding: bool,
     /// An exact count the user asked for.
@@ -493,7 +493,7 @@ async fn serve(
             sh.run_id += 1;
             match r {
                 Ok((docs, summary)) => {
-                    sh.docs = docs;
+                    sh.docs = Arc::new(docs);
                     sh.summary = Some(summary);
                     sh.find_error = None;
                 }
@@ -511,7 +511,7 @@ async fn serve(
                 }
                 // Said in the pane, as its error state, not as a toast.
                 Err(e) => {
-                    sh.docs.clear();
+                    sh.docs = Default::default();
                     sh.summary = None;
                     sh.find_error = Some(e.to_string());
                 }
@@ -558,10 +558,11 @@ async fn serve(
                         },
                     );
                     // Keep the list in step with what was written.
-                    if let Some(slot) = sh.docs.iter_mut().find(|d| d.id == saved.id) {
+                    let docs = Arc::make_mut(&mut sh.docs);
+                    if let Some(slot) = docs.iter_mut().find(|d| d.id == saved.id) {
                         *slot = saved;
                     } else {
-                        sh.docs.insert(0, saved);
+                        docs.insert(0, saved);
                     }
                 }
                 Err(e) => shared.lock().fail("save", &e),
@@ -573,7 +574,7 @@ async fn serve(
             match r {
                 Ok(()) => {
                     let mut sh = shared.lock();
-                    sh.docs.retain(|d| d.id != doc.id);
+                    Arc::make_mut(&mut sh.docs).retain(|d| d.id != doc.id);
                     sh.say(true, format!("{} deleted", doc.id));
                 }
                 Err(e) => shared.lock().fail("delete", &e),
@@ -662,11 +663,11 @@ async fn serve(
                         more: false,
                         ..Default::default()
                     });
-                    sh.docs = docs;
+                    sh.docs = Arc::new(docs);
                 }
                 Err(e) if is_cancel(&e) => {}
                 Err(e) => {
-                    sh.docs.clear();
+                    sh.docs = Default::default();
                     sh.fail("aggregate", &e);
                 }
             }
@@ -749,14 +750,14 @@ async fn serve(
             match r {
                 Ok((docs, summary)) => {
                     c.last = Some((statement, docs.len(), true));
-                    c.docs = docs;
+                    c.docs = Arc::new(docs);
                     c.summary = Some(summary);
                     c.error = None;
                 }
                 Err(e) if is_cancel(&e) => {}
                 Err(e) => {
                     c.last = Some((statement, 0, false));
-                    c.docs.clear();
+                    c.docs = Default::default();
                     c.summary = None;
                     c.error = Some(e.to_string());
                 }

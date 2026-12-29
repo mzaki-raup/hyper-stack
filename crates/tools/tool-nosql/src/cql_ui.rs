@@ -60,6 +60,9 @@ pub struct CqlConsole {
     view: EditorView,
     popup: Option<Popup>,
     table: TableState,
+    /// The last run's rows as text, made once for it (BUG-0218).
+    rows: Vec<Vec<String>>,
+    rows_of: u64,
     seen_run: u64,
     pub history: Vec<Entry>,
     /// Clear History is asked first.
@@ -84,6 +87,8 @@ impl CqlConsole {
             view,
             popup: None,
             table: TableState::default(),
+            rows: Vec::new(),
+            rows_of: 0,
             seen_run: 0,
             history: Vec::new(),
             confirm_clear: false,
@@ -244,21 +249,22 @@ impl CqlConsole {
                 .iter()
                 .map(|n| ColumnSpec::new(n.clone(), 160.0))
                 .collect();
-            let rows: Vec<Vec<String>> = c
-                .docs
-                .iter()
-                .map(|d| {
-                    columns
-                        .iter()
-                        .map(|n| value::display(d.json.get(n).unwrap_or(&serde_json::Value::Null)))
-                        .collect()
-                })
-                .collect();
+            if self.rows_of != c.run_id {
+                self.rows_of = c.run_id;
+                self.rows = c
+                    .docs
+                    .iter()
+                    .map(|d| {
+                        let cell = |n| d.json.get(n).unwrap_or(&serde_json::Value::Null);
+                        columns.iter().map(|n| value::display(cell(n))).collect()
+                    })
+                    .collect();
+            }
             let hint = s.t("nosql-cql-empty-table");
             let table = DataTable {
                 theme,
                 columns: &specs,
-                rows: &rows,
+                rows: &self.rows,
                 row_height: hs_ui::table::ROW_HEIGHT,
                 show_filter: false,
                 copy_row_label: &s.t("nosql-copy-row"),

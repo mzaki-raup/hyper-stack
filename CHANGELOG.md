@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Added: Width View draws a caught mail at the width of a phone or a
+  desktop, with scripts, forms, links and everything remote blocked
+  (FEAT-0241).
 
 ## 0.196.0 — 2026-12-29
 

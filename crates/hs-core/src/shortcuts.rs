@@ -313,6 +313,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("etl.search", "Ctrl+Alt+H"),
     ("etl.browse", "Ctrl+Alt+Shift+H"),
     ("email.compare", "Ctrl+Alt+Shift+F12"),
+    ("email.width", "Ctrl+Alt+Shift+W"),
     ("email.search", "Ctrl+Alt+Shift+E"),
     ("queue.publish", "Ctrl+Alt+Shift+M"),
     ("vault.lock", "Ctrl+Shift+L"),

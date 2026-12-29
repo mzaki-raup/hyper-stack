@@ -528,17 +528,17 @@ Change Request : CR-0125
 ### FEAT-0241 · Email: compare two messages, and a preview by width
 
 - **State:** In-Progress · **Spec:** docs/tools/email.md
-- **Branch:** batch/v0.35.0
+- **Branch:** batch/v0.35.0, feat/email-width-view
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** two versions of a mail compared, and the mail at phone and desktop width. The preview is cleaned text today, so the width view needs the web view and is decided in the spec first.
 - [x] Spec first
 - [x] Compare by text, headers and links
-- [ ] The width view: whether a mail's HTML may be drawn at all, and with what blocked
+- [x] The width view: whether a mail's HTML may be drawn at all, and with what blocked
 - [x] Test: the compare; nothing remote is loaded by the preview
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — two mails on Mailpit
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** The compare is built; the width view waits for the owner's decision and is not. App: two mails on a stand-in that answers as Mailpit does (its image is not here), so the real server is still to be tried; the stand-in saw no request for the mails' picture. Security: nothing the mails link to is loaded; nothing kept.
+- **Notes:** Compare: two mails on a stand-in that answers as Mailpit does (its image is not here), so the real server is still to be tried. Width view: the owner, 2026-12-30, "Build it, all blocked" (ADR-046). App, on the stand-in: a mail at both widths with its own picture; a hostile mail that, opened in an ordinary headless browser, made 17 requests and a silent connection, made none here, and its web, mail, download, new-window and script links and its form did nothing when pressed; none of its text was found under the data folder. Hidden under a dialog and away from the tab. Security: three layers, each tested for what it says. Speed: the page is made once; the window answered within 11 ms while the view was made and took no measurable processor time with it open (WebView2 answers messages while it is made, so a held frame would not show in that figure); it ends 30 s after it was last seen. To be tried by hand: scrolling with the mouse wheel, and the app's shortcuts after a real click in the mail - posted messages cannot show either.
 
 ### FEAT-0242 · Scratchpad: link a note to a connection, issue or query
 

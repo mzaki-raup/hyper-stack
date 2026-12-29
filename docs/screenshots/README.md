@@ -42,7 +42,8 @@ captures are kept for each.
 The debug build on a scratch `--data-dir`, against servers of this machine
 with made-up data: `nosql-compare.png`, `redis-watch.png`,
 `api-compare.png`, `db-chart.png`, `email-compare.png` (a stand-in that
-answers as Mailpit does) and `scratchpad-links.png`. The Notes menu they
+answers as Mailpit does) and `scratchpad-links.png`. `email-width.png`
+(2026-12-30, FEAT-0241) is from the same stand-in. The Notes menu they
 show in the header band is on every tab with a connection; the older
 pictures were not retaken for it.
 

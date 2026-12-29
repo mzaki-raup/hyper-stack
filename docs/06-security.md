@@ -594,3 +594,13 @@ else, so:
 - **The audit log** has each write, refused ones too: a statement with its
   values masked, a command by its program only, a request by its method,
   host and path.
+
+## Addendum (2026-12-30): a mail drawn as a page (FEAT-0241, ADR-046)
+
+Email's Width View draws a mail's own HTML, which a stranger wrote. It may
+be looked at and nothing more: no script, form, frame, link, window,
+download or fetch. The policy sent with the page, the view's own settings
+and a browser process without a network each refuse on their own. It
+shares nothing with the Browser activity, runs in private mode in
+`HyperStackData/cache/mail-view`, and starts only from its own button. A
+refused address is not logged, since it may carry a token.

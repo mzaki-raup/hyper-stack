@@ -718,7 +718,7 @@ mod imp {
     }
 
     /// Whether the main window is the one the user has in front.
-    fn in_front(frame: &eframe::Frame) -> bool {
+    pub(crate) fn in_front(frame: &eframe::Frame) -> bool {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         unsafe extern "system" {
             fn GetForegroundWindow() -> isize;
@@ -732,7 +732,7 @@ mod imp {
 
     /// Give keyboard focus back to the main window: a WebView2 child keeps
     /// it even when hidden, and every keystroke would vanish into it.
-    fn refocus_parent(frame: &eframe::Frame) {
+    pub(crate) fn refocus_parent(frame: &eframe::Frame) {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         if let Ok(h) = frame.window_handle()
             && let RawWindowHandle::Win32(w) = h.as_raw()
@@ -747,7 +747,7 @@ mod imp {
         }
     }
 
-    fn to_bounds(r: egui::Rect, ppp: f32) -> wry::Rect {
+    pub(crate) fn to_bounds(r: egui::Rect, ppp: f32) -> wry::Rect {
         wry::Rect {
             position: wry::dpi::Position::Physical(wry::dpi::PhysicalPosition::new(
                 (r.left() * ppp).round() as i32,
@@ -810,6 +810,8 @@ mod imp {
 }
 
 pub use imp::BrowserHost;
+#[cfg(windows)]
+pub(crate) use imp::{in_front, refocus_parent, to_bounds};
 
 /// Convenience for the shell.
 pub fn new_hub() -> SharedBrowser {

@@ -955,7 +955,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | API: compare a response (FEAT-0238) | Completed | |
 | API: copy a request as code (FEAT-0239) | Completed | |
 | Database: chart a result (FEAT-0240) | Completed | |
-| Email: compare two messages, and a preview by width (FEAT-0241) | In-Progress | The compare is built; the width view waits for the owner |
+| Email: compare two messages, and a preview by width (FEAT-0241) | In-Progress | Both are built; a real Mailpit is still to be tried |
 | Scratchpad: link a note to a connection, issue or query (FEAT-0242) | Completed | |
 
 ### v0.36.0 — Data tools (`batch/v0.36.0`)

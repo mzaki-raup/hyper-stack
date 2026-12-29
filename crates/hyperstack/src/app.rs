@@ -455,6 +455,7 @@ pub struct HyperStackApp {
     pending_open_url: Option<String>,
     browser_hub: tool_browser::SharedBrowser,
     browser_host: crate::browser_host::BrowserHost,
+    mail_view: crate::mail_view::MailView,
     /// A thumbnail of the active tab's pane was asked for this frame, and
     /// which tab it is of. The picture arrives on the next frame, by which
     /// time the active tab could have changed. Owner's requirement,
@@ -640,6 +641,7 @@ impl HyperStackApp {
             pending_open_url: None,
             browser_hub,
             browser_host: crate::browser_host::BrowserHost::default(),
+            mail_view: Default::default(),
             snip: None,
         };
         if let Some(e) = boot.settings_error {
@@ -5858,6 +5860,11 @@ impl eframe::App for HyperStackApp {
         crate::stall::timed("browser", "host", || {
             self.browser_host
                 .sync(frame, ctx, &self.browser_hub, overlay, &blocklist)
+        });
+        let covered = overlay || egui::Popup::is_any_open(ctx);
+        let dir = self.services.paths.cache_dir().join("mail-view");
+        crate::stall::timed("email", "width view", || {
+            self.mail_view.sync(frame, ctx, covered, &dir)
         });
 
         // Overlays.

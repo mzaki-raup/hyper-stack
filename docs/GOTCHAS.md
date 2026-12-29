@@ -691,6 +691,14 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **JavaScript on/off** is fixed at view creation. Flipping it rebuilds the view (`Cmd` handling in `BrowserHost::sync`).
 - **Keyboard focus.** A WebView2 child holds native keyboard focus even when egui's field has it. `SetFocus` on the parent and `wry`'s `focus_parent()` both fail; the child takes focus back on its next message, and hiding the view lost a tab. `EnableWindow(child, FALSE)` works, because a disabled window can't be focused. The host disables it while the address bar has egui focus and re-enables it on blur (`Cmd::AddressFocus`, sent every frame, since one frame's gap lets the view take the keyboard back).
 - **`open_devtools`** needs the `devtools` feature (see Releases).
+- **A page's policy does not cover every way out.** `connect-src` and
+  `default-src 'none'` say nothing of `<link rel=preconnect>` or
+  `dns-prefetch`. A view that must not reach a network needs a browser
+  process without one (`width::BROWSER_ARGS`), and other arguments need a
+  data folder of their own, or WebView2 refuses to start (FEAT-0241).
+- **`request_repaint_after` lasts until the next frame.** A frame drawn for
+  anything else forgets it, so a timer asks again on every frame until it
+  is due (the mail view that never ended, FEAT-0241).
 
 ## Tool-Specific: SFTP and Connection Forms
 - **"Follow Shell Folder" cannot depend on the remote prompt.** The

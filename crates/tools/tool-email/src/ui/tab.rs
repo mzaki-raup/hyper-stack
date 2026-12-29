@@ -184,6 +184,9 @@ fn message(tool: &mut EmailTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme:
         }
     }
     let caps = session.caps();
+    // The web view is above everything egui draws, this tab's own dialogs
+    // too.
+    view.covered = tool.dialog.is_some() || tool.comparing.is_some();
     let colour = hs_ui::icons::conn_icon(&tool.kind, "")
         .brand()
         .unwrap_or(theme.accent);
@@ -589,6 +592,7 @@ pub fn commands() -> Vec<CommandDescriptor> {
             "Email: Compare Message…",
             Some("email.compare"),
         ),
+        c("email.width", "Email: Width View", Some("email.width")),
         c("email.add", "Email: Add Mail Server…", None),
         c("email.ai", "Email: AI Assistant", None),
     ]
@@ -650,6 +654,12 @@ pub fn run_command(tool: &mut EmailTool, id: &str, cx: &mut ToolContext) -> bool
                     "email.compare" => Ask::Compare,
                     _ => Ask::SaveRaw,
                 });
+            }
+            true
+        }
+        "email.width" => {
+            if let Some(m) = &mut tool.message {
+                m.toggle_width();
             }
             true
         }

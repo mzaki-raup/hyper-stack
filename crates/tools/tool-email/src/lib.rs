@@ -10,5 +10,6 @@ pub mod profile;
 pub mod provider;
 pub mod runner;
 mod ui;
+pub mod width;
 
 pub use ui::{DESCRIPTOR, EmailFactory};

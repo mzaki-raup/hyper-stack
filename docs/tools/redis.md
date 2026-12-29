@@ -91,7 +91,7 @@ Values over 1 MB load the first 256 KB with a "load full" button.
   paste runs sequentially.
 - Output rendered per RESP type (arrays as tables, maps as key/value, errors
   red). "Open as key" on any string that is an existing key.
-- Guards: `FLUSHALL`, `FLUSHDB`, `KEYS`, `DEBUG`, `SHUTDOWN`, `CONFIG SET`
+- Guards: `FLUSHALL`, `FLUSHDB`, `KEYS`, `EVAL`, `EVALSHA`, `FCALL`, `DEBUG`, `SHUTDOWN`, `CONFIG SET`
   require confirmation, and on a protected environment the confirmation asks
   for the environment's name to be typed. `MONITOR` is allowed with a warning
   banner and a stop button.

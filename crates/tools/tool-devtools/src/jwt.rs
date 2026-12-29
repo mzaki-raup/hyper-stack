@@ -290,6 +290,8 @@ impl State {
     pub fn for_save(&self) -> State {
         let mut c = self.clone();
         c.key = crate::keep_reference(&c.key);
+        // A token signs its holder in until it expires (BUG-0207).
+        c.token = crate::keep_reference(&c.token);
         c
     }
 }
@@ -485,6 +487,18 @@ fn encode_ui(st: &mut State, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0207: neither the token nor the key is kept with the tab.
+    #[test]
+    fn a_pasted_token_is_not_saved() {
+        let st = State {
+            token: "eyJhbGciOiJIUzI1NiJ9.e30.c2lnbmF0dXJl".into(),
+            key: "typed-key-71".into(),
+            ..State::default()
+        };
+        let saved = serde_json::to_string(&st.for_save()).expect("serialises");
+        assert!(!saved.contains("eyJhbGci") && !saved.contains("typed-key-71"));
+    }
 
     #[test]
     fn hs256_matches_the_jwt_io_example() {

@@ -101,6 +101,11 @@ SFTP pane refuse the same verbs for it in every environment, and no Allow
 Writes is offered. A presigned S3 PUT counts as a write under both guards.
 The box cannot limit what is typed in a shell.
 
+**The guard is asked where a write starts, not only on its button**
+(BUG-0206, BUG-0212). An answered question asks it again (Database's Run
+Anyway and Import; the container, cluster and Compose verbs), and so does the
+Redis and NoSQL session when a queued write's turn comes.
+
 The whole main area gets a 2 px frame in the environment colour, and the title
 bar, the banner and Settings → Environments show the red shield in place of
 the tier's icon (docs/04 §5).
@@ -122,13 +127,28 @@ that names the environment, only its Allow Writes unlocks the tab, and a
 question still open when the environment changes is dropped
 (`hs_core::environments::AllowWritesAsk`). Where the session itself
 refuses on a flag it was opened with (Database, Queue, Automation, Tracker,
-a Cassandra session) it reconnects to match; Database never drops a running
+a Cassandra or DynamoDB session) it reconnects to match; Database never drops a running
 statement or an open transaction for that - it refuses writes at once and
 reconnects when the statement has ended and the transaction is closed.
-Identity's gate is shared with its provider and changes in place; Redis has
-no flag but the tab's. At start the shell sets the saved active environment
+Identity's gate is shared with its provider and changes in place; Redis and
+the other NoSQL sessions read the tab's. At start the shell sets the saved active environment
 **before** it restores the tabs, so a restored tab connects under it. No
 event is needed for any of this, so none can be missed.
+
+## 3a. Where a credential goes (BUG-0210, BUG-0207)
+
+**A credential stays with its server.** A redirect is followed while scheme,
+host and port stay the same (`hs_core::service_http::same_server_redirects`,
+used by the shared service client, the AI and Git host client, Qdrant and
+ClickHouse). Where it leaves, a read is made there once more without the
+credential - a build's log is often kept on a storage host with a signed
+address - and a write is not sent on; the message names the other host. S3
+has its own rule (docs/tools/s3.md); the API Client follows the request's own
+setting.
+
+**An error names the host, never the address**, whose path and query can hold
+a key. A secret copied from the variable popup is cleared from the clipboard
+like one copied in Settings.
 
 ## 4. Destructive SQL classifier
 

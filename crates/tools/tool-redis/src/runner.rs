@@ -217,6 +217,9 @@ pub struct Shared {
     /// A prefix count the dialog is waiting for: (pattern, keys, capped).
     pub prefix_count: Option<(String, Vec<String>, bool)>,
     pub busy: bool,
+    /// The tab's guard as it is now, set on every frame: a write that waited
+    /// in the queue is asked about again when its turn comes (BUG-0212).
+    pub read_only: bool,
     // ---- depth programme, phase A ----
     /// The last five minutes of INFO readings, newest last.
     pub samples: std::collections::VecDeque<Sample>,
@@ -293,6 +296,10 @@ pub fn spawn(
         shared.lock().keyspace = keyspace;
         waker.request_repaint();
         while let Some(cmd) = rx.recv().await {
+            if refused(&cmd, &shared, &audit) {
+                waker.request_repaint();
+                continue;
+            }
             serve(cmd, &mut session, &shared, &waker, &flag, &audit).await;
             shared.lock().busy = false;
             waker.request_repaint();
@@ -381,6 +388,19 @@ pub(crate) fn written(cmd: &Cmd) -> Option<Noting> {
         }
         _ => None,
     }
+}
+
+/// Refuse a write while the tab is read-only, and say so.
+fn refused(cmd: &Cmd, shared: &Arc<Mutex<Shared>>, audit: &hs_core::audit::Scope) -> bool {
+    const WHY: &str = "this connection is read-only";
+    let mut sh = shared.lock();
+    let Some(w) = written(cmd).filter(|_| sh.read_only) else {
+        return false;
+    };
+    audit.refused(&w.verb, &w.target, &w.detail, WHY);
+    sh.busy = false;
+    sh.fail(&w.verb, &Error::msg(WHY));
+    true
 }
 
 /// A command's write, waiting for its answer.
@@ -1063,6 +1083,25 @@ fn merge(old: Option<ValuePage>, new: ValuePage) -> ValuePage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0212: a write that reaches the session while the tab is
+    /// read-only is not sent, and says so; a read is.
+    #[test]
+    fn a_queued_write_is_refused_once_the_tab_is_read_only() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let audit = hs_core::audit::Audit::new(dir.path().into(), Default::default())
+            .scope(Default::default());
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let line = |args: &[&str]| Cmd::Console {
+            line: args.join(" "),
+            args: args.iter().map(|a| a.to_string()).collect(),
+        };
+        assert!(!refused(&line(&["DEL", "a"]), &shared, &audit));
+        shared.lock().read_only = true;
+        assert!(refused(&line(&["DEL", "a"]), &shared, &audit));
+        assert!(shared.lock().messages[0].1.contains("read-only"));
+        assert!(!refused(&line(&["GET", "a"]), &shared, &audit));
+    }
 
     #[test]
     fn a_page_appends_to_the_one_on_screen() {

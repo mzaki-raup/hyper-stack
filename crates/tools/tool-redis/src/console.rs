@@ -27,6 +27,10 @@ const DANGEROUS: &[&str] = &[
     "FLUSHALL",
     "FLUSHDB",
     "KEYS",
+    // A script or a function can do anything of the above (BUG-0212).
+    "EVAL",
+    "EVALSHA",
+    "FCALL",
     "DEBUG",
     "SHUTDOWN",
     "SWAPDB",
@@ -496,6 +500,15 @@ mod tests {
 
     fn args(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// BUG-0212: a script is asked about as what it may do.
+    #[test]
+    fn a_script_is_confirmed_like_a_wipe() {
+        for name in ["EVAL", "evalsha", "FCALL"] {
+            assert_eq!(classify(&args(&[name, "x", "0"])), Class::Dangerous);
+        }
+        assert!(!classify(&args(&["GET", "a"])).writes());
     }
 
     #[test]

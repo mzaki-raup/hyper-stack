@@ -65,6 +65,22 @@ fn ntlm_entropy() -> negotiate_auth::Entropy {
     negotiate_auth::Entropy::from_unix_time(seed, now)
 }
 
+/// What reqwest says of `e`, with the host in place of the whole address: a
+/// query, or the path itself, can carry a key.
+pub fn error_text(e: &reqwest::Error) -> String {
+    match e.url() {
+        Some(u) => {
+            let host = u.host_str().unwrap_or_default();
+            let at = match u.port() {
+                Some(p) => format!("{host}:{p}"),
+                None => host.to_string(),
+            };
+            e.to_string().replace(u.as_str(), &at)
+        }
+        None => e.to_string(),
+    }
+}
+
 /// A request that never got an answer, in words: reqwest says "error
 /// sending request for url", which does not say whether anything is
 /// listening.
@@ -86,10 +102,7 @@ pub fn transport_error(e: &reqwest::Error) -> String {
     } else {
         // reqwest repeats the whole address, and a query can carry what
         // the user typed (a Hop run's parameters): say the host only.
-        match e.url() {
-            Some(u) => e.to_string().replace(u.as_str(), &at),
-            None => e.to_string(),
-        }
+        error_text(e)
     }
 }
 
@@ -112,6 +125,30 @@ impl Default for Tls {
     }
 }
 
+/// Follow a redirect while it stays on the same scheme, host and port, and
+/// hand back the redirect itself where it leaves (BUG-0210). The HTTP
+/// library takes `Authorization` and cookies off there, but not a key in a
+/// header of its own (`X-Api-Key`, `PRIVATE-TOKEN`), which would go on.
+pub fn same_server_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|to| {
+        let from = to.previous().last();
+        if to.previous().len() > 10 {
+            to.error("too many redirects")
+        } else if from.is_some_and(|f| f.origin() == to.url().origin()) {
+            to.follow()
+        } else {
+            to.stop()
+        }
+    })
+}
+
+/// Where a response that [`same_server_redirects`] handed back leads.
+fn elsewhere(resp: &Response) -> Option<reqwest::Url> {
+    let to = resp.headers().get("location")?.to_str().ok()?;
+    let to = resp.url().join(to).ok()?;
+    (resp.status().is_redirection() && matches!(to.scheme(), "http" | "https")).then_some(to)
+}
+
 impl Http {
     pub fn new(base: &str, auth: Auth, token_as: TokenAs, timeout: Duration) -> Result<Http> {
         Http::with_tls(base, auth, token_as, timeout, &Tls::default())
@@ -127,6 +164,7 @@ impl Http {
     ) -> Result<Http> {
         let mut builder = reqwest::Client::builder()
             .timeout(timeout)
+            .redirect(same_server_redirects())
             // GitHub refuses a request without one.
             .user_agent(concat!("HyperStack/", env!("CARGO_PKG_VERSION")));
         if !tls.verify {
@@ -191,7 +229,35 @@ impl Http {
         if let Auth::Ntlm { user, password } = &self.auth {
             return self.send_ntlm(rb, user, password).await;
         }
-        let resp = rb.send().await.map_err(|e| transport_error(&e))?;
+        let (client, req) = rb.build_split();
+        let req = req.map_err(|e| transport_error(&e))?;
+        let reads = matches!(*req.method(), Method::GET | Method::HEAD);
+        let mut resp = client.execute(req).await.map_err(|e| transport_error(&e))?;
+        // A job's log or an artifact is often kept on a storage host, whose
+        // address is signed: it is read there without the credential. A
+        // write is not sent on.
+        if let Some(to) = elsewhere(&resp) {
+            if !reads {
+                return Err(format!(
+                    "the server sends this request on to {}, and it was not sent there: use that address if it is the right one",
+                    to.host_str().unwrap_or_default()
+                ));
+            }
+            let host = to.host_str().unwrap_or_default().to_string();
+            resp = client
+                .get(to)
+                .send()
+                .await
+                .map_err(|e| transport_error(&e))?;
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                return Err(format!(
+                    "the server sent this request on to {host}, which was not given the credentials: {}",
+                    status_error(status, &body)
+                ));
+            }
+        }
         if resp.status().is_success() {
             return Ok(resp);
         }
@@ -319,6 +385,65 @@ pub fn seg(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Answers each connection with what `reply` makes of its request, and
+    /// keeps the requests.
+    fn server(
+        reply: impl Fn(&str) -> String + Send + 'static,
+    ) -> (String, std::sync::Arc<parking_lot::Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let at = format!("http://{}", l.local_addr().expect("an address"));
+        let seen = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let kept = seen.clone();
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let n = c.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                let out = reply(&req);
+                kept.lock().push(req);
+                let _ = c.write_all(out.as_bytes());
+            }
+        });
+        (at, seen)
+    }
+
+    /// BUG-0210: a key in a header of its own never leaves its server; a
+    /// file kept elsewhere is still read, and a write is not sent on.
+    #[test]
+    fn a_key_does_not_follow_a_redirect_to_another_server() {
+        const OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+        let to = |l: &str| {
+            format!(
+                "HTTP/1.1 307 T\r\nLocation: {l}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+        };
+        let (other, seen_there) = server(|_| OK.to_string());
+        let (away, near) = (to(&format!("{other}/file")), to("/here"));
+        let (base, seen_here) = server(move |req| match req {
+            r if r.contains(" /away") => away.clone(),
+            r if r.contains(" /near") => near.clone(),
+            _ => OK.to_string(),
+        });
+        let auth = Auth::ApiKey {
+            header: "PRIVATE-TOKEN".into(),
+            key: "key-3391".into(),
+        };
+        let http = Http::new(&base, auth, TokenAs::Bearer, Duration::from_secs(5)).expect("client");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        assert_eq!(rt.block_on(http.get_text("/near")).expect("followed"), "ok");
+        assert!(seen_here.lock().iter().all(|r| r.contains("key-3391")));
+        assert_eq!(rt.block_on(http.get_text("/away")).expect("read"), "ok");
+        let post = http.request(Method::POST, "/away");
+        assert!(rt.block_on(http.send(post)).is_err(), "a write stops");
+        let there = seen_there.lock();
+        assert_eq!(there.len(), 1, "only the read went there");
+        assert!(!there[0].contains("key-3391"), "{}", there[0]);
+    }
 
     /// A request that fails for a reason of its own names the host, never
     /// the whole address: a Hop run's parameters travel in the query

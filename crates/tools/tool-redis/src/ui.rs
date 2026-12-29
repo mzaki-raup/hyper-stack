@@ -299,6 +299,7 @@ impl RedisTool {
         ) {
             self.follow(name, protected);
         }
+        self.shared.lock().read_only = self.read_only();
     }
 
     fn connect(&mut self, s: &Services) {

@@ -2743,17 +2743,8 @@ impl HyperStackApp {
                 SettingsEffect::OpenUrl(url) => self.pending_open_url = Some(url),
                 SettingsEffect::RunAction(id) => self.run_action(&id),
                 SettingsEffect::CopySecret(value) => {
-                    ctx.copy_text(value);
-                    let after = self
-                        .services
-                        .settings
-                        .read()
-                        .security
-                        .clear_clipboard_after_seconds;
-                    // 0 means "leave it alone", which is the only honest
-                    // reading of a zero timer.
-                    self.clear_clipboard_at =
-                        (after > 0).then(|| Instant::now() + Duration::from_secs(u64::from(after)));
+                    // The next frame starts its timer.
+                    hs_ui::varpeek::copy_secret(ctx, value);
                     self.toasts.push(
                         hs_core::tool::ToastLevel::Info,
                         self.services.t("settings-cred-copied"),
@@ -5237,6 +5228,9 @@ impl HyperStackApp {
                         } else {
                             egui::ScrollArea::vertical()
                                 .max_height(360.0)
+                                // An area keeps the height it had, so the
+                                // list has to ask for its own (BUG-0222).
+                                .min_scrolled_height(360.0)
                                 .show(ui, |ui| {
                                     let count = history.len();
                                     for (k, item) in history.iter().rev().take(100).enumerate() {
@@ -5445,6 +5439,18 @@ impl eframe::App for HyperStackApp {
         // Idle tracking for the vault relock.
         if ctx.input(|i| !i.events.is_empty() || i.pointer.any_down()) {
             self.last_input = Instant::now();
+        }
+        if hs_ui::varpeek::take_secret_copied(ctx) {
+            let after = self
+                .services
+                .settings
+                .read()
+                .security
+                .clear_clipboard_after_seconds;
+            // 0 means "leave it alone", which is the only honest reading of
+            // a zero timer.
+            self.clear_clipboard_at =
+                (after > 0).then(|| Instant::now() + Duration::from_secs(u64::from(after)));
         }
         // A copied secret does not sit on the clipboard for ever.
         if let Some(at) = self.clear_clipboard_at

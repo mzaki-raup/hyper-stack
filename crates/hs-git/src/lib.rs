@@ -55,6 +55,10 @@ pub fn git_with_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<
             "core.quotepath=false",
             "-c",
             "color.ui=false",
+            // A command the repository's own config names: opening a
+            // folder runs nothing (docs/06 §1, BUG-0202).
+            "-c",
+            "core.fsmonitor=false",
         ])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")

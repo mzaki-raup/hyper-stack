@@ -321,13 +321,17 @@ impl HostView {
         let slot: Slot<Result<(), String>> = Default::default();
         let done = slot.clone();
         let (url, target) = (p.clone_url.clone(), dest.clone());
+        let at = match self.cred.base_url.trim() {
+            "" => url.clone(),
+            address => address.to_string(),
+        };
         let depth = s.settings.read().git.shallow_clones.then_some(1);
         let title = s.i18n.t_args("git-host-cloning", &[("name", &p.full_name)]);
         s.jobs.spawn(title, "git", move |h| async move {
             let cancel = h.clone();
             let progress = h.clone();
             let r = tokio::task::spawn_blocking(move || {
-                crate::auth::with_env(resolved.as_ref(), |env| {
+                crate::auth::with_env_at(&at, resolved.as_ref(), |env| {
                     hs_git::write::clone(
                         &url,
                         &target,

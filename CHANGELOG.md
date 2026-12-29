@@ -11,8 +11,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Added: the taskbar flashes and the notifications say so when long work ends while you are in another window (FEAT-0231)
-- Added: Home shows which of the active environment's connections are up, slow or down (FEAT-0232)
 - Security: on SQL Server a second statement behind a read is a write to the read-only guard, and on PostgreSQL and MySQL so is what makes the session writable again or runs in a `/*! */` comment (BUG-0199)
 - Security: a saved Git token is given to its own server only, not to every remote (BUG-0200)
 - Fixed: Discard, Delete and Stage of a file such as `[id].tsx` leave other files alone (BUG-0201)
@@ -34,6 +32,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Fixed: a cut percent sign in an API URL no longer ends the app (BUG-0212)
 - Fixed: a file that claims a huge size on an SFTP host no longer ends the app, and downloads go to disk as they arrive (BUG-0209)
 - Fixed: the notifications panel shows more than its first entry (BUG-0222)
+
+## 0.193.0 — 2026-12-29
+
+### Added
+
+- Show which connections of the environment answer (c62bb8c4)
+- Say so when long work ends while you are elsewhere (89877dd0)
 
 ## 0.192.0 — 2026-12-28
 

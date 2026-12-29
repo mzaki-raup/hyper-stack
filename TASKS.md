@@ -364,7 +364,7 @@ Change Request : CR-0125
 
 ## v0.27.0 — In-Progress
 
-> **Shipped in:** app v0.189.0, 2026-12-28 (CI run 947 on the branch, release run 948 on `main`). Open: the boxes of FEAT-0216, FEAT-0217 and FEAT-0218 that need a Linux or macOS build or a hand on the mouse
+> **Shipped in:** app v0.189.0, 2026-12-28 (CI run 947 on the branch, release run 948 on `main`). Open: the box of FEAT-0216 that needs a Linux and a macOS build
 
 > The owner, 2026-12-26: "Editor: tree-sitter, minimap, snippets, formatter, three-way merge". Third of the six batches filed that day. Languages, the owner's answer: "Rust, Java, JavaScript/TypeScript, Python, Go, SQL, JSON, YAML, TOML, HTML/CSS and Bash." VS Code extensions are deferred ("remain what hyperstack have now, for now").
 
@@ -385,7 +385,7 @@ Change Request : CR-0125
 
 ### FEAT-0217 · Editor: folding
 
-- **State:** In-Progress · **Spec:** docs/tools/editor.md §4.5
+- **State:** Completed · **Spec:** docs/tools/editor.md §4.5
 - **Branch:** batch/v0.27.0
 - **Depends on:** FEAT-0216
 - **Scope:** fold markers in the gutter; ranges from the syntax tree where there is a grammar and from indentation where there is none; Fold, Unfold, Fold All and Unfold All as commands with keys; a folded range shows a marker at its end and opens when the cursor, a search hit or a go-to lands inside it. Folded ranges are kept with the tab. BUG-0064 was closed by removing the promise from the docs; this builds it.
@@ -393,13 +393,13 @@ Change Request : CR-0125
 - [x] The view's line mapping (document line to drawn row) with folds; every user of it (cursor moves, selection, find, the gutter's breakpoints and blame, scrolling) goes through it
 - [x] Test: a fold hides its lines and the lines after it keep their numbers; cursor down steps over a fold; a find hit inside a fold opens it; an edit above a fold moves it; multi-cursor edits with a fold between them
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
-- [ ] App: `--data-dir` on a scratch folder — fold and unfold in Rust, JSON and a plain text file; Fold All in a large file; breakpoints and Ctrl+click beside a fold — 2026-12-27: all but Ctrl+click (Notes)
+- [x] App: `--data-dir` on a scratch folder — fold and unfold in Rust, JSON and a plain text file; Fold All in a large file; breakpoints and Ctrl+click beside a fold — 2026-12-27; Ctrl+click by the owner by hand, 2026-12-29 ("All three work")
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the App box stays open for Ctrl+click beside a fold: the harness here sends no key held down. The four commands were run by keys rebound to F-keys in the scratch profile, for the same reason. The README screenshot is retaken with FEAT-0218, which changes the same picture.
+- **Notes:** Ctrl+click beside a fold was the owner's to try: the harness here sends no key held down. The four commands were run by keys rebound to F-keys in the scratch profile, for the same reason. The README screenshot is retaken with FEAT-0218, which changes the same picture.
 
 ### FEAT-0218 · Editor: the minimap
 
-- **State:** In-Progress · **Spec:** docs/tools/editor.md §4.5, §8
+- **State:** Completed · **Spec:** docs/tools/editor.md §4.5, §8
 - **Branch:** batch/v0.27.0
 - **Depends on:** FEAT-0216
 - **Scope:** a scaled picture of the file at the editor's right edge with the visible part marked; a click or a drag scrolls; drawn from the highlighter's spans and cached per buffer version, never rebuilt per frame; Settings → Editor → Show Minimap, and a toolbar-free toggle command. Left out while an inner tab is maximized only if it is a column of the pane; the spec decides.
@@ -407,9 +407,9 @@ Change Request : CR-0125
 - [x] The minimap in `hs-editor`'s view; the setting and the command
 - [x] Test: the cache is rebuilt on an edit and not on a frame; a click at the middle scrolls to the middle; a 100,000-line file draws within the frame budget
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — on and off, click, drag, a long file, a narrow window, both themes
+- [x] App: `--data-dir` on a scratch folder — on and off, click, drag, a long file, a narrow window, both themes — 2026-12-27; the drag and Alt+Shift+M by the owner by hand, 2026-12-29 ("All three work")
 - [x] Docs: spec · README (screenshot retaken) · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the gate ran on 2026-12-27; the drag test was added after it, and `cargo test -p hs-editor`, clippy and fmt were run again. In the app, the same day: on and off with a key, a click, a 36,000-line file, a small one, beside the assistant, folded and not, light and dark, the setting. **App** stays open for one thing: the harness cannot drag (it does not move the pane's divider either), so dragging the mark is covered only by `a_drag_of_the_frame_scrolls_the_text`, which sends the view a press, moves and a release; it is still to be tried by hand, as is Alt+Shift+M (pressed here as F3).
+- **Notes:** the gate ran on 2026-12-27; the drag test was added after it, and `cargo test -p hs-editor`, clippy and fmt were run again. In the app, the same day: on and off with a key, a click, a 36,000-line file, a small one, beside the assistant, folded and not, light and dark, the setting. The harness cannot drag (it does not move the pane's divider either), so dragging the mark was covered only by `a_drag_of_the_frame_scrolls_the_text`, which sends the view a press, moves and a release, until the owner tried it, with Alt+Shift+M (pressed here as F3).
 
 ### FEAT-0219 · Editor: snippets with tab stops
 
@@ -475,9 +475,9 @@ Change Request : CR-0125
 
 ---
 
-## v0.26.0 — In-Progress
+## v0.26.0 — Done 2026-12-29
 
-> **Shipped in:** app v0.188.0, 2026-12-27 (CI run 943 on the branch, release run 944 on `main`). Open: the App boxes of BUG-0188 (no Qdrant server here) and BUG-0189 (the harness presses no Ctrl keys)
+> **Shipped in:** app v0.188.0, 2026-12-27 (CI run 943 on the branch, release run 944 on `main`).
 
 > The owner, 2026-12-26: "NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication". Second of the six batches filed that day. The spec's stale parts (two sections numbered 12, a trait listing that is not the code's) are corrected with the first item that touches them.
 
@@ -520,16 +520,16 @@ Change Request : CR-0125
 
 ### BUG-0189 · Explain's Ctrl+Shift+X never fires
 
-- **State:** In-Progress · **Spec:** docs/tools/database.md, docs/tools/nosql.md (keys)
+- **State:** Completed · **Spec:** docs/tools/database.md, docs/tools/nosql.md (keys)
 - **Branch:** batch/v0.26.0
 - **Scope:** found by FEAT-0208. `egui-winit` makes Ctrl with X, C or V a cut, copy or paste event whatever Shift and Alt are, so Database's Explain key never came as a key press, and NoSQL's new one would not have either. Both are Ctrl+Shift+Q (the query plan) now; a key a user set stays.
 - [x] Reproduce: `no_default_is_a_key_the_window_layer_takes` failed on both — 2026-12-27
 - [x] Fix: the two defaults
 - [x] Test: the same, over every default
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-27
-- [ ] App: `--data-dir` on a scratch folder — the key in a Database and a NoSQL tab
+- [x] App: the key in a Database and a NoSQL tab — the owner by hand, 2026-12-29 ("All three work")
 - [x] Docs: specs · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the App box stays open: the harness that drives the app in the background sends no Ctrl, so nobody has pressed the key yet.
+- **Notes:** the harness that drives the app in the background sends no Ctrl, so the key was the owner's to press.
 ### BUG-0190 · A dropdown in a dialog opens behind it
 
 - **State:** Completed · **Spec:** docs/04-ui-design.md

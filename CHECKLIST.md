@@ -834,7 +834,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | NoSQL: create and drop an index (FEAT-0207) | Completed | MongoDB, CouchDB and Cassandra; Qdrant's stay read-only |
 | NoSQL: a MongoDB error is the server's sentence (BUG-0187) | Completed | Found by FEAT-0207 |
 | NoSQL: Qdrant's Next Page is always empty (BUG-0188) | Completed | Fixed against a mocked scroll; seen in the app on Qdrant 1.18.3, 2026-12-28 |
-| Explain's Ctrl+Shift+X never fires (BUG-0189) | In-Progress | Database and NoSQL: Ctrl+Shift+Q |
+| Explain's Ctrl+Shift+X never fires (BUG-0189) | Completed | Database and NoSQL: Ctrl+Shift+Q; pressed by the owner, 2026-12-29 |
 | NoSQL: Explain, with the plan as a tree (FEAT-0208) | Completed | MongoDB and CouchDB; Cassandra and Qdrant have no such answer |
 | NoSQL: schema inference from a sample (FEAT-0209) | Completed | Every store; at random on MongoDB |
 | A dropdown in a dialog opens behind it (BUG-0190) | Completed | Found by FEAT-0210; fixed once for every dropdown |
@@ -852,8 +852,8 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Item | State | Notes |
 |---|---|---|
 | Editor: tree-sitter highlighting for thirteen languages (FEAT-0216) | In-Progress | Built and checked on Windows; the other languages keep `syntect`. Not compiled on Linux or macOS |
-| Editor: folding (FEAT-0217) | In-Progress | Built and checked; Ctrl+click beside a fold is still to be tried by hand |
-| Editor: the minimap (FEAT-0218) | In-Progress | Built and checked 2026-12-27; dragging in it is still to be tried by hand |
+| Editor: folding (FEAT-0217) | Completed | Ctrl+click beside a fold tried by the owner, 2026-12-29 |
+| Editor: the minimap (FEAT-0218) | Completed | Checked 2026-12-27; dragging in it tried by the owner, 2026-12-29 |
 | Editor: snippets with tab stops (FEAT-0219) | Completed | 2026-12-27 |
 | Editor: an external formatter, and Format on Save (FEAT-0220) | Completed | 2026-12-27 |
 | Editor: the three-way merge editor (FEAT-0221) | Completed | 2026-12-27: resolved from the Git activity and the Editor in a real merge, `git status` clean |

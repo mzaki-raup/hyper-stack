@@ -11,7 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Added: Compare Environments on Home: two environments side by side, with what differs in their variables, connections, container images, Redis keys and queues; a secret only says whether it is the same (FEAT-0233)
+- (nothing yet)
+
+## 0.194.0 — 2026-12-29
+
+### Added
+
+- Compare two environments side by side (5cce7e94)
 
 ## 0.193.2 — 2026-12-29
 

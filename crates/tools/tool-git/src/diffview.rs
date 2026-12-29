@@ -54,16 +54,18 @@ pub fn show(
                     egui::vec2(ui.available_width(), row_h + 4.0),
                     egui::Sense::hover(),
                 );
-                ui.painter().rect_filled(rect, 0.0, theme.surface);
-                ui.painter().text(
-                    rect.left_center() + egui::vec2(8.0, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    &h.header,
-                    font.clone(),
-                    theme.text_muted,
-                );
+                if ui.is_rect_visible(rect) {
+                    ui.painter().rect_filled(rect, 0.0, theme.surface);
+                    ui.painter().text(
+                        rect.left_center() + egui::vec2(8.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        &h.header,
+                        font.clone(),
+                        theme.text_muted,
+                    );
+                }
                 // The verbs sit at the right edge of the hunk header.
-                if let Some(side) = side {
+                if let Some(side) = side.filter(|_| ui.is_rect_visible(rect)) {
                     let mut child = ui.new_child(
                         egui::UiBuilder::new()
                             .max_rect(rect.shrink2(egui::vec2(6.0, 1.0)))
@@ -115,7 +117,8 @@ pub fn show(
                         Side::Untracked => {}
                     }
                 }
-                for l in &h.lines {
+                hs_ui::table::visible_rows(ui, row_h, h.lines.len(), |ui, i| {
+                    let l = &h.lines[i];
                     let (rect, _) = ui.allocate_exact_size(
                         egui::vec2(ui.available_width().max(rect.width()), row_h),
                         egui::Sense::hover(),
@@ -148,7 +151,7 @@ pub fn show(
                         font.clone(),
                         colour,
                     );
-                }
+                });
             }
         });
     pick

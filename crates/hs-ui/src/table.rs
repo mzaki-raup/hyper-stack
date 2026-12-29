@@ -652,9 +652,71 @@ pub fn paging(
     go
 }
 
+/// Which of `n` rows, `step` apart from `top` on, reach into `clip`.
+fn rows_in(top: f32, step: f32, n: usize, clip: egui::Rangef) -> std::ops::Range<usize> {
+    let at = |y: f32| (((y - top) / step).max(0.0) as usize).min(n);
+    let first = at(clip.min);
+    first..(at(clip.max) + 1).min(n).max(first)
+}
+
+/// Draw only those of `n` rows, all `height` tall, that are on screen; the
+/// others leave their room (BUG-0219). For a list among other things in a
+/// scroll area, where `ScrollArea::show_rows` cannot be used.
+pub fn visible_rows(
+    ui: &mut egui::Ui,
+    height: f32,
+    n: usize,
+    mut row: impl FnMut(&mut egui::Ui, usize),
+) {
+    let gap = ui.spacing().item_spacing.y;
+    let step = height + gap;
+    let shown = rows_in(ui.cursor().top(), step, n, ui.clip_rect().y_range());
+    let leave = |ui: &mut egui::Ui, k: usize| {
+        if k > 0 {
+            ui.allocate_space(egui::vec2(0.0, k as f32 * step - gap));
+            // As many ids as the rows would have taken, so that a row keeps
+            // its own while the list scrolls.
+            ui.skip_ahead_auto_ids(k - 1);
+        }
+    };
+    leave(ui, shown.start);
+    for i in shown.clone() {
+        row(ui, i);
+    }
+    leave(ui, n - shown.end);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0219: a list of 50,000 rows draws the ones on screen, wherever
+    /// it is scrolled to, and is as tall as all of them.
+    #[test]
+    fn only_the_rows_on_screen_are_drawn() {
+        let clip = egui::Rangef::new(0.0, 500.0);
+        assert_eq!(rows_in(0.0, 20.0, 50_000, clip), 0..26);
+        assert_eq!(rows_in(-400_000.0, 20.0, 50_000, clip), 20_000..20_026);
+        assert_eq!(rows_in(600.0, 20.0, 50_000, clip), 0..1);
+        assert!(rows_in(-2_000_000.0, 20.0, 50_000, clip).is_empty());
+        let mut drawn = 0;
+        let mut tall = 0.0;
+        egui::__run_test_ui(|ui| {
+            ui.set_clip_rect(egui::Rect::from_min_size(
+                ui.cursor().min,
+                egui::vec2(300.0, 500.0),
+            ));
+            let top = ui.cursor().top();
+            drawn = 0;
+            visible_rows(ui, 20.0, 50_000, |ui, _| {
+                ui.allocate_space(egui::vec2(10.0, 20.0));
+                drawn += 1;
+            });
+            tall = ui.cursor().top() - top;
+        });
+        assert!((1..60).contains(&drawn), "{drawn}");
+        assert!(tall >= 50_000.0 * 20.0, "{tall}");
+    }
 
     #[test]
     fn filter_and_sort_order() {

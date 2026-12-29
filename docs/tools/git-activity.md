@@ -869,3 +869,9 @@ Reviewing, commenting on, merging or closing a pull request; editing an
 issue; the CI log inside the app (the Automation activity reads runs
 and logs); linking issue numbers in commit messages
 ([git.md](git.md) §11); Bitbucket and Azure DevOps.
+
+## Addendum (2026-12-29): large changes (BUG-0219)
+
+A diff and both lists of changed files draw only the rows on screen, and the
+pane shares the status and the diff with the task that read them instead of
+copying them.

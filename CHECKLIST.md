@@ -237,7 +237,7 @@ store that already exists.
 | Item | State | Notes |
 |---|---|---|
 | Containers: Docker/Podman, Compose, remote over SSH | Completed | The Container activity, 2026-10-24: Docker, Podman, Kubernetes and Windows containers, images, Compose, pod logs into Logs, a shell in a pod (see the Container activity section above) |
-| API: Rhai scripts, runner, WebSocket/SSE, GraphQL, cookies/proxy/certs | Pending | Filed 2026-12-26 as task batch v0.25.0 (FEAT-0199 to FEAT-0206, the section at the end of this file). Rhai is closed by ADR-020 - scripts are JavaScript on Boa and are built - so what is left of "scripts" is the assertions table (owner, 2026-12-26) |
+| API: Rhai scripts, runner, WebSocket/SSE, GraphQL, cookies/proxy/certs | Completed | Task batch v0.25.0 (FEAT-0199 to FEAT-0206, the section at the end of this file), released in v0.187.0. Rhai is closed by ADR-020 - scripts are JavaScript on Boa - so "scripts" added the assertions table (owner, 2026-12-26) |
 | SQL: SQL Server, inline editing, explain, CSV import, Excel export | Completed | Inline editing, explain tree, CSV import and Excel export landed as depth programme phase B (2026-10-30); the ER diagram, DDL generator and the schema and data compares as phase H (2026-10-31); SQL Server with FEAT-0068 (2026-11-01) |
 | NoSQL: Elasticsearch/OpenSearch | Completed | Built as depth phase M (FEAT-0167 to FEAT-0171, 2026-12-04): the connection, the Search tab, the Logs source, Open in Kibana and the health card; what is still to be seen on screen is in the phase M row below. OpenSearch untested (none on the bench). OpenSearch 2.17.1 tried 2026-12-23 (phase M row) |
 | NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication | Completed | Task batch v0.26.0 (FEAT-0207 to FEAT-0215, 2026-12-27; its section at the end of this file says what each store has). DynamoDB was checked against DynamoDB Local only; a PartiQL console is not built |
@@ -873,8 +873,8 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Item | State | Notes |
 |---|---|---|
 | API: export a collection as OpenAPI 3 (FEAT-0225) | Completed | With saved examples; exported both ways and read back in the app |
-| API: the mock server (FEAT-0226) | Pending | |
-| API: gRPC (FEAT-0227) | Pending | |
+| API: the mock server (FEAT-0226) | Completed | Released in v0.191.0 |
+| API: gRPC (FEAT-0227) | Completed | Reflection and proto files, unary and server-streaming calls; released in v0.191.0 |
 
 ### v0.30.0 — Reach (`batch/v0.30.0`)
 

@@ -917,13 +917,13 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Logs: a full window freezes the app and stops alerting (BUG-0213) | In-Progress | |
-| Editor: a busy language server holds the window (BUG-0214) | In-Progress | |
-| Redis: Pub/Sub and a scan go on after their tab closes (BUG-0215) | In-Progress | |
-| Redis: the key tree draws every row on every frame (BUG-0216) | In-Progress | |
-| Browser: the window may redraw without pause in the background (BUG-0217) | In-Progress | |
-| NoSQL: results are copied and formatted on every frame (BUG-0218) | In-Progress | |
-| Git and shared tree: every line and file is drawn (BUG-0219) | In-Progress | |
+| Logs: a full window freezes the app and stops alerting (BUG-0213) | Completed | |
+| Editor: a busy language server holds the window (BUG-0214) | Completed | |
+| Redis: Pub/Sub and a scan go on after their tab closes (BUG-0215) | Completed | |
+| Redis: the key tree draws every row on every frame (BUG-0216) | Completed | |
+| Browser: the window may redraw without pause in the background (BUG-0217) | Completed | |
+| NoSQL: results are copied and formatted on every frame (BUG-0218) | Completed | |
+| Git and shared tree: every line and file is drawn (BUG-0219) | Completed | |
 | Editor: rename, long lines and debugger output (BUG-0220) | In-Progress | |
 
 ### v0.32.0 — Shell: compare environments (`batch/v0.32.0`)

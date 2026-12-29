@@ -1090,3 +1090,46 @@ collection's file, `history.jsonl` and `layout.json`, against docs/05.
   variable.
 - A secret typed anywhere else - a header, a parameter, the body - is still
   saved as text: use a secret variable there.
+
+## Addendum (2026-12-29): compare a response (FEAT-0238)
+
+A sixth response tab, **Compare**, puts the response beside another:
+
+- **Compare With** offers *Previous Response* - the one this tab's request
+  had before - and every saved example of the request.
+- The status, the headers and the body are compared. A JSON body is
+  compared by path, so the order of keys is no difference and an item put
+  at the front of a list is one difference, not a shift of all after it;
+  any other body is compared by line.
+- Each difference is a row (Changed, Added or Removed; the field or line;
+  both values), at most 5,000, with the clicked row's values whole under
+  the table. A body over 4 MiB is only said to differ.
+- The previous response is kept in memory with the tab and goes with it,
+  or when the tab opens another request. Nothing is written to disk.
+- An example holds its secrets masked, so the response is masked the same
+  way before the two are compared: a masked value is no difference. What
+  is shown goes through the log redactor.
+- The work runs off the UI thread. `api.compare_response`
+  (Ctrl+Alt+Shift+U) opens the tab.
+
+The comparison is `hs_core::fielddiff` and the table `hs_ui::diffview`,
+which NoSQL and Email use too.
+
+## Addendum (2026-12-29): copy a request as code (FEAT-0239)
+
+**More → Copy as Code** writes the request as a program for **Java** (its
+own `HttpClient`), **JavaScript** (`fetch`), **Python** (`requests`) or
+**Go** (`net/http`). It is made from the same prepared request as Copy as
+curl: variables filled in, cookies left to the program.
+
+- As with curl, a credential of the request is in what is copied. It goes
+  to the clipboard only.
+- What the generator cannot write as a program is said in a comment at
+  its head: OAuth 2.0 and AWS signatures are made for one sending, and a
+  file is read from the path given in the request.
+- Headers the client sets itself (`Content-Length`, `Connection`,
+  `Expect`, `Upgrade`, `Transfer-Encoding`) are left out.
+- gRPC and WebSocket requests are not HTTP calls, and say so.
+- A body over 65,535 bytes does not compile in Java, whose string
+  constants end there.
+- `api.copy_code` (Ctrl+Alt+Shift+Q) repeats the language used last.

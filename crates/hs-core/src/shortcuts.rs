@@ -280,6 +280,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("api.grpc_cancel", "Ctrl+Alt+Shift+F6"),
     ("api.export_openapi", "Ctrl+Alt+Shift+O"),
     ("api.save_example", "Ctrl+Alt+Shift+G"),
+    ("api.copy_code", "Ctrl+Alt+Shift+Q"),
     ("api.compare_response", "Ctrl+Alt+Shift+U"),
     ("nosql.compare", "Ctrl+Alt+Shift+F8"),
     ("redis.watch", "Ctrl+Alt+Shift+Z"),

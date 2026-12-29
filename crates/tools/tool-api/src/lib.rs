@@ -9,6 +9,8 @@
 pub mod assertions;
 pub mod assist;
 pub mod client;
+pub mod codegen;
+mod compare_tab;
 pub mod cookies;
 mod cookies_tab;
 pub mod env_export;
@@ -124,6 +126,8 @@ struct State {
     draft: Option<Request>,
     req_tab: usize,
     resp_tab: usize,
+    /// The language a request was last copied as.
+    code_lang: codegen::Lang,
     /// What this tab shows: a request (the default), a package library
     /// editor, or a collection's management page.
     mode: TabMode,
@@ -1038,6 +1042,32 @@ impl ApiTool {
         self.copy_pending_toast = Some((toast.0, s.t(toast.1)));
     }
 
+    /// Copy the open request as a curl command, or as code.
+    fn copy_request(&mut self, cx: &mut ToolContext, lang: Option<codegen::Lang>) {
+        let s = cx.services;
+        let mut scopes = self.scopes(s);
+        // A WebSocket or gRPC call is not a request these can send.
+        if lang.is_some() && (self.is_ws(s, &scopes) || self.is_grpc(s, &scopes)) {
+            cx.toast(ToastLevel::Info, s.t("api-code-http-only"));
+            return;
+        }
+        let (mut logs, mut err) = (Vec::new(), None);
+        match self.prepare(s, &mut scopes, &mut logs, &mut err) {
+            Ok((p, _)) => {
+                let (code, said) = match lang {
+                    Some(l) => (
+                        codegen::generate(l, &p),
+                        s.i18n.t_args("api-code-copied", &[("lang", l.name())]),
+                    ),
+                    None => (send::as_curl(&p), s.t("api-curl-copied")),
+                };
+                cx.toast(ToastLevel::Success, said);
+                self.copy_pending = Some(code);
+            }
+            Err(e) => cx.toast(ToastLevel::Error, e),
+        }
+    }
+
     /// Write an export off the UI thread; `poll` reports the outcome.
     fn write_export(
         &mut self,
@@ -1859,6 +1889,15 @@ impl Tool for ApiTool {
                 Some("api.compare_response"),
             ),
             c("api.copy_curl", "API: Copy as curl", None),
+            c("api.copy_java", "API: Copy as Java", None),
+            c("api.copy_javascript", "API: Copy as JavaScript", None),
+            c("api.copy_python", "API: Copy as Python", None),
+            c("api.copy_go", "API: Copy as Go", None),
+            c(
+                "api.copy_code",
+                "API: Copy as Code Again",
+                Some("api.copy_code"),
+            ),
             c(
                 "api.run_collection",
                 "API: Run Collection",
@@ -2031,7 +2070,18 @@ impl Tool for ApiTool {
                 }
                 true
             }
-            _ => false,
+            "api.copy_code" => {
+                self.copy_request(cx, Some(self.state.code_lang));
+                true
+            }
+            id => match codegen::Lang::ALL.into_iter().find(|l| l.command() == id) {
+                Some(lang) => {
+                    self.state.code_lang = lang;
+                    self.copy_request(cx, Some(lang));
+                    true
+                }
+                None => false,
+            },
         }
     }
 
@@ -2210,6 +2260,7 @@ impl Tool for ApiTool {
             draft: None,
             req_tab: self.state.req_tab,
             resp_tab: self.state.resp_tab,
+            code_lang: self.state.code_lang,
             mode: TabMode::Request,
             mock_port: None,
         };

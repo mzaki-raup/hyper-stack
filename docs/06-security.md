@@ -565,3 +565,32 @@ before.
   for their list, engines for theirs; no value and no message is read.
 - **It signs in only when asked.** Read Servers is a button; nothing
   repeats it, so a wrong password is tried once.
+
+## Addendum (2026-12-29): runbooks (FEAT-0234)
+
+A note's steps run SQL, shell commands, API requests and restarts
+(docs/tools/scratchpad.md §7). A note may have been written by somebody
+else, so:
+
+- **Nothing runs by itself**, and only a block that says `run` can. Steps
+  are found in the note before variables are put in, so a value holding a
+  fence does not make one.
+- **What asks first:** a SQL step with any statement that is not a read; a
+  shell command, always, since its text does not say what it does; a
+  request other than GET, HEAD and OPTIONS, and any request that carries a
+  vault secret, since the note decides where that goes; a restart, always.
+  The question shows the whole text with its variables in place and
+  secrets masked.
+- **What is refused:** each of those writes on a read-only connection or in
+  a protected environment. The check is in the tool's runner, where the
+  work is started, and is made again when the question is answered. A SQL
+  step that only reads has a session opened read-only.
+- **A secret never goes on a command line:** a shell step that a variable
+  gives a `secret:` reference is refused.
+- **A restart takes a name**, letters, digits, `_`, `.` and `-` only, never
+  something the engine's command could read as an option.
+- **Results** pass the vault's redactor before they are cut and shown, and
+  are in memory only.
+- **The audit log** has each write, refused ones too: a statement with its
+  values masked, a command by its program only, a request by its method,
+  host and path.

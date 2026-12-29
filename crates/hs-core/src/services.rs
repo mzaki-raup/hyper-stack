@@ -61,6 +61,8 @@ pub struct Services {
     /// Who can say what a server holds, for Compare Environments
     /// (docs/04, FEAT-0233).
     pub compare: crate::compare::CompareRegistry,
+    /// What runs the steps of a note (docs/tools/scratchpad.md §7).
+    pub runbook: crate::runbook::Registry,
     /// The record of every write a tool sends for the user (docs/06,
     /// FEAT-0228).
     pub audit: crate::audit::Audit,

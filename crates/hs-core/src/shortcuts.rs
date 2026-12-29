@@ -219,6 +219,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("app.presentation", "Ctrl+Alt+Shift+P"),
     ("home.health", "Ctrl+Alt+Shift+L"),
     ("home.compare", "Ctrl+Alt+Shift+T"),
+    ("scratchpad.run_next", "Ctrl+Alt+Shift+Enter"),
     ("app.shortcuts", "F1"),
     ("file.save", "Ctrl+S"),
     ("file.save_as", "Ctrl+Shift+S"),

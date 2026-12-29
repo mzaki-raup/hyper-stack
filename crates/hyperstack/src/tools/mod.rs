@@ -3,6 +3,7 @@
 
 pub mod home;
 pub mod scratchpad;
+mod scratchpad_runbook;
 pub mod settings;
 
 use hs_core::tool::ToolFactory;

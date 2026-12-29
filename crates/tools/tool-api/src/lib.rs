@@ -25,6 +25,7 @@ pub mod model;
 pub mod openapi_export;
 pub(crate) mod plan;
 pub mod postman;
+pub mod runbook;
 pub mod runner;
 mod runner_tab;
 pub mod script;

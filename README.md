@@ -996,6 +996,17 @@ environment are up, slow or down, with the time each took. Check Now
 15 minutes while Home is open, and leaves out what failed, so a wrong
 password never locks an account. A click opens the connection.
 
+**Runbooks** (Scratchpad) are notes with steps that run. Write
+` ```sql run on="Shop Postgres" ` (or `bash`, `http`, `restart`), or pick
+one from **Add Step**, and the preview gives the block a **Run** button and
+shows its result under it, with the time and how it went. Any other Markdown
+reader shows plain code. Steps run one at a time and only by hand
+(Ctrl+Alt+Shift+Enter runs the next one); one that can change something asks
+first with what will be sent, a protected environment or a read-only
+connection refuses it, and each write is in the audit log.
+
+![A runbook: steps with their results under them](docs/screenshots/scratchpad-runbook.png)
+
 **Compare Environments** (Compare on Home, Ctrl+Alt+Shift+T) puts two
 environments side by side and lists what differs: variables, connections
 and, after Read Servers, the images that run, Redis keys and their types,

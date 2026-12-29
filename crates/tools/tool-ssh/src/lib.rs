@@ -7,6 +7,7 @@
 mod broadcast;
 mod monitor;
 mod perms;
+pub mod runbook;
 
 use std::borrow::Cow;
 use std::collections::HashMap;

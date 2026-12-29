@@ -1654,6 +1654,13 @@ impl Mark {
         self
     }
 
+    /// The mark by itself, for a row that is not a control.
+    pub fn show(&self, ui: &mut egui::Ui) {
+        let size = egui::vec2(self.size, self.size);
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        self.paint(ui, rect.left_center(), ui.visuals().text_color());
+    }
+
     fn atom(self) -> egui::Atom<'static> {
         let size = egui::vec2(self.size, self.size);
         match self.image {

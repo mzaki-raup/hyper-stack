@@ -936,7 +936,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Scratchpad: runbooks (FEAT-0234) | Pending | |
+| Scratchpad: runbooks (FEAT-0234) | Completed | Checked on stand-in servers; Docker, a real SSH host and database servers not tried |
 
 ### v0.34.0 — Shell: incident timeline (`batch/v0.34.0`)
 

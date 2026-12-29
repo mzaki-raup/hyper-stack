@@ -570,24 +570,25 @@ Change Request : CR-0125
 
 ---
 
-## v0.33.0 — Planned
+## v0.33.0 — Done 2026-12-29
 
 > Scratchpad: runbooks. Third of the top five. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 
 ### FEAT-0234 · Scratchpad: runbooks
 
-- **State:** Pending · **Spec:** docs/tools/scratchpad.md, docs/06-security.md, docs/03-architecture.md
+- **State:** Completed · **Spec:** docs/tools/scratchpad.md, docs/06-security.md, docs/03-architecture.md
 - **Branch:** batch/v0.33.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a note whose fenced blocks can be run: a SQL statement, an API request, an SSH command, a container restart. Each block names its connection and shows its result under itself, with the time and how it went. Steps run one at a time, by hand.
-- [ ] Spec first
-- [ ] The block's form in Markdown, readable without HyperStack
-- [ ] A runner registry on `Services`; each tool runs its own kind through its own guards and the audit log
-- [ ] A write asks first; a protected environment refuses as in the tool; a note opened from elsewhere never runs by itself
-- [ ] Test: the parser; a write asked for and refused on a protected environment; a run is in the audit log; a result holds no secret (grep)
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — one note with the four kinds of step on the bench; a failing step; a protected environment
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] The block's form in Markdown, readable without HyperStack
+- [x] A runner registry on `Services`; each tool runs its own kind through its own guards and the audit log
+- [x] A write asks first; a protected environment refuses as in the tool; a note opened from elsewhere never runs by itself
+- [x] Test: the parser; a write asked for and refused on a protected environment; a run is in the audit log; a result holds no secret (grep)
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — one note with the four kinds of step on the bench; a failing step; a protected environment
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29), on stand-ins and not the bench: one note with a SQLite database, the repository's own SSH test server, and a made-up API and Kubernetes API. Reads ran at once; the update, the command, the restart and a POST asked first, and a cancelled question sent nothing; a delete on a protected environment was refused; a 503, a wrong password and a secret missing from the vault showed as failures; Stop ended a hanging command; Add Step, the palette command and its key work, and the page now follows the step the key runs. The audit log has each write and refusal. The longest window wait was 17 ms and an idle window took 2 % of one core. **Not exercised:** a Docker or Podman engine, a real SSH host or database server, and the question about a request that carries a secret (a test covers it, with the secret looked for on disk). The window could not be made narrow by the scripts; the cards were looked at in the split view instead. Read for security: nothing starts without a press, a test holds that a variable with a fence in it makes no step, the guard sits in each tool's runner and is asked again when the question is answered, results are redacted before they are cut and stay in memory. Read for speed: the note is taken apart only when it, a variable or the theme changes, each step runs as a job, a result keeps 200 rows and 64 K characters and a remote command's output stops at 64 MB. Found on the way and fixed: a killed remote command counted as a success, and one nobody waited for went on.
 
 ---
 

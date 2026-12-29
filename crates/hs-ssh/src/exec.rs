@@ -42,12 +42,15 @@ impl Drop for ExecStream {
     }
 }
 
+/// The status of a command that gave none because it was cut off.
+const LOST: u32 = 255;
+
 /// Start the pump task for an exec channel. Must be called on the runtime.
 pub fn spawn(mut channel: russh::Channel<Msg>) -> ExecStream {
     let (tx, rx) = mpsc::channel::<ExecChunk>(256);
     let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
     tokio::spawn(async move {
-        let mut exit = 0u32;
+        let (mut exit, mut ended) = (0u32, false);
         loop {
             tokio::select! {
                 msg = channel.wait() => {
@@ -62,12 +65,24 @@ pub fn spawn(mut channel: russh::Channel<Msg>) -> ExecStream {
                                 break;
                             }
                         }
-                        Some(ChannelMsg::ExitStatus { exit_status }) => exit = exit_status,
+                        Some(ChannelMsg::ExitStatus { exit_status }) => {
+                            exit = exit_status;
+                            ended = true;
+                        }
                         // EOF ends the output, not the channel: the exit
                         // status usually follows it, and a caller that
                         // judges a command by its status needs it.
                         Some(ChannelMsg::Eof) => {}
-                        Some(ChannelMsg::Close) | None => break,
+                        // Killed, or the connection went: not a success.
+                        // 255 is what `ssh` itself answers then.
+                        Some(ChannelMsg::ExitSignal { .. }) => exit = LOST,
+                        Some(ChannelMsg::Close) => break,
+                        None => {
+                            if !ended {
+                                exit = LOST;
+                            }
+                            break;
+                        }
                         Some(_) => {}
                     }
                 }

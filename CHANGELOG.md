@@ -11,7 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Added: runbooks in Scratchpad: a block of a note that says `run` runs its SQL, SSH command, API request or container restart from the preview, one at a time and by hand; a write asks first and a protected environment refuses (FEAT-0234)
+- Fixed: a remote command that was killed or cut off is no longer reported as a success, and one nobody waits for is stopped (FEAT-0234)
 
 ## 0.194.0 — 2026-12-29
 

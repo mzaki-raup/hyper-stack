@@ -115,6 +115,7 @@ impl Scratchpad {
             rename_focus: false,
             confirm_delete_folder: None,
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
+            runbook: Default::default(),
             insert_pending: None,
             scanned: None,
             scanning: None,
@@ -201,6 +202,8 @@ pub struct Scratchpad {
     rename_focus: bool,
     confirm_delete_folder: Option<String>,
     assistant: hs_ui::ai_assistant::AssistantPanel,
+    /// The note's steps and what they last came to (docs §7).
+    runbook: super::scratchpad_runbook::Runbook,
     /// Text to put into the note at the cursor on the next frame.
     insert_pending: Option<String>,
     scanned: Option<Instant>,
@@ -1637,22 +1640,8 @@ impl Scratchpad {
     /// left as written rather than refused. A link the reader clicks
     /// is returned, to be opened as a page in the Browser activity
     /// (owner's requirement, 2026-10-29).
-    fn preview(&self, ui: &mut egui::Ui, theme: &Theme, s: &Services) -> Option<String> {
-        let style = hs_editor::markdown::MarkdownStyle {
-            dark: theme.dark,
-            text: theme.text,
-            muted: theme.text_muted,
-            link: theme.secondary,
-            code_bg: theme.surface,
-            quote_bar: theme.border,
-            base_size: 14.0,
-        };
-        // Resolved once per frame; the note is small and the lookup is
-        // a map walk, so this is cheaper than caching it against edits.
-        let text = s
-            .environments
-            .read()
-            .substitute_lenient(&self.state.text, None);
+    fn preview(&mut self, ui: &mut egui::Ui, theme: &Theme, s: &Services) -> Option<String> {
+        let style = preview_style(theme);
         egui::ScrollArea::vertical()
             .id_salt("scratchpad-preview")
             .auto_shrink([false, false])
@@ -1661,11 +1650,11 @@ impl Scratchpad {
                 egui::Frame::new()
                     .inner_margin(egui::Margin::same(16))
                     .show(ui, |ui| {
-                        if text.trim().is_empty() {
+                        if self.state.text.trim().is_empty() {
                             ui.label(egui::RichText::new("…").color(theme.text_muted));
                             None
                         } else {
-                            hs_editor::markdown::render(ui, &text, &style).link_clicked
+                            self.runbook.show(ui, theme, s, &self.state.text, &style)
                         }
                     })
                     .inner
@@ -1674,7 +1663,92 @@ impl Scratchpad {
     }
 }
 
+pub(super) fn preview_style(theme: &Theme) -> hs_editor::markdown::MarkdownStyle {
+    hs_editor::markdown::MarkdownStyle {
+        dark: theme.dark,
+        text: theme.text,
+        muted: theme.text_muted,
+        link: theme.secondary,
+        code_bg: theme.surface,
+        quote_bar: theme.border,
+        base_size: 14.0,
+    }
+}
+
+/// The kinds of step Add Step offers: the block's language, its glyph and
+/// its name (docs/tools/scratchpad.md §7).
+const STEPS: [(&str, &str, &str); 4] = [
+    ("sql", ph::DATABASE, "runbook-kind-sql"),
+    ("bash", ph::TERMINAL_WINDOW, "runbook-kind-bash"),
+    ("http", ph::GLOBE, "runbook-kind-http"),
+    ("restart", ph::ARROWS_CLOCKWISE, "runbook-kind-restart"),
+];
+
 impl Scratchpad {
+    /// Write a step of `lang` for the connection `on` into the note, and
+    /// show the note with its preview.
+    fn add_step(&mut self, lang: &str, on: &str) {
+        let code = match lang {
+            "sql" => "select 1",
+            "bash" => "uptime",
+            "http" => "GET {{base_url}}/health",
+            _ => "",
+        };
+        let step = hs_core::runbook::Step {
+            lang: lang.into(),
+            on: on.into(),
+            code: code.into(),
+        };
+        self.insert_pending = Some(step.block());
+        self.state.view = View::Split;
+    }
+
+    /// Add Step: a kind, then the connection it runs on.
+    fn add_step_menu(&mut self, ui: &mut egui::Ui, theme: &Theme, s: &Services) {
+        let mut add = None;
+        let label = format!("{} {}", ph::PLAY_CIRCLE, s.t("runbook-add"));
+        ui.menu_button(label, |ui| {
+            for (i, (lang, icon, key)) in STEPS.into_iter().enumerate() {
+                let mark = form::Mark::glyph(icon, Some(hs_ui::palette8::by_index(i)));
+                let Some(runner) = s.runbook.for_lang(lang) else {
+                    continue;
+                };
+                if !runner.needs_connection() {
+                    if form::mark_selectable(ui, false, mark, s.t(key)).clicked() {
+                        add = Some((lang, String::new()));
+                        ui.close();
+                    }
+                    continue;
+                }
+                form::mark_menu_button(ui, mark, s.t(key), |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(360.0)
+                        .show(ui, |ui| {
+                            let conns = s.connections.read();
+                            let mut any = false;
+                            for c in conns.all().iter().filter(|c| runner.handles(&c.kind)) {
+                                any = true;
+                                let icon = hs_ui::icons::profile_conn_icon(c);
+                                let mark = form::Mark::conn(icon, theme);
+                                if form::mark_selectable(ui, false, mark, &c.name).clicked() {
+                                    add = Some((lang, c.name.clone()));
+                                    ui.close();
+                                }
+                            }
+                            if !any {
+                                ui.colored_label(theme.text_muted, s.t("runbook-add-none"));
+                            }
+                        });
+                });
+            }
+        })
+        .response
+        .tip(s.t("runbook-add-tip"));
+        if let Some((lang, on)) = add {
+            self.add_step(lang, &on);
+        }
+    }
+
     /// Re-read the note file's created and modified times for the header
     /// band - at most twice a second, and only when the note changed.
     ///
@@ -2096,6 +2170,7 @@ impl Tool for Scratchpad {
                 self.toggle_pin(&id, cx);
             }
         }
+        self.add_step_menu(ui, &theme, s);
         if hs_ui::toolbar::btn(ui, &theme, ph::DOWNLOAD_SIMPLE, &s.t("download"))
             .tip(s.t("scratchpad-download-tip"))
             .clicked()
@@ -2269,6 +2344,31 @@ impl Tool for Scratchpad {
                 shortcut_action: None,
             },
             CommandDescriptor {
+                id: "scratchpad.run_next".into(),
+                title: "Scratchpad: Run Next Step".into(),
+                shortcut_action: Some("scratchpad.run_next".into()),
+            },
+            CommandDescriptor {
+                id: "scratchpad.add_sql".into(),
+                title: "Scratchpad: Add SQL Step".into(),
+                shortcut_action: None,
+            },
+            CommandDescriptor {
+                id: "scratchpad.add_bash".into(),
+                title: "Scratchpad: Add SSH Command Step".into(),
+                shortcut_action: None,
+            },
+            CommandDescriptor {
+                id: "scratchpad.add_http".into(),
+                title: "Scratchpad: Add API Request Step".into(),
+                shortcut_action: None,
+            },
+            CommandDescriptor {
+                id: "scratchpad.add_restart".into(),
+                title: "Scratchpad: Add Container Restart Step".into(),
+                shortcut_action: None,
+            },
+            CommandDescriptor {
                 id: "scratchpad.ai".into(),
                 title: "Scratchpad: Toggle AI Assistant".into(),
                 shortcut_action: None,
@@ -2295,6 +2395,22 @@ impl Tool for Scratchpad {
             "scratchpad.clear" => {
                 self.state.text.clear();
                 self.last_edit = Some(Instant::now());
+                true
+            }
+            "scratchpad.run_next" => {
+                let theme = Theme::from_settings(&cx.services.settings.read().appearance);
+                if self.state.view == View::Edit {
+                    self.state.view = View::Split;
+                }
+                let style = preview_style(&theme);
+                self.runbook.run_next(&self.state.text, cx.services, &style);
+                true
+            }
+            "scratchpad.add_sql"
+            | "scratchpad.add_bash"
+            | "scratchpad.add_http"
+            | "scratchpad.add_restart" => {
+                self.add_step(id.trim_start_matches("scratchpad.add_"), "");
                 true
             }
             "scratchpad.ai" => {
@@ -2369,6 +2485,7 @@ impl Tool for Scratchpad {
                     };
                     return match std::fs::read_to_string(&path) {
                         Ok(text) => {
+                            self.runbook.clear();
                             self.state.id = Some(id.to_string());
                             self.saved = text.clone();
                             self.state.text = text;
@@ -2384,6 +2501,7 @@ impl Tool for Scratchpad {
                 let path = uri.strip_prefix("file://").unwrap_or(&uri);
                 match std::fs::read_to_string(path) {
                     Ok(t) => {
+                        self.runbook.clear();
                         self.state.id = None;
                         self.saved.clear();
                         self.state.text = t;

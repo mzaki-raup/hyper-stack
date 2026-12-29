@@ -1703,6 +1703,10 @@ impl HyperStackApp {
             "app.presentation" => self.toggle_presentation(),
             "app.audit" => self.open_settings(Some(settings_ui::Page::Audit)),
             "home.show" => self.select_group("home"),
+            "home.health" => {
+                self.select_group("home");
+                self.home.lock().check_health = true;
+            }
             "tts.stop" => self.tts.stop(),
             "snip.tab" => self.request_snip(Snip::Tab),
             "snip.window" => self.request_snip(Snip::Window),
@@ -2137,6 +2141,7 @@ impl HyperStackApp {
                         "cmd-presentation",
                         hs_ui::icons::ph::PRESENTATION,
                     ),
+                    ("home.health", "cmd-health", hs_ui::icons::ph::HEARTBEAT),
                     (
                         "app.audit",
                         "cmd-audit",

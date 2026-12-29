@@ -688,6 +688,7 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Ctrl+, | settings |
 | Ctrl+Alt+Shift+A | Settings → Audit Log ([06](06-security.md)) |
 | Ctrl+Alt+Shift+P | presentation mode on or off ([06](06-security.md) §7) |
+| Ctrl+Alt+Shift+L | check the active environment's connections, on Home |
 | F1 | shortcuts page |
 | Ctrl+S | save (editor, request, query) |
 | Ctrl+Enter / F5 | run (query, request) |

@@ -12,6 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 ## Unreleased
 
 - Added: the taskbar flashes and the notifications say so when long work ends while you are in another window (FEAT-0231)
+- Added: Home shows which of the active environment's connections are up, slow or down (FEAT-0232)
 
 ## 0.192.0 — 2026-12-28
 

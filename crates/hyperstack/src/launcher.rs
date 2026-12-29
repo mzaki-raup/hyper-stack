@@ -386,7 +386,7 @@ fn section_heading(ui: &mut egui::Ui, theme: &Theme, text: &str) -> egui::Respon
 
 /// The colour a connection kind is shown in, so a glance at Home sorts the
 /// databases from the shells without reading a word.
-fn kind_colour(theme: &Theme, kind: &str) -> egui::Color32 {
+pub(crate) fn kind_colour(theme: &Theme, kind: &str) -> egui::Color32 {
     let c = match kind {
         "ssh" => egui::Color32::from_rgb(0x4A, 0x90, 0xD9),
         "db" => egui::Color32::from_rgb(0x8B, 0x5C, 0xF6),

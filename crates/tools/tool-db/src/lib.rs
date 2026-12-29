@@ -1360,6 +1360,44 @@ impl DbTool {
         if stmts.is_empty() {
             return;
         }
+        if self.refused(&stmts, s) {
+            return;
+        }
+        let dangerous: Vec<(String, Class, Option<String>)> = stmts
+            .iter()
+            .filter(|st| st.class.is_dangerous() || (self.protected && st.class == Class::Ddl))
+            .map(|st| {
+                (
+                    short_sql(&st.sql),
+                    st.class,
+                    sql::classify(&st.sql, self.engine).target,
+                )
+            })
+            .collect();
+        if !dangerous.is_empty() {
+            let need = self.protected.then(|| {
+                dangerous
+                    .iter()
+                    .find_map(|d| d.2.clone())
+                    .unwrap_or_else(|| self.conn_name.clone())
+            });
+            self.dialog = Some(Dialog::Confirm {
+                stmts,
+                dangerous,
+                need,
+                typed: String::new(),
+                limit,
+            });
+            return;
+        }
+        self.start_run(stmts, limit, s);
+    }
+
+    /// Refuse `stmts` when one of them writes and the tab is read-only
+    /// now; `true` when they were refused. Asked when a run is asked for,
+    /// and again when its question is answered: the environment can become
+    /// protected while the question is open (BUG-0206).
+    fn refused(&mut self, stmts: &[RunStmt], s: &Services) -> bool {
         let read_only = self.read_only_profile || (self.protected && !self.writes_unlocked);
         if read_only && let Some(bad) = stmts.iter().find(|st| !st.class.is_read_only()) {
             let why = if self.read_only_profile {
@@ -1393,36 +1431,9 @@ impl DbTool {
                 error: Some(driver::DbError::msg(msg)),
                 ..Default::default()
             }];
-            return;
+            return true;
         }
-        let dangerous: Vec<(String, Class, Option<String>)> = stmts
-            .iter()
-            .filter(|st| st.class.is_dangerous() || (self.protected && st.class == Class::Ddl))
-            .map(|st| {
-                (
-                    short_sql(&st.sql),
-                    st.class,
-                    sql::classify(&st.sql, self.engine).target,
-                )
-            })
-            .collect();
-        if !dangerous.is_empty() {
-            let need = self.protected.then(|| {
-                dangerous
-                    .iter()
-                    .find_map(|d| d.2.clone())
-                    .unwrap_or_else(|| self.conn_name.clone())
-            });
-            self.dialog = Some(Dialog::Confirm {
-                stmts,
-                dangerous,
-                need,
-                typed: String::new(),
-                limit,
-            });
-            return;
-        }
-        self.start_run(stmts, limit, s);
+        false
     }
 
     /// The result panel shows the front tab's own results (FEAT-0096): when
@@ -2679,7 +2690,11 @@ impl DbTool {
                             {
                                 let stmts = std::mem::take(stmts);
                                 let limit = *limit;
-                                then = Some(Box::new(move |t, s| t.start_run(stmts, limit, s)));
+                                then = Some(Box::new(move |t: &mut DbTool, s: &Services| {
+                                    if !t.refused(&stmts, s) {
+                                        t.start_run(stmts, limit, s);
+                                    }
+                                }));
                             }
                             if ui.button(format!("{} {}", ph::X, s.t("cancel"))).clicked() {
                                 close = true;
@@ -4819,8 +4834,9 @@ impl DbTool {
         true
     }
 
-    /// Import CSV… on a table of the schema tree.
-    fn start_import(&mut self, schema: &str, name: &str, s: &Services) {
+    /// Refuse an import into `table` while the tab is read-only: asked before
+    /// the file is, and again at the dialog's Import (BUG-0206).
+    fn import_refused(&self, table: &str, s: &Services) -> bool {
         if self.read_only_profile || (self.protected && !self.writes_unlocked) {
             let why = if self.read_only_profile {
                 "db-refused-read-only"
@@ -4834,9 +4850,16 @@ impl DbTool {
                     ("env", &self.env_name),
                 ],
             );
-            self.audit(s)
-                .refused("import", &format!("{schema}.{name}"), "", &msg);
+            self.audit(s).refused("import", table, "", &msg);
             self.shared.lock().messages.push((false, msg));
+            return true;
+        }
+        false
+    }
+
+    /// Import CSV… on a table of the schema tree.
+    fn start_import(&mut self, schema: &str, name: &str, s: &Services) {
+        if self.import_refused(&format!("{schema}.{name}"), s) {
             return;
         }
         self.file_ask.ask(
@@ -4898,6 +4921,9 @@ impl DbTool {
     }
 
     fn import_job(&self, st: ImportState, s: &Services) {
+        if self.import_refused(&st.label, s) {
+            return;
+        }
         let Some(cfg) = self.resolved_cfg(s) else {
             return;
         };
@@ -6814,6 +6840,28 @@ fn human_bytes(n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0206: the environment can become protected while a question is
+    /// open, so its answer asks the guard again.
+    #[test]
+    fn an_answered_question_asks_the_guard_again() {
+        let code = include_str!("lib.rs");
+        let code = code.split("mod tests {").next().unwrap_or(code);
+        let answers: Vec<&str> = code.split("then = Some(Box::new(move |t").skip(1).collect();
+        let runs = answers
+            .iter()
+            .filter_map(|a| a.split_once("t.start_run(stmts, limit, s)"))
+            .map(|(before, _)| before)
+            .find(|b| b.len() < 400)
+            .expect("Run Anyway");
+        assert!(runs.contains("t.refused(&stmts, s)"));
+        let import = code
+            .split("fn import_job(")
+            .nth(1)
+            .and_then(|b| b.split("spawn").next())
+            .expect("the import");
+        assert!(import.contains("self.import_refused("));
+    }
 
     /// BUG-0158: the cell viewer's Save does not write the file in the
     /// frame that draws the dialog.

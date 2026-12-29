@@ -985,7 +985,7 @@ pub struct LogsTool {
     highlights_open: bool,
     /// How far `report_problems` has scanned, so each record is
     /// considered once however many frames it survives.
-    reported_upto: usize,
+    reported_upto: u64,
     /// Saved investigations (§15.7) and the name being typed for a new
     /// one; `None` when the dialog is closed.
     views: Vec<crate::views::Investigation>,
@@ -1016,6 +1016,10 @@ pub struct LogsTool {
     rows: Vec<crate::shape::Row>,
     /// How far `rows` was built, so appends extend rather than rebuild.
     rows_upto: usize,
+    /// Rows cut at the top since the list was last drawn, and where it was
+    /// scrolled to: the lines being read stay where they are.
+    rows_cut: usize,
+    list_offset: f32,
     rows_collapse: bool,
     /// Runs the user has opened; keyed by the run's first position.
     expanded: std::collections::HashSet<usize>,
@@ -1128,6 +1132,26 @@ struct Stats {
     top_fields: Vec<(String, Vec<(String, usize)>)>,
 }
 
+/// `cut` records left the front of the window: take their rows out of
+/// `filtered` and `expanded`, and move the others down. The number of
+/// filtered rows that went.
+fn cut_front(
+    filtered: &mut Vec<usize>,
+    expanded: &mut std::collections::HashSet<usize>,
+    cut: usize,
+) -> usize {
+    let rows = filtered.partition_point(|&i| i < cut);
+    filtered.drain(..rows);
+    for i in filtered.iter_mut() {
+        *i -= cut;
+    }
+    *expanded = expanded
+        .iter()
+        .filter_map(|p| p.checked_sub(rows))
+        .collect();
+    rows
+}
+
 fn compute_stats(records: &[Record], filtered: &[usize]) -> Stats {
     use std::collections::HashMap;
     let mut st = Stats {
@@ -1187,7 +1211,7 @@ fn compute_stats(records: &[Record], filtered: &[usize]) -> Stats {
 /// still receives records, and its badge has to climb.
 #[derive(Default)]
 struct AlertScan {
-    upto: usize,
+    upto: u64,
     unseen: usize,
     /// (rule, message shape) → when it last alerted.
     last: std::collections::HashMap<(usize, String), std::time::Instant>,
@@ -1329,6 +1353,8 @@ impl LogsTool {
             glyph_at: 0.0,
             rows: Vec::new(),
             rows_upto: 0,
+            rows_cut: 0,
+            list_offset: 0.0,
             rows_collapse: false,
             expanded: std::collections::HashSet::new(),
             logs_dir,
@@ -1782,9 +1808,26 @@ impl LogsTool {
     /// from scratch after a chip change or a window drop.
     fn refilter(&mut self) {
         let sh = self.shared.lock();
+        // Records cut at the front move the others down; when some of
+        // those looked at are still there, what was made of them stays.
+        let cut = sh.dropped.wrapping_sub(self.filtered_dropped) as usize;
         let from_scratch = self.chips_seen != self.chips_version
-            || self.filtered_dropped != sh.dropped
-            || self.filtered_upto > sh.records.len();
+            || cut > self.filtered_upto
+            || self.filtered_upto - cut > sh.records.len();
+        if !from_scratch && cut > 0 {
+            let rows = cut_front(&mut self.filtered, &mut self.expanded, cut);
+            self.filtered_upto -= cut;
+            self.filtered_dropped = sh.dropped;
+            self.selected = self.selected.and_then(|i| i.checked_sub(cut));
+            self.seen_len = self.seen_len.saturating_sub(rows);
+            if self.rows_collapse {
+                self.rows_upto = usize::MAX;
+            } else {
+                self.rows.truncate(self.filtered.len());
+                self.rows_upto = self.rows.len();
+                self.rows_cut += rows;
+            }
+        }
         if from_scratch {
             self.filtered.clear();
             self.filtered_upto = 0;
@@ -4775,7 +4818,7 @@ impl LogsTool {
             self.highlights = Highlights::compile(&self.state.highlights);
             // A rule that has just been turned on must not post the
             // whole backlog at once.
-            self.reported_upto = self.shared.lock().records.len();
+            self.reported_upto = self.shared.lock().read_upto();
         }
         if close {
             self.highlights_open = false;
@@ -4878,11 +4921,11 @@ impl LogsTool {
     fn scan_alerts(&self) {
         let mut a = self.alerts.lock();
         if !self.highlights.any_alerting() {
-            a.upto = self.shared.lock().records.len();
+            a.upto = self.shared.lock().read_upto();
             return;
         }
         let sh = self.shared.lock();
-        let from = a.upto.min(sh.records.len());
+        let from = sh.unread_from(a.upto);
         let now = std::time::Instant::now();
         for r in &sh.records[from..] {
             let Some((rule, cooldown)) = self.highlights.alerts(r) else {
@@ -4915,14 +4958,14 @@ impl LogsTool {
                 a.toasts.remove(0);
             }
         }
-        a.upto = sh.records.len();
+        a.upto = sh.read_upto();
     }
 
     fn report_problems(&mut self, s: &Services) {
         if !self.highlights.any_reporting() {
             // Keep the mark level with the window, or turning a rule on
             // later would post the whole backlog at once.
-            self.reported_upto = self.shared.lock().records.len();
+            self.reported_upto = self.shared.lock().read_upto();
             return;
         }
         let Some(spec) = &self.state.spec else { return };
@@ -4937,13 +4980,13 @@ impl LogsTool {
         let mut pending: Vec<(crate::parse::Record, u32)> = Vec::new();
         {
             let sh = self.shared.lock();
-            let from = self.reported_upto.min(sh.records.len());
+            let from = sh.unread_from(self.reported_upto);
             for r in &sh.records[from..] {
                 if let Some(cooldown) = self.highlights.reports(r) {
                     pending.push((r.clone(), cooldown));
                 }
             }
-            self.reported_upto = sh.records.len();
+            self.reported_upto = sh.read_upto();
         }
         for (r, cooldown) in pending {
             // Redacted on the way out, like everything else that leaves
@@ -5590,24 +5633,32 @@ impl LogsTool {
         if let Some(pos) = self.scroll_to.take() {
             let y = pos as f32 * pitch;
             area = area.vertical_scroll_offset((y - 60.0).max(0.0));
+        } else if self.rows_cut > 0 && !stick {
+            let y = self.list_offset - self.rows_cut as f32 * pitch;
+            area = area.vertical_scroll_offset(y.max(0.0));
         }
+        self.rows_cut = 0;
         // One entry per drawn row: the filtered position it shows, and
         // how many records it stands for (1 unless a run is folded).
-        let view: Vec<(usize, usize)> = self
-            .rows
-            .iter()
-            .flat_map(|row| match row {
-                crate::shape::Row::One(p) => vec![(*p, 1usize)],
-                crate::shape::Row::Run { first, count, span } => {
-                    if self.expanded.contains(&span.0) {
-                        (span.0..=span.1).map(|p| (p, 1usize)).collect()
-                    } else {
-                        vec![(*first, *count)]
+        // With nothing folded a row is its own position, and no list of
+        // two hundred thousand of them is made on each frame.
+        let mut view: Vec<(usize, usize)> = Vec::new();
+        if self.rows_collapse {
+            for row in &self.rows {
+                match row {
+                    crate::shape::Row::One(p) => view.push((*p, 1)),
+                    crate::shape::Row::Run { first, count, span } => {
+                        if self.expanded.contains(&span.0) {
+                            view.extend((span.0..=span.1).map(|p| (p, 1)));
+                        } else {
+                            view.push((*first, *count));
+                        }
                     }
                 }
-            })
-            .collect();
-        let n = view.len();
+            }
+        }
+        let folded = self.rows_collapse;
+        let n = if folded { view.len() } else { self.rows.len() };
         let mut clicked: Option<usize> = None;
         let mut toggle_run: Option<usize> = None;
         let find_hit: Option<usize> = self
@@ -5622,8 +5673,13 @@ impl LogsTool {
             // Column widths: line, time, level, pinned fields.
             let mono = egui::FontId::monospace(12.5);
             for row_i in range {
-                let Some(&(pos, run)) = view.get(row_i) else {
-                    continue;
+                let (pos, run) = if folded {
+                    let Some(&at) = view.get(row_i) else {
+                        continue;
+                    };
+                    at
+                } else {
+                    (row_i, 1)
                 };
                 let Some(&idx) = self.filtered.get(pos) else {
                     continue;
@@ -5781,6 +5837,7 @@ impl LogsTool {
             }
         });
         // At the bottom when the last row is within the viewport.
+        self.list_offset = out.state.offset.y;
         let content_h = n as f32 * pitch;
         self.at_bottom = out.state.offset.y + out.inner_rect.height() >= content_h - pitch * 2.0;
         if self.at_bottom && !self.paused {
@@ -7132,6 +7189,19 @@ fn opens_in_new_tab(is_home: bool, has_source: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0213: the rows follow what the window cut, rather than being
+    /// made again from every record.
+    #[test]
+    fn the_filter_and_the_open_rows_follow_a_cut() {
+        let mut filtered = vec![1, 4, 5, 9];
+        let mut expanded = std::collections::HashSet::from([0, 2]);
+        assert_eq!(cut_front(&mut filtered, &mut expanded, 5), 2);
+        assert_eq!(filtered, [0, 4]);
+        assert_eq!(expanded, std::collections::HashSet::from([0]));
+        assert_eq!(cut_front(&mut filtered, &mut expanded, 0), 0);
+        assert_eq!(filtered, [0, 4]);
+    }
 
     /// BUG-0162: Save Filtered writes no file in the frame that takes the
     /// dialog's answer; the write is on the blocking pool.

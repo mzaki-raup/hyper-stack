@@ -21,6 +21,7 @@ use serde_json::json;
 
 use crate::parse::{self, Format, Record};
 use crate::source::SourceSpec;
+use crate::window::Window;
 
 /// How many records a tab keeps; older ones are dropped from the front.
 pub const WINDOW: usize = 200_000;
@@ -45,7 +46,7 @@ pub enum Status {
 /// What the UI reads: the record window and the counters around it.
 #[derive(Default)]
 pub struct Shared {
-    pub records: Vec<Record>,
+    pub records: Window,
     /// Records dropped from the front to keep the window bounded.
     pub dropped: u64,
     /// Lines read so far (records plus continuation lines).
@@ -127,6 +128,17 @@ pub struct HttpInfo {
 }
 
 impl Shared {
+    /// The records ever read, whatever the window has cut since: the mark
+    /// of who has seen how much.
+    pub fn read_upto(&self) -> u64 {
+        self.dropped + self.records.len() as u64
+    }
+
+    /// Where in the window the records after the mark `upto` start.
+    pub fn unread_from(&self, upto: u64) -> usize {
+        (upto.saturating_sub(self.dropped) as usize).min(self.records.len())
+    }
+
     fn push_line(&mut self, format: Format, line: &str) {
         // Every source arrives here, so this is the one place the
         // terminal escapes have to come off. They are not only ugly:
@@ -197,7 +209,7 @@ impl Shared {
         self.records.push(rec);
         if self.records.len() > WINDOW {
             let extra = self.records.len() - WINDOW;
-            self.records.drain(..extra);
+            self.records.cut(extra);
             self.dropped += extra as u64;
         }
         self.version += 1;
@@ -214,8 +226,10 @@ impl Shared {
             .records
             .first()
             .is_some_and(|r| parse::leading_object(&r.raw) == Some(r.raw.len()));
-        if orphan && let Some(last) = older.last_mut() {
-            let trailer = self.records.remove(0);
+        if orphan
+            && let Some(last) = older.last_mut()
+            && let Some(trailer) = self.records.take_first()
+        {
             parse::absorb_trailer(last, &trailer.raw);
         }
     }
@@ -224,7 +238,8 @@ impl Shared {
     /// whole window so the line column still reads in order. The mapping
     /// from each old line number to its new one is left in `renumber` for
     /// the bookmarks, which are the one thing keyed by that number.
-    pub fn prepend(&mut self, mut older: Vec<Record>) {
+    pub fn prepend(&mut self, older: impl Into<Vec<Record>>) {
+        let mut older = older.into();
         older.sort_by_key(|r| r.ts);
         self.prepend_in_order(older);
     }
@@ -232,11 +247,12 @@ impl Shared {
     /// [`Shared::prepend`] for lines that are already in the order they
     /// are read in: a file's older lines, where a record without a time
     /// of its own must stay where the file has it.
-    pub fn prepend_in_order(&mut self, older: Vec<Record>) {
+    pub fn prepend_in_order(&mut self, older: impl Into<Vec<Record>>) {
+        let older = older.into();
         if older.is_empty() {
             return;
         }
-        let current = std::mem::take(&mut self.records);
+        let current = Vec::from(std::mem::take(&mut self.records));
         let mut all: Vec<Record> = older.into_iter().chain(current).collect();
         if all.len() > WINDOW {
             let extra = all.len() - WINDOW;
@@ -253,7 +269,7 @@ impl Shared {
         }
         // The next appended line continues after the window.
         self.lines = self.dropped + all.len() as u64;
-        self.records = all;
+        self.records = all.into();
         self.renumber = renumber;
         self.version += 1;
     }
@@ -306,12 +322,20 @@ pub struct LineSplitter {
 
 impl LineSplitter {
     pub fn push(&mut self, bytes: &[u8]) -> Vec<String> {
+        // What was pending has no line break in it.
+        let looked = self.pending.len();
         self.pending.extend_from_slice(bytes);
         let mut out = Vec::new();
-        while let Some(i) = self.pending.iter().position(|b| *b == b'\n') {
-            let line: Vec<u8> = self.pending.drain(..=i).collect();
-            out.push(line_text(&line[..line.len() - 1]));
+        let mut start = 0;
+        for i in looked..self.pending.len() {
+            if self.pending[i] == b'\n' {
+                out.push(line_text(&self.pending[start..i]));
+                start = i + 1;
+            }
         }
+        // Once, not for each line: the rest of a large file would move for
+        // every line of it (BUG-0213).
+        self.pending.drain(..start);
         out
     }
 
@@ -549,12 +573,20 @@ fn end_child(child: std::process::Child, wait: bool) {
     }
 }
 
+/// How many lines are read in one hold of the window's lock.
+const FEED_BLOCK: usize = 1_000;
+
 fn feed(shared: &Mutex<Shared>, format: Format, lines: &[String], bytes: u64) {
-    let mut sh = shared.lock();
-    for l in lines {
-        sh.push_line(format, l);
+    // A first read can be hundreds of thousands of lines, and the window
+    // draws from the same lock: it gets its turn between blocks.
+    for some in lines.chunks(FEED_BLOCK) {
+        let mut sh = shared.lock();
+        for l in some {
+            sh.push_line(format, l);
+        }
+        parking_lot::MutexGuard::unlock_fair(sh);
     }
-    sh.bytes += bytes;
+    shared.lock().bytes += bytes;
 }
 
 fn set_status(shared: &Mutex<Shared>, status: Status) {
@@ -809,7 +841,7 @@ async fn merge_loop(
         }
         if sh.records.len() > WINDOW {
             let extra = sh.records.len() - WINDOW;
-            sh.records.drain(..extra);
+            sh.records.cut(extra);
             sh.dropped += extra as u64;
         }
         sh.lines = sh.dropped + sh.records.len() as u64;
@@ -846,9 +878,12 @@ fn merged_status(statuses: &[Status]) -> Status {
 
 /// Records arrive nearly in order, so the right place is found by walking
 /// back from the end; an undated record goes last.
-fn insert_by_time(records: &mut Vec<Record>, r: Record) {
+fn insert_by_time<L>(records: &mut L, r: Record)
+where
+    L: std::ops::DerefMut<Target = [Record]> + Extend<Record>,
+{
     let Some(t) = r.ts else {
-        records.push(r);
+        records.extend([r]);
         return;
     };
     let mut pos = records.len();
@@ -861,7 +896,8 @@ fn insert_by_time(records: &mut Vec<Record>, r: Record) {
             _ => break,
         }
     }
-    records.insert(pos, r);
+    records.extend([r]);
+    records[pos..].rotate_right(1);
 }
 
 fn shell_quote(s: &str) -> String {
@@ -2174,6 +2210,41 @@ mod open_error_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0213: a file is split in one pass; moving the rest of it for
+    /// each line kept a 64 MB one from opening at all.
+    #[test]
+    fn a_large_chunk_is_split_in_one_pass() {
+        let mut chunk =
+            "a line of a log file, some eighty characters long as they are, with its end\n"
+                .repeat(150_000);
+        chunk.push_str("unfinished");
+        let started = std::time::Instant::now();
+        let mut s = LineSplitter::default();
+        assert_eq!(s.push(chunk.as_bytes()).len(), 150_000);
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+        assert_eq!(s.pending(), b"unfinished");
+        assert_eq!(s.push(b" no more\r\n\nx"), ["unfinished no more", ""]);
+        assert_eq!(s.flush().as_deref(), Some("x"));
+    }
+
+    /// BUG-0213: the mark of what has been looked at moves on after the
+    /// window is full, so a line that comes then is looked at too.
+    #[test]
+    fn lines_after_a_full_window_are_unread() {
+        let mut sh = Shared::default();
+        for i in 0..WINDOW {
+            sh.push_line(Format::Plain, &format!("line {i}"));
+        }
+        let mark = sh.read_upto();
+        assert_eq!(sh.unread_from(mark), WINDOW, "nothing new");
+        sh.push_line(Format::Plain, "ERROR late");
+        assert_eq!(sh.records.len(), WINDOW);
+        let new = &sh.records[sh.unread_from(mark)..];
+        assert_eq!(new.len(), 1);
+        assert!(new[0].raw.contains("late"));
+        assert_eq!(sh.unread_from(0), 0, "a mark from before the window");
+    }
 
     /// Dropping a `Runner` must **end the read** its follower is parked
     /// in, not merely ask it to stop.

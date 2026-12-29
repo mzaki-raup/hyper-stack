@@ -11,15 +11,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Added: compare two NoSQL documents field by field (FEAT-0236).
-- Added: watch a Redis key and see what changes in it (FEAT-0237).
-- Added: compare an API response with the previous one or a saved example
-  (FEAT-0238).
-- Added: copy an API request as Java, JavaScript, Python or Go (FEAT-0239).
-- Added: chart a Database result as bars or lines (FEAT-0240).
-- Added: compare two caught mails by headers, links and text (FEAT-0241).
-- Added: link a Scratchpad note to a connection, an issue or a saved query
-  (FEAT-0242).
+- (nothing yet)
+
+## 0.196.0 — 2026-12-29
+
+### Added
+
+- Link a note to a connection, an issue or a query (64af4434)
+- Compare two caught mails (3c02e6d1)
+- Chart a result as bars or lines (6c632096)
+- Copy a request as Java, JavaScript, Python or Go (4987479a)
+- Compare a response with the last one or an example (da2ab43f)
+- Watch a key and mark what changes (5a983480)
+- Compare two documents field by field (9095a318)
 
 ## 0.195.0 — 2026-12-29
 

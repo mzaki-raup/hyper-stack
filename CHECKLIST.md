@@ -237,7 +237,7 @@ store that already exists.
 | Item | State | Notes |
 |---|---|---|
 | Containers: Docker/Podman, Compose, remote over SSH | Completed | The Container activity, 2026-10-24: Docker, Podman, Kubernetes and Windows containers, images, Compose, pod logs into Logs, a shell in a pod (see the Container activity section above) |
-| API: Rhai scripts, runner, WebSocket/SSE, GraphQL, cookies/proxy/certs | Pending | Filed 2026-12-26 as task batch v0.25.0 (FEAT-0199 to FEAT-0206, the section at the end of this file). Rhai is closed by ADR-020 - scripts are JavaScript on Boa and are built - so what is left of "scripts" is the assertions table (owner, 2026-12-26) |
+| API: Rhai scripts, runner, WebSocket/SSE, GraphQL, cookies/proxy/certs | Completed | Task batch v0.25.0 (FEAT-0199 to FEAT-0206, the section at the end of this file), released in v0.187.0. Rhai is closed by ADR-020 - scripts are JavaScript on Boa - so "scripts" added the assertions table (owner, 2026-12-26) |
 | SQL: SQL Server, inline editing, explain, CSV import, Excel export | Completed | Inline editing, explain tree, CSV import and Excel export landed as depth programme phase B (2026-10-30); the ER diagram, DDL generator and the schema and data compares as phase H (2026-10-31); SQL Server with FEAT-0068 (2026-11-01) |
 | NoSQL: Elasticsearch/OpenSearch | Completed | Built as depth phase M (FEAT-0167 to FEAT-0171, 2026-12-04): the connection, the Search tab, the Logs source, Open in Kibana and the health card; what is still to be seen on screen is in the phase M row below. OpenSearch untested (none on the bench). OpenSearch 2.17.1 tried 2026-12-23 (phase M row) |
 | NoSQL: DynamoDB, indexes (create and drop), schema inference, import/export, copy collection, CouchDB views/replication | Completed | Task batch v0.26.0 (FEAT-0207 to FEAT-0215, 2026-12-27; its section at the end of this file says what each store has). DynamoDB was checked against DynamoDB Local only; a PartiQL console is not built |
@@ -266,7 +266,7 @@ store that already exists.
 | NoSQL: Cassandra/ScyllaDB | Completed | Depth phase I (FEAT-0172 to FEAT-0174), 2026-12-04: the connection, keyspaces → tables → rows with paging by state and reviewed writes, the CQL console; Cassandra 5.0.9 on the bench; ScyllaDB untested (none on the bench); Address Translation for nodes advertised at an address this machine cannot reach (FEAT-0175, seen on screen); the gate green, released in v0.163.0 and v0.164.0; the on-screen check finished 2026-12-18 (FEAT-0173, FEAT-0174 Completed). ScyllaDB 6.2.3 tried 2026-12-23 (phase I row) |
 | Forge integration (GitHub/GitLab/Forgejo) | Completed | Project listing, clone and avatars done (Git activity phase 4, 2026-10-29); a tab per host with its repositories, the Files view, shallow clones and clone into a picked folder (FEAT-0100 to FEAT-0102, CR-0053, 2026-11-05); PRs, issues and CI status built 2026-12-03 (depth phase J, FEAT-0162 to FEAT-0166), the gate green, released in v0.161.0; the on-screen checks were seen in the 2026-12-18 and 2026-12-19 rounds, and every item is Completed (2026-12-20) |
 | Plugin API (WASM) | Pending | Deferred, no item filed (owner, 2026-12-26: "Defer WASM, Remain what Hyperstack have now, for now") |
-| Detachable tabs, audit log, presentation mode | Pending | Audit log and presentation mode built as task batch v0.30.0 (FEAT-0228, FEAT-0229), released in v0.192.0; the audit log records writes and destructive commands only (owner, 2026-12-26). Detachable tabs not filed |
+| Detachable tabs, audit log, presentation mode | Completed | Audit log and presentation mode built as task batch v0.30.0 (FEAT-0228, FEAT-0229), released in v0.192.0; the audit log records writes and destructive commands only (owner, 2026-12-26). Detachable tabs are deferred, no item filed: not needed beside the other tab features (owner, 2026-12-29) |
 | macOS runner and bundle, aarch64 builds | Pending | On hold (owner, 2026-12-26) |
 
 ## UI follow-up (2026-10-14)
@@ -834,7 +834,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | NoSQL: create and drop an index (FEAT-0207) | Completed | MongoDB, CouchDB and Cassandra; Qdrant's stay read-only |
 | NoSQL: a MongoDB error is the server's sentence (BUG-0187) | Completed | Found by FEAT-0207 |
 | NoSQL: Qdrant's Next Page is always empty (BUG-0188) | Completed | Fixed against a mocked scroll; seen in the app on Qdrant 1.18.3, 2026-12-28 |
-| Explain's Ctrl+Shift+X never fires (BUG-0189) | In-Progress | Database and NoSQL: Ctrl+Shift+Q |
+| Explain's Ctrl+Shift+X never fires (BUG-0189) | Completed | Database and NoSQL: Ctrl+Shift+Q; pressed by the owner, 2026-12-29 |
 | NoSQL: Explain, with the plan as a tree (FEAT-0208) | Completed | MongoDB and CouchDB; Cassandra and Qdrant have no such answer |
 | NoSQL: schema inference from a sample (FEAT-0209) | Completed | Every store; at random on MongoDB |
 | A dropdown in a dialog opens behind it (BUG-0190) | Completed | Found by FEAT-0210; fixed once for every dropdown |
@@ -852,8 +852,8 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Item | State | Notes |
 |---|---|---|
 | Editor: tree-sitter highlighting for thirteen languages (FEAT-0216) | In-Progress | Built and checked on Windows; the other languages keep `syntect`. Not compiled on Linux or macOS |
-| Editor: folding (FEAT-0217) | In-Progress | Built and checked; Ctrl+click beside a fold is still to be tried by hand |
-| Editor: the minimap (FEAT-0218) | In-Progress | Built and checked 2026-12-27; dragging in it is still to be tried by hand |
+| Editor: folding (FEAT-0217) | Completed | Ctrl+click beside a fold tried by the owner, 2026-12-29 |
+| Editor: the minimap (FEAT-0218) | Completed | Checked 2026-12-27; dragging in it tried by the owner, 2026-12-29 |
 | Editor: snippets with tab stops (FEAT-0219) | Completed | 2026-12-27 |
 | Editor: an external formatter, and Format on Save (FEAT-0220) | Completed | 2026-12-27 |
 | Editor: the three-way merge editor (FEAT-0221) | Completed | 2026-12-27: resolved from the Git activity and the Editor in a real merge, `git status` clean |
@@ -873,8 +873,8 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Item | State | Notes |
 |---|---|---|
 | API: export a collection as OpenAPI 3 (FEAT-0225) | Completed | With saved examples; exported both ways and read back in the app |
-| API: the mock server (FEAT-0226) | Pending | |
-| API: gRPC (FEAT-0227) | Pending | |
+| API: the mock server (FEAT-0226) | Completed | Released in v0.191.0 |
+| API: gRPC (FEAT-0227) | Completed | Reflection and proto files, unary and server-streaming calls; released in v0.191.0 |
 
 ### v0.30.0 — Reach (`batch/v0.30.0`)
 

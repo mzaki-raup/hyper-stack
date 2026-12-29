@@ -2975,6 +2975,9 @@ fn variable_set_detail(
                     {
                         Some(mut c) => {
                             c.variables = values;
+                            // What Auth holds from before goes to the vault
+                            // when it is open; nothing new is typed here.
+                            let _ = c.seal(&dir, s.secrets.as_ref());
                             c.save(&dir).map(|()| {
                                 // Every API tab reloads its collections;
                                 // the payload names no tab, so none skips it.
@@ -9506,6 +9509,14 @@ fn repo_detail(
             };
             let slot: Slot<Result<(), String>> = Default::default();
             let (url, dest) = (entry.url.clone(), entry.path.clone());
+            // The token is for its own server (BUG-0200).
+            let at = s
+                .git_credentials
+                .read()
+                .by_id(&entry.credential)
+                .map(|c| c.base_url.trim().to_string())
+                .filter(|a| !a.is_empty())
+                .unwrap_or_else(|| url.clone());
             let done = slot.clone();
             let title = s.i18n.t_args(
                 "settings-git-repo-cloning-title",
@@ -9515,7 +9526,7 @@ fn repo_detail(
                 let cancel = h.clone();
                 let progress = h.clone();
                 let r = tokio::task::spawn_blocking(move || {
-                    tool_git::auth::with_env(resolved.as_ref(), |env| {
+                    tool_git::auth::with_env_at(&at, resolved.as_ref(), |env| {
                         hs_git::write::clone(
                             &url,
                             &dest,

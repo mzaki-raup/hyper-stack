@@ -116,7 +116,8 @@ connection-shaped pages. It has three cards.
 line height, cursor, scrollback, colour scheme (16 ANSI from the theme or
 custom), bell, copy on select, paste warning for multi-line, right-click
 behaviour, confirm close with a running process, word separators, link
-detection on/off, OSC 52 allow.
+detection on/off, OSC 52 allow (not built: OSC 52 is off, with no setting
+for it; until 2026-12-29 it was on by mistake, BUG-0208).
 
 **Terminal List** - the shells and CLI tools the Terminal activity shows in
 its sidebar, in the order the sidebar uses. The **arrow buttons** move a row

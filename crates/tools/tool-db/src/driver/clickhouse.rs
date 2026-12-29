@@ -117,6 +117,8 @@ impl ChSession {
         let scheme = if tls { "https" } else { "http" };
         let http = reqwest::Client::builder()
             .connect_timeout(cfg.connect_timeout)
+            // The key is in a header of its own (BUG-0210).
+            .redirect(hs_core::service_http::same_server_redirects())
             .danger_accept_invalid_certs(tls && !super::tls::verifies(&cfg.ssl))
             .build()
             .map_err(|e| DbError::msg(e.to_string()))?;

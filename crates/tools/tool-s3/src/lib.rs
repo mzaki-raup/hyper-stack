@@ -893,6 +893,15 @@ impl S3Tool {
             .map(str::to_string)
     }
 
+    /// Whether the connection is marked read-only. Its profile says so, and
+    /// no Allow Writes is offered for it (BUG-0204).
+    fn read_only(&self, services: &Services) -> bool {
+        self.state.conn_id.as_deref().is_some_and(|id| {
+            let conns = services.connections.read();
+            conns.by_id(id).is_some_and(|c| c.read_only)
+        })
+    }
+
     /// What this tab's writes are recorded with (docs/06, the audit log).
     fn audit(&self, services: &Services) -> hs_core::audit::Scope {
         services.audit_scope("s3", self.state.conn_id.as_deref().unwrap_or_default())
@@ -904,15 +913,19 @@ impl S3Tool {
         format!("{}/{key}", bucket.trim_end_matches('/'))
     }
 
-    /// Refuse the write `verb` to `target` on a protected environment,
-    /// with the reason as a toast; `true` when it was refused.
+    /// Refuse the write `verb` to `target` on a read-only connection or a
+    /// protected environment, with the reason as a toast; `true` when it
+    /// was refused.
     fn refuse_write(&self, services: &Services, verb: &str, target: &str) -> bool {
-        let Some(env) = self.write_lock(services) else {
+        let why = if self.read_only(services) {
+            services.t("s3-refused-read-only")
+        } else if let Some(env) = self.write_lock(services) {
+            services
+                .i18n
+                .t_args("s3-refused-protected", &[("env", &env)])
+        } else {
             return false;
         };
-        let why = services
-            .i18n
-            .t_args("s3-refused-protected", &[("env", &env)]);
         self.audit(services).refused(verb, target, "", &why);
         self.shared.lock().toasts.push((ToastLevel::Error, why));
         true
@@ -943,6 +956,11 @@ impl S3Tool {
     /// (CR-0111), for the environment that locks the tab now; asking
     /// allows nothing.
     fn ask_allow_writes(&mut self, services: &Services) {
+        if self.read_only(services) {
+            let why = services.t("s3-refused-read-only");
+            self.shared.lock().toasts.push((ToastLevel::Error, why));
+            return;
+        }
         let lock = self.write_lock(services);
         self.allow_ask.ask(lock.as_deref());
     }
@@ -1257,8 +1275,17 @@ impl S3Tool {
             .tmp()
             .join("s3")
             .join(hs_core::storage::slug(&conn))
-            .join(hs_core::storage::slug(&bucket))
-            .join(obj.key.trim_start_matches('/'));
+            .join(hs_core::storage::slug(&bucket));
+        let local = match hs_core::storage::local_under(&local, &obj.key) {
+            Ok(path) => path,
+            Err(name) => {
+                let why = services
+                    .i18n
+                    .t_args("remote-name-refused", &[("name", &name)]);
+                self.shared.lock().toasts.push((ToastLevel::Error, why));
+                return;
+            }
+        };
         self.shared
             .lock()
             .edits
@@ -1765,6 +1792,7 @@ impl S3Tool {
         let total = diffs.len();
         let title = format!("Sync {} objects", total);
         let done_msg = s.t("s3-sync-done");
+        let refused = s.i18n.t_args("remote-name-refused", &[("name", "{name}")]);
         s.jobs.spawn(title, "s3", move |h| async move {
             let mut moved = 0usize;
             let mut failed = None;
@@ -1795,6 +1823,11 @@ impl S3Tool {
                         .map_err(|e| e.to_string()),
                     (sync::Direction::Down, sync::Action::Extra) => {
                         std::fs::remove_file(&local_path).map_err(|e| e.to_string())
+                    }
+                    (sync::Direction::Down, _)
+                        if let Err(name) = hs_core::storage::local_under(&folder, &d.rel) =>
+                    {
+                        Err(refused.replace("{name}", &name))
                     }
                     (sync::Direction::Down, _) => {
                         if let Some(parent) = local_path.parent() {
@@ -2030,6 +2063,10 @@ impl S3Tool {
     }
     fn dialogs(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme) {
         let s = cx.services;
+        // An upload address is a write for whoever holds it, so none is
+        // signed where writes are refused (BUG-0204).
+        let locked = matches!(self.dialog, Some(DialogState::Presign { .. }))
+            && (self.read_only(s) || self.write_lock(s).is_some());
         let Some(dialog) = &mut self.dialog else {
             return;
         };
@@ -2145,10 +2182,14 @@ impl S3Tool {
                     ui.add_space(4.0);
                     ui.label(egui::RichText::new(format!("s3://{bucket}/{key}")).monospace());
                     ui.add_space(6.0);
+                    *put &= !locked;
                     let before = (*put, *expires);
                     ui.horizontal(|ui| {
                         hs_ui::form::selectable_value(ui, put, false, "GET");
-                        hs_ui::form::selectable_value(ui, put, true, "PUT");
+                        ui.add_enabled_ui(!locked, |ui| {
+                            hs_ui::form::selectable_value(ui, put, true, "PUT")
+                                .on_disabled_hover_text(s.t("s3-presign-put-locked"));
+                        });
                         ui.separator();
                         for (secs, label) in [
                             (900u64, "15 min"),
@@ -3157,7 +3198,11 @@ impl Tool for S3Tool {
                 self.load_policy(s);
             }
         }
-        if let Some(env) = self.write_lock(s) {
+        if self.read_only(s) {
+            ui.separator();
+            hs_ui::toolbar::label(ui, format!("{} {}", ph::LOCK, s.t("s3-read-only")))
+                .tip(s.t("s3-read-only-tip"));
+        } else if let Some(env) = self.write_lock(s) {
             ui.separator();
             if ui
                 .button(format!("{} {}", ph::LOCK, s.t("s3-protected")))
@@ -3784,6 +3829,26 @@ async fn upload_folder(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0204: a connection marked read-only is asked about before the
+    /// environment is, in the one place that refuses writes, and has no
+    /// Allow Writes to ask for.
+    #[test]
+    fn a_read_only_connection_refuses_writes_and_offers_no_unlock() {
+        let code = include_str!("lib.rs").replace("\r\n", "\n");
+        let body = |name: &str| {
+            code.split(name)
+                .nth(1)
+                .and_then(|rest| rest.split("\n    }\n").next())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let own = "self.read_only(services)";
+        let guard = body(concat!("fn ", "refuse_write("));
+        let (profile, env) = (guard.find(own), guard.find("self.write_lock(services)"));
+        assert!(profile.is_some() && profile < env, "{guard}");
+        assert!(body(concat!("fn ", "ask_allow_writes(")).contains(own));
+    }
 
     /// CR-0111: the toolbar's unlock and the palette's command ask
     /// first. The one place that unlocks is the question's answer, for

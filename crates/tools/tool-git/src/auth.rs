@@ -83,10 +83,23 @@ impl Resolved {
     }
 }
 
+/// Run `f` with git's credential environment armed for the server at
+/// `address` and no other (BUG-0200), then clean up.
+pub fn with_env_at<T>(
+    address: &str,
+    resolved: Option<&Resolved>,
+    f: impl FnOnce(&[(String, String)]) -> T,
+) -> Result<T, String> {
+    with_env(resolved, |env| match resolved {
+        Some(_) => f(&hs_git::write::scoped_credential_env(env, address)),
+        None => f(env),
+    })
+}
+
 /// Run `f` with git's credential environment armed, then clean up -
 /// whatever `f` returns. With no credential, `f` gets an empty
-/// environment.
-pub fn with_env<T>(
+/// environment. Its helper answers for any server: call [`with_env_at`].
+fn with_env<T>(
     resolved: Option<&Resolved>,
     f: impl FnOnce(&[(String, String)]) -> T,
 ) -> Result<T, String> {

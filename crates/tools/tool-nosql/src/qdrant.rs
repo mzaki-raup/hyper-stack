@@ -22,6 +22,7 @@
 //! vector is upserted whole. Editing what you can see therefore cannot
 //! destroy what you cannot.
 
+use hs_core::service_http::{same_server_redirects, seg};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -74,6 +75,8 @@ impl QdrantStore {
         }
         let http = reqwest::Client::builder()
             .connect_timeout(cfg.connect_timeout)
+            // The key is in a header of its own (BUG-0210).
+            .redirect(same_server_redirects())
             .build()
             .map_err(|e| Error::msg(e.to_string()))?;
         let store = QdrantStore {
@@ -238,7 +241,7 @@ impl DocStore for QdrantStore {
             // a collection that will not answer is still listed, because
             // "it is there but busy" is not "it is not there".
             let count = self
-                .get(&format!("/collections/{name}"))
+                .get(&format!("/collections/{}", seg(&name)))
                 .await
                 .ok()
                 .and_then(|d| d.pointer("/result/points_count").and_then(|v| v.as_u64()));
@@ -273,7 +276,10 @@ impl DocStore for QdrantStore {
             body["offset"] = offset;
         }
         let v = self
-            .post(&format!("/collections/{}/points/scroll", c.name), body)
+            .post(
+                &format!("/collections/{}/points/scroll", seg(&c.name)),
+                body,
+            )
             .await?;
         let docs = v
             .pointer("/result/points")
@@ -301,7 +307,7 @@ impl DocStore for QdrantStore {
         if let Some(f) = filter_of(&q.filter)? {
             body["filter"] = f;
         }
-        let path = format!("/collections/{}/points/scroll", c.name);
+        let path = format!("/collections/{}/points/scroll", seg(&c.name));
         // Qdrant pages by `offset`, which is a point id rather than a row
         // number: the points before the page are scrolled past, without
         // their payloads, for the id the page starts at (BUG-0188).
@@ -346,7 +352,7 @@ impl DocStore for QdrantStore {
             body["filter"] = f;
         }
         let doc = self
-            .post(&format!("/collections/{}/points/count", c.name), body)
+            .post(&format!("/collections/{}/points/count", seg(&c.name)), body)
             .await?;
         Ok(doc
             .pointer("/result/count")
@@ -367,7 +373,7 @@ impl DocStore for QdrantStore {
             // is upserted as one.
             Some(v) => {
                 self.put_json(
-                    &format!("/collections/{}/points?wait=true", c.name),
+                    &format!("/collections/{}/points?wait=true", seg(&c.name)),
                     serde_json::json!({
                         "points": [ { "id": id, "payload": payload, "vector": v } ]
                     }),
@@ -379,7 +385,7 @@ impl DocStore for QdrantStore {
             // nothing, so only the payload is written.
             None => {
                 self.post(
-                    &format!("/collections/{}/points/payload?wait=true", c.name),
+                    &format!("/collections/{}/points/payload?wait=true", seg(&c.name)),
                     serde_json::json!({ "payload": payload, "points": [id] }),
                 )
                 .await?;
@@ -391,7 +397,7 @@ impl DocStore for QdrantStore {
     async fn delete(&mut self, c: &ContainerRef, doc: &Document) -> Result<()> {
         let id = id_value(doc)?;
         self.post(
-            &format!("/collections/{}/points/delete?wait=true", c.name),
+            &format!("/collections/{}/points/delete?wait=true", seg(&c.name)),
             serde_json::json!({ "points": [id] }),
         )
         .await?;
@@ -421,7 +427,7 @@ impl DocStore for QdrantStore {
             None => serde_json::json!({ "filter": {} }),
         };
         self.post(
-            &format!("/collections/{}/points/delete?wait=true", c.name),
+            &format!("/collections/{}/points/delete?wait=true", seg(&c.name)),
             body,
         )
         .await?;
@@ -435,7 +441,7 @@ impl DocStore for QdrantStore {
     async fn indexes(&mut self, c: &ContainerRef) -> Result<Vec<IndexInfo>> {
         // Qdrant's indexes are on payload fields, and the collection
         // describes them.
-        let doc = self.get(&format!("/collections/{}", c.name)).await?;
+        let doc = self.get(&format!("/collections/{}", seg(&c.name))).await?;
         let schema = doc.pointer("/result/payload_schema").cloned();
         let mut out = Vec::new();
         if let Some(serde_json::Value::Object(m)) = schema {

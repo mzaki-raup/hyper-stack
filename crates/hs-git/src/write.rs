@@ -13,6 +13,13 @@ use std::path::Path;
 
 use crate::{Result, git};
 
+/// `git` with the paths after `--` taken as names, not patterns: without
+/// it, `[id].tsx` also means `i.tsx` and `d.tsx` (BUG-0201). Set for these
+/// commands only, because the hooks of a commit would inherit it.
+fn git_literal(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    crate::git_with_env(root, args, &[("GIT_LITERAL_PATHSPECS", "1")])
+}
+
 /// Add `paths` to the index (`git add --`). An empty list is a no-op.
 pub fn stage(root: &Path, paths: &[&str]) -> Result<()> {
     if paths.is_empty() {
@@ -20,7 +27,7 @@ pub fn stage(root: &Path, paths: &[&str]) -> Result<()> {
     }
     let mut args = vec!["add", "--"];
     args.extend(paths);
-    git(root, &args).map(|_| ())
+    git_literal(root, &args).map(|_| ())
 }
 
 /// Stage everything, including new files (`git add -A`).
@@ -38,7 +45,7 @@ pub fn unstage(root: &Path, paths: &[&str]) -> Result<()> {
     }
     let mut args = vec!["reset", "-q", "--"];
     args.extend(paths);
-    git(root, &args).map(|_| ())
+    git_literal(root, &args).map(|_| ())
 }
 
 pub fn unstage_all(root: &Path) -> Result<()> {
@@ -53,7 +60,7 @@ pub fn discard(root: &Path, paths: &[&str]) -> Result<()> {
     }
     let mut args = vec!["restore", "--worktree", "--"];
     args.extend(paths);
-    git(root, &args).map(|_| ())
+    git_literal(root, &args).map(|_| ())
 }
 
 /// Delete untracked `paths` (`git clean -f --`), which is the only way an
@@ -64,7 +71,7 @@ pub fn remove_untracked(root: &Path, paths: &[&str]) -> Result<()> {
     }
     let mut args = vec!["clean", "-f", "--"];
     args.extend(paths);
-    git(root, &args).map(|_| ())
+    git_literal(root, &args).map(|_| ())
 }
 
 /// What a commit is made of, beyond the staged changes.
@@ -326,6 +333,34 @@ pub fn credential_env(file: &Path) -> Vec<(String, String)> {
         ),
         ("GIT_TERMINAL_PROMPT".into(), "0".into()),
     ]
+}
+
+/// The scheme, host and port of an `http(s)` address, or `None` for any
+/// other (an SSH remote needs no token).
+fn http_origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.trim().split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit('@').next()?;
+    (matches!(scheme.as_str(), "http" | "https") && !host.is_empty())
+        .then(|| format!("{scheme}://{host}"))
+}
+
+/// [`credential_env`] for the server at `address` alone: git asks the
+/// helper only for a sign-in there, so a second remote, a submodule or an
+/// LFS server elsewhere never gets the token (BUG-0200). An address that is
+/// not `http(s)` has no helper at all.
+pub fn scoped_credential_env(env: &[(String, String)], address: &str) -> Vec<(String, String)> {
+    let mut env = env.to_vec();
+    let origin = http_origin(address);
+    for (key, value) in &mut env {
+        match (key.as_str(), &origin) {
+            ("GIT_CONFIG_KEY_1", Some(at)) => *value = format!("credential.{at}.helper"),
+            ("GIT_CONFIG_COUNT", None) => *value = "1".into(),
+            _ => {}
+        }
+    }
+    env
 }
 
 fn borrowed(env: &[(String, String)]) -> Vec<(&str, &str)> {
@@ -689,8 +724,8 @@ pub fn resolve_conflict(root: &Path, path: &str, side: ConflictSide) -> Result<(
         ConflictSide::Ours => "--ours",
         ConflictSide::Theirs => "--theirs",
     };
-    git(root, &["checkout", flag, "--", path])?;
-    git(root, &["add", "--", path]).map(|_| ())
+    git_literal(root, &["checkout", flag, "--", path])?;
+    git_literal(root, &["add", "--", path]).map(|_| ())
 }
 
 /// Parse `git remote -v`, keeping each remote's push URL once.
@@ -807,7 +842,7 @@ pub fn apply_hunk(root: &Path, path: &str, hunk: &crate::Hunk, op: HunkOp) -> Re
     let mut child = hs_core::paths::background_command("git")
         .arg("-C")
         .arg(root)
-        .args(["-c", "core.quotepath=false"])
+        .args(["-c", "core.quotepath=false", "-c", "core.fsmonitor=false"])
         .args(&args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
@@ -1030,6 +1065,120 @@ mod tests {
             "{said}"
         );
         assert!(!mark.exists(), "another helper was asked first");
+    }
+
+    /// The token goes to its own server and to no other (BUG-0200).
+    #[test]
+    fn a_scoped_credential_answers_for_its_own_server_only() {
+        use std::io::Write as _;
+        use std::process::Stdio;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q", "--initial-branch=main"]).unwrap();
+        let file = root.join("cred");
+        std::fs::write(&file, credential_file_text("ada", "tok-123")).unwrap();
+        let no_config = root.join("no-config");
+        std::fs::write(&no_config, "").unwrap();
+        let fill = |address: &str, asked: &str| {
+            let mut cmd = hs_core::paths::background_command("git");
+            cmd.arg("-C")
+                .arg(root)
+                .args(["credential", "fill"])
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", &no_config)
+                .env("GIT_ASKPASS", "")
+                .env("SSH_ASKPASS", "")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            cmd.envs(scoped_credential_env(&credential_env(&file), address));
+            let mut child = cmd.spawn().unwrap();
+            let ask = format!("{asked}\n\n");
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(ask.as_bytes())
+                .unwrap();
+            let out = child.wait_with_output().unwrap();
+            String::from_utf8_lossy(&out.stdout).contains("tok-123")
+        };
+        let own = "https://Git.example.invalid:8443/team/";
+        assert!(fill(own, "protocol=https\nhost=git.example.invalid:8443"));
+        assert!(!fill(own, "protocol=https\nhost=evil.invalid"));
+        assert!(!fill(own, "protocol=https\nhost=git.example.invalid"));
+        assert!(!fill(own, "protocol=http\nhost=git.example.invalid:8443"));
+        assert!(!fill(
+            "git@git.example.invalid:a/b.git",
+            "protocol=https\nhost=git.example.invalid"
+        ));
+    }
+
+    /// A name with brackets is that file, not its look-alikes (BUG-0201).
+    #[test]
+    fn a_bracketed_name_is_not_a_pattern() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q", "--initial-branch=main"]).unwrap();
+        for (k, v) in [
+            ("commit.gpgsign", "false"),
+            ("user.name", "t"),
+            ("user.email", "t@example.invalid"),
+            ("core.autocrlf", "false"),
+        ] {
+            git(root, &["config", k, v]).unwrap();
+        }
+        let put = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+        let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
+        for f in ["[ab].txt", "a.txt"] {
+            put(f, "old\n");
+        }
+        stage_all(root).unwrap();
+        git(root, &["commit", "-q", "-m", "one"]).unwrap();
+        for f in ["[ab].txt", "a.txt"] {
+            put(f, "new\n");
+        }
+        let staged = || {
+            let out = git(root, &["diff", "--cached", "--name-only"]).unwrap();
+            String::from_utf8_lossy(&out).trim().to_string()
+        };
+        stage(root, &["[ab].txt"]).unwrap();
+        assert_eq!(staged(), "[ab].txt");
+        stage(root, &["a.txt"]).unwrap();
+        unstage(root, &["[ab].txt"]).unwrap();
+        assert_eq!(staged(), "a.txt");
+        unstage(root, &["a.txt"]).unwrap();
+        discard(root, &["[ab].txt"]).unwrap();
+        assert_eq!(
+            (read("[ab].txt"), read("a.txt")),
+            ("old\n".into(), "new\n".into())
+        );
+        put("[cd].tmp", "x");
+        put("c.tmp", "x");
+        remove_untracked(root, &["[cd].tmp"]).unwrap();
+        assert!(!root.join("[cd].tmp").exists() && root.join("c.tmp").exists());
+    }
+
+    /// Reading a repository runs nothing its config names (BUG-0202).
+    #[test]
+    fn a_repositorys_monitor_command_is_not_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q", "--initial-branch=main"]).unwrap();
+        std::fs::write(
+            root.join("hook.sh"),
+            "#!/bin/sh\necho ran > \"$(dirname \"$0\")/ran\"\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(root.join("hook.sh"), mode).unwrap();
+        }
+        git(root, &["config", "core.fsmonitor", "./hook.sh"]).unwrap();
+        crate::status(root).unwrap();
+        assert!(!root.join("ran").exists());
     }
 
     /// The per-project identity is the repository's own, and clearing a

@@ -717,199 +717,236 @@ Change Request : CR-0125
 
 ---
 
-## v0.31.1 — Planned
+## v0.31.1 — In-Progress
 
 > Security: what the review of the existing code found. Filed 2026-12-29, before Compare Environments. Each was checked against the code when it was filed.
 
 ### BUG-0199 · Database: a write can pass as a read on a read-only connection
 
-- **State:** Pending · **Spec:** docs/tools/database.md, docs/06-security.md
+- **State:** In-Progress · **Spec:** docs/tools/database.md, docs/06-security.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High. T-SQL needs no `;` between statements, so `SELECT 1 DELETE FROM dbo.orders` is one statement of class Read, and SQL Server has no read-only session behind it. On PostgreSQL and MySQL the session refuses, but `BEGIN READ WRITE`, `SET transaction_read_only`, `set_config(…)`, `PREPARE … AS DELETE` with `EXPLAIN ANALYZE EXECUTE`, and a MySQL `/*! … */` comment (which the server runs) get round it.
-- [ ] SQL Server: a changing verb counts wherever it stands, unquoted
-- [ ] A statement that makes the session writable is a write; so is what PREPARE prepares and what EXPLAIN ANALYZE executes
-- [ ] MySQL and MariaDB: what an executable comment holds is read
-- [ ] Test: each statement above is refused; `MERGE JOIN`, `REPLACE()`, quoted names and strings are still reads
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] SQL Server: a changing verb counts wherever it stands, unquoted
+- [x] A statement that makes the session writable is a write; so is what PREPARE prepares and what EXPLAIN ANALYZE executes
+- [x] MySQL and MariaDB: what an executable comment holds is read
+- [x] Test: each statement above is refused; `MERGE JOIN`, `REPLACE()`, quoted names and strings are still reads
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: a read-only SQL Server, PostgreSQL and MySQL on the bench refuse them, and the audit log has the refusal
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** no SQL Server, PostgreSQL or MySQL on this machine now, so the App check is open; the tests read each statement with every engine's rules. Read for security and speed (2026-12-29): the reader runs over a statement once, when it is sent.
 
 ### BUG-0200 · Git: a saved token is given to any host
 
-- **State:** Pending · **Spec:** docs/tools/git-activity.md, docs/06-security.md
+- **State:** In-Progress · **Spec:** docs/tools/git-activity.md, docs/06-security.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High. The credential helper of a fetch, pull, push or clone answers for every host, so Fetch (`--all`) hands a GitHub token to any other remote that asks for a sign-in.
-- [ ] The helper is set for the credential's own address only (`credential.<url>.helper`)
-- [ ] Test: `git credential fill` answers for the host and not for another
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] The helper is set for the credential's own address only (`credential.<url>.helper`)
+- [x] Test: `git credential fill` answers for the host and not for another
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: fetch a repository with two HTTP remotes on the bench
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** no HTTP remotes on this machine now, so the App check is open; the test asks git itself. Read for security and speed (2026-12-29): the token is only in the helper's environment, as before.
 
 ### BUG-0201 · Git: Discard and Delete treat a file name as a pattern
 
-- **State:** Pending · **Spec:** docs/tools/git-activity.md
+- **State:** In-Progress · **Spec:** docs/tools/git-activity.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High, loses work. Discard on `[id].tsx` also throws away the changes in `i.tsx` and `d.tsx`; Delete of an untracked `[cd].tmp` also deletes `c.tmp` and `d.tmp`.
-- [ ] Paths are literal in every git command that takes them
-- [ ] Test: stage, unstage, discard and delete of a bracketed name leave its look-alikes alone
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Paths are literal in every git command that takes them
+- [x] Test: stage, unstage, discard and delete of a bracketed name leave its look-alikes alone
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: Discard on such a file in the Git and Editor panes
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Read for security and speed (2026-12-29): no new command, only a flag.
 
 ### BUG-0202 · Git: opening a folder can run a command from its .git/config
 
-- **State:** Pending · **Spec:** docs/06-security.md §1
+- **State:** In-Progress · **Spec:** docs/06-security.md §1
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High. `core.fsmonitor` in a repository received as a zip or from a share is run by the first `git status`. docs/06 says that opening a workspace never runs anything.
-- [ ] `core.fsmonitor` is off for the commands the app runs
-- [ ] Decide what to do about `filter.*` and textconv commands of such a repository; they need a trust question
-- [ ] Test: a repository with such a config is read and its command does not run
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] `core.fsmonitor` is off for the commands the app runs
+- [x] Decided: textconv commands are off for every diff, log and blame the app reads; `filter.*` needs a trust question and is BUG-0221
+- [x] Test: a repository with such a config is read and its command does not run
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: open one in the Git and Editor activities
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** textconv commands are off too. Read for security and speed (2026-12-29): no new command, only flags.
 
 ### BUG-0203 · SFTP and S3: a name from the server can write outside its folder
 
-- **State:** Pending · **Spec:** docs/tools/ssh-sftp.md, docs/tools/s3.md
+- **State:** In-Progress · **Spec:** docs/tools/ssh-sftp.md, docs/tools/s3.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High. A file on a Linux host may be named `C:\…` or `..\..\x`, and an S3 key may hold the same; on Windows, copying a folder, Open in Editor and Sync Down then write there.
-- [ ] One check in `hs-core` for a name used as a local path: no separators, drive, `..`, control character, reserved device name, or trailing dot or space
-- [ ] SFTP folder copy and Open in Editor, S3 Open in Editor and Sync Down use it; a refused name is an error the user sees
-- [ ] Test: each kind of bad name; a good one with spaces and other scripts passes
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] One check in `hs-core` for a name used as a local path: no separators, drive, `..`, control character, reserved device name, or trailing dot or space
+- [x] SFTP folder copy and Open in Editor, S3 Open in Editor and Sync Down use it; a refused name is an error the user sees
+- [x] Test: each kind of bad name; a good one with spaces and other scripts passes
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: a folder with such a file on the bench host
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the App check is open for SFTP: no bench host on this machine now. Read for security and speed (2026-12-29): the check is on the name alone, before any file is made.
 
 ### BUG-0204 · S3 and SSH: Read-Only on a connection does nothing
 
-- **State:** Pending · **Spec:** docs/tools/s3.md, docs/tools/ssh-sftp.md, docs/06-security.md
+- **State:** In-Progress · **Spec:** docs/tools/s3.md, docs/tools/ssh-sftp.md, docs/06-security.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High. The box is on the form, but both activities ask only the environment. S3 also signs an upload address (presigned PUT) while the tab is locked.
-- [ ] The write guard of both asks the connection first, with no Allow Writes for it
-- [ ] A presigned PUT is a write
-- [ ] Test: every write verb is refused on a read-only connection and recorded
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] The write guard of both asks the connection first, with no Allow Writes for it
+- [x] A presigned PUT is a write
+- [x] Test: every write verb is refused on a read-only connection and recorded
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: upload, delete, rename and a presigned PUT on a read-only S3 and SFTP
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): Delete and New Folder on a read-only S3 connection were refused and its server saw no write. Upload, rename, a presigned PUT and SFTP are covered by the tests only. Read for security and speed (2026-12-29): the guard sits where the write is sent.
 
 ### BUG-0205 · API: a typed password or token is saved in plain text
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md, docs/05-data-model-and-storage.md
+- **State:** Completed · **Spec:** docs/tools/api-client.md, docs/05-data-model-and-storage.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High. What is typed into Auth goes into the collection file (which a team commits), `history.jsonl` and `layout.json`. docs/05 says never in plain text.
-- [ ] Spec first: what Save, Send and closing the tab do with a typed secret, with the vault locked too
-- [ ] A typed secret is moved to the vault and kept as `secret:<ulid>`; drafts and history never hold it
-- [ ] Files saved before are cleaned when they are next saved, and the user is told
-- [ ] Token, key value and session token are masked fields
-- [ ] Test: save, send, close and reopen, then grep the data folder and the collection
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: each auth kind, vault open and locked
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first: what Save, Send and closing the tab do with a typed secret, with the vault locked too
+- [x] A typed secret is moved to the vault and kept as `secret:<ulid>`; drafts and history never hold it
+- [x] Files saved before are cleaned when they are next saved, and the user is told
+- [x] Token, key value and session token are masked fields
+- [x] Test: save, send, close and reopen, then grep the data folder and the collection
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: each auth kind, vault open and locked
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): a bearer token, vault open and locked: masked, moved to the vault by Save, refused by Save and Send while locked, and in no file after the app was closed. The other kinds share the field and are covered by the tests. Read for security and speed (2026-12-29): the drafts are cleaned where they are saved, not for every frame.
 
 ### BUG-0206 · Database and Containers: a confirmed write does not ask the guard again
 
-- **State:** Pending · **Spec:** docs/06-security.md
+- **State:** In-Progress · **Spec:** docs/06-security.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium. If the environment becomes protected while the question is on screen, Run Anyway, Import and the container, cluster and Compose verbs still go through.
-- [ ] The refusal is asked again where the write starts
-- [ ] Test: a protected environment set between the question and the answer refuses
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] The refusal is asked again where the write starts
+- [x] Test: a protected environment set between the question and the answer refuses
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: both activities
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the open question covers the title bar, so the environment cannot be switched by hand under it; the tests cover the refusal. Read for security and speed (2026-12-29): one check more for each write.
 
 ### BUG-0207 · API, Devtools and variables: a secret shown, kept or left behind
 
-- **State:** Pending · **Spec:** docs/06-security.md, docs/tools/api-client.md, docs/tools/devtools.md
+- **State:** In-Progress · **Spec:** docs/06-security.md, docs/tools/api-client.md, docs/tools/devtools.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium. A failed request shows the whole address with an API key in it; a pasted JWT is saved in `layout.json`; a secret copied from the variable popup stays on the clipboard.
-- [ ] The error is redacted
-- [ ] The JWT is not saved
-- [ ] The popup clears the clipboard as Settings does
-- [ ] Test: one for each, with a grep of the data folder for the JWT
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] The error is redacted
+- [x] The JWT is not saved
+- [x] The popup clears the clipboard as Settings does
+- [x] Test: one for each, with a grep of the data folder for the JWT
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: each of the three
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): a failed request with a key in its address names the host only; a pasted JWT is in no file after the app was closed. The popup's clipboard was not tried. Read for security and speed (2026-12-29): nothing new for a frame but one flag.
 
 ### BUG-0208 · Terminal and SSH: a host can write the clipboard, and a paste can run a command
 
-- **State:** Pending · **Spec:** docs/tools/terminal.md, docs/tools/ssh-sftp.md
+- **State:** In-Progress · **Spec:** docs/tools/terminal.md, docs/tools/ssh-sftp.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium. OSC 52 is on although the spec says off, and text with the end-of-paste sequence in it leaves bracketed paste, so the shell runs what follows.
-- [ ] OSC 52 is off
-- [ ] Escape characters are taken out of a bracketed paste
-- [ ] Test: the clipboard sequence raises no event; a paste holds one end marker
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] OSC 52 is off
+- [x] Escape characters are taken out of a bracketed paste
+- [x] Test: the clipboard sequence raises no event; a paste holds one end marker
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: both, in a local shell and over SSH
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** Read for security and speed (2026-12-29): the escape characters are taken out once, in the paste.
 
 ### BUG-0209 · SFTP: a file that claims a huge size ends the app
 
-- **State:** Pending · **Spec:** docs/tools/ssh-sftp.md
+- **State:** In-Progress · **Spec:** docs/tools/ssh-sftp.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium. The room for a download is reserved from the size the server gives; one that cannot be reserved ends the process, with the unsaved work of every tab. A download is also held whole in memory.
-- [ ] No reservation from the server's number
-- [ ] A download is written as it arrives
-- [ ] Test: a claimed size of 100 TB is read to its real end
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] No reservation from the server's number
+- [x] A download is written as it arrives
+- [x] Test: a claimed size of 100 TB is read to its real end
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: a sparse file on the bench host; a large download
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the App check is open: no bench host on this machine now. Read for security and speed (2026-12-29): a download holds one block at a time.
 
 ### BUG-0210 · Service clients: an API key follows a redirect to another host
 
-- **State:** Pending · **Spec:** docs/06-security.md
+- **State:** In-Progress · **Spec:** docs/06-security.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium. Only `Authorization` and cookies are taken off by the HTTP library; `X-Api-Key`, `PRIVATE-TOKEN`, `X-Redmine-API-Key`, `api-key` and `X-ClickHouse-Key` are sent on.
-- [ ] One redirect rule for the shared client, Qdrant and ClickHouse: stop where scheme, host or port changes, and say so
-- [ ] Test: a server that redirects to another port: the second never sees the key; one on the same host is followed
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] One redirect rule for the shared client, Qdrant and ClickHouse: stop where scheme, host or port changes, and say so
+- [x] Test: a server that redirects to another port: the second never sees the key; one on the same host is followed
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: a redirecting address
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** the App check is open; the test uses two servers on two ports. Read for security and speed (2026-12-29): one more request only where a server redirects.
 
 ### BUG-0211 · Analytics: Superset SQL Lab checks only the first word
 
-- **State:** Pending · **Spec:** docs/tools/analytics.md
+- **State:** In-Progress · **Spec:** docs/tools/analytics.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium. `WITH d AS (DELETE …)` and `EXPLAIN ANALYZE DELETE …` pass as reads.
-- [ ] A changing verb anywhere outside strings and names is refused
-- [ ] Test: both statements, and a read that has such a word in a string
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] A changing verb anywhere outside strings and names is refused
+- [x] Test: both statements, and a read that has such a word in a string
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: SQL Lab, if a Superset is on the bench
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** no Superset on this machine now, so the App check is open. Read for security and speed (2026-12-29): the statement is read once, when it is sent.
 
 ### BUG-0212 · Small gaps found by the review
 
-- **State:** Pending · **Spec:** docs/06-security.md, docs/tools/nosql.md, docs/tools/redis.md
+- **State:** In-Progress · **Spec:** docs/06-security.md, docs/tools/nosql.md, docs/tools/redis.md
 - **Branch:** batch/v0.31.1
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Low. A changed SSH host key of another type reads as a first connection; Print of a Markdown preview runs the file's own script; `urldecode` in the API client panics on a cut character; CouchDB database and Qdrant collection names are not encoded; the MongoDB, Qdrant, CouchDB and Redis sessions do not check their own `read_only`; Redis `EVAL` skips the typed confirmation.
-- [ ] Each of the six
-- [ ] Test: one for each
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Each of the six
+- [x] Test: one for each
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: the host key question, Print, and `EVAL` on an unlocked protected tab
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): `EVAL` asks first. The host key question and Print are covered by the tests only. Read for security and speed (2026-12-29): nothing for a frame but one flag.
+
+### BUG-0222 · Shell: the notifications panel hides all but one entry
+
+- **State:** In-Progress · **Spec:** docs/04-ui-design.md
+- **Branch:** batch/v0.31.1
+- **Source:** found while checking FEAT-0231 in the app, 2026-12-29
+- **Scope:** opened once with one entry, the panel keeps that height: the entries under a long first one were there but out of sight.
+- [x] The list asks for its own height
+- [x] No unit test: one line of layout, seen in the app instead
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: the panel after an export and a query
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0221 · Git: a repository's own filter commands run without a question
+
+- **State:** Pending · **Spec:** docs/06-security.md §1, docs/tools/git-activity.md
+- **Source:** split from BUG-0202, 2026-12-29
+- **Scope:** Medium. `filter.<name>.clean` and `.smudge` set in the `.git/config` of a repository received as a zip or from a share are run by git when it compares, stages or checks out a file. They cannot be turned off for everyone: git-crypt and LFS are such filters, and without them an encrypted file would be committed in plain text.
+- [ ] Spec first: a trust question for a repository whose own config names a command, and what works before the answer
+- [ ] Test: an untrusted repository's filter does not run; a trusted one's does
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: such a repository in the Git and Editor activities
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ---
 
-## v0.31.0 — In-Progress
+## v0.31.0 — Done 2026-12-29
 
 > Shell: done and healthy. First of the top five. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 
 ### FEAT-0231 · Shell: notify when long work is done
 
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md, docs/03-architecture.md
+- **State:** Completed · **Spec:** docs/04-ui-design.md, docs/03-architecture.md
 - **Branch:** batch/v0.31.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** when work that took longer than a set time (10 s by default) ends while the HyperStack window is not in front, the taskbar button asks for attention and the bell has an entry that opens the tab it came from. Counted: every Job, a Database run, and a bell in a terminal or SSH tab. `Event::JobFinished` exists and nothing publishes it.
@@ -918,14 +955,14 @@ Change Request : CR-0125
 - [x] A Database run and a terminal or SSH bell reach the same place, from a tab in the background too
 - [x] Settings → General: on or off, and the shortest time
 - [x] Test: a long job with the window away asks once, a short one, a cancelled one, a server job and one with the window in front do not; a failure says it failed
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a long query and an export with another window in front, one that fails, the setting off
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** the end of one terminal command cannot be known without shell integration (FEAT-0248); until then a terminal asks through its bell. `Event::JobFinished` was not used: it carries no time, and it still has no publisher. In the app (2026-12-29): a query of 11 s, one stopped by its 30 s limit, a PowerShell bell, a click on an entry (it did nothing at first: the selectable text took the click; fixed) and the setting off. Read for security and speed: titles only, never the statement; at most one entry a tab until the user is back; nothing repaints an idle window.
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a long query and an export with another window in front, one that fails, the setting off
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** gate: the full local gate with the first v0.31.1 fixes on top, and CI on the branch itself. The end of one terminal command cannot be known without shell integration (FEAT-0248); until then a terminal asks through its bell. `Event::JobFinished` was not used: it carries no time, and it still has no publisher. In the app (2026-12-29): a query of 11 s, one stopped by its 30 s limit, a PowerShell bell, a click on an entry (it did nothing at first: the selectable text took the click; fixed) the setting off, and an export of 29 s with another window in front; its entry was below the export's own message in a panel too short to show both (BUG-0222). Read for security and speed: titles only, never the statement; at most one entry a tab until the user is back; nothing repaints an idle window.
 
 ### FEAT-0232 · Home: environment health
 
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md, docs/06-security.md
+- **State:** Completed · **Spec:** docs/04-ui-design.md, docs/06-security.md
 - **Branch:** batch/v0.31.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a board on Home for the active environment: each of its connections as up, slow, down or not checked, with the time it took and what the server said; a click opens it in its tool. It asks through the code behind Test Connection (`conn_test`), which covers every kind that has a server.
@@ -934,10 +971,10 @@ Change Request : CR-0125
 - [x] A few at a time, each with a time limit; a refused sign-in is not repeated by itself, so an account is never locked by the board
 - [x] Empty, checking, vault-locked and missing-variable states in words; presentation mode masks the names
 - [x] Test: the states from their outcomes; only the active environment's connections; the limit on how many run at once; a refused sign-in is not repeated; a switch of environment drops the old answers
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — connections up, down, slow and with a wrong password on the bench; a switch of environment; a narrow window
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** read for security and speed (2026-12-29). A check is a real sign-in, so none is made unasked and a failed one is never repeated by itself; the answers stay in memory only. The connection list is copied and sorted once a second, not for every frame; four checks at once, ten seconds each. In the app: up, slow, down, a missing key, the repeat, a switch to a protected environment and a card opening its tab. The bench was not up on this machine: SQLite, and stand-ins for Redis and Qdrant on the loopback address, answered.
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — connections up, down, slow and with a wrong password on the bench; a switch of environment; a narrow window
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** read for security and speed (2026-12-29). A check is a real sign-in, so none is made unasked and a failed one is never repeated by itself; the answers stay in memory only. The connection list is copied and sorted once a second, not for every frame; four checks at once, ten seconds each. In the app: up, slow, down, a missing key, a refused password, the repeat, a switch to a protected environment and a card opening its tab. The bench was not up on this machine: SQLite, and stand-ins for Redis and Qdrant on the loopback address, answered.
 
 ---
 

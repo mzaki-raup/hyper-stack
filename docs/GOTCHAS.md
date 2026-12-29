@@ -158,7 +158,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 - **A `Panel` inside a scroll area is drawn past it.** In egui 0.35 a panel sets its own clip area instead of narrowing its parent's, so panels given a floor height (`available_height().max(240.0)`) were painted over the pane below when the window was low: the GraphQL variables over the response's tabs (FEAT-0206, 2026-12-26). Give panels `available_size()`, no floor. The same goes one level down: a `ScrollArea` is never lower than 64 px by default, so in a low panel it pushes the panel over what is above it; `min_scrolled_height(0.0)` lets it shrink.
 
-- **A scroll area in a popup does not grow back.** An `egui::Area` lays its content out in the size it had the frame before, and a `ScrollArea` takes the smaller of its content and that room. The palette's list, once a query had narrowed it to a row, stayed about three rows tall for every later query and opening; the rest was below the edge, with no scroll bar to say so (BUG-0173, found taking FEAT-0182's picture). A list in an `Area` states its own height: `.max_height(h).min_scrolled_height(h)` makes it as tall as its rows, to `h`. Test it by narrowing and widening the query and reading `memory.area_rect`, not by looking at the first opening.
+- **A scroll area in a popup does not grow back.** An `egui::Area` lays its content out in the size it had the frame before, and a `ScrollArea` takes the smaller of its content and that room. The palette's list, once a query had narrowed it to a row, stayed about three rows tall for every later query and opening; the rest was below the edge, with no scroll bar to say so (BUG-0173, found taking FEAT-0182's picture). A list in an `Area` states its own height: `.max_height(h).min_scrolled_height(h)` makes it as tall as its rows, to `h`. Test it by narrowing and widening the query and reading `memory.area_rect`, not by looking at the first opening. The notifications panel had the same fault: an export's three-line message hid every entry under it, and the missing one was looked for in the code that adds it before the panel was scrolled (BUG-0222).
 - **`consume_key` with no modifiers takes the shifted key too.** egui matches a shortcut's modifiers "logically": a pattern without Shift still matches while Shift is held. Search Everywhere asked for Tab and then for Shift+Tab, so Shift+Tab went forward a tab, and its test said so (2 where 0 was expected). Ask for the combination with more modifiers first (FEAT-0182).
 - **Consuming Tab does not keep the focus.** egui moves the focus on a Tab at the start of the frame, before any widget can `consume_key` it: Search Everywhere's Tab turned its tabs and also took the keyboard out of the search field, so the next letters went nowhere. A field that uses Tab for itself sets `memory.set_focus_lock_filter(id, EventFilter { tab: true, .. })` while it has the focus (FEAT-0182).
 - **Shift's own press is a key event.** egui sends `Event::Key { key: ShiftLeft | ShiftRight }` for the modifier itself. Shift, Shift is read from `modifiers.shift` frame by frame (`hs_core::shortcuts::DoubleTap`) and cancelled by any other key, click or text in between, so Shift+A followed by Shift does not open the list; the first version counted Shift's own event as "another key" and never fired in the running app, while its unit test, which feeds the state machine directly, passed. Only the running app showed it (FEAT-0182).
@@ -483,6 +483,9 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **A thread wakes the window when it is done; the view does not ask in turn** (FEAT-0216, 2026-12-27). While a file was parsed in a thread the view asked for a repaint every 30 ms: frames for nothing, and every UI test that runs until the window is still failed (`Harness::run exceeded max_steps`) in four crates. The thread calls `request_repaint_of` once, after it has sent its result.
 - **A tree-sitter match in range can have captures outside it** (FEAT-0216, 2026-12-27). `QueryCursor::set_byte_range` picks the matches that touch the range, and a match on a JSON pair names a key ten lines above. Taking lines apart from it overflowed as soon as the first line drawn was not the file's first. Leave such captures out, and test from every line, not only from the top.
 - **A syntax tree wraps one thing in several nodes** (FEAT-0217, 2026-12-27). Rust's `if` used as a statement is an `if_expression` inside an `expression_statement` of the same extent, so "the longest range that begins on the line" took the wrapper and folded the `else` away with the `if`. A node whose first child covers all of it is left to that child (`fold::range_of`).
+- **`alacritty_terminal`'s default takes clipboard writes from any program**
+  (`Osc52::OnlyCopy`, BUG-0208). A default of a library is not the spec's:
+  name each one the spec speaks of.
 
 ## Tool-Specific: Databases (tool-db)
 
@@ -510,6 +513,11 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **`Arc<T>` does not serialise without serde's `rc` feature.** Sharing the catalogue as `Arc<Catalog>` (BUG-0088) broke `serde_json::to_string(&catalog)` where it is written to its cache file; pass the value itself, `&*catalog`, rather than turning the feature on for one call.
 
 - **A Save button's file dialog answers in the frame, so its write runs in the frame too.** `hs_core::file_dialog::one` hands back the picked path inside the closure that drew the button, and the cell viewer wrote the bytes right there with `std::fs::write` - a large binary cell or a slow share held the window (BUG-0158). Hand the write to `AppRuntime::offload` and toast its answer from `drain`; a source test (`the_cell_viewer_writes_no_file_on_the_ui_thread`) keeps file writes out of the dialog's arm. The ERD's SVG export (`take_file_answer`, `DbAsk::Erd`) wrote in the frame the same way; it was left at first as a few kilobytes of text, but a slow share holds the window whatever the size, so it now goes through the same `write_cell` (BUG-0160, with `the_erd_export_writes_no_file_on_the_ui_thread`). A frame that takes a file dialog's answer is still a frame: no file I/O in it, small or not.
+- **A read-only guard that looks for the verb at the start of a statement is
+  not one** (BUG-0199). T-SQL needs no `;`, MySQL runs what `/*! … */` holds,
+  and a session set read-only is switched back with `BEGIN READ WRITE`,
+  `set_config` or `DISCARD ALL`. Classify every place a verb can run from, and
+  where that cannot be known, count it anywhere.
 
 ## Tool-Specific: Logs (tool-logs)
 
@@ -640,6 +648,11 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 - **A panel shrinks to what its first frame draws.** The message pane beside a conversation opened at its 260 px floor, not the 45 % it asks for: its first frame is a spinner, and egui stores a panel's width from its content. Copy and Save were then drawn over Preview. A frame that shows only a spinner calls `ui.set_min_width(ui.available_width())` first, and the response's header gives its actions a row of their own when it is narrow (FEAT-0227).
 - **Protobuf's JSON is canonical, not what was typed.** A duration sent as `"1.5s"` comes back as `"1.500s"`, and 64-bit numbers as text. A test that compares a round trip writes the canonical form (FEAT-0227).
+- **A doc comment is no guard: "secrets never appear here"** (BUG-0205,
+  2026-12-29). `model.rs` said so from the first day while every typed Auth
+  secret was written to three files. Say it with a test that types one, saves,
+  sends and greps the folder. And a `resolve` that leaves a reference as it is
+  when the vault is locked sends the reference: it must stop the send.
 
 ## Tool-Specific: Browser (tool-browser + browser_host)
 - **A message from a page is not a key press.** `window.ipc.postMessage` is open to any script on the page, so the first version of the key hand-back let a page fire the listed actions on a timer, twenty in a frame, and queue them while the Browser was hidden. The host now takes `hs-key:` only while the keys it names are down on the keyboard (`GetAsyncKeyState`, which a script cannot arrange) and only from the page showing; the tool acts on one a frame. A side effect to know when testing: `SendKeys` releases Ctrl within microseconds, before the page's message arrives, and about one press in three is refused - hold the keys the way a hand does (`keybd_event` down, wait, up) and every one lands (FEAT-0159).
@@ -700,6 +713,17 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **Test Connection read the text box, not the form.** Settings built the profile it tests from the TOML text beside the form (`fields_text`) for every kind not on an exception list; the NoSQL form edits the draft's fields and never writes that text, so for MongoDB, CouchDB, Qdrant and Cassandra an unsaved edit was not what got tested - the saved profile was. It showed when Add a Translation replaced a row and the test still went to the old address (BUG-0104). A kind with a form of its own belongs in `settings_ui::test_profile`'s list; check a new form there (2026-12-04).
 - **Vault-locked forms.** `store_typed_secrets` used to warn and continue when the vault was locked, so the typed password was saved in the TOML. It now returns `false`, and the form must not save. Any new form must check that result before `upsert`.
 - **SSH Follow Shell Folder** reads the xterm title (`user@host: dir`). A remote prompt that doesn't set it leaves the file pane where it is.
+- **`Path::join` with a name from a server can leave the folder** (BUG-0203,
+  2026-12-29). `base.join(r"C:\x")` is `C:\x`, `..` climbs, and a Linux host
+  may name a file either way; `trim_start_matches('/')` stops neither. Every
+  server name goes through `hs_core::storage::local_under`.
+- **A size a server states is not a size to reserve** (BUG-0209, 2026-12-29).
+  `Vec::with_capacity(size)` aborts the process when it cannot be had - no
+  `Result`, every tab's work gone. Read to the end and let the buffer grow, or
+  write to disk as it arrives.
+- **A box on the shared connection form is a promise every activity keeps**
+  (BUG-0204, 2026-12-29). Read-Only was drawn for S3 and SSH, and neither read
+  it. A new flag on the form needs a reader in each tool it is shown for.
 
 ## Tool-Specific: S3 (tool-s3)
 - **"Protected" that only makes a delete harder is not read-only.** S3 asked for the bucket's name before a delete and SFTP asked before an overwrite, and both read the environment live - but neither had an Allow Writes at all, so Upload, New Folder, Rename, Permissions and the editor's save back ran on a protected environment unasked. The rule is "read-only until Allow Writes, in every tool; a new action is not covered by an old one": a tab with no session flag asks `Environments::write_lock` where a write is offered and again where it is sent. In SFTP every write job goes through `with_sftp_write`, and a test reads the source to keep it so (CR-0105).
@@ -923,6 +947,15 @@ Known mistakes and their fixes. Read the section for your area before starting w
   short `.timeout(..)`. It showed when Windows' Simple TCP/IP Services
   (`simptcp`) was on: port 9 then takes a connection and never answers,
   and `127.0.0.1:9` in a test is no longer "nothing listens there".
+- **A plain `credential.helper` answers for every host** (BUG-0200), so
+  `fetch --all` hands the token to any remote. Use
+  `credential.<scheme://host>.helper`, after the empty value that clears the
+  list.
+- **Paths after `--` are still patterns** (BUG-0201): `[id].tsx` also means
+  `i.tsx`. Set `GIT_LITERAL_PATHSPECS=1` for the commands that take paths, not
+  for `commit`, whose hooks would inherit it.
+- **`git status` runs `core.fsmonitor` from the repository's own config**
+  (BUG-0202). Every command the app starts passes `-c core.fsmonitor=false`.
 
 ## Tool-Specific: NoSQL (tool-nosql)
 
@@ -1100,6 +1133,17 @@ Known mistakes and their fixes. Read the section for your area before starting w
   `add`. The test gave it the value by hand, which is the step that was
   missing. Test such a guard from the far end: put a secret in the vault,
   write a line that holds it, and read the file.
+- **reqwest takes only `Authorization` and cookies off a redirect to another
+  host (BUG-0210, 2026-12-29).** `X-Api-Key`, `PRIVATE-TOKEN` and every other
+  header of our own is sent on. A client that carries a key is built with
+  `service_http::same_server_redirects()`, never the default policy.
+- **A guard on the button is asked before the question, and the answer comes
+  later (BUG-0206).** In between the environment can change. Ask it again in
+  the function that starts the write; a second caller is then covered too.
+- **A session opened read-only stays so (BUG-0212).** DynamoDB's store refused
+  by the flag it was opened with, but only Cassandra was reopened after Allow
+  Writes, so the unlock did nothing. A store with such a flag belongs in
+  `bakes_read_only`.
 
 ## Cross-Platform
 

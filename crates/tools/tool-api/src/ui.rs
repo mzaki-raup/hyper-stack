@@ -2416,6 +2416,24 @@ fn auth_tab(t: &mut ApiTool, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
     auth_editor(&mut t.request.auth, ui, s, theme, "api-auth");
 }
 
+/// A secret of the authentication form (BUG-0205): one the vault holds is
+/// only named, with Replace to type another; a variable stays readable and
+/// anything else typed is masked.
+fn auth_secret(ui: &mut egui::Ui, s: &Services, theme: &Theme, value: &mut String, hint: &str) {
+    if crate::model::is_vault_ref(value) {
+        form::centred_row(ui, |ui| {
+            ui.label(format!("{} {}", ph::LOCK_KEY, s.t("api-auth-in-vault")));
+            if form::button(ui, theme, ph::PENCIL_SIMPLE, &s.t("api-auth-replace")).clicked() {
+                value.clear();
+            }
+        });
+    } else if value.starts_with("{{") {
+        form::text_field(ui, value, hint);
+    } else {
+        form::secret_field(ui, value, hint, 360.0);
+    }
+}
+
 /// The authentication form, for a request and for a collection.
 fn auth_editor(a: &mut Auth, ui: &mut egui::Ui, s: &Services, theme: &Theme, id: &str) {
     hs_ui::form::centred_row(ui, |ui| {
@@ -2435,12 +2453,12 @@ fn auth_editor(a: &mut Auth, ui: &mut egui::Ui, s: &Services, theme: &Theme, id:
             form::text_field(ui, &mut a.username, "");
             ui.end_row();
             form::label(ui, &s.t("api-auth-pass"));
-            form::secret_field(ui, &mut a.password, "{{password}}", 360.0);
+            auth_secret(ui, s, theme, &mut a.password, "{{password}}");
             ui.end_row();
         }
         AuthKind::Bearer => {
             form::label(ui, &s.t("api-auth-token"));
-            form::text_field(ui, &mut a.token, "{{token}}");
+            auth_secret(ui, s, theme, &mut a.token, "{{token}}");
             ui.end_row();
         }
         AuthKind::ApiKey => {
@@ -2448,7 +2466,7 @@ fn auth_editor(a: &mut Auth, ui: &mut egui::Ui, s: &Services, theme: &Theme, id:
             form::text_field(ui, &mut a.key, "X-API-Key");
             ui.end_row();
             form::label(ui, &s.t("api-auth-value"));
-            form::text_field(ui, &mut a.value, "{{api_key}}");
+            auth_secret(ui, s, theme, &mut a.value, "{{api_key}}");
             ui.end_row();
             form::label(ui, &s.t("api-auth-add-to"));
             ui.horizontal(|ui| {
@@ -2496,19 +2514,19 @@ fn auth_editor(a: &mut Auth, ui: &mut egui::Ui, s: &Services, theme: &Theme, id:
             form::text_field(ui, &mut a.client_id, "{{client_id}}");
             ui.end_row();
             form::label(ui, &s.t("api-auth-client-secret"));
-            form::secret_field(ui, &mut a.client_secret, "{{client_secret}}", 360.0);
+            auth_secret(ui, s, theme, &mut a.client_secret, "{{client_secret}}");
             ui.end_row();
             if a.grant == "password" {
                 form::label(ui, &s.t("api-auth-user"));
                 form::text_field(ui, &mut a.username, "");
                 ui.end_row();
                 form::label(ui, &s.t("api-auth-pass"));
-                form::secret_field(ui, &mut a.password, "{{password}}", 360.0);
+                auth_secret(ui, s, theme, &mut a.password, "{{password}}");
                 ui.end_row();
             }
             if a.grant == "refresh_token" {
                 form::label(ui, &s.t("api-auth-refresh-token"));
-                form::secret_field(ui, &mut a.token, "{{refresh_token}}", 360.0);
+                auth_secret(ui, s, theme, &mut a.token, "{{refresh_token}}");
                 ui.end_row();
             }
             form::label(ui, &s.t("api-auth-scope"));
@@ -2535,10 +2553,10 @@ fn auth_editor(a: &mut Auth, ui: &mut egui::Ui, s: &Services, theme: &Theme, id:
             form::text_field(ui, &mut a.access_key, "{{aws_access_key_id}}");
             ui.end_row();
             form::label(ui, &s.t("api-auth-secret-key"));
-            form::secret_field(ui, &mut a.secret_key, "{{aws_secret_access_key}}", 360.0);
+            auth_secret(ui, s, theme, &mut a.secret_key, "{{aws_secret_access_key}}");
             ui.end_row();
             form::label(ui, &s.t("api-auth-session-token"));
-            form::secret_field(ui, &mut a.session_token, "", 360.0);
+            auth_secret(ui, s, theme, &mut a.session_token, "");
             ui.end_row();
             form::label(ui, &s.t("api-auth-region"));
             form::text_field(ui, &mut a.region, "us-east-1");
@@ -2549,6 +2567,7 @@ fn auth_editor(a: &mut Auth, ui: &mut egui::Ui, s: &Services, theme: &Theme, id:
         }
         _ => {}
     });
+    ui.add_space(form::ROW_GAP);
     form::hint(
         ui,
         theme,
@@ -3913,8 +3932,7 @@ pub(crate) fn manage_tab(
     if variables_changed {
         t.save_collection(cid, cx);
     }
-    if save {
-        t.save_collection(cid, cx);
+    if save && t.save_collection(cid, cx) {
         cx.toast(ToastLevel::Success, s.t("api-manage-saved"));
     }
 }

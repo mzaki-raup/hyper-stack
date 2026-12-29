@@ -281,6 +281,12 @@ helper. For that command the saved credential is the only helper asked;
 a repository with no saved credential is given the machine's helpers,
 as plain git would be.
 
+*Corrected 2026-12-29 (BUG-0200):* the helper is set for one address, the
+credential's own (`credential.https://host.helper`), or `origin`'s for a
+credential saved without one. Fetch asks every remote, and a helper for
+all of them gave the token to any server that asked for a sign-in. Scheme
+and port count: a token saved for `https` is not sent over `http`.
+
 Phase 3 status: **landed 2026-10-29** - the verbs (`tool-git::verbs`:
 Branch, Merge, Rebase and Interactive Rebase, Stash, Tag, Git Flow,
 Rename, Remote panels), the tree's and History's context menus, the

@@ -889,27 +889,29 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Shell: notify when long work is done (FEAT-0231) | In-Progress | |
-| Home: environment health (FEAT-0232) | In-Progress | |
+| Shell: notify when long work is done (FEAT-0231) | Completed | |
+| Home: environment health (FEAT-0232) | Completed | |
 
 ### v0.31.1 — Security review (`batch/v0.31.1`)
 
 | Item | State | Notes |
 |---|---|---|
-| Database: a write can pass as a read on a read-only connection (BUG-0199) | Pending | |
-| Git: a saved token is given to any host (BUG-0200) | Pending | |
-| Git: Discard and Delete treat a file name as a pattern (BUG-0201) | Pending | |
-| Git: opening a folder can run a command from its .git/config (BUG-0202) | Pending | |
-| SFTP and S3: a name from the server can write outside its folder (BUG-0203) | Pending | |
-| S3 and SSH: Read-Only on a connection does nothing (BUG-0204) | Pending | |
-| API: a typed password or token is saved in plain text (BUG-0205) | Pending | |
-| Database and Containers: a confirmed write does not ask the guard again (BUG-0206) | Pending | |
-| API, Devtools and variables: a secret shown, kept or left behind (BUG-0207) | Pending | |
-| Terminal and SSH: a host can write the clipboard, and a paste can run a command (BUG-0208) | Pending | |
-| SFTP: a file that claims a huge size ends the app (BUG-0209) | Pending | |
-| Service clients: an API key follows a redirect to another host (BUG-0210) | Pending | |
-| Analytics: Superset SQL Lab checks only the first word (BUG-0211) | Pending | |
-| Small gaps found by the review (BUG-0212) | Pending | |
+| Database: a write can pass as a read on a read-only connection (BUG-0199) | In-Progress | |
+| Git: a saved token is given to any host (BUG-0200) | In-Progress | |
+| Git: Discard and Delete treat a file name as a pattern (BUG-0201) | In-Progress | |
+| Git: opening a folder can run a command from its .git/config (BUG-0202) | In-Progress | |
+| SFTP and S3: a name from the server can write outside its folder (BUG-0203) | In-Progress | |
+| S3 and SSH: Read-Only on a connection does nothing (BUG-0204) | In-Progress | |
+| API: a typed password or token is saved in plain text (BUG-0205) | Completed | |
+| Database and Containers: a confirmed write does not ask the guard again (BUG-0206) | In-Progress | |
+| API, Devtools and variables: a secret shown, kept or left behind (BUG-0207) | In-Progress | |
+| Terminal and SSH: a host can write the clipboard, and a paste can run a command (BUG-0208) | In-Progress | |
+| SFTP: a file that claims a huge size ends the app (BUG-0209) | In-Progress | |
+| Service clients: an API key follows a redirect to another host (BUG-0210) | In-Progress | |
+| Analytics: Superset SQL Lab checks only the first word (BUG-0211) | In-Progress | |
+| Small gaps found by the review (BUG-0212) | In-Progress | |
+| Shell: the notifications panel hides all but one entry (BUG-0222) | In-Progress | |
+| Git: a repository's own filter commands run without a question (BUG-0221) | Pending | Not in this batch: needs a trust question |
 
 ### v0.31.2 — Speed review (`batch/v0.31.2`)
 

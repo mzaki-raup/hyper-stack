@@ -728,13 +728,41 @@ pub fn escape_html(text: &str) -> String {
 /// the page renders with mermaid.js when it is online and shows as text
 /// otherwise.
 pub fn to_html(text: &str) -> String {
-    use pulldown_cmark::{Options, Parser, html};
+    use pulldown_cmark::{Event, Options, Parser, Tag, html};
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_TABLES);
     opts.insert(Options::ENABLE_STRIKETHROUGH);
     opts.insert(Options::ENABLE_TASKLISTS);
     opts.insert(Options::ENABLE_FOOTNOTES);
-    let parser = Parser::new_ext(text, opts);
+    // The page opens in the user's browser, so nothing in the file may run
+    // there: its HTML prints as text, as the preview shows it, and a link
+    // goes to the web, to mail or beside the file (BUG-0212).
+    let runs = |url: &str| {
+        let url: String = url
+            .chars()
+            .filter(|c| !c.is_whitespace() && !c.is_control())
+            .collect();
+        url.split_once(':').is_some_and(|(scheme, _)| {
+            !scheme.contains(['/', '?', '#'])
+                && !["http", "https", "mailto", "file"]
+                    .contains(&scheme.to_ascii_lowercase().as_str())
+        })
+    };
+    let parser = Parser::new_ext(text, opts).map(|e| match e {
+        Event::Html(h) | Event::InlineHtml(h) => Event::Text(h),
+        Event::Start(Tag::Link {
+            link_type,
+            dest_url,
+            title,
+            id,
+        }) if runs(&dest_url) => Event::Start(Tag::Link {
+            link_type,
+            dest_url: "#".into(),
+            title,
+            id,
+        }),
+        e => e,
+    });
     let mut out = String::with_capacity(text.len() * 2);
     html::push_html(&mut out, parser);
     let out = out.replace(
@@ -748,6 +776,20 @@ pub fn to_html(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// BUG-0212: a file's own markup never runs in the printed page.
+    #[test]
+    fn a_printed_file_brings_no_script_of_its_own() {
+        let page = super::to_html(
+            "<script>alert(1)</script>\n\nhi <img src=x onerror=alert(2)>\n\n\
+             [a](javascript:alert(3)) [b](https://example.com/x) [c](notes/a.md)",
+        );
+        assert!(!page.contains("<script>alert") && !page.contains("<img"));
+        assert!(!page.contains("javascript:"), "{page}");
+        assert!(page.contains("&lt;script&gt;"));
+        assert!(page.contains("https://example.com/x") && page.contains("notes/a.md"));
+        assert_eq!(page.matches("<script").count(), 1, "only Mermaid's");
+    }
+
     /// A bracketed link and a bare address both keep their destination
     /// beside the characters they cover, so a click can be answered.
     #[test]

@@ -14,6 +14,23 @@ use crate::icons::ph;
 use crate::theme::Theme;
 use crate::tip::TipExt;
 
+fn secret_copied() -> egui::Id {
+    egui::Id::new("hs-secret-copied")
+}
+
+/// Copy a secret's value. The shell takes it off the clipboard again after
+/// the time set in Settings -> Security (BUG-0207).
+pub fn copy_secret(ctx: &egui::Context, value: String) {
+    ctx.copy_text(value);
+    ctx.data_mut(|d| d.insert_temp(secret_copied(), true));
+}
+
+/// Whether [`copy_secret`] was called since this was last asked.
+pub fn take_secret_copied(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.remove_temp::<bool>(secret_copied()))
+        .unwrap_or_default()
+}
+
 /// `{{ name }}` references in `text`, in order, without duplicates.
 pub fn references(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -114,19 +131,20 @@ pub fn var_peek(
                                     ui.label(
                                         egui::RichText::new(format!("{{{{{name}}}}}")).monospace(),
                                     );
-                                    let (shown, copy): (String, Option<String>) =
-                                        match s.peek_var(name) {
-                                            VarPeek::Unset => (s.t("var-peek-unset"), None),
-                                            VarPeek::Plain(v) => (v.clone(), Some(v)),
-                                            VarPeek::Locked => (s.t("var-peek-locked"), None),
-                                            VarPeek::Secret(v) => {
-                                                if st.revealed {
-                                                    (v.clone(), Some(v))
-                                                } else {
-                                                    ("••••••••".into(), Some(v))
-                                                }
+                                    let peek = s.peek_var(name);
+                                    let secret = matches!(peek, VarPeek::Secret(_));
+                                    let (shown, copy): (String, Option<String>) = match peek {
+                                        VarPeek::Unset => (s.t("var-peek-unset"), None),
+                                        VarPeek::Plain(v) => (v.clone(), Some(v)),
+                                        VarPeek::Locked => (s.t("var-peek-locked"), None),
+                                        VarPeek::Secret(v) => {
+                                            if st.revealed {
+                                                (v.clone(), Some(v))
+                                            } else {
+                                                ("••••••••".into(), Some(v))
                                             }
-                                        };
+                                        }
+                                    };
                                     // A truncating label inside a Grid shrinks to
                                     // whatever width the column had last frame, so
                                     // give it a fixed width instead.
@@ -147,7 +165,11 @@ pub fn var_peek(
                                                 .tip(s.t("var-peek-copy"))
                                                 .clicked()
                                             {
-                                                ui.ctx().copy_text(v);
+                                                if secret {
+                                                    copy_secret(ui.ctx(), v);
+                                                } else {
+                                                    ui.ctx().copy_text(v);
+                                                }
                                             }
                                         }
                                         None => {

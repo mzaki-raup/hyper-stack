@@ -863,7 +863,11 @@ pub enum AiError {
 }
 
 pub fn http_client() -> reqwest::Client {
-    http_client_builder().build().unwrap_or_default()
+    // Several services take the key in a header of its own (BUG-0210).
+    http_client_builder()
+        .redirect(crate::service_http::same_server_redirects())
+        .build()
+        .unwrap_or_default()
 }
 
 /// What [`http_client`] is built from, for a caller that adds its own

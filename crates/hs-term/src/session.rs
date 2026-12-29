@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::test::TermSize;
-use alacritty_terminal::term::{Config, Term};
+use alacritty_terminal::term::{Config, Osc52, Term};
 use alacritty_terminal::vte::ansi::Processor;
 use parking_lot::Mutex;
 
@@ -138,10 +138,7 @@ impl Session {
             waker,
             on_bell: Arc::default(),
         };
-        let config = Config {
-            scrolling_history: scrollback,
-            ..Config::default()
-        };
+        let config = grid_config(scrollback);
         let term = Term::new(
             config,
             &TermSize::new(cols as usize, rows as usize),
@@ -380,9 +377,40 @@ impl Drop for Session {
     }
 }
 
+/// How the grid treats what a program sends. OSC 52, by which any program
+/// on a remote host could write the clipboard, is off (terminal.md §1,
+/// BUG-0208).
+fn grid_config(scrollback: usize) -> Config {
+    Config {
+        scrolling_history: scrollback,
+        osc52: Osc52::Disabled,
+        ..Config::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_cannot_write_the_clipboard() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let listener = Listener {
+            events: events.clone(),
+            pty_writes: Arc::new(Mutex::new(Vec::new())),
+            waker: Arc::new(|| {}),
+            on_bell: Arc::default(),
+        };
+        let mut term = Term::new(grid_config(10), &TermSize::new(20, 5), listener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"\x1b]52;c;aGVsbG8=\x07");
+        assert!(
+            !events
+                .lock()
+                .iter()
+                .any(|e| matches!(e, TermEvent::ClipboardStore(_)))
+        );
+    }
     use std::time::{Duration, Instant};
 
     #[test]

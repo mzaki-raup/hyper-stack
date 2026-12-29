@@ -2,7 +2,7 @@
 //! the same directory, is flushed, then renamed over the target, so a crash or
 //! a yanked USB stick leaves either the old or the new file, never half of one.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -145,6 +145,48 @@ pub fn slug(name: &str) -> String {
     }
 }
 
+/// Whether `name`, as a server gave it, may be the name of a file here
+/// (BUG-0203). It never leaves its folder; on Windows it is no drive, no
+/// device and no name that Windows would change.
+fn is_local_name(name: &str, windows: bool) -> bool {
+    if matches!(name, "" | "." | "..") || name.contains(['/', '\0']) {
+        return false;
+    }
+    if !windows {
+        return true;
+    }
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let numbered = |p: &str| {
+        stem.get(..3).is_some_and(|s| s.eq_ignore_ascii_case(p))
+            && stem.chars().count() == 4
+            && stem.ends_with(|c: char| c.is_ascii_digit() || "¹²³".contains(c))
+    };
+    let device = ["con", "prn", "aux", "nul", "conin$", "conout$"]
+        .iter()
+        .any(|d| stem.eq_ignore_ascii_case(d))
+        || numbered("com")
+        || numbered("lpt");
+    !device
+        && !name.ends_with(['.', ' '])
+        && !name.contains(|c: char| c.is_control() || "\\:".contains(c))
+}
+
+/// `remote`, a path or key a server gave (`/` between its parts), under
+/// `base`; the part that cannot be a name here as the error.
+pub fn local_under(base: &Path, remote: &str) -> std::result::Result<PathBuf, String> {
+    let mut out = base.to_path_buf();
+    for part in remote.split('/').filter(|p| !p.is_empty()) {
+        if !is_local_name(part, cfg!(windows)) {
+            return Err(part.to_string());
+        }
+        out.push(part);
+    }
+    if out == base {
+        return Err(remote.to_string());
+    }
+    Ok(out)
+}
+
 /// A name not already in `taken`: `wanted` itself, then `wanted 001`,
 /// `wanted 002`, … - the suffix the rest of the app gives a clash.
 ///
@@ -171,6 +213,54 @@ pub fn unique_name<'a>(wanted: &str, taken: impl IntoIterator<Item = &'a str>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name from a server stays in the folder it is saved in (BUG-0203).
+    #[test]
+    fn a_servers_name_never_leaves_its_folder() {
+        for bad in ["", ".", "..", "a/b", "a\0b"] {
+            assert!(!is_local_name(bad, false), "{bad:?}");
+            assert!(!is_local_name(bad, true), "{bad:?}");
+        }
+        for bad in [
+            r"C:\Users\x.bat",
+            "C:x.bat",
+            r"..\..\x.bat",
+            r"\\host\share",
+            "a.txt:stream",
+            "NUL",
+            "con.txt",
+            "Com1",
+            "LPT9.log",
+            "end.",
+            "end ",
+            "a\nb",
+        ] {
+            assert!(!is_local_name(bad, true), "{bad:?}");
+        }
+        for good in [
+            "a b.txt",
+            ".env",
+            "...x",
+            "报告.pdf",
+            "é.md",
+            "console.log",
+            "com10",
+            "[id].tsx",
+        ] {
+            assert!(is_local_name(good, true), "{good:?}");
+        }
+        assert!(
+            is_local_name("10:30.log", false),
+            "a colon is fine elsewhere"
+        );
+        let base = Path::new("base");
+        assert_eq!(
+            local_under(base, "/a//b.txt"),
+            Ok(base.join("a").join("b.txt"))
+        );
+        assert_eq!(local_under(base, "a/../../b"), Err("..".into()));
+        assert_eq!(local_under(base, "/"), Err("/".into()));
+    }
 
     #[test]
     fn a_free_name_is_kept_and_a_clash_is_numbered() {

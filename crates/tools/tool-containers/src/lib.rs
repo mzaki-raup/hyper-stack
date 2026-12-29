@@ -693,6 +693,10 @@ impl ContainersTool {
         target: cluster::Target,
         verb: cluster::Verb,
     ) {
+        let place = format!("{}/{}/{}", target.namespace, target.kind, target.name);
+        if self.refused(s, profile, verb.words().0, &place) {
+            return;
+        }
         let fields = ContainerFields::from_table(&profile.fields);
         let namespace = self.state.namespace.clone();
         let audit = s.audit_scope("containers", &profile.id);
@@ -705,7 +709,6 @@ impl ContainersTool {
             // The verb and the re-read in one task, so what comes back
             // is the cluster *after* the verb rather than before it.
             let (word, detail) = verb.words();
-            let place = format!("{}/{}/{}", target.namespace, target.kind, target.name);
             let did = cluster::act(&fields, &target, verb).await;
             let did = audit
                 .through(word, &place, &detail, did)
@@ -2304,17 +2307,34 @@ impl ContainersTool {
         }
     }
 
+    /// Refuse a write to `target` while the host is read-only, with the
+    /// reason in the Output block; `true` when it was refused. Asked where
+    /// the write starts: the environment can become protected while a
+    /// question is on screen (BUG-0206).
+    fn refused(
+        &mut self,
+        s: &Services,
+        profile: &ConnectionProfile,
+        verb: &str,
+        target: &str,
+    ) -> bool {
+        let Some(refusal) = docker::guard(s, profile) else {
+            return false;
+        };
+        let why = docker::refusal_text(s, &refusal);
+        s.audit_scope("containers", &profile.id)
+            .refused(verb, target, "", &why);
+        self.last_output = Some(why);
+        true
+    }
+
     /// Carry out a confirmed action through the ordinary paths.
     fn run_action(&mut self, s: &Services, profile: &ConnectionProfile, what: action::Action) {
         // Asked again: the host may have been protected since the answer
         // offered it. An image change is only previewed here.
-        if let Some(refusal) = docker::guard(s, profile)
-            && let Some((verb, target)) = what.written()
+        if let Some((verb, target)) = what.written()
+            && self.refused(s, profile, verb, &target)
         {
-            let why = docker::refusal_text(s, &refusal);
-            s.audit_scope("containers", &profile.id)
-                .refused(verb, &target, "", &why);
-            self.last_output = Some(why);
             return;
         }
         // The namespace the block named, or the one the tab is on: an
@@ -2857,6 +2877,10 @@ impl ContainersTool {
     /// Carry out a verb off the UI thread, then re-read the host.
     fn act(&mut self, s: &Services, verb: hs_container::Verb, id: &str) {
         let Some(profile) = self.host(s) else { return };
+        // As the buttons are: Start is offered on a guarded host.
+        if verb.destructive() && self.refused(s, &profile, verb.as_str(), id) {
+            return;
+        }
         let fields = ContainerFields::from_table(&profile.fields);
         let engine = hs_container::Engine::new(&profile.kind, fields);
         let id = id.to_string();
@@ -3113,6 +3137,11 @@ impl ContainersTool {
     /// Run a Compose verb off the UI thread, then re-read the host.
     fn run_compose(&mut self, s: &Services, verb: hs_container::ComposeVerb, p: &Project) {
         let Some(profile) = self.host(s) else { return };
+        if verb.destructive()
+            && self.refused(s, &profile, &format!("compose {}", verb.as_str()), &p.name)
+        {
+            return;
+        }
         let fields = ContainerFields::from_table(&profile.fields);
         let engine = hs_container::Engine::new(&profile.kind, fields);
         let name = p.name.clone();
@@ -3883,6 +3912,21 @@ impl Tool for ContainersTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0206: every path that writes asks the guard itself, whatever its
+    /// button or its question asked before.
+    #[test]
+    fn every_write_asks_the_guard_where_it_starts() {
+        let code = include_str!("lib.rs");
+        for name in ["act_cluster(", "act(", "run_compose("] {
+            let body = code
+                .split(&format!("    fn {name}"))
+                .nth(1)
+                .and_then(|b| b.split("spawn").next())
+                .expect("the function");
+            assert!(body.contains("self.refused("), "{name}");
+        }
+    }
 
     /// Every Compose verb button leads with a glyph, and a verb that
     /// matches a container verb wears that verb's picture (CR-0063).

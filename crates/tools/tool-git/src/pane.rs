@@ -186,6 +186,17 @@ impl RepoPane {
         }
     }
 
+    /// The server the credential is for: its own address, else that of
+    /// `origin` for a credential saved without one.
+    fn auth_address(&self, s: &Services) -> String {
+        s.git_credentials
+            .read()
+            .by_id(&self.credential)
+            .map(|c| c.base_url.trim().to_string())
+            .filter(|a| !a.is_empty())
+            .unwrap_or_else(|| self.remote_url.clone())
+    }
+
     /// Whether a merge has decisions that are not in its file yet.
     pub fn dirty(&self) -> bool {
         self.merges.iter().any(MergePane::dirty)
@@ -300,8 +311,9 @@ impl RepoPane {
     fn fetch(&mut self, cx: &mut ToolContext) {
         let s = cx.services;
         if let Some(auth) = self.auth(cx) {
+            let at = self.auth_address(s);
             self.run(s, s.t("git-fetch-button"), move |r| {
-                crate::auth::with_env(auth.as_ref(), |env| {
+                crate::auth::with_env_at(&at, auth.as_ref(), |env| {
                     hs_git::write::fetch_env(r, env).map_err(|e| e.to_string())
                 })?
             });
@@ -312,8 +324,9 @@ impl RepoPane {
         let s = cx.services;
         let rebase = s.settings.read().git.pull_rebase;
         if let Some(auth) = self.auth(cx) {
+            let at = self.auth_address(s);
             self.run(s, s.t("git-pull"), move |r| {
-                crate::auth::with_env(auth.as_ref(), |env| {
+                crate::auth::with_env_at(&at, auth.as_ref(), |env| {
                     hs_git::write::pull_env(r, rebase, env).map_err(|e| e.to_string())
                 })?
             });
@@ -333,8 +346,9 @@ impl RepoPane {
                 .t_args("git-confirm-protected-push", &[("branch", b)])
         });
         if let Some(auth) = self.auth(cx) {
+            let at = self.auth_address(s);
             let op = Op::new(s.t("git-push"), move |r| {
-                crate::auth::with_env(auth.as_ref(), |env| {
+                crate::auth::with_env_at(&at, auth.as_ref(), |env| {
                     hs_git::write::push_env(
                         r,
                         &hs_git::write::PushOptions {
@@ -945,8 +959,11 @@ impl RepoPane {
     fn check_out_pull(&mut self, cx: &mut ToolContext, plan: Checkout) {
         let s = cx.services;
         if let Some(auth) = self.auth(cx) {
+            let at = self.auth_address(s);
             let op = Op::new(s.t("git-menu-checkout"), move |r| {
-                crate::auth::with_env(auth.as_ref(), |env| forge_lists::check_out(r, &plan, env))?
+                crate::auth::with_env_at(&at, auth.as_ref(), |env| {
+                    forge_lists::check_out(r, &plan, env)
+                })?
             });
             self.exec(s, op);
         }

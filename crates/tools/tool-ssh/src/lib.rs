@@ -476,6 +476,15 @@ impl SshTool {
             .map(str::to_string)
     }
 
+    /// Whether the connection is marked read-only. Its profile says so, and
+    /// no Allow Writes is offered for it (BUG-0204).
+    fn read_only(&self, services: &Services) -> bool {
+        self.state.conn_id.as_deref().is_some_and(|id| {
+            let conns = services.connections.read();
+            conns.by_id(id).is_some_and(|c| c.read_only)
+        })
+    }
+
     /// What this tab's writes are recorded with (docs/06, the audit log).
     fn audit(&self, services: &Services) -> hs_core::audit::Scope {
         services.audit_scope("ssh", self.state.conn_id.as_deref().unwrap_or_default())
@@ -484,10 +493,14 @@ impl SshTool {
     /// Why this host refuses writes now, said as a toast too; `None` when
     /// it takes them.
     fn say_locked(&self, services: &Services) -> Option<String> {
-        let env = self.write_lock(services)?;
-        let why = services
-            .i18n
-            .t_args("ssh-refused-protected", &[("env", &env)]);
+        let why = if self.read_only(services) {
+            services.t("ssh-refused-read-only")
+        } else {
+            let env = self.write_lock(services)?;
+            services
+                .i18n
+                .t_args("ssh-refused-protected", &[("env", &env)])
+        };
         self.shared
             .lock()
             .toasts
@@ -509,6 +522,10 @@ impl SshTool {
     /// (CR-0111), for the environment that locks the tab now; asking
     /// allows nothing.
     fn ask_allow_writes(&mut self, services: &Services) {
+        if self.read_only(services) {
+            self.say_locked(services);
+            return;
+        }
         let lock = self.write_lock(services);
         self.allow_ask.ask(lock.as_deref());
     }
@@ -874,8 +891,14 @@ impl SshTool {
             .paths
             .tmp()
             .join("sftp")
-            .join(hs_core::storage::slug(&conn))
-            .join(remote.trim_start_matches('/'));
+            .join(hs_core::storage::slug(&conn));
+        let local = match hs_core::storage::local_under(&local, &remote) {
+            Ok(path) => path,
+            Err(name) => {
+                cx.toast(ToastLevel::Error, refused_name(s).replace("{name}", &name));
+                return;
+            }
+        };
         self.shared
             .lock()
             .edits
@@ -1862,8 +1885,9 @@ impl SshTool {
         }
         let done = self.after_job(s, s.i18n.t_args("ssh-zipped", &[("name", &name)]));
         let fetched = staging.join(&name);
+        let refused = refused_name(s);
         self.with_sftp(s, format!("Download {name}"), move |sftp, h| async move {
-            let r = download_tree(&sftp, &remote, &staging, &h)
+            let r = download_tree(&sftp, &remote, &staging, &refused, &h)
                 .await
                 .and_then(|_| {
                     // A folder packs as itself; a single file packs as the
@@ -1903,8 +1927,9 @@ impl SshTool {
         }
         let done = self.after_job(s, s.i18n.t_args("ssh-copied", &[("name", &name)]));
         let target = dir.join(&name);
+        let refused = refused_name(s);
         self.with_sftp(s, format!("Copy {name}"), move |sftp, h| async move {
-            let r = download_tree(&sftp, &remote, &dir, &h)
+            let r = download_tree(&sftp, &remote, &dir, &refused, &h)
                 .await
                 .and_then(|_| hs_core::clipboard_files::write(&[target]));
             done(r.clone());
@@ -2948,7 +2973,11 @@ impl Tool for SshTool {
             egui::RichText::new(format!("{} {}", ph::BROADCAST, s.t("ssh-broadcast")))
         };
         hs_ui::form::toggle_value(ui, &mut self.broadcast, label).tip(s.t("ssh-broadcast-tip"));
-        if let Some(env) = self.write_lock(s) {
+        if self.read_only(s) {
+            ui.separator();
+            hs_ui::toolbar::label(ui, format!("{} {}", ph::LOCK, s.t("ssh-read-only")))
+                .tip(s.t("ssh-read-only-tip"));
+        } else if let Some(env) = self.write_lock(s) {
             ui.separator();
             if ui
                 .button(format!("{} {}", ph::LOCK, s.t("ssh-protected")))
@@ -3824,10 +3853,13 @@ async fn download_tree(
     sftp: &SftpSession,
     remote: &str,
     local_dir: &std::path::Path,
+    refused: &str,
     h: &hs_core::jobs::JobHandle,
 ) -> Result<u64, String> {
-    let name = remote.rsplit('/').next().unwrap_or(remote).to_string();
-    let target = local_dir.join(&name);
+    let name = remote.rsplit('/').next().unwrap_or(remote);
+    // The host names these files, and nobody has seen the inner names.
+    let target = hs_core::storage::local_under(local_dir, name)
+        .map_err(|bad| refused.replace("{name}", &bad))?;
     let is_dir = sftp
         .metadata(remote)
         .await
@@ -3847,9 +3879,14 @@ async fn download_tree(
             return Err("cancelled".into());
         }
         let child = join_remote(remote, &entry.file_name());
-        count += Box::pin(download_tree(sftp, &child, &target, h)).await?;
+        count += Box::pin(download_tree(sftp, &child, &target, refused, h)).await?;
     }
     Ok(count)
+}
+
+/// Why a file of the host is not saved, with `{name}` for its name.
+fn refused_name(s: &Services) -> String {
+    s.i18n.t_args("remote-name-refused", &[("name", "{name}")])
 }
 
 /// Join a remote folder and a name, without doubling the separator.
@@ -3895,7 +3932,8 @@ async fn download_bytes(
     use tokio::io::AsyncReadExt;
     let total = sftp.metadata(remote).await.ok().and_then(|m| m.size);
     let mut file = sftp.open(remote).await.map_err(|e| e.to_string())?;
-    let mut out = Vec::with_capacity(total.unwrap_or(0) as usize);
+    // The size is the host's word: no room is reserved from it (BUG-0209).
+    let mut out = Vec::new();
     let mut buf = vec![0u8; 256 * 1024];
     loop {
         if h.is_cancelled() {
@@ -3920,33 +3958,56 @@ async fn download_file(
     local: &std::path::Path,
     h: &hs_core::jobs::JobHandle,
 ) -> Result<(), String> {
-    use tokio::io::AsyncReadExt;
     let total = sftp.metadata(remote).await.ok().and_then(|m| m.size);
     let mut file = sftp.open(remote).await.map_err(|e| e.to_string())?;
-    let mut out = Vec::with_capacity(total.unwrap_or(0) as usize);
-    let mut buf = vec![0u8; 256 * 1024];
-    loop {
-        if h.is_cancelled() {
-            return Err("cancelled".into());
-        }
-        let n = file.read(&mut buf).await.map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        out.extend_from_slice(&buf[..n]);
-        h.set_progress(hs_core::jobs::Progress::Bytes {
-            done: out.len() as u64,
-            total,
-        });
-    }
     if let Some(p) = local.parent() {
         tokio::fs::create_dir_all(p)
             .await
             .map_err(|e| e.to_string())?;
     }
-    tokio::fs::write(local, out)
+    // Written as it arrives, beside the name it gets once it is whole: a
+    // download that stops leaves what was there before (BUG-0209).
+    let mut part = local.as_os_str().to_owned();
+    part.push(format!(".{}.part", hs_core::new_id()));
+    let part = PathBuf::from(part);
+    let r = match receive(&mut file, &part, total, h).await {
+        Ok(()) => tokio::fs::rename(&part, local)
+            .await
+            .map_err(|e| e.to_string()),
+        Err(e) => Err(e),
+    };
+    if r.is_err() {
+        let _ = tokio::fs::remove_file(&part).await;
+    }
+    r
+}
+
+/// Write what `from` sends into the new file `to`, holding one chunk of it.
+async fn receive(
+    from: &mut (impl tokio::io::AsyncRead + Unpin),
+    to: &std::path::Path,
+    total: Option<u64>,
+    h: &hs_core::jobs::JobHandle,
+) -> Result<(), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut out = tokio::fs::File::create(to)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut done = 0u64;
+    loop {
+        if h.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        let n = from.read(&mut buf).await.map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&buf[..n]).await.map_err(|e| e.to_string())?;
+        done += n as u64;
+        h.set_progress(hs_core::jobs::Progress::Bytes { done, total });
+    }
+    out.flush().await.map_err(|e| e.to_string())
 }
 
 fn format_perms(mode: u32, is_dir: bool) -> String {
@@ -4007,6 +4068,52 @@ impl Drop for SshTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0204: a connection marked read-only is asked about before the
+    /// environment is, in the one place that refuses writes, and has no
+    /// Allow Writes to ask for.
+    #[test]
+    fn a_read_only_connection_refuses_writes_and_offers_no_unlock() {
+        let code = include_str!("lib.rs").replace("\r\n", "\n");
+        let body = |name: &str| {
+            code.split(name)
+                .nth(1)
+                .and_then(|rest| rest.split("\n    }\n").next())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let own = "self.read_only(services)";
+        let guard = body(concat!("fn ", "say_locked("));
+        let (profile, env) = (guard.find(own), guard.find("self.write_lock(services)"));
+        assert!(profile.is_some() && profile < env, "{guard}");
+        assert!(body(concat!("fn ", "ask_allow_writes(")).contains(own));
+    }
+
+    /// BUG-0209: what a host says of a size is only shown; the file is
+    /// what arrived, written as it came.
+    #[test]
+    fn a_download_is_read_to_its_real_end() {
+        let rt =
+            hs_core::runtime::AppRuntime::new(std::sync::Arc::new(hs_core::runtime::NoopWaker))
+                .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("a.bin");
+        let sent: Vec<u8> = (0..700_000u32).map(|i| i as u8).collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (from, path) = (sent.clone(), to.clone());
+        // Kept to the end: the runtime goes with the last of it.
+        let jobs = hs_core::jobs::Jobs::new(rt);
+        jobs.spawn("t", "ssh", move |h| async move {
+            let claimed = Some(100_000_000_000_000);
+            let r = receive(&mut from.as_slice(), &path, claimed, &h).await;
+            let _ = tx.send(r.clone());
+            r
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap()
+            .unwrap();
+        assert!(std::fs::read(&to).unwrap() == sent);
+    }
 
     /// CR-0111: the toolbar's unlock and the palette's command ask
     /// first. The one place that unlocks is the question's answer, for

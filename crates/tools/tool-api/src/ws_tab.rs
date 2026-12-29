@@ -644,13 +644,7 @@ impl ApiTool {
         let mut missing = Vec::new();
         let text = crate::plan::resolve(s, &scopes, text, &mut missing);
         if !missing.is_empty() {
-            missing.sort();
-            missing.dedup();
-            let names = missing.join(", ");
-            cx.toast(
-                ToastLevel::Error,
-                s.i18n.t_args("api-missing-vars", &[("names", &names)]),
-            );
+            cx.toast(ToastLevel::Error, crate::plan::unresolved(s, missing));
             return;
         }
         match ws::message(kind, &text) {

@@ -236,6 +236,9 @@ pub struct Shared {
     /// Bumped when `docs` is replaced, so the view resets its selection.
     pub run_id: u64,
     pub busy: bool,
+    /// The tab's guard as it is now, set on every frame: a write that waited
+    /// in the queue is asked about again when its turn comes (BUG-0212).
+    pub read_only: bool,
 }
 
 impl Shared {
@@ -285,6 +288,10 @@ pub fn spawn(
         while let Some(cmd) = rx.recv().await {
             let mut cancel = cancel_rx.clone();
             cancel.mark_unchanged();
+            if refused(&cmd, &shared, &audit) {
+                waker.request_repaint();
+                continue;
+            }
             serve(cmd, store.as_mut(), &shared, &mut cancel, &audit).await;
             shared.lock().busy = false;
             waker.request_repaint();
@@ -406,6 +413,26 @@ pub(crate) fn written(cmd: &Cmd) -> Option<Write> {
         Cmd::Couch(c) => c.written(),
         _ => None,
     }
+}
+
+/// Refuse a write while the tab is read-only, and say so where its answer
+/// would have been. A statement is refused by the store that takes it.
+fn refused(cmd: &Cmd, shared: &Arc<Mutex<Shared>>, audit: &hs_core::audit::Scope) -> bool {
+    use crate::couch_run::CouchCmd;
+    const WHY: &str = "this connection is read-only";
+    let mut sh = shared.lock();
+    let Some(w) = written(cmd).filter(|_| sh.read_only) else {
+        return false;
+    };
+    audit.refused(w.verb, &w.target, &w.detail, WHY);
+    sh.busy = false;
+    match cmd {
+        Cmd::CreateIndex { .. } => sh.index_error = Some(WHY.into()),
+        Cmd::Couch(CouchCmd::Replicate(_)) => sh.couch.start_error = Some(WHY.into()),
+        Cmd::Couch(CouchCmd::SaveDesign { .. }) => sh.couch.save_error = Some(WHY.into()),
+        _ => sh.fail(w.verb, &Error::msg(WHY)),
+    }
+    true
 }
 
 /// A command's write, waiting for its answer.
@@ -819,6 +846,27 @@ mod tests {
                     .is_err()
             );
         });
+    }
+
+    /// BUG-0212: a write that reaches the session while the tab is
+    /// read-only is not sent, and says so; a read and a dry run are.
+    #[test]
+    fn a_queued_write_is_refused_once_the_tab_is_read_only() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let audit = hs_core::audit::Audit::new(dir.path().into(), Default::default())
+            .scope(Default::default());
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let delete = |dry_run| Cmd::DeleteMany {
+            container: ContainerRef::new("shop", "orders"),
+            filter: "{}".into(),
+            dry_run,
+        };
+        assert!(!refused(&delete(false), &shared, &audit));
+        shared.lock().read_only = true;
+        assert!(refused(&delete(false), &shared, &audit));
+        assert!(shared.lock().messages[0].1.contains("read-only"));
+        assert!(!refused(&delete(true), &shared, &audit));
+        assert!(!refused(&Cmd::Databases, &shared, &audit));
     }
 
     #[test]

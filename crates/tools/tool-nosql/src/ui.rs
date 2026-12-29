@@ -887,12 +887,13 @@ impl NoSqlTool {
         {
             self.connect(s);
         }
+        self.shared.lock().read_only = self.read_only();
     }
 
     /// Whether the open session refuses writes on a flag it was opened
-    /// with (Cassandra's does), so a change of the guard reconnects it.
+    /// with (Cassandra's and DynamoDB's do), so a change of the guard reconnects it.
     fn bakes_read_only(&self) -> bool {
-        self.kind == Some(StoreKind::Cassandra) && self.cmd.is_some()
+        matches!(self.kind, Some(StoreKind::Cassandra | StoreKind::Dynamo)) && self.cmd.is_some()
     }
 
     /// Open the session again for Allow Writes without starting the tab

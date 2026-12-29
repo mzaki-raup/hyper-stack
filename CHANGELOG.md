@@ -17,6 +17,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Security: a saved Git token is given to its own server only, not to every remote (BUG-0200)
 - Fixed: Discard, Delete and Stage of a file such as `[id].tsx` leave other files alone (BUG-0201)
 - Security: opening a repository no longer runs the file monitor command its config names (BUG-0202)
+- Security: a program in a terminal cannot write the clipboard, and pasted text cannot end its own paste (BUG-0208)
 
 ## 0.192.0 — 2026-12-28
 

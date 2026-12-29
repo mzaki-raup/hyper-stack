@@ -195,12 +195,16 @@ fn key_to_ascii(key: Key) -> Option<char> {
     })
 }
 
-/// Paste text, with bracketed-paste markers when the application asked for them.
+/// Paste text, with bracketed-paste markers when the application asked for
+/// them. Escape characters and Ctrl+C are taken out between the markers: an
+/// end marker inside the text would have the shell run what follows it
+/// (BUG-0208).
 pub fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
     let normalised = text.replace("\r\n", "\r").replace('\n', "\r");
     if bracketed {
         let mut v = b"\x1b[200~".to_vec();
-        v.extend_from_slice(normalised.as_bytes());
+        let inside = normalised.replace(['\x1b', '\u{9b}', '\x03'], "");
+        v.extend_from_slice(inside.as_bytes());
         v.extend_from_slice(b"\x1b[201~");
         v
     } else {
@@ -263,5 +267,11 @@ mod tests {
     fn paste_is_bracketed_on_request_and_newlines_become_cr() {
         assert_eq!(paste_bytes("a\nb\r\nc", false), b"a\rb\rc".to_vec());
         assert_eq!(paste_bytes("x", true), b"\x1b[200~x\x1b[201~".to_vec());
+    }
+
+    #[test]
+    fn a_paste_cannot_end_itself() {
+        let sent = paste_bytes("x\x1b[201~\rrm -rf y\r", true);
+        assert_eq!(sent, b"\x1b[200~x[201~\rrm -rf y\r\x1b[201~".to_vec());
     }
 }

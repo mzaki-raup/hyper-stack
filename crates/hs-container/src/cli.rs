@@ -271,6 +271,22 @@ impl Engine {
         self.invoke(["network", "ls", "--no-trunc", "--format", JSON_LINE])
     }
 
+    /// What containers did between two times (Unix seconds). It ends by
+    /// itself when `to` is past; until then the engine goes on listening.
+    pub fn container_events(&self, from: i64, to: i64) -> Invocation {
+        self.invoke([
+            "events",
+            "--since",
+            &from.to_string(),
+            "--until",
+            &to.to_string(),
+            "--filter",
+            "type=container",
+            "--format",
+            JSON_LINE,
+        ])
+    }
+
     /// `docker version`, used to tell "the engine is there" from "the
     /// engine refused us".
     pub fn version(&self) -> Invocation {

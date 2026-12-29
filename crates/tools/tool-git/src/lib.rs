@@ -18,6 +18,7 @@ mod history;
 pub mod host;
 pub mod hosts;
 mod pane;
+pub mod timeline;
 mod tree;
 mod verbs;
 

@@ -219,6 +219,8 @@ pub struct EventRow {
     pub message: String,
     pub count: i32,
     pub age: String,
+    /// When it last happened, in Unix seconds.
+    pub at: Option<i64>,
     pub warning: bool,
 }
 
@@ -652,6 +654,7 @@ pub async fn events(client: &Client, ns: &str) -> Result<Vec<EventRow>> {
                     message: e.message.clone().unwrap_or_default(),
                     count: e.count.unwrap_or(1),
                     age: when.map(|_| short_age(secs)).unwrap_or_default(),
+                    at: when.map(|t| t.0.as_second()),
                 },
             )
         })

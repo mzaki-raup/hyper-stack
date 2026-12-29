@@ -313,3 +313,40 @@ fn a_single_hunk_is_staged_and_unstaged() {
     assert_eq!(diff.hunks.len(), 1);
     assert!(diff.hunks[0].lines.iter().any(|l| l.text == "LINE 19"));
 }
+
+/// A window finds commits by when they were committed, on every branch, and
+/// says when that was.
+#[test]
+fn commits_are_found_by_when_they_were_committed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let git = |args: &[&str], when: &str| {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["-c", "user.name=T", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .env("GIT_AUTHOR_DATE", "2001-01-01T00:00:00Z")
+            .env("GIT_COMMITTER_DATE", when)
+            .output()
+            .unwrap();
+        assert!(ok.status.success(), "{args:?}");
+    };
+    git(&["init", "-q", "-b", "main"], "");
+    assert!(
+        hs_git::commits_between(root, 0, i64::from(u32::MAX), 10)
+            .unwrap()
+            .is_empty()
+    );
+    let commit = |m: &str, when: &str| git(&["commit", "-q", "--allow-empty", "-m", m], when);
+    commit("early", "2026-12-29T09:00:00Z");
+    commit("inside", "2026-12-29T18:30:00+08:00");
+    git(&["checkout", "-q", "-b", "side"], "");
+    commit("also inside", "2026-12-29T10:45:00Z");
+    commit("late", "2026-12-29T12:00:00Z");
+    let from = 1_798_538_400; // 2026-12-29T10:00:00Z
+    let got = hs_git::commits_between(root, from, from + 3600, 10).unwrap();
+    let got: Vec<_> = got.iter().map(|c| (c.subject.as_str(), c.time)).collect();
+    assert_eq!(got, [("also inside", from + 2700), ("inside", from + 1800)]);
+}

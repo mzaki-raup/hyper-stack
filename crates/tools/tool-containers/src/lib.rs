@@ -16,6 +16,7 @@ pub mod compare;
 pub mod configs;
 pub mod docker;
 pub mod runbook;
+pub mod timeline;
 
 use std::borrow::Cow;
 

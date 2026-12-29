@@ -2146,6 +2146,13 @@ impl LogsTool {
     }
 }
 
+/// Home's Incident Timeline around `at`.
+fn timeline_at(at: chrono::DateTime<chrono::Utc>) -> Action {
+    Action::RunCommand {
+        id: format!("home.timeline:{}", at.to_rfc3339()),
+    }
+}
+
 fn presets_file(dir: &std::path::Path) -> PathBuf {
     dir.join("presets.toml")
 }
@@ -2766,6 +2773,7 @@ impl Tool for LogsTool {
             c("logs.clear_chips", "Logs: Clear Filters"),
             c("logs.load_older", "Logs: Load Older"),
             c("logs.open_kibana", "Logs: Open in Kibana"),
+            c("logs.timeline", "Logs: Open Timeline Here"),
             c("logs.toggle_folders", "Logs: Toggle Folder Column"),
             c("logs.refresh_folders", "Logs: Refresh Folders"),
         ]
@@ -2796,6 +2804,16 @@ impl Tool for LogsTool {
             "logs.highlights" => {
                 self.highlights_open = true;
                 true
+            "logs.timeline" => {
+                let at = self
+                    .selected
+                    .and_then(|i| self.shared.lock().records.get(i)?.ts);
+                match at {
+                    Some(at) => cx.actions.push(timeline_at(at)),
+                    None => cx.toast(ToastLevel::Info, cx.services.t("logs-no-time")),
+                }
+                true
+            }
             }
             "logs.merge" => {
                 self.sync_lists();
@@ -5926,6 +5944,18 @@ impl LogsTool {
             }
             if let Some(c) = PATH_LINE.captures(&rec.raw)
                 && ui
+            if let Some(at) = rec.ts
+                && ui
+                    .small_button(format!(
+                        "{} {}",
+                        ph::CLOCK_COUNTER_CLOCKWISE,
+                        s.t("logs-timeline")
+                    ))
+                    .tip(s.t("logs-timeline-tip"))
+                    .clicked()
+            {
+                cx.actions.push(timeline_at(at));
+            }
                     .small_button(format!("{} {}", ph::FILE_TEXT, s.t("logs-open-in-editor")))
                     .tip(c.get(0).map(|m| m.as_str().to_string()).unwrap_or_default())
                     .clicked()

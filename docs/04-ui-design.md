@@ -690,6 +690,7 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Ctrl+Alt+Shift+P | presentation mode on or off ([06](06-security.md) §7) |
 | Ctrl+Alt+Shift+L | check the active environment's connections, on Home |
 | Ctrl+Alt+Shift+T | compare two environments, on Home |
+| Ctrl+Alt+Shift+I | the incident timeline, on Home |
 | Ctrl+Alt+Shift+Enter | run a note's next step (Scratchpad) |
 | F1 | shortcuts page |
 | Ctrl+S | save (editor, request, query) |

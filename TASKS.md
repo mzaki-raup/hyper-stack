@@ -549,13 +549,13 @@ Change Request : CR-0125
 
 ---
 
-## v0.34.0 — Planned
+## v0.34.0 — In-Progress
 
 > Shell: incident timeline. Fourth of the top five. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 
 ### FEAT-0235 · Shell: incident timeline
 
-- **State:** Pending · **Spec:** docs/04-ui-design.md, docs/tools/logs.md, docs/03-architecture.md
+- **State:** Completed · **Spec:** docs/04-ui-design.md, docs/tools/logs.md, docs/03-architecture.md
 - **Branch:** batch/v0.34.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a window of time and what happened in it, on one line of time: errors in open logs, builds, commits, pod events and restarts, and the audit log. A click opens the event in its tool.

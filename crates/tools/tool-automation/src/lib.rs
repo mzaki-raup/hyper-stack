@@ -14,6 +14,7 @@ pub mod profile;
 pub mod puppet;
 pub mod runner;
 pub mod teamcity;
+pub mod timeline;
 pub mod ui;
 
 pub use ui::{AutomationFactory, DESCRIPTOR};

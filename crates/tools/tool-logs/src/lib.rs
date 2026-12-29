@@ -21,6 +21,7 @@ pub mod searcher;
 pub mod services;
 pub mod shape;
 pub mod source;
+pub mod timeline;
 pub mod ui;
 pub mod views;
 pub mod window;

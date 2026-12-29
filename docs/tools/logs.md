@@ -335,6 +335,10 @@ time, a one-line preview and a jump that opens the right tab through
 `OpenRequest`. This replaces §11's separate "look up in Redis" and "open
 request" ideas, which were the same action seen from two ends.
 
+**Open Timeline Here** (2026-12-29, FEAT-0235), on a record that has a time
+and in the palette, opens Home's Incident Timeline around that time. The
+errors of every open tab are one of its sources (docs/04).
+
 ### 15.4 Redaction rules
 
 Logs carry bearer tokens, passwords, keys and personal data, and **Save

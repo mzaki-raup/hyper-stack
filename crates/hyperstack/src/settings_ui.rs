@@ -1275,6 +1275,25 @@ fn general(ui: &mut egui::Ui, theme: &Theme, s: &Services, effects: &mut Vec<Set
     });
     form::section(ui, theme, &s.t("settings-section-behaviour"), |ui| {
         form::field_grid(ui, "behaviour-grid", |ui| {
+            changed |= form::checkbox_row(
+                ui,
+                &mut settings.general.notify_done,
+                &s.t("settings-notify-done"),
+            )
+            .changed();
+            form::row_hint(ui, theme, &s.t("settings-notify-done-hint"));
+            if settings.general.notify_done {
+                form::sub_label(ui, &s.t("settings-notify-done-after"));
+                let mut after = settings.general.notify_done_after.clamp(1, 300);
+                let slider = egui::Slider::new(&mut after, 1..=300)
+                    .logarithmic(true)
+                    .suffix(" s");
+                if form::slider(ui, theme, slider).changed() {
+                    settings.general.notify_done_after = after;
+                    changed = true;
+                }
+                ui.end_row();
+            }
             form::label(ui, &s.t("settings-undo-limit"));
             let mut limit = settings.general.undo_limit.clamp(1, 100);
             let response = form::slider(

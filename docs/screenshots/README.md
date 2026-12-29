@@ -1325,3 +1325,10 @@ the loopback address; the order is its sample.
 `batch/v0.30.0` on a scratch `--data-dir` at 1736x900, quantised with
 `magick -colors 256 -depth 8`. The audit records are samples written for the
 picture; the two SSH hosts are `example.com` names, never connected.
+
+## 2026-12-29: environment health and Notify When Done (FEAT-0231, FEAT-0232)
+
+`home.png` and `settings-general.png`, retaken from the debug build of
+`batch/v0.31.0` on a scratch `--data-dir`, quantised with
+`magick -colors 256 -depth 8`. The servers that answer are stand-ins on the
+loopback address; the hosts are `example.com` names, never connected.

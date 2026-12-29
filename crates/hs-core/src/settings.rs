@@ -577,6 +577,14 @@ pub struct General {
     pub log_level: String,
     /// Shift pressed twice on its own opens Search Everywhere (FEAT-0182).
     pub double_shift_search: bool,
+    /// Work that ends while another window is in front asks for attention
+    /// on the taskbar and is in the notifications (FEAT-0231).
+    pub notify_done: bool,
+    /// The shortest work that counts, in seconds.
+    pub notify_done_after: u32,
+    /// How often Home's environment health asks again, in minutes; 0 is
+    /// never (FEAT-0232).
+    pub health_every: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1128,6 +1136,9 @@ impl Default for General {
             undo_limit: 20,
             log_level: "info".into(),
             double_shift_search: true,
+            notify_done: true,
+            notify_done_after: 10,
+            health_every: 0,
         }
     }
 }

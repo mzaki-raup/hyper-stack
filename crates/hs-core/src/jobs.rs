@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -74,9 +74,40 @@ pub struct JobInfo {
     pub log: Vec<String>,
 }
 
+/// Work that has come to its end, for the shell to tell the user about when
+/// they are in another window (FEAT-0231).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finished {
+    pub kind: FinishedKind,
+    /// The tool it belongs to, by its factory id.
+    pub tool: String,
+    pub title: String,
+    /// The tab it ran in, where one is known.
+    pub tab: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FinishedKind {
+    /// It ran for this long, and whether it did what it was asked.
+    Work { took: Duration, ok: bool },
+    /// A shell rang its bell: how long it worked is not known.
+    Bell,
+}
+
+/// The most ends kept for a shell that does not collect them (a test).
+const FINISHED_KEPT: usize = 100;
+
 struct Shared {
     info: Mutex<JobInfo>,
     cancel: CancellationToken,
+    finished: Arc<Mutex<Vec<Finished>>>,
+}
+
+fn push_finished(list: &Mutex<Vec<Finished>>, f: Finished) {
+    let mut list = list.lock();
+    if list.len() < FINISHED_KEPT {
+        list.push(f);
+    }
 }
 
 /// Handed to the running task so it can report progress and check for cancel.
@@ -115,6 +146,22 @@ impl JobHandle {
         if message.is_some() {
             i.message = message;
         }
+        // What the user stopped, and what was only up until it was stopped,
+        // is no news to them.
+        if status == JobStatus::Cancelled || i.progress == Progress::Serving {
+            return;
+        }
+        let f = Finished {
+            kind: FinishedKind::Work {
+                took: i.started.elapsed(),
+                ok: status == JobStatus::Succeeded,
+            },
+            tool: i.tool.clone(),
+            title: i.title.clone(),
+            tab: None,
+        };
+        // Under the job's lock: who sees it ended finds its end here.
+        push_finished(&self.shared.finished, f);
     }
 }
 
@@ -123,6 +170,7 @@ impl JobHandle {
 pub struct Jobs {
     next: Arc<AtomicU64>,
     jobs: Arc<Mutex<Vec<Arc<Shared>>>>,
+    finished: Arc<Mutex<Vec<Finished>>>,
     runtime: AppRuntime,
 }
 
@@ -131,6 +179,7 @@ impl Jobs {
         Self {
             next: Arc::new(AtomicU64::new(1)),
             jobs: Arc::new(Mutex::new(Vec::new())),
+            finished: Arc::default(),
             runtime,
         }
     }
@@ -162,6 +211,7 @@ impl Jobs {
                 log: Vec::new(),
             }),
             cancel: CancellationToken::new(),
+            finished: self.finished.clone(),
         });
         self.jobs.lock().push(shared.clone());
         let handle = JobHandle { shared };
@@ -174,6 +224,17 @@ impl Jobs {
             }
         });
         handle
+    }
+
+    /// Say that work which is not a job (a query, a shell's bell) has ended.
+    pub fn report(&self, f: Finished) {
+        push_finished(&self.finished, f);
+        self.runtime.waker().request_repaint();
+    }
+
+    /// What has ended since the last call.
+    pub fn take_finished(&self) -> Vec<Finished> {
+        std::mem::take(&mut *self.finished.lock())
     }
 
     pub fn cancel(&self, id: JobId) {
@@ -277,6 +338,52 @@ mod tests {
         assert_eq!(info.id, h.id());
         assert_eq!(info.status, JobStatus::Succeeded);
         assert_eq!(info.log, vec!["half way".to_string()]);
+    }
+
+    #[test]
+    fn an_end_is_handed_over_once_and_a_stopped_job_is_none() {
+        let jobs = Jobs::new(AppRuntime::new(Arc::new(NoopWaker)).unwrap());
+        jobs.spawn("Export", "db", |_| async { Ok(()) });
+        wait_until(&jobs, 1);
+        jobs.spawn("Import", "db", |_| async { Err("no space".into()) });
+        wait_until(&jobs, 2);
+        let server = jobs.spawn("Mock server", "api", |h| async move {
+            h.set_progress(Progress::Serving);
+            Ok(())
+        });
+        wait_until(&jobs, 3);
+        let stopped = jobs.spawn("Copy", "s3", |h| async move {
+            h.cancel_token().cancelled().await;
+            Err("stopped".into())
+        });
+        jobs.cancel(stopped.id());
+        wait_until(&jobs, 4);
+        assert_ne!(server.id(), stopped.id());
+        let ends: Vec<(String, bool)> = jobs
+            .take_finished()
+            .into_iter()
+            .map(|f| match f.kind {
+                FinishedKind::Work { ok, .. } => (f.title, ok),
+                FinishedKind::Bell => panic!("no bell was rung"),
+            })
+            .collect();
+        assert_eq!(ends, [("Export".into(), true), ("Import".into(), false)]);
+        assert!(jobs.take_finished().is_empty(), "handed over once");
+    }
+
+    /// Until `n` jobs have ended.
+    fn wait_until(jobs: &Jobs, n: usize) {
+        let start = Instant::now();
+        while jobs
+            .snapshot()
+            .iter()
+            .filter(|j| j.status != JobStatus::Running)
+            .count()
+            < n
+        {
+            assert!(start.elapsed() < Duration::from_secs(10), "still running");
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 
     #[test]

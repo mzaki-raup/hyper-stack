@@ -15,11 +15,22 @@ pub struct Toast {
     pub level: ToastLevel,
     pub text: String,
     pub at: Instant,
+    /// What a click on it in the notifications opens.
+    pub opens: Option<Opens>,
+}
+
+/// The activity a notification came from, and its tab where one is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opens {
+    pub tool: String,
+    pub tab: Option<u64>,
 }
 
 #[derive(Default)]
 pub struct Toasts {
     live: Vec<Toast>,
+    /// Said while another window was in front: shown on the way back.
+    held: Vec<Toast>,
     pub history: Vec<Toast>,
 }
 
@@ -29,18 +40,44 @@ impl Toasts {
             level,
             text: text.into(),
             at: Instant::now(),
+            opens: None,
         };
-        self.history.push(t.clone());
+        self.remember(t.clone());
+        self.live.push(t);
+    }
+
+    /// One for a user who is not looking: in the history now, on screen
+    /// once [`Toasts::back`] says they are here again.
+    pub fn push_away(&mut self, level: ToastLevel, text: impl Into<String>, opens: Opens) {
+        let t = Toast {
+            level,
+            text: text.into(),
+            at: Instant::now(),
+            opens: Some(opens),
+        };
+        self.remember(t.clone());
+        self.held.push(t);
+    }
+
+    /// The user is back at the window.
+    pub fn back(&mut self) {
+        let now = Instant::now();
+        self.live
+            .extend(self.held.drain(..).map(|t| Toast { at: now, ..t }));
+    }
+
+    fn remember(&mut self, t: Toast) {
+        self.history.push(t);
         if self.history.len() > 200 {
             self.history.remove(0);
         }
-        self.live.push(t);
     }
 
     /// Clear the retained notification history and its visible toasts.
     pub fn clear(&mut self) {
         self.history.clear();
         self.live.clear();
+        self.held.clear();
     }
 
     pub fn show(&mut self, ctx: &egui::Context, theme: &Theme) {

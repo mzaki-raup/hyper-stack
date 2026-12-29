@@ -1205,6 +1205,20 @@ impl Tool for TerminalTool {
         // frame start, as every background result arrives (ADR-013).
         self.drain_cluster(cx.services);
         self.drain_local();
+        if let Some(sess) = &self.session
+            && !sess.has_bell_hook()
+        {
+            let jobs = cx.services.jobs.clone();
+            let (tab, title) = (cx.tab_id, self.title().into_owned());
+            sess.on_bell(Box::new(move || {
+                jobs.report(hs_core::jobs::Finished {
+                    kind: hs_core::jobs::FinishedKind::Bell,
+                    tool: "terminal".into(),
+                    title: title.clone(),
+                    tab: Some(tab),
+                });
+            }));
+        }
         // First draw of a real terminal tab: this is where the shell is
         // asked for, since the tool is created before anyone knows which
         // tab it is.

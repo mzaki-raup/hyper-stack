@@ -60,6 +60,25 @@ pub struct RunStmt {
     pub offset: usize,
 }
 
+/// Where the end of a run is told: the shell says so when the user is in
+/// another window (FEAT-0231).
+pub struct Ended {
+    pub jobs: hs_core::jobs::Jobs,
+    pub tab: u64,
+    pub title: String,
+}
+
+impl Ended {
+    fn say(self, took: Duration, ok: bool) {
+        self.jobs.report(hs_core::jobs::Finished {
+            kind: hs_core::jobs::FinishedKind::Work { took, ok },
+            tool: "db".into(),
+            title: self.title,
+            tab: Some(self.tab),
+        });
+    }
+}
+
 pub enum Cmd {
     /// Run statements in order, stopping at the first error. `begin_first`
     /// opens a transaction when none is open (manual-commit mode).
@@ -69,6 +88,7 @@ pub enum Cmd {
         timeout: Option<Duration>,
         begin_first: bool,
         audit: hs_core::audit::Scope,
+        ended: Ended,
     },
     /// A transaction-control statement (COMMIT, ROLLBACK) reported as a
     /// message, not a result tab.
@@ -308,7 +328,9 @@ pub fn spawn(
                     timeout,
                     begin_first,
                     audit,
+                    ended,
                 } => {
+                    let started = std::time::Instant::now();
                     if begin_first && !session.in_transaction() {
                         let mut sink = driver::Collect::default();
                         if let Err(e) = session.execute("BEGIN", &mut sink).await {
@@ -385,6 +407,7 @@ pub fn spawn(
                     sh.in_tx = session.in_transaction();
                     drop(sh);
                     waker.request_repaint();
+                    ended.say(started.elapsed(), !failed);
                 }
                 Cmd::Control(sql, audit) => {
                     let mut sink = driver::Collect::default();

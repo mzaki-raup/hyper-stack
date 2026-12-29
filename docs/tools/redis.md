@@ -335,3 +335,22 @@ the toolbar's first item (palette **Redis: Toggle Key Column**).
 `compare::Keys` reads the names and types of the first 20,000 keys of the
 connection's database, with `SCAN` and `TYPE`. A scan that stopped there says
 so, and a key missing on that side is Not Known. No value is read.
+
+## Addendum (2026-12-29): watch a key (FEAT-0237)
+
+**Watch** beside the open key's buttons reads the key again every 1, 2
+(the default), 5, 10 or 30 seconds: its type, its TTL and the first page
+of its value.
+
+- A line under the buttons says when it last changed and how many fields,
+  members or entries were changed, added and removed; the rows of a
+  collection that changed are coloured (green for added, amber for
+  changed). A string is shown as a comparison, before and now.
+- Fields are matched by name and members by value, so the order a server
+  returns them in is no change. Of a key larger than one page only the
+  first page is watched, and nothing is said to be removed from it.
+- One read is out at a time. Nothing is read while the tab is not in
+  front, while a value is being edited or a dialog is open. Opening
+  another key starts afresh; a failed read stops the watch and says why.
+- It only reads, so it runs on a protected environment too.
+- `redis.watch` (Ctrl+Alt+Shift+Z) turns it on and off.

@@ -44,8 +44,8 @@ use std::sync::Arc;
 use hs_core::Services;
 use hs_core::events::Event;
 use hs_core::tool::{
-    Accept, Action, CommandDescriptor, DragItem, OpenRequest, Printable, SavedItem, SavedReader,
-    Speakable, ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
+    Accept, CommandDescriptor, DragItem, OpenRequest, Printable, SavedItem, SavedReader, Speakable,
+    ToastLevel, Tool, ToolCategory, ToolContext, ToolDescriptor, ToolFactory,
 };
 use hs_ui::icons::ph;
 use hs_ui::theme::Theme;
@@ -305,6 +305,7 @@ pub struct ApiTool {
     /// Text to copy on the next frame (commands have no `egui::Context`).
     pub(crate) copy_pending: Option<String>,
     /// A toast raised by a UI helper that had no `ToolContext`.
+    pub(crate) answers: compare_tab::Answers,
     pub(crate) copy_pending_toast: Option<(ToastLevel, String)>,
     pub(crate) assistant: hs_ui::ai_assistant::AssistantPanel,
     /// What the assistant's context was last built from, so the (long)
@@ -420,6 +421,7 @@ impl ApiTool {
             sent_title: String::new(),
             sent_secrets: Vec::new(),
             copy_pending: None,
+            answers: Default::default(),
             copy_pending_toast: None,
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
             assistant_key: None,
@@ -513,6 +515,7 @@ impl ApiTool {
             self.body_view.set_text_pretty(&r.body.text, r.body.kind);
             self.request = r;
             self.last = None;
+            self.answers = Default::default();
             self.ws = Default::default();
         }
     }
@@ -578,6 +581,7 @@ impl ApiTool {
         self.request = Request::default();
         self.body_view.set_text("", BodyKind::None);
         self.last = None;
+        self.answers = Default::default();
         self.ws = Default::default();
     }
 
@@ -1445,6 +1449,9 @@ impl ApiTool {
             if let Some(shown) = outcome.shown.take() {
                 self.resp_view.set(shown);
             }
+            if let Ok(ex) = &outcome.exchange {
+                self.answers.add(cx.services, ex);
+            }
             self.last = Some(outcome);
         }
     }
@@ -1846,6 +1853,11 @@ impl Tool for ApiTool {
                 None,
             ),
             c("api.curl", "API: Import curl Command…", None),
+            c(
+                "api.compare_response",
+                "API: Compare Response",
+                Some("api.compare_response"),
+            ),
             c("api.copy_curl", "API: Copy as curl", None),
             c(
                 "api.run_collection",
@@ -2008,18 +2020,14 @@ impl Tool for ApiTool {
                 true
             }
             "api.copy_curl" => {
-                let mut scopes = self.scopes(cx.services);
-                let mut logs = Vec::new();
-                let mut err = None;
-                match self.prepare(cx.services, &mut scopes, &mut logs, &mut err) {
-                    Ok((p, _)) => {
-                        cx.actions.push(Action::Toast {
-                            level: ToastLevel::Success,
-                            text: cx.services.t("api-curl-copied"),
-                        });
-                        self.copy_pending = Some(send::as_curl(&p));
-                    }
-                    Err(e) => cx.toast(ToastLevel::Error, e),
+                self.copy_request(cx, None);
+                true
+            }
+            "api.compare_response" => {
+                if self.last.is_some() {
+                    self.state.resp_tab = ui::COMPARE_TAB;
+                } else {
+                    cx.toast(ToastLevel::Info, cx.services.t("api-response-empty"));
                 }
                 true
             }

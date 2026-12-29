@@ -188,7 +188,7 @@ image types, PDF via text extraction (`pdf-extract`).
 Body views: pretty (JSON/XML/HTML/YAML with folding, search, JSONPath filter
 box), raw, preview (sanitised HTML text rendering, no scripts), as table (when
 the JSON is an array of flat objects), diff against the previous response of
-the same request (P1).
+the same request or a saved example (see the 2026-12-29 addendum).
 
 ## 6. Variables and environments
 

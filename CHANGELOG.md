@@ -11,11 +11,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Added: press and drag to scroll any page, list, table or dropdown list, up and down and sideways; the mouse wheel changes a slider or a number field while the pointer is on it (FEAT-0263)
-- Added: Incident Timeline on Home: a window of time with the errors of open logs, builds, commits, container events and your own writes in order, on a strip and in a list; Open Timeline Here on a log record (FEAT-0235)
-- Fixed: a jump to a log record, and Find Everywhere from one, took another record while a filter was on (BUG-0223)
-- Added: runbooks in Scratchpad: a block of a note that says `run` runs its SQL, SSH command, API request or container restart from the preview, one at a time and by hand; a write asks first and a protected environment refuses (FEAT-0234)
-- Fixed: a remote command that was killed or cut off is no longer reported as a success, and one nobody waits for is stopped (FEAT-0234)
+- (nothing yet)
+
+## 0.195.0 — 2026-12-29
+
+### Added
+
+- Incident timeline (1bc8e0c0)
+- Drag to scroll, and turn values with the wheel (a49aa952)
+- Run the steps of a note (3b019222)
+
+### Fixed
+
+- Pick the record a jump names behind a filter (ffad269e)
 
 ## 0.194.0 — 2026-12-29
 

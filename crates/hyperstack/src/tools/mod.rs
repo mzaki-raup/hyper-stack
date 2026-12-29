@@ -2,6 +2,7 @@
 //! own crates from M1 on.
 
 pub mod home;
+pub mod note_links;
 pub mod scratchpad;
 mod scratchpad_runbook;
 pub mod settings;

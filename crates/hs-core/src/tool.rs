@@ -104,6 +104,20 @@ pub enum OpenRequest {
     },
 }
 
+/// What a note is about (docs/tools/scratchpad.md, FEAT-0242). Kept with the
+/// workspace's notes, so it holds names and addresses only.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct NoteSubject {
+    /// Its address, which its tool opens as an [`OpenRequest::File`].
+    pub uri: String,
+    pub title: String,
+    /// The connection it belongs to: a deleted one takes the link along.
+    pub connection: Option<String>,
+    /// The workspace file that holds it, relative to the workspace.
+    pub file: Option<String>,
+}
+
 /// Something dragged onto a tab: from the system's file manager, or from
 /// another tool (docs/04, FEAT-0222, FEAT-0223).
 #[derive(Debug, Clone, PartialEq)]
@@ -496,6 +510,13 @@ pub trait Tool: Send {
     /// item is deleted, so the tab goes with it (BUG-0139). `None` for a
     /// tab that shows nothing saved.
     fn saved_item(&self) -> Option<String> {
+        None
+    }
+
+    /// What this tab shows that a note can be about, more precise than its
+    /// connection: an issue, a saved query (FEAT-0242). `None` leaves it to
+    /// [`Tool::current_connection`].
+    fn note_subject(&self) -> Option<NoteSubject> {
         None
     }
 

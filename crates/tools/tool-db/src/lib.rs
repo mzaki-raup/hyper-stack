@@ -5585,6 +5585,17 @@ impl Tool for DbTool {
         self.state.conn_id.as_deref()
     }
 
+    /// The saved query, for the notes about it (FEAT-0242).
+    fn note_subject(&self) -> Option<hs_core::tool::NoteSubject> {
+        let file = self.state.query_file.clone()?;
+        Some(hs_core::tool::NoteSubject {
+            uri: format!("{QUERY_URI}{file}"),
+            title: self.query_name.clone().unwrap_or_else(|| file.clone()),
+            connection: self.state.conn_id.clone(),
+            file: Some(file),
+        })
+    }
+
     fn current_uri(&self) -> Option<String> {
         self.state
             .query_file

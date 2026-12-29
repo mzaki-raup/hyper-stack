@@ -211,3 +211,27 @@ the environment as it is then.
 
 The tools run their own kinds through `hs_core::runbook`, a registry on
 `Services` as Search Everywhere and Compare Environments have.
+
+## 8. What a note is about (FEAT-0242)
+
+A note can be linked to a connection, an issue (Tracker) or a saved query
+(Database).
+
+- **From the thing:** the header band of a tab on a connection ends with
+  **Notes**, with the count of notes about it. It lists them, makes a
+  **New Note** headed with the thing's name, and links one that exists
+  (**Link a Note**). On an open issue or a saved query the new link is to
+  that, and the list has the notes on its connection too. `tab.note`
+  (Ctrl+Alt+Shift+F5) makes the new note.
+- **From the note:** **Link To** in the toolbar lists the connections. An
+  **About** row above the text shows the links; a click opens the thing,
+  the cross removes the link.
+- The links are `notes/links.json`, by note id: they survive a note's
+  move to another folder and are not part of its text. They hold names
+  and addresses, never a credential.
+- A saved query opens with the connection its file names. A file without
+  one (written by hand) opens asking for a connection, as it does from
+  the palette.
+- Deleting the note removes its links. Deleting a connection or a query
+  drops the link and leaves the note. An issue deleted on its server
+  cannot be told from here: its link opens the tracker, which says so.

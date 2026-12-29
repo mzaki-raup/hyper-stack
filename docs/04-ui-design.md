@@ -674,6 +674,7 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Shortcut | Action |
 |---|---|
 | Ctrl+T / Ctrl+W / Ctrl+Shift+T | new tab / close / reopen |
+| Ctrl+Alt+Shift+F5 | new note about the tab in front (docs/tools/scratchpad.md §8) |
 | Ctrl+Tab / Ctrl+Shift+Tab | the next / the previous tab of the activity in front, round the ends (Ctrl+PageDown / Ctrl+PageUp do the same) |
 | Alt+PageDown / Alt+PageUp | the next / the previous activity on the rail, round the ends |
 | Ctrl+1…9 | switch tabs |

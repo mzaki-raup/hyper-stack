@@ -196,6 +196,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("tab.new", "Ctrl+T"),
     ("tab.close", "Ctrl+W"),
     ("tab.reopen", "Ctrl+Shift+T"),
+    ("tab.note", "Ctrl+Alt+Shift+F5"),
     ("tab.next", "Ctrl+PageDown"),
     ("tab.prev", "Ctrl+PageUp"),
     // The same two moves on the keys a browser uses. egui moves the focus

@@ -285,3 +285,18 @@ an empty list - the broker unreachable, or the kind lists nothing - each is
 a plain text field, so publishing still works; a failed read is asked
 again after a refresh. The Kafka consumer-lag table is a `DataTable`
 (CR-0061).
+
+## Addendum (2026-12-29): what Compare Environments reads (FEAT-0233)
+
+`compare::Destinations` lists a broker's destinations with
+`Destination::settings`: how each is set up, never how full it is.
+
+| Kind | Settings |
+|---|---|
+| RabbitMQ | queue type, durable, auto-delete, arguments; the vhost is part of the name |
+| Kafka | partitions |
+| NATS | subjects, retention, storage, replicas, the limits on messages, bytes and age |
+| Redis Streams, MQTT | none: only which there are |
+
+A list that stopped at its limit, and MQTT's, which is what was seen in a few
+seconds, are not the whole: what is missing there is Not Known.

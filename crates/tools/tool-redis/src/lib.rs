@@ -10,6 +10,7 @@
 //! counts the keys and asks for the prefix to be typed back.
 
 pub mod client;
+pub mod compare;
 pub mod console;
 pub mod depth;
 pub mod keytree;

@@ -1705,7 +1705,13 @@ impl HyperStackApp {
             "home.show" => self.select_group("home"),
             "home.health" => {
                 self.select_group("home");
-                self.home.lock().check_health = true;
+                let mut home = self.home.lock();
+                home.compare = false;
+                home.check_health = true;
+            }
+            "home.compare" => {
+                self.select_group("home");
+                self.home.lock().compare = true;
             }
             "tts.stop" => self.tts.stop(),
             "snip.tab" => self.request_snip(Snip::Tab),
@@ -2142,6 +2148,11 @@ impl HyperStackApp {
                         hs_ui::icons::ph::PRESENTATION,
                     ),
                     ("home.health", "cmd-health", hs_ui::icons::ph::HEARTBEAT),
+                    (
+                        "home.compare",
+                        "cmd-compare-envs",
+                        hs_ui::icons::ph::ARROWS_LEFT_RIGHT,
+                    ),
                     (
                         "app.audit",
                         "cmd-audit",

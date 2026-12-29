@@ -205,6 +205,7 @@ impl Driver for Mqtt {
                     s.last_seen.clone(),
                 ],
                 depth: None,
+                settings: Vec::new(),
             })
             .collect();
         let mut note = format!("topics seen in {} s on #", window.as_secs());

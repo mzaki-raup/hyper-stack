@@ -550,3 +550,18 @@ store gives it each value of four characters or more as it is read or
 written, and the log and the audit log share the one redactor. Locking the
 vault does not empty it: a line written after may still name what was used
 before.
+
+## Addendum (2026-12-29): Compare Environments (FEAT-0233)
+
+- **No value of a secret is shown, copied or kept.** The two sides are
+  compared in memory and only the outcome leaves `hs_core::compare`: Same,
+  Different, only in one, or Not Known while the vault is locked. That
+  covers a vault reference, a variable or field whose name says it is a
+  secret, a field filled from such a variable, and a value that carries one
+  (`Password=…`, `?token=…`, a bearer token). An address is shown without its
+  sign-in. The page writes no file.
+- **It only reads.** Every connection is opened read-only, whatever its
+  profile and environment allow. Redis is asked `SCAN` and `TYPE`, brokers
+  for their list, engines for theirs; no value and no message is read.
+- **It signs in only when asked.** Read Servers is a button; nothing
+  repeats it, so a wrong password is tried once.

@@ -930,7 +930,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Shell: compare two environments (FEAT-0233) | Pending | |
+| Shell: compare two environments (FEAT-0233) | In-Progress | Gate and CI to come |
 
 ### v0.33.0 — Scratchpad: runbooks (`batch/v0.33.0`)
 

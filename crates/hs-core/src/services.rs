@@ -58,6 +58,9 @@ pub struct Services {
     /// a searcher at start-up so the asking tool never depends on the
     /// answering one (ADR-004, docs/tools/logs.md §15.3).
     pub search: crate::search::SearchRegistry,
+    /// Who can say what a server holds, for Compare Environments
+    /// (docs/04, FEAT-0233).
+    pub compare: crate::compare::CompareRegistry,
     /// The record of every write a tool sends for the user (docs/06,
     /// FEAT-0228).
     pub audit: crate::audit::Audit,

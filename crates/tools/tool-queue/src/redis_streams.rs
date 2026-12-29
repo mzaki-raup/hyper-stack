@@ -288,6 +288,7 @@ impl Driver for Streams {
                     last,
                 ],
                 depth: Some(length),
+                settings: Vec::new(),
             });
         }
         Ok(Listing {

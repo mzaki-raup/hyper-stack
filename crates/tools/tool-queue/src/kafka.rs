@@ -266,6 +266,7 @@ impl Driver for Kafka {
                         .unwrap_or_else(|| "—".into()),
                 ],
                 depth: messages,
+                settings: vec![("queue-col-partitions", parts.len().to_string())],
             });
         }
         Ok(Listing {

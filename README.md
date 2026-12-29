@@ -996,6 +996,15 @@ environment are up, slow or down, with the time each took. Check Now
 15 minutes while Home is open, and leaves out what failed, so a wrong
 password never locks an account. A click opens the connection.
 
+**Compare Environments** (Compare on Home, Ctrl+Alt+Shift+T) puts two
+environments side by side and lists what differs: variables, connections
+and, after Read Servers, the images that run, Redis keys and their types,
+and queues, topics and streams and how they are set up. Pairs are found by
+kind and name (`Shop DB dev` and `Shop DB (Production)`). A secret only says
+whether it is the same, and everything is read-only.
+
+![Compare Environments: what differs between Shop Dev and Shop Production](docs/screenshots/home-compare.png)
+
 **Notify When Long Work Is Done** (Settings → General): when a query, an
 export or another job of ten seconds or more ends while you are in another
 window, the taskbar button flashes and the bell lists what ended and how it

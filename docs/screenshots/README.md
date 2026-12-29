@@ -37,6 +37,11 @@ The assistant is covered by `settings-ai.png`, `editor-ai-review.png`,
 (terminal, SSH, SQL, S3, Redis, NoSQL) use the same layout; no separate
 captures are kept for each.
 
+## 2026-12-29: Compare Environments (FEAT-0233, batch v0.32.0)
+
+`home-compare.png`: two made-up environments on stand-in servers of this
+machine (Redis, RabbitMQ's management API, a Kubernetes API), read once.
+
 ## 2026-12-28: saved examples (FEAT-0225, batch v0.29.0)
 
 - `api-examples.png` - the debug build on a scratch `--data-dir`: a request

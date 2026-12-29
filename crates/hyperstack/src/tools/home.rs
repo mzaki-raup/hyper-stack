@@ -72,6 +72,8 @@ pub struct HomeHub {
     pub requests: Vec<HomeRequest>,
     /// The shell's Check Environment Health: Home asks when it is drawn.
     pub check_health: bool,
+    /// The shell's Compare Environments: Home shows that page instead.
+    pub compare: bool,
 }
 
 pub type SharedHome = std::sync::Arc<parking_lot::Mutex<HomeHub>>;
@@ -89,6 +91,7 @@ impl ToolFactory for HomeFactory {
             hub: self.hub.clone(),
             launcher: LauncherState::default(),
             health: Default::default(),
+            compare: Default::default(),
         })
     }
 }
@@ -97,6 +100,7 @@ pub struct HomeTool {
     hub: SharedHome,
     launcher: LauncherState,
     health: crate::health::Board,
+    compare: crate::compare_ui::Page,
 }
 
 impl Tool for HomeTool {
@@ -299,6 +303,25 @@ impl Tool for HomeTool {
         let theme = Theme::from_settings(&s.settings.read().appearance);
         let mut hub = self.hub.lock();
         let hub = &mut *hub;
+        if hub.compare {
+            use crate::compare_ui::Asked;
+            match crate::compare_ui::show(ui, &theme, s, &mut self.compare) {
+                Some(Asked::Back) => hub.compare = false,
+                Some(Asked::Open { kind, id }) => {
+                    if let Some(tool) = launcher::tool_for_kind(&kind) {
+                        hub.requests.push(HomeRequest::OpenConnection {
+                            tool: tool.to_string(),
+                            id,
+                        });
+                    }
+                }
+                Some(Asked::AddEnvironment) => hub
+                    .requests
+                    .push(HomeRequest::OpenSettingsPage("settings-environments")),
+                None => {}
+            }
+            return;
+        }
         egui::ScrollArea::vertical()
             .id_salt("hs-home")
             .auto_shrink([false, false])
@@ -323,6 +346,7 @@ impl Tool for HomeTool {
                             Some(crate::health::Asked::AddConnection) => {
                                 hub.requests.push(HomeRequest::NewConnection)
                             }
+                            Some(crate::health::Asked::Compare) => hub.compare = true,
                             None => {}
                         }
                         ui.add_space(12.0);

@@ -702,3 +702,11 @@ details are cut to the row, and a click does something: a Compose, Stack
 or Manifest entry opens its file in the Editor (relative paths resolved
 against the workspace), a Command entry opens a new terminal with the
 command typed. The "not yet" toast is gone.
+
+## Addendum (2026-12-29): what Compare Environments reads (FEAT-0233)
+
+`compare::Images` answers for every container kind: the images that run, by
+workload. In a cluster a workload is a Deployment, StatefulSet or DaemonSet,
+named with its namespace unless the connection is set to one; on an engine it
+is a Compose or Swarm service, whose containers count as one, or the
+container itself. Images that differ inside one service are all listed.

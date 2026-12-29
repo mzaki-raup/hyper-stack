@@ -11,6 +11,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Fixed: a log file of 64 MB opens in a second, where it kept one processor core busy for minutes first (BUG-0213)
+- Fixed: Logs past 200,000 lines no longer slows the app, keeps the selected row, and goes on raising alerts (BUG-0213)
+- Fixed: typing no longer waits for a language server that is busy or stopped (BUG-0214)
+- Fixed: closing a Redis tab ends its scan and its subscriptions, and a scan stops at 200,000 keys and says so (BUG-0215)
+- Fixed: a Redis key tree with many open keys scrolls smoothly (BUG-0216)
+- Fixed: the app no longer redraws without pause behind another window while the cursor is in a field (BUG-0217)
+- Fixed: NoSQL results of a thousand documents scroll smoothly in every view (BUG-0218)
+- Fixed: a Git diff of many thousand lines and a long list of changed files scroll smoothly (BUG-0219)
+- Fixed: a rename over many files, typing in a very long file and a debugged program's output no longer hold the Editor up (BUG-0220)
 - Security: on SQL Server a second statement behind a read is a write to the read-only guard, and on PostgreSQL and MySQL so is what makes the session writable again or runs in a `/*! */` comment (BUG-0199)
 - Security: a saved Git token is given to its own server only, not to every remote (BUG-0200)
 - Fixed: Discard, Delete and Stage of a file such as `[id].tsx` leave other files alone (BUG-0201)

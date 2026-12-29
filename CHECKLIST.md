@@ -917,14 +917,14 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Logs: a full window freezes the app and stops alerting (BUG-0213) | Pending | |
-| Editor: a busy language server holds the window (BUG-0214) | Pending | |
-| Redis: Pub/Sub and a scan go on after their tab closes (BUG-0215) | Pending | |
-| Redis: the key tree draws every row on every frame (BUG-0216) | Pending | |
-| Browser: the window may redraw without pause in the background (BUG-0217) | Pending | |
-| NoSQL: results are copied and formatted on every frame (BUG-0218) | Pending | |
-| Git and shared tree: every line and file is drawn (BUG-0219) | Pending | |
-| Editor: rename, long lines and debugger output (BUG-0220) | Pending | |
+| Logs: a full window freezes the app and stops alerting (BUG-0213) | In-Progress | |
+| Editor: a busy language server holds the window (BUG-0214) | In-Progress | |
+| Redis: Pub/Sub and a scan go on after their tab closes (BUG-0215) | In-Progress | |
+| Redis: the key tree draws every row on every frame (BUG-0216) | In-Progress | |
+| Browser: the window may redraw without pause in the background (BUG-0217) | In-Progress | |
+| NoSQL: results are copied and formatted on every frame (BUG-0218) | In-Progress | |
+| Git and shared tree: every line and file is drawn (BUG-0219) | In-Progress | |
+| Editor: rename, long lines and debugger output (BUG-0220) | In-Progress | |
 
 ### v0.32.0 — Shell: compare environments (`batch/v0.32.0`)
 

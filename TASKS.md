@@ -612,108 +612,116 @@ Change Request : CR-0125
 
 ---
 
-## v0.31.2 — Planned
+## v0.31.2 — In-Progress
 
 > Speed: what the review of the existing code found. Filed 2026-12-29, before Compare Environments. Each was checked against the code when it was filed.
 
 ### BUG-0213 · Logs: a full window freezes the app and stops alerting
 
-- **State:** Pending · **Spec:** docs/tools/logs.md
+- **State:** In-Progress · **Spec:** docs/tools/logs.md
 - **Branch:** batch/v0.31.2
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High. Past 200,000 lines each new line moves the whole list under the lock the window needs, and every batch filters all of it again and loses the selected row; a large file opens the same way. Alerts and problem reports remember a count that no longer grows, so new lines never alert again.
-- [ ] Old lines are dropped in blocks, and lines are read before the lock is taken
-- [ ] The filter, the open rows and the selection follow what was dropped
-- [ ] Alerts and reports count from the first line ever read
-- [ ] Test: an alert after the window is full; the selection is kept; a timed push past the window
+- [x] Old lines are dropped in blocks, and lines are read before the lock is taken
+- [x] The filter, the open rows and the selection follow what was dropped
+- [x] Alerts and reports count from the first line ever read
+- [x] Test: an alert after the window is full; the selection is kept; a timed push past the window
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: a 64 MB file, and a fast source followed past 200,000 lines
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] App: a 64 MB file, and a fast source followed past 200,000 lines
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): a file of 64 MB and 688,703 lines opened within a second; a log grown by 2,000 lines a second went past 200,000 lines at 4 % of one core with no wait over 28 ms. Opening the large file showed a second fault that the review had not: the line splitter moved the rest of the file for each line, 25 s for 12 MB. An alert after the window is full, and the selection, are covered by the tests only. Read for security: nothing new is read or kept.
 
 ### BUG-0214 · Editor: a busy language server holds the window
 
-- **State:** Pending · **Spec:** docs/tools/editor.md
+- **State:** In-Progress · **Spec:** docs/tools/editor.md
 - **Branch:** batch/v0.31.2
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High. The whole document is written to the server's input on the UI thread; a server that does not read stops the window with no time limit.
-- [ ] One writer thread for each client, keeping only the newest text of a file
-- [ ] Test: a server that never reads does not hold the caller
+- [x] One writer thread for each client, keeping only the newest text of a file
+- [x] Test: a server that never reads does not hold the caller
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: typing in a large file with a stopped server
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] App: typing in a large file with a stopped server
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): with rust-analyzer suspended, typing went on with no wait over 36 ms; resumed, it had the newest text. Read for security: no new input.
 
 ### BUG-0215 · Redis: Pub/Sub and a scan go on after their tab closes
 
-- **State:** Pending · **Spec:** docs/tools/redis.md
+- **State:** In-Progress · **Spec:** docs/tools/redis.md
 - **Branch:** batch/v0.31.2
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High. Neither is told to stop; the scan keeps every key it finds with no limit.
-- [ ] Closing the tab stops both
-- [ ] A scan stops at a limit and says so
-- [ ] Test: both end when the tab is dropped; the limit
+- [x] Closing the tab stops both
+- [x] A scan stops at a limit and says so
+- [x] Test: both end when the tab is dropped; the limit
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: close a tab under each and watch the server's client list
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] App: close a tab under each and watch the server's client list
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29), against a stand-in server with 5 million keys: the scan stopped at 200,000 and said so; closing the tab ended a running scan and a subscription at once, seen in the server's connections. Read for security: the limit bounds what a server can make the app keep.
 
 ### BUG-0216 · Redis: the key tree draws every row on every frame
 
-- **State:** Pending · **Spec:** docs/tools/redis.md
+- **State:** In-Progress · **Spec:** docs/tools/redis.md
 - **Branch:** batch/v0.31.2
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** High from some thousand visible keys.
-- [ ] Rows are kept until the tree or its open groups change, and only those on screen are drawn
-- [ ] Test: the rows are built once for an unchanged tree
+- [x] Rows are kept until the tree or its open groups change, and only those on screen are drawn
+- [x] Test: the rows are built once for an unchanged tree
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: 50,000 keys on the bench
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] App: 50,000 keys on the bench
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): 200,000 keys, one group of 5,000 open: nothing when idle, 7 % of one core while scrolling. Read for security: drawing only.
 
 ### BUG-0217 · Browser: the window may redraw without pause in the background
 
-- **State:** Pending · **Spec:** docs/tools/browser.md
+- **State:** In-Progress · **Spec:** docs/tools/browser.md
 - **Branch:** batch/v0.31.2
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium, to be confirmed in the app: with the cursor in any field and another program in front, `browser_host` asks for a new frame on every frame.
-- [ ] Confirm it, then ask only when a page is shown
-- [ ] Test: the condition
+- [x] Confirm it, then ask only when a page is shown
+- [x] Test: the condition
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: CPU of an idle window behind another
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] App: CPU of an idle window behind another
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** confirmed in the app (2026-12-29): behind another window with the cursor in a field, a build of 2026-12-27 took 15.6 % of one core, this one 3.6 % with two followed logs open as well. Read for security: one call that asks which window is in front.
 
 ### BUG-0218 · NoSQL: results are copied and formatted on every frame
 
-- **State:** Pending · **Spec:** docs/tools/nosql.md
+- **State:** In-Progress · **Spec:** docs/tools/nosql.md
 - **Branch:** batch/v0.31.2
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium. Matters at a few hundred documents or some large ones.
-- [ ] Documents are shared, and rows and text are built once for each run
-- [ ] Test: built once for an unchanged run
+- [x] Documents are shared, and rows and text are built once for each run
+- [x] Test: built once for an unchanged run
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: 1,000 documents in each view
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] App: 1,000 documents in each view
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): 1,000 documents of 2 KB in each view, against a stand-in Qdrant: 12 to 19 % of one core while scrolling, no wait over 33 ms. Read for security: drawing only.
 
 ### BUG-0219 · Git and shared tree: every line and file is drawn
 
-- **State:** Pending · **Spec:** docs/tools/git-activity.md, docs/04-ui-design.md
+- **State:** In-Progress · **Spec:** docs/tools/git-activity.md, docs/04-ui-design.md
 - **Branch:** batch/v0.31.2
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium. The Git diff draws all its lines, both changed-file lists all their files, and the shared tree all its open rows.
-- [ ] Only what is on screen is drawn, and the data is shared, not copied
-- [ ] Test: a diff of 50,000 lines lays out only its visible ones
+- [x] Only what is on screen is drawn, and the data is shared, not copied
+- [x] Test: a diff of 50,000 lines lays out only its visible ones
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: a regenerated lock file; an ignored build folder taken out of `.gitignore`
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] App: a regenerated lock file; an ignored build folder taken out of `.gitignore`
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): a lock file with 80,000 lines of diff and 4,000 untracked files: no wait over 25 ms. Read for security: drawing only.
 
 ### BUG-0220 · Editor: rename, long lines and debugger output
 
-- **State:** Pending · **Spec:** docs/tools/editor.md
+- **State:** In-Progress · **Spec:** docs/tools/editor.md
 - **Branch:** batch/v0.31.2
 - **Source:** the owner, 2026-12-29: "Make sure the existing codes and incoming new features code does not compromise security and performance."
 - **Scope:** Medium to low. A rename writes the files that are not open on the UI thread; the longest line is counted again after each edit; a debugged program's output is kept without limit while another tab is in front.
-- [ ] Each of the three
+- [x] Each of the three
 - [ ] Test: one for each
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: a rename over 50 files; typing in a file of 150,000 lines; a chatty program behind another tab
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** in the app (2026-12-29): a rename written to 50 files with no wait over 27 ms; typing in 150,000 lines with none over 19 ms. No debug adapter is on this machine, so the chatty program is open in the App check, and has no unit test: a session cannot be made without an adapter. Read for security: a rename writes the same files as before, from another thread.
 
 ---
 

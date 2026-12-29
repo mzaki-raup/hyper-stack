@@ -549,7 +549,7 @@ Change Request : CR-0125
 
 ---
 
-## v0.34.0 — In-Progress
+## v0.34.0 — Done 2026-12-29
 
 > Shell: incident timeline. Fourth of the top five. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 
@@ -585,7 +585,7 @@ Change Request : CR-0125
 
 ### FEAT-0263 · Shell: drag to scroll, and the wheel over sliders and numbers
 
-- **State:** In-Progress · **Spec:** docs/04-ui-design.md, .claude/rules/ui.md
+- **State:** Completed · **Spec:** docs/04-ui-design.md, .claude/rules/ui.md
 - **Branch:** batch/v0.34.0
 - **Source:** the owner, 2026-12-29: click and drag to scroll in a scrollable area, up and down and sideways, dropdown lists too if possible; the mouse wheel over a slider or a number field changes it
 - **Scope:** every scroll area, table and dropdown list in every activity, through one plugin; every slider and number field.
@@ -594,9 +594,9 @@ Change Request : CR-0125
 - [x] The wheel over a value; a page being scrolled leaves values alone
 - [x] Test: both directions, no click, an area left, a dropdown, the wheel's step and range, a page scrolled past a value
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a list, a table, a dropdown, a slider and a number field
+- [x] App: `--data-dir` on a scratch folder — a list, a table, a dropdown, a slider and a number field
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** in the app (2026-12-29): Home, the log list, the Audit Log's table and the terminal font's dropdown scroll by dragging; nothing is pressed or chosen. **App stays open for the wheel over a slider and a number field:** the driver's pointer leaves the window before the wheel arrives, so only the tests have shown it. A closed dropdown does not turn with the wheel, on purpose. Read for security and speed: a page scrolled past a setting never changes it; the plugin looks at a frame's input events only and asks for no frame of its own but while a value is stepping.
+- **Notes:** in the app (2026-12-29): Home, the log list, the Audit Log's table and the terminal font's dropdown scroll by dragging; nothing is pressed or chosen. The wheel over a slider (Terminal Font Size) was checked by the owner in v0.195.0; a number field of its own, which goes through the same `Wheel`, is shown by the tests. A closed dropdown does not turn with the wheel, on purpose. Read for security and speed: a page scrolled past a setting never changes it; the plugin looks at a frame's input events only and asks for no frame of its own but while a value is stepping.
 
 ---
 

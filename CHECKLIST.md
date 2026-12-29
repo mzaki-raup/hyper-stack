@@ -889,8 +889,40 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Shell: notify when long work is done (FEAT-0231) | Pending | |
-| Home: environment health (FEAT-0232) | Pending | |
+| Shell: notify when long work is done (FEAT-0231) | In-Progress | |
+| Home: environment health (FEAT-0232) | In-Progress | |
+
+### v0.31.1 — Security review (`batch/v0.31.1`)
+
+| Item | State | Notes |
+|---|---|---|
+| Database: a write can pass as a read on a read-only connection (BUG-0199) | Pending | |
+| Git: a saved token is given to any host (BUG-0200) | Pending | |
+| Git: Discard and Delete treat a file name as a pattern (BUG-0201) | Pending | |
+| Git: opening a folder can run a command from its .git/config (BUG-0202) | Pending | |
+| SFTP and S3: a name from the server can write outside its folder (BUG-0203) | Pending | |
+| S3 and SSH: Read-Only on a connection does nothing (BUG-0204) | Pending | |
+| API: a typed password or token is saved in plain text (BUG-0205) | Pending | |
+| Database and Containers: a confirmed write does not ask the guard again (BUG-0206) | Pending | |
+| API, Devtools and variables: a secret shown, kept or left behind (BUG-0207) | Pending | |
+| Terminal and SSH: a host can write the clipboard, and a paste can run a command (BUG-0208) | Pending | |
+| SFTP: a file that claims a huge size ends the app (BUG-0209) | Pending | |
+| Service clients: an API key follows a redirect to another host (BUG-0210) | Pending | |
+| Analytics: Superset SQL Lab checks only the first word (BUG-0211) | Pending | |
+| Small gaps found by the review (BUG-0212) | Pending | |
+
+### v0.31.2 — Speed review (`batch/v0.31.2`)
+
+| Item | State | Notes |
+|---|---|---|
+| Logs: a full window freezes the app and stops alerting (BUG-0213) | Pending | |
+| Editor: a busy language server holds the window (BUG-0214) | Pending | |
+| Redis: Pub/Sub and a scan go on after their tab closes (BUG-0215) | Pending | |
+| Redis: the key tree draws every row on every frame (BUG-0216) | Pending | |
+| Browser: the window may redraw without pause in the background (BUG-0217) | Pending | |
+| NoSQL: results are copied and formatted on every frame (BUG-0218) | Pending | |
+| Git and shared tree: every line and file is drawn (BUG-0219) | Pending | |
+| Editor: rename, long lines and debugger output (BUG-0220) | Pending | |
 
 ### v0.32.0 — Shell: compare environments (`batch/v0.32.0`)
 

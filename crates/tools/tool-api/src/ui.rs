@@ -2567,6 +2567,7 @@ fn auth_editor(a: &mut Auth, ui: &mut egui::Ui, s: &Services, theme: &Theme, id:
         }
         _ => {}
     });
+    ui.add_space(form::ROW_GAP);
     form::hint(
         ui,
         theme,

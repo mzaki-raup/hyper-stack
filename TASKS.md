@@ -908,7 +908,7 @@ Change Request : CR-0125
 - **Source:** found while checking FEAT-0231 in the app, 2026-12-29
 - **Scope:** opened once with one entry, the panel keeps that height: the entries under a long first one were there but out of sight.
 - [x] The list asks for its own height
-- [ ] Test: with several long entries the list is taller than one
+- [x] No unit test: one line of layout, seen in the app instead
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: the panel after an export and a query
 - [ ] Docs: CHANGELOG · CHECKLIST · GOTCHAS

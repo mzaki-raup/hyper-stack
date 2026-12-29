@@ -1,14 +1,14 @@
 //! One language server process: JSON-RPC 2.0 over stdio with
 //! `Content-Length` framing. A reader thread parses responses and server
-//! messages; writes go straight to the child's stdin under a lock. The
-//! client is `Send + Sync` and cheap to share.
+//! messages, and a writer thread sends ours, so that a server that does
+//! not read never holds the caller (BUG-0214). The client is `Send + Sync` and cheap to share.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -153,16 +153,81 @@ impl Capabilities {
     }
 }
 
+/// One message on its way to the server.
+struct Message {
+    body: Vec<u8>,
+    /// The document this is the whole new text of.
+    text_of: Option<String>,
+}
+
+impl From<Vec<u8>> for Message {
+    fn from(body: Vec<u8>) -> Self {
+        Self {
+            body,
+            text_of: None,
+        }
+    }
+}
+
+/// Add `m` to what waits. A document's new text takes the place of an older
+/// one that has not gone out, so a slow server costs one text a document.
+fn enqueue(waiting: &mut VecDeque<Message>, m: Message) {
+    if m.text_of.is_some() {
+        waiting.retain(|w| w.text_of != m.text_of);
+    }
+    waiting.push_back(m);
+}
+
+/// What the writer thread has still to send.
+#[derive(Default)]
+struct Outbox {
+    /// The messages, and whether the server is gone.
+    waiting: Mutex<(VecDeque<Message>, bool)>,
+    changed: Condvar,
+}
+
+impl Outbox {
+    fn put(&self, m: Message) {
+        let mut w = self.waiting.lock().unwrap();
+        if !w.1 {
+            enqueue(&mut w.0, m);
+            self.changed.notify_one();
+        }
+    }
+
+    /// End the writer thread, which lets go of the server's input.
+    fn close(&self) {
+        let mut w = self.waiting.lock().unwrap();
+        w.0.clear();
+        w.1 = true;
+        self.changed.notify_one();
+    }
+
+    /// The next message, waited for; `None` once closed.
+    fn next(&self) -> Option<Message> {
+        let mut w = self.waiting.lock().unwrap();
+        loop {
+            if w.1 {
+                return None;
+            }
+            match w.0.pop_front() {
+                Some(m) => return Some(m),
+                None => w = self.changed.wait(w).unwrap(),
+            }
+        }
+    }
+}
+
 struct Inner {
     name: String,
     child: Mutex<Option<Child>>,
-    writer: Mutex<Option<Box<dyn Write + Send>>>,
+    out: Arc<Outbox>,
     next_id: AtomicI64,
     pending: Mutex<HashMap<i64, (String, Callback)>>,
     state: Mutex<State>,
     caps: Mutex<Capabilities>,
     /// Messages written before `initialize` was answered.
-    queue: Mutex<Vec<Vec<u8>>>,
+    queue: Mutex<VecDeque<Message>>,
     /// The last lines the server wrote to stderr, for the exit report.
     stderr_tail: Mutex<Vec<String>>,
     events: mpsc::Sender<Event>,
@@ -247,15 +312,23 @@ impl Client {
         events: mpsc::Sender<Event>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
+        let out = Arc::new(Outbox::default());
+        {
+            let (out, name) = (out.clone(), name.to_string());
+            std::thread::Builder::new()
+                .name(format!("lsp-{name}-write"))
+                .spawn(move || writer_loop(&out, writer, &name))
+                .expect("spawn writer thread");
+        }
         let inner = Arc::new(Inner {
             name: name.to_string(),
             child: Mutex::new(child),
-            writer: Mutex::new(Some(Box::new(writer))),
+            out,
             next_id: AtomicI64::new(1),
             pending: Mutex::new(HashMap::new()),
             state: Mutex::new(State::Starting),
             caps: Mutex::new(Capabilities::default()),
-            queue: Mutex::new(Vec::new()),
+            queue: Mutex::new(VecDeque::new()),
             stderr_tail: Mutex::new(Vec::new()),
             events,
             wake,
@@ -362,10 +435,10 @@ impl Client {
                             })
                             .unwrap_or_default();
                         *inner.state.lock().unwrap() = State::Ready;
-                        write_message(&inner, &notification("initialized", json!({})));
-                        let queued: Vec<Vec<u8>> = std::mem::take(&mut inner.queue.lock().unwrap());
+                        inner.out.put(notification("initialized", json!({})).into());
+                        let queued = std::mem::take(&mut *inner.queue.lock().unwrap());
                         for m in queued {
-                            write_message(&inner, &m);
+                            inner.out.put(m);
                         }
                         emit(&inner, Event::Ready { name, version });
                     }
@@ -382,7 +455,7 @@ impl Client {
                 }),
             ),
         );
-        write_message(&self.inner, &request(id, "initialize", params));
+        self.inner.out.put(request(id, "initialize", params).into());
     }
 
     /// Send a request; `cb` runs on the reader thread with the result.
@@ -403,22 +476,21 @@ impl Client {
             .insert(id, (method.to_string(), cb));
         let msg = request(id, method, params);
         if state == State::Starting {
-            self.inner.queue.lock().unwrap().push(msg);
+            enqueue(&mut self.inner.queue.lock().unwrap(), msg.into());
         } else {
-            write_message(&self.inner, &msg);
+            self.inner.out.put(msg.into());
         }
     }
 
     pub fn notify(&self, method: &str, params: Value) {
+        self.tell(notification(method, params).into());
+    }
+
+    fn tell(&self, m: Message) {
         match self.state() {
             State::Dead | State::Stopping => {}
-            State::Starting => self
-                .inner
-                .queue
-                .lock()
-                .unwrap()
-                .push(notification(method, params)),
-            State::Ready => write_message(&self.inner, &notification(method, params)),
+            State::Starting => enqueue(&mut self.inner.queue.lock().unwrap(), m),
+            State::Ready => self.inner.out.put(m),
         }
     }
 
@@ -433,10 +505,13 @@ impl Client {
 
     /// Full-text sync: the whole document after every (debounced) change.
     pub fn did_change_full(&self, uri: &str, version: i64, text: &str) {
-        self.notify(
-            "textDocument/didChange",
-            json!({"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": text}]}),
-        );
+        self.tell(Message {
+            body: notification(
+                "textDocument/didChange",
+                json!({"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": text}]}),
+            ),
+            text_of: Some(uri.to_string()),
+        });
     }
 
     pub fn did_save(&self, uri: &str, text: Option<&str>) {
@@ -559,17 +634,19 @@ impl Client {
             (
                 "shutdown".into(),
                 Box::new(move |_| {
-                    write_message(&inner, &notification("exit", Value::Null));
+                    inner.out.put(notification("exit", Value::Null).into());
                 }),
             ),
         );
         let was_ready = self.state() == State::Ready;
         *self.inner.state.lock().unwrap() = State::Stopping;
         if was_ready {
-            write_message(&self.inner, &request(id, "shutdown", Value::Null));
+            self.inner
+                .out
+                .put(request(id, "shutdown", Value::Null).into());
         } else {
             // Never initialised: nothing to wait for.
-            write_message(&self.inner, &notification("exit", Value::Null));
+            self.inner.out.put(notification("exit", Value::Null).into());
         }
         let inner = self.inner.clone();
         std::thread::spawn(move || {
@@ -590,6 +667,7 @@ impl Client {
 
 impl Drop for Inner {
     fn drop(&mut self) {
+        self.out.close();
         if let Some(c) = self.child.get_mut().unwrap().as_mut() {
             let _ = c.kill();
             let _ = c.wait();
@@ -621,17 +699,17 @@ fn error_response(id: &Value, code: i64, message: &str) -> Vec<u8> {
     .unwrap_or_default()
 }
 
-fn write_message(inner: &Inner, body: &[u8]) {
-    let mut guard = inner.writer.lock().unwrap();
-    let Some(w) = guard.as_mut() else { return };
-    let header = format!("Content-Length: {}\r\n\r\n", body.len());
-    let ok = w
-        .write_all(header.as_bytes())
-        .and_then(|_| w.write_all(body))
-        .and_then(|_| w.flush());
-    if let Err(e) = ok {
-        tracing::warn!(server = %inner.name, "write failed: {e}");
-        *guard = None;
+fn writer_loop(out: &Outbox, mut w: impl Write, name: &str) {
+    while let Some(m) = out.next() {
+        let header = format!("Content-Length: {}\r\n\r\n", m.body.len());
+        let ok = w
+            .write_all(header.as_bytes())
+            .and_then(|_| w.write_all(&m.body))
+            .and_then(|_| w.flush());
+        if let Err(e) = ok {
+            tracing::warn!(server = %name, "write failed: {e}");
+            out.close();
+        }
     }
 }
 
@@ -655,7 +733,7 @@ fn reader_loop(inner: Arc<Inner>, reader: impl Read) {
     // The stream closed: fail what is still pending and report.
     let was_stopping = matches!(*inner.state.lock().unwrap(), State::Stopping);
     *inner.state.lock().unwrap() = State::Dead;
-    *inner.writer.lock().unwrap() = None;
+    inner.out.close();
     let pending: Vec<(i64, (String, Callback))> = inner.pending.lock().unwrap().drain().collect();
     for (_, (_, cb)) in pending {
         cb(Err(RpcError {
@@ -791,7 +869,7 @@ fn server_request(inner: &Arc<Inner>, id: &Value, method: &str, params: Value) {
         "window/showDocument" => response(id, json!({"success": false})),
         _ => error_response(id, -32601, "method not found"),
     };
-    write_message(inner, &reply);
+    inner.out.put(reply.into());
 }
 
 fn server_notification(inner: &Arc<Inner>, method: &str, params: Value) {
@@ -982,6 +1060,63 @@ mod tests {
             json!({"command": "vscode.java.startDebugSession", "arguments": []})
         );
         client.shutdown();
+    }
+
+    /// BUG-0214: a server that takes nothing in does not hold the caller,
+    /// and only the newest text of a document waits for it.
+    #[test]
+    fn a_server_that_never_reads_does_not_hold_the_caller() {
+        /// A pipe that is full.
+        struct Stuck(std::sync::mpsc::Receiver<()>);
+        impl Write for Stuck {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                let _ = self.0.recv();
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (client_reads, mut server_writes) = std::io::pipe().unwrap();
+        let (free, stuck) = channel();
+        let (tx, rx) = channel();
+        let client = Client::from_streams(
+            "stuck",
+            client_reads,
+            Stuck(stuck),
+            None,
+            Path::new("."),
+            None,
+            tx,
+            Arc::new(|| {}),
+        );
+        let text = "x".repeat(200_000);
+        // While it starts, and once it is ready.
+        for v in 0..50 {
+            client.did_change_full("file:///a.rs", v, &text);
+        }
+        assert_eq!(client.inner.queue.lock().unwrap().len(), 1);
+        let reply = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
+        write!(
+            server_writes,
+            "Content-Length: {}\r\n\r\n{reply}",
+            reply.len()
+        )
+        .unwrap();
+        rx.recv_timeout(Duration::from_secs(5)).expect("ready");
+        let started = std::time::Instant::now();
+        for v in 50..100 {
+            client.did_change_full("file:///a.rs", v, &text);
+            client.did_change_full("file:///b.rs", v, "b");
+            client.did_save("file:///a.rs", None);
+        }
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let waiting = client.inner.out.waiting.lock().unwrap();
+        let texts: Vec<&Message> = waiting.0.iter().filter(|m| m.text_of.is_some()).collect();
+        assert_eq!(texts.len(), 2, "one text for each document");
+        assert!(String::from_utf8_lossy(&texts[0].body).contains(r#""version":99"#));
+        drop(waiting);
+        drop(free);
     }
 
     #[test]

@@ -1561,3 +1561,16 @@ happened, and three cases took text no cursor asked for:
 The ranges are joined in one walk of the cursors and the cursors placed
 in one walk of the ranges, so the cost still grows with the number of
 cursors, as BUG-0132 left it.
+
+## Addendum (2026-12-29): what may not hold the window (BUG-0214, BUG-0220)
+
+- Each language server has one thread that writes to it. A document's text
+  waits there, and a newer one takes its place: a server that does not read
+  holds nothing but itself.
+- A rename's edits to files that are not open are written off the UI thread,
+  one rename after the other; a file that could not be written is named in a
+  toast.
+- The length of the longest line is kept through an edit, and counted again
+  only when the longest line itself got shorter.
+- What a debugged program prints is taken into the console, and cut to its
+  limit, also while another tab is in front.

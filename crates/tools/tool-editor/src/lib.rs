@@ -1224,6 +1224,10 @@ pub struct EditorTool {
     after_save_as: Option<(PathBuf, UnsavedFor)>,
     /// The file dialog asked for and what it was for (BUG-0098).
     file_ask: hs_core::file_dialog::FileAsk<EditorAsk>,
+    /// A rename's edits to files that are not open, to be written off the
+    /// UI thread, and the write that is running (BUG-0220).
+    closed_edits: Vec<ClosedEdits>,
+    writing_edits: Option<hs_core::runtime::Offload<Vec<String>>>,
     id: egui::Id,
     tab_id: u64,
     /// Whether this activity draws the Material file icons, refreshed at
@@ -1299,6 +1303,8 @@ impl EditorTool {
             saving_for: None,
             after_save_as: None,
             file_ask: Default::default(),
+            closed_edits: Vec::new(),
+            writing_edits: None,
             show_column: !state.column_hidden,
             tw: toolwindows::ToolWindows::new(
                 toolwindows::Side::from_id(&state.side),
@@ -2319,6 +2325,22 @@ impl EditorTool {
 
     /// What a native file dialog answered, with what it was asked for
     /// (BUG-0098): taken at the start of a frame.
+    /// Write what a rename changed in files that are not open, one rename
+    /// after the other, and say what could not be written.
+    fn poll_closed_edits(&mut self, cx: &mut ToolContext) {
+        if let Some(failed) = self.writing_edits.as_ref().and_then(|w| w.take()) {
+            self.writing_edits = None;
+            for e in failed {
+                cx.toast(ToastLevel::Error, e);
+            }
+        }
+        if self.writing_edits.is_none() && !self.closed_edits.is_empty() {
+            let edits = std::mem::take(&mut self.closed_edits);
+            let write = move || edits.iter().filter_map(|e| e.write().err()).collect();
+            self.writing_edits = Some(cx.services.runtime.offload(write));
+        }
+    }
+
     fn take_file_answer(&mut self, cx: &mut ToolContext) {
         match hs_core::download::saved(("editor-download", self.id)) {
             Some(Ok(to)) => cx.toast(
@@ -4061,6 +4083,13 @@ impl Tool for EditorTool {
 
     /// Project name, what language it is and which toolchain is
     /// installed for it.
+    /// What a program being debugged prints is taken as it comes, into the
+    /// console's own limit, rather than kept until the tab is in front
+    /// (BUG-0220).
+    fn background(&mut self, cx: &mut ToolContext) {
+        self.debug.poll(cx.services);
+    }
+
     fn header(&self) -> Option<hs_core::tool::ToolHeader> {
         if self.is_home {
             return None;
@@ -4508,6 +4537,7 @@ impl Tool for EditorTool {
         self.lsp.poll(s);
         self.lsp_sync_docs();
         self.lsp_apply_actions(cx);
+        self.poll_closed_edits(cx);
         self.debug.poll(s);
         self.debug_apply_actions(cx);
         self.sync_project(s);
@@ -4747,6 +4777,7 @@ impl Tool for EditorTool {
             &r,
         );
         self.lsp_apply_actions(cx);
+        self.poll_closed_edits(cx);
         if r.save_requested {
             self.save_by_hand(cx);
         }
@@ -5441,6 +5472,26 @@ fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// A language server's edits to one file that is not open.
+struct ClosedEdits {
+    path: PathBuf,
+    edits: Vec<hs_lsp::types::TextEdit>,
+    enc: hs_lsp::text::Encoding,
+}
+
+impl ClosedEdits {
+    fn write(&self) -> Result<(), String> {
+        let failed = |e: String| format!("{}: {e}", self.path.display());
+        let old = std::fs::read_to_string(&self.path).map_err(|e| failed(e.to_string()))?;
+        let new = hs_lsp::text::apply_edits(&old, &self.edits, self.enc);
+        if new == old {
+            return Ok(());
+        }
+        hs_core::storage::write_atomic(&self.path, new.as_bytes())
+            .map_err(|e| failed(e.to_string()))
+    }
+}
+
 fn normalize_path(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
@@ -5781,18 +5832,7 @@ impl EditorTool {
                             hs_lsp::text::edits_to_chars(&lsp::BufLines(&d.buf), &edits, enc);
                         d.view.apply_edits(&mut d.buf, &mut d.cursors, &chars, None);
                     } else {
-                        match std::fs::read_to_string(&path) {
-                            Ok(old) => {
-                                let new = hs_lsp::text::apply_edits(&old, &edits, enc);
-                                if new != old
-                                    && let Err(e) =
-                                        hs_core::storage::write_atomic(&path, new.as_bytes())
-                                {
-                                    cx.toast(ToastLevel::Error, e.to_string());
-                                }
-                            }
-                            Err(e) => cx.toast(ToastLevel::Error, e.to_string()),
-                        }
+                        self.closed_edits.push(ClosedEdits { path, edits, enc });
                     }
                 }
                 lsp::LspAction::Formatted { path, enc, result } => {
@@ -5937,6 +5977,31 @@ fn bottom_panel_max(ui: &egui::Ui) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0220: a rename's edits to a file that is not open are written,
+    /// and one that cannot be is named.
+    #[test]
+    fn a_renames_edits_to_a_closed_file_are_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.rs");
+        std::fs::write(&path, "let old = 1;\n").unwrap();
+        let at = |c| hs_lsp::types::Position::new(0, c);
+        let mut edits = ClosedEdits {
+            path: path.clone(),
+            edits: vec![hs_lsp::types::TextEdit {
+                range: hs_lsp::types::Range {
+                    start: at(4),
+                    end: at(7),
+                },
+                new_text: "new".into(),
+            }],
+            enc: Default::default(),
+        };
+        assert_eq!(edits.write(), Ok(()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "let new = 1;\n");
+        edits.path = dir.path().join("gone.rs");
+        assert!(edits.write().unwrap_err().contains("gone.rs"));
+    }
 
     /// Expand All reads every folder, a parent before its children, leaves
     /// what a build writes closed, and stops at the cap (FEAT-0190).

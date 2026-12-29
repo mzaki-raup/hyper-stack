@@ -273,7 +273,9 @@ impl Buffer {
         self.rope.slice(start..end).to_string()
     }
 
-    /// Longest line in chars (cached; recomputed after edits, bounded for huge files).
+    /// Longest line in chars, bounded for huge files. Kept through edits,
+    /// and counted again only once the longest line itself got shorter
+    /// (BUG-0220).
     pub fn max_line_chars(&mut self) -> usize {
         if let Some(m) = self.max_line_chars {
             return m;
@@ -310,7 +312,6 @@ impl Buffer {
         self.folds.refresh(&self.rope);
         self.version += 1;
         self.redo.clear();
-        self.max_line_chars = None;
         let now = Instant::now();
         let merge = matches!(kind, EditKind::Typing | EditKind::Deleting)
             && self.undo.last().is_some_and(|g| {
@@ -369,26 +370,41 @@ impl Buffer {
         let pos = e.pos.min(self.rope.len_chars());
         self.folds.edit(pos, e.removed.chars().count(), &e.inserted);
         self.follow(pos, &e.removed, &e.inserted);
-        if !e.removed.is_empty() {
-            let end = (pos + e.removed.chars().count()).min(self.rope.len_chars());
+        self.splice(pos, &e.removed, &e.inserted);
+    }
+
+    /// Put `new` where `old` stands, and keep the longest line's length.
+    fn splice(&mut self, pos: usize, old: &str, new: &str) {
+        let end = (pos + old.chars().count()).min(self.rope.len_chars());
+        let before = self.longest_in(pos, end);
+        if end > pos {
             self.rope.remove(pos..end);
         }
-        if !e.inserted.is_empty() {
-            self.rope.insert(pos, &e.inserted);
+        if !new.is_empty() {
+            self.rope.insert(pos, new);
         }
+        let after = self.longest_in(pos, pos + new.chars().count());
+        self.max_line_chars = self
+            .max_line_chars
+            .filter(|m| after >= *m || before < *m)
+            .map(|m| m.max(after));
+    }
+
+    /// The longest of the lines that hold the characters `from..=to`.
+    fn longest_in(&self, from: usize, to: usize) -> usize {
+        let last = self.rope.len_chars();
+        let line = |at: usize| self.rope.char_to_line(at.min(last));
+        (line(from)..=line(to))
+            .map(|l| self.line_len(l))
+            .max()
+            .unwrap_or(0)
     }
 
     fn revert_raw(&mut self, e: &Edit) {
         let pos = e.pos.min(self.rope.len_chars());
         self.folds.edit(pos, e.inserted.chars().count(), &e.removed);
         self.follow(pos, &e.inserted, &e.removed);
-        if !e.inserted.is_empty() {
-            let end = (pos + e.inserted.chars().count()).min(self.rope.len_chars());
-            self.rope.remove(pos..end);
-        }
-        if !e.removed.is_empty() {
-            self.rope.insert(pos, &e.removed);
-        }
+        self.splice(pos, &e.inserted, &e.removed);
     }
 
     /// Undo the last group; returns the cursors from before it.
@@ -400,7 +416,6 @@ impl Buffer {
         self.snippet = self.snippet.take().filter(|v| !v.is_gone());
         self.folds.refresh(&self.rope);
         self.version += 1;
-        self.max_line_chars = None;
         let cursors = g.cursors_before.clone();
         self.regions.clone_from(&g.regions_before);
         self.redo.push(g);
@@ -414,7 +429,6 @@ impl Buffer {
         }
         self.folds.refresh(&self.rope);
         self.version += 1;
-        self.max_line_chars = None;
         let cursors = g.cursors_after.clone();
         self.regions.clone_from(&g.regions_after);
         self.undo.push(g);
@@ -712,6 +726,39 @@ fn moved((start, end): (usize, usize), change: Change) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-0220: typing in a line that is not the longest does not count
+    /// every line again, and the length stays right through any edit.
+    #[test]
+    fn the_longest_line_is_kept_through_edits() {
+        let mut b = Buffer::from_bytes(b"ab\nabcdef\nabc\n");
+        assert_eq!(b.max_line_chars(), 6);
+        let mut change = |pos: usize, removed: &str, inserted: &str, counted: bool| {
+            let edit = Edit {
+                pos,
+                removed: removed.into(),
+                inserted: inserted.into(),
+            };
+            b.apply(vec![edit], EditKind::Other, vec![], vec![]);
+            assert_eq!(
+                b.max_line_chars.is_some(),
+                counted,
+                "{removed:?} {inserted:?}"
+            );
+            let real = b.text().lines().map(|l| l.chars().count()).max();
+            assert_eq!(Some(b.max_line_chars()), real);
+        };
+        change(1, "", "xy", true); // a short line
+        change(1, "", "123456", true); // now the longest
+        change(1, "123456", "", false); // and no more
+        change(0, "", "a\nlonger line\n", true);
+        change(5, "", "\n", false); // the longest cut in two
+        b.undo();
+        assert_eq!(b.max_line_chars(), 11);
+        b.redo();
+        let real = b.text().lines().map(|l| l.chars().count()).max();
+        assert_eq!(Some(b.max_line_chars()), real);
+    }
 
     #[test]
     fn crlf_is_detected_normalised_and_restored() {

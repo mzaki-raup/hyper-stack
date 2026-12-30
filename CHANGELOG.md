@@ -12,6 +12,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 ## Unreleased
 
 - Terminal: each command in PowerShell, bash and zsh is marked with its time and exit code; jump between commands and copy the output of one, and Notify When Done hears of a long one (FEAT-0248)
+- SSH: Run on Many Hosts runs one command on the saved hosts you tick, five at a time, and marks the hosts that answered differently (FEAT-0249)
+- Stopping a command that runs over SSH now ends it on the host too; until now it went on there (FEAT-0249)
 
 ## 0.198.1 — 2026-12-30
 

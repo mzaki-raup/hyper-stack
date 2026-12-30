@@ -326,16 +326,17 @@ Change Request : CR-0125
 
 ### FEAT-0249 · SSH: one command on many hosts
 
-- **State:** Pending · **Spec:** docs/tools/ssh-sftp.md
+- **State:** Completed · **Spec:** docs/tools/ssh-sftp.md
 - **Branch:** batch/v0.37.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a command run on chosen hosts, its results in a table with exit code and output, and the odd ones out marked.
-- [ ] Spec first
-- [ ] A Job per host, a few at a time, with cancel; protected hosts need the same confirmation as a write
-- [ ] Test: grouping of equal outputs; a host that does not answer
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — three containers with SSH
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] A Job per host, a few at a time, with cancel; protected hosts need the same confirmation as a write
+- [x] Test: grouping of equal outputs; a host that does not answer
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — three containers with SSH
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: three containers with OpenSSH, one in a protected environment, and one address with nothing there: the question names the environment, the odd one out is marked, a host with an unknown key is refused and says so. The first Stop left `sleep` running on the hosts; fixed in `hs_ssh::exec` (TERM before the close) and seen gone with `ps`. Security: every command counts as a write, and the guard is asked again as each host's command is sent; a secret in `{{name}}` is refused; the audit record and the job name the program only; nothing is kept. Speed: five hosts at once, 1 MB a host, 20,000 characters drawn, the comparison made once per answer.
 
 ### FEAT-0250 · Logs: patterns
 

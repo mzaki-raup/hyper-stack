@@ -1368,3 +1368,6 @@ them are made up.
 `terminal-commands.png`, from the debug build of `batch/v0.37.0` on a scratch
 `--data-dir`, quantised with `magick -colors 256 -depth 8`; the prompt is a
 plain one set for the picture.
+
+`ssh-many-hosts.png`: three temporary containers with OpenSSH, one with an
+older `/etc/app-version`, and one address where nothing listens.

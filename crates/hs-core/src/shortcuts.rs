@@ -217,6 +217,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("terminal.previous_command", "Ctrl+Shift+Up"),
     ("terminal.next_command", "Ctrl+Shift+Down"),
     ("terminal.copy_output", "Ctrl+Shift+Y"),
+    ("ssh.many", "Ctrl+Alt+Shift+1"),
     ("env.switch", "Ctrl+Shift+E"),
     ("app.settings", "Ctrl+,"),
     ("app.audit", "Ctrl+Alt+Shift+A"),

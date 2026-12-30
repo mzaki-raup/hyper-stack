@@ -415,6 +415,8 @@ shell's tab and the keyboard goes straight to the shell.
 | **Protected environment** — the file pane is read-only until Allow Writes; a refused change names the environment | |
 | ![SSH tunnels](docs/screenshots/ssh-tunnels.png) | ![Monitor strip and broadcast](docs/screenshots/ssh-monitor.png) |
 | **Tunnels** — local port forwards (`ssh -L`); New Tunnel form in the sidebar; a Tunnels pane above the shell with forwards **kept on the host** that start on connect | **Monitor and Broadcast** — CPU, load, memory, disk, uptime and top processes read every five seconds over the exec channel; Broadcast sends what is typed to every other open shell of the host |
+| ![One command on many hosts](docs/screenshots/ssh-many-hosts.png) | |
+| **Run on Many Hosts** (Ctrl+Alt+Shift+1) — one command on the saved hosts you tick, five at a time: a row per host with exit code, time and output, and the ones that answer differently from most marked. A protected environment asks first, a read-only host cannot be ticked, and Stop ends the command on the hosts | |
 | | |
 | **Clipboard** — Copy puts a remote entry (a folder with everything in it) on the system clipboard; paste uploads what the clipboard holds (Windows) | |
 

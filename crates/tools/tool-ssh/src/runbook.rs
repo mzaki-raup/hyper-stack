@@ -26,19 +26,7 @@ impl Runner for Shell {
         on: Option<&ConnectionProfile>,
     ) -> Result<Ready, String> {
         let c = on.ok_or_else(|| s.t("runbook-names-none"))?;
-        let line = s
-            .environments
-            .read()
-            .substitute(&step.code, c.environment.as_deref(), &[])
-            .map_err(|m| {
-                s.i18n
-                    .t_args("runbook-missing-vars", &[("names", &m.join(", "))])
-            })?;
-        // A command line is seen by every user of the host and kept in
-        // its logs: no secret goes on one.
-        if line.contains("secret:") {
-            return Err(s.t("runbook-secret-in-command"));
-        }
+        let line = line_for(s, &step.code, c)?;
         let audit = s.audit_scope("ssh", &c.id);
         let program = program(&line);
         if let Some(why) = refusal(s, on) {
@@ -84,9 +72,27 @@ impl Runner for Shell {
     }
 }
 
+/// `code` with its variables filled in for `c`.
+pub(crate) fn line_for(s: &Services, code: &str, c: &ConnectionProfile) -> Result<String, String> {
+    let line = s
+        .environments
+        .read()
+        .substitute(code, c.environment.as_deref(), &[])
+        .map_err(|m| {
+            s.i18n
+                .t_args("runbook-missing-vars", &[("names", &m.join(", "))])
+        })?;
+    // A command line is seen by every user of the host and kept in its
+    // logs: no secret goes on one.
+    if line.contains("secret:") {
+        return Err(s.t("runbook-secret-in-command"));
+    }
+    Ok(line)
+}
+
 /// What the audit log says ran: the program, never its arguments, which
 /// may hold a password.
-fn program(line: &str) -> String {
+pub(crate) fn program(line: &str) -> String {
     let words = line.split_whitespace();
     // `PGPASSWORD=… psql`: an assignment before the program is a value.
     let mut words = words.filter(|w| !w.contains('='));

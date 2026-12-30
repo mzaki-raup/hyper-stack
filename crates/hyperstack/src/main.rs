@@ -35,6 +35,8 @@ mod launcher;
 mod logs_tests;
 mod mail_view;
 #[cfg(test)]
+mod many_tests;
+#[cfg(test)]
 mod nosql_tests;
 #[cfg(test)]
 mod runbook_tests;

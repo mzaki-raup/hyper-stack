@@ -708,6 +708,8 @@ Known mistakes and their fixes. Read the section for your area before starting w
   is due (the mail view that never ended, FEAT-0241).
 
 ## Tool-Specific: SFTP and Connection Forms
+
+- **Closing an SSH exec channel does not end its command** (FEAT-0249, 2026-12-30). `sleep`, `tail -F` and anything else that writes nothing went on on the host after Stop, and the row said "Stopped". `ExecStream` sends TERM before it closes. The test server ended its `sleep` on a close, which sshd does not, so the test passed while the app was wrong: a stand-in must be no kinder than the real one.
 - **"Follow Shell Folder" cannot depend on the remote prompt.** The
   xterm title (`user@host: dir`) is set by a configured bash/zsh prompt
   and by nothing else - a bare `sh`, a root prompt or a minimal

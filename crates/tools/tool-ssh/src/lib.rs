@@ -5,6 +5,7 @@
 //! shell. Hosts come from `kind = "ssh"` connection profiles.
 
 mod broadcast;
+mod many;
 mod monitor;
 mod perms;
 pub mod runbook;
@@ -262,6 +263,8 @@ pub struct SshTool {
     monitor_table: TableState,
     /// Saved forwards are started on the Idle → Connected edge only.
     was_connected: bool,
+    /// One command on many hosts (FEAT-0249).
+    many: many::Many,
     /// A kept forward's Delete waiting for its confirmation (CR-0067).
     confirm_forward: Option<usize>,
 }
@@ -344,14 +347,14 @@ impl SshTool {
                     picture: hs_ui::dashboard::picture(material, "tabs"),
                 },
             ],
-            &[format!(
-                "{} {}",
-                hs_ui::icons::ph::PLUS,
-                s.t("ssh-add-host")
-            )],
+            &[
+                format!("{} {}", ph::PLUS, s.t("ssh-add-host")),
+                format!("{} {}", ph::TREE_STRUCTURE, s.t("ssh-many")),
+            ],
             &hosts,
         );
         match pick {
+            Some(hs_ui::dashboard::Pick::Action(1)) => self.many.open = true,
             Some(hs_ui::dashboard::Pick::Action(_)) => {
                 cx.actions.push(hs_core::tool::Action::RunCommand {
                     id: "settings:connection:new:ssh".into(),
@@ -427,6 +430,7 @@ impl SshTool {
             monitor_error: None,
             monitor_table: TableState::default(),
             was_connected: false,
+            many: Default::default(),
             confirm_forward: None,
         };
         // What the profile already learned, so a restored tab wears the
@@ -3156,6 +3160,12 @@ impl Tool for SshTool {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ToolContext) {
         self.follow_environment(cx.services);
         self.take_file_answer(cx.services);
+        if self.many.open {
+            let s = cx.services;
+            let theme = Theme::from_settings(&s.settings.read().appearance);
+            self.many.ui(ui, s, &theme);
+            return;
+        }
         if cx.is_home {
             self.dashboard(ui, cx);
             return;
@@ -3535,6 +3545,10 @@ impl Tool for SshTool {
             c("ssh.clipboard.copy", "SSH: Copy to Clipboard"),
             c("ssh.clipboard.paste", "SSH: Paste From Clipboard"),
             c("ssh.allow_writes", "SSH: Allow Writes"),
+            CommandDescriptor {
+                shortcut_action: Some("ssh.many".into()),
+                ..c("ssh.many", "SSH: Run on Many Hosts")
+            },
         ]
     }
 
@@ -3542,6 +3556,7 @@ impl Tool for SshTool {
         self.follow_environment(cx.services);
         match id {
             "ssh.allow_writes" => self.ask_allow_writes(cx.services),
+            "ssh.many" => self.many.open = !self.many.open,
             "ssh.broadcast" => self.broadcast = !self.broadcast,
             "ssh.monitor" => self.monitor_open = !self.monitor_open,
             "ssh.tunnels" => self.tunnels_open = !self.tunnels_open,

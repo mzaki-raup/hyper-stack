@@ -693,6 +693,7 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Ctrl+Alt+Shift+T | compare two environments, on Home |
 | Ctrl+Alt+Shift+I | the incident timeline, on Home |
 | Ctrl+Alt+Shift+Enter | run a note's next step (Scratchpad) |
+| Ctrl+Alt+Shift+1 | run one command on many hosts (SSH) |
 | F1 | shortcuts page |
 | Ctrl+S | save (editor, request, query) |
 | Ctrl+Enter / F5 | run (query, request) |

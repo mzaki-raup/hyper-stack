@@ -798,6 +798,8 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Tool-Specific: Automation (tool-automation)
 
+- **Forgejo's compare lists the newest commit first, GitHub's the oldest** (FEAT-0252, 2026-12-30), in the same JSON shape. A driver that shares the other's parser still needs an answer from its own server.
+- **An id is not always a word of its own** (FEAT-0252, 2026-12-30). Jenkins runs a step as `/tmp/jenkins120007993.sh`, digits glued to a name, so a compare that leaves out whole words stopped at the first step of every job. Only a real server's log showed it: put a line of each into the test.
 - **Jenkins does not answer a trigger with a build.** `build` / `buildWithParameters` return a queue item in `Location`; the build exists only after the quiet period (5 s by default). Read the runs again rather than expecting a number.
 - **Jenkins hides console notes in the plain-text log** (`ESC[8mha:<base64>ESC[0m`, serialised hyperlinks). `logText/progressiveText` includes them; strip them before showing the text, never before computing offsets.
 - **Jenkins tree queries contain `[`, `]`, `{`, `}`.** reqwest sends them fine; curl needs `-g` (`--globoff`), or it fails with exit code 3.

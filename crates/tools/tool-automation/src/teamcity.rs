@@ -6,8 +6,8 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::driver::{
-    Caps, Driver, Job, Listing, LogChunk, MAX_JOBS, MAX_RUNS, Param, ParamKind, QueueItem, Result,
-    Run, RunForm, RunState, ServerInfo, slice_from,
+    Caps, Commit, Driver, Job, Listing, LogChunk, MAX_JOBS, MAX_RUNS, Made, Param, ParamKind,
+    QueueItem, Result, Run, RunForm, RunState, ServerInfo, slice_from,
 };
 use crate::profile::ConnectConfig;
 use hs_core::service_auth::Auth;
@@ -276,6 +276,73 @@ impl Driver for TeamCity {
             .send(self.http.request(Method::POST, &path).json(&body))
             .await?;
         Ok(format!("cancelled {} {}", job.name, run.number))
+    }
+
+    async fn good_runs(&mut self, job: &Job, _run: &Run) -> Result<Vec<Run>> {
+        let v = self
+            .http
+            .get_json(&format!(
+                "/app/rest/builds?locator=buildType:(id:{}),status:SUCCESS,state:finished,count:{MAX_RUNS}&fields=build({BUILD_FIELDS})",
+                seg(&job.id)
+            ))
+            .await?;
+        let list = v.get("build").and_then(Value::as_array);
+        Ok(list.into_iter().flatten().map(run).collect())
+    }
+
+    async fn made(&mut self, _job: &Job, run: &Run) -> Result<Made> {
+        let v = self
+            .http
+            .get_json(&format!(
+                "/app/rest/builds/id:{}?fields=properties(property(name,value)),revisions(revision(version))",
+                seg(&run.id)
+            ))
+            .await?;
+        let list = |outer: &str, inner: &str| {
+            let l = v.get(outer).and_then(|p| p.get(inner));
+            l.and_then(Value::as_array).cloned().unwrap_or_default()
+        };
+        Ok(Made {
+            revision: list("revisions", "revision")
+                .first()
+                .map(|r| s(r, "version"))
+                .unwrap_or_default(),
+            params: Ok(list("properties", "property")
+                .iter()
+                .map(|p| (s(p, "name"), s(p, "value")))
+                .collect()),
+        })
+    }
+
+    async fn commits(
+        &mut self,
+        job: &Job,
+        good: (&Run, &str),
+        bad: (&Run, &str),
+    ) -> Result<Vec<Commit>> {
+        let v = self
+            .http
+            .get_json(&format!(
+                "/app/rest/builds?locator=buildType:(id:{}),sinceBuild:(id:{}),untilBuild:(id:{}),state:finished,defaultFilter:false,count:200&fields=build(id,changes(change(version,username,comment)))",
+                seg(&job.id),
+                seg(&good.0.id),
+                seg(&bad.0.id)
+            ))
+            .await?;
+        let builds = v.get("build").and_then(Value::as_array);
+        let mut out: Vec<Commit> = Vec::new();
+        for c in builds
+            .into_iter()
+            .flatten()
+            .filter_map(|b| b.get("changes")?.get("change")?.as_array())
+            .flatten()
+        {
+            let c = Commit::new(s(c, "version"), &s(c, "comment"), s(c, "username"));
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+        Ok(out)
     }
 
     async fn log(&mut self, _job: &Job, run: &Run, from: u64) -> Result<LogChunk> {

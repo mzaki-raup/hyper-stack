@@ -11,8 +11,8 @@ use reqwest::Method;
 use serde_json::Value;
 
 use crate::driver::{
-    Caps, Driver, Job, Listing, LogChunk, MAX_JOBS, MAX_RUNS, Param, ParamKind, QueueItem, Result,
-    Run, RunForm, RunState, ServerInfo,
+    Caps, Commit, Driver, Job, Listing, LogChunk, MAX_JOBS, MAX_RUNS, Made, Param, ParamKind,
+    QueueItem, Result, Run, RunForm, RunState, ServerInfo,
 };
 use crate::profile::ConnectConfig;
 use hs_core::service_auth::Auth;
@@ -158,6 +158,52 @@ pub fn strip_notes(text: &str) -> String {
         rest = &rest[i + j + END.len()..];
     }
     out.push_str(rest);
+    out
+}
+
+/// A build's parameters and commit from its `actions`. A password
+/// parameter has a name and no value.
+fn made(b: &Value) -> Made {
+    let actions = || {
+        let a = b.get("actions").and_then(Value::as_array);
+        a.into_iter().flatten()
+    };
+    let params = actions()
+        .filter_map(|a| a.get("parameters").and_then(Value::as_array))
+        .flatten()
+        .map(|p| (s(p, "name"), s(p, "value")))
+        .collect();
+    Made {
+        revision: actions()
+            .find_map(|a| a.get("lastBuiltRevision"))
+            .map(|r| s(r, "SHA1"))
+            .unwrap_or_default(),
+        params: Ok(params),
+    }
+}
+
+/// The commits of the builds after `good` up to `bad`, newest first. A
+/// freestyle build has one change set, a pipeline a list of them.
+fn changes(builds: &Value, good: u64, bad: u64) -> Vec<Commit> {
+    let mut out: Vec<Commit> = Vec::new();
+    for b in builds.as_array().into_iter().flatten() {
+        let n = b.get("number").and_then(Value::as_u64).unwrap_or(0);
+        if n <= good || n > bad {
+            continue;
+        }
+        let many = b.get("changeSets").and_then(Value::as_array);
+        let sets = many.into_iter().flatten().chain(b.get("changeSet"));
+        for i in sets
+            .filter_map(|c| c.get("items").and_then(Value::as_array))
+            .flatten()
+        {
+            let who = i.get("author").map(|a| s(a, "fullName"));
+            let c = Commit::new(s(i, "commitId"), &s(i, "msg"), who.unwrap_or_default());
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+    }
     out
 }
 
@@ -338,6 +384,53 @@ impl Driver for Jenkins {
         })
     }
 
+    async fn good_runs(&mut self, job: &Job, _run: &Run) -> Result<Vec<Run>> {
+        // The only good build Jenkins names by itself is the last one.
+        let v = self
+            .http
+            .get_json(&format!(
+                "{}/api/json?tree=lastSuccessfulBuild[{BUILD}]",
+                job_path(&job.id)
+            ))
+            .await?;
+        let last = v.get("lastSuccessfulBuild").filter(|b| !b.is_null());
+        Ok(last.map(run).into_iter().collect())
+    }
+
+    async fn made(&mut self, job: &Job, run: &Run) -> Result<Made> {
+        let v = self
+            .http
+            .get_json(&format!(
+                "{}/{}/api/json?tree=actions[parameters[name,value],lastBuiltRevision[SHA1]]",
+                job_path(&job.id),
+                run.id
+            ))
+            .await?;
+        Ok(made(&v))
+    }
+
+    async fn commits(
+        &mut self,
+        job: &Job,
+        good: (&Run, &str),
+        bad: (&Run, &str),
+    ) -> Result<Vec<Commit>> {
+        const ITEMS: &str = "items[commitId,msg,author[fullName]]";
+        let v = self
+            .http
+            .get_json(&format!(
+                "{}/api/json?tree=allBuilds[number,changeSet[{ITEMS}],changeSets[{ITEMS}]]{{0,200}}",
+                job_path(&job.id)
+            ))
+            .await?;
+        let number = |r: &Run| r.id.parse().unwrap_or(0);
+        Ok(changes(
+            v.get("allBuilds").unwrap_or(&Value::Null),
+            number(good.0),
+            number(bad.0),
+        ))
+    }
+
     async fn queue(&mut self) -> Result<Vec<QueueItem>> {
         let v = self
             .http
@@ -417,5 +510,40 @@ mod tests {
     #[test]
     fn the_tree_query_follows_folders_to_its_depth() {
         assert_eq!(tree(2).matches("jobs[").count(), 2);
+    }
+
+    #[test]
+    fn the_commits_between_two_builds_come_from_every_build_after_the_good_one() {
+        let builds = json!([
+            {"number": 9, "changeSets": [{"items": [{"commitId": "d9", "msg": "later"}]}]},
+            {"number": 8, "changeSets": [
+                {"items": [{"commitId": "c8", "msg": "second\nbody", "author": {"fullName": "dev"}}]},
+                {"items": [{"commitId": "c8", "msg": "second\nbody", "author": {"fullName": "dev"}}]},
+            ]},
+            {"number": 7, "changeSet": {"items": [{"commitId": "b7", "msg": "first"}]}},
+            {"number": 6, "changeSet": {"items": [{"commitId": "a6", "msg": "in the good one"}]}},
+        ]);
+        let got = changes(&builds, 6, 8);
+        assert_eq!(
+            got.iter()
+                .map(|c| (c.id.as_str(), c.title.as_str()))
+                .collect::<Vec<_>>(),
+            [("c8", "second"), ("b7", "first")]
+        );
+    }
+
+    #[test]
+    fn a_build_says_its_parameters_and_commit_and_a_password_has_no_value() {
+        let m = made(&json!({"actions": [
+            {},
+            {"parameters": [{"name": "TARGET", "value": "staging"}, {"name": "DRY", "value": true}, {"name": "KEY"}]},
+            {"lastBuiltRevision": {"SHA1": "abc"}},
+        ]}));
+        assert_eq!(m.revision, "abc");
+        let p = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(
+            m.params,
+            Ok(vec![p("TARGET", "staging"), p("DRY", "true"), p("KEY", "")])
+        );
     }
 }

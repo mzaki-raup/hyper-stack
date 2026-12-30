@@ -7,7 +7,7 @@ use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use crate::driver::{
-    Caps, Driver, Job, Listing, LogChunk, MAX_JOBS, MAX_RUNS, Param, ParamKind, Result, Run,
+    Caps, Driver, Job, Listing, LogChunk, MAX_JOBS, MAX_RUNS, Made, Param, ParamKind, Result, Run,
     RunForm, RunState, ServerInfo, iso_ms, slice_from,
 };
 use crate::profile::ConnectConfig;
@@ -53,6 +53,18 @@ fn run(j: &Value, web: &str) -> Run {
         url: format!("{web}/#/jobs/playbook/{id}/output"),
         id,
     }
+}
+
+/// The variables a job ran with: a JSON object in a string.
+fn ran_with(text: &str) -> Vec<(String, String)> {
+    let Ok(Value::Object(m)) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let shown = |v: Value| match v {
+        Value::String(s) => s,
+        other => other.to_string(),
+    };
+    m.into_iter().map(|(k, v)| (k, shown(v))).collect()
 }
 
 /// A survey question as a form field.
@@ -263,6 +275,29 @@ impl Driver for Awx {
             )
             .await?;
         Ok(format!("cancelling {} {}", job.name, run.number))
+    }
+
+    async fn good_runs(&mut self, job: &Job, run: &Run) -> Result<Vec<Run>> {
+        let v = self
+            .http
+            .get_json(&format!(
+                "/job_templates/{}/jobs/?status=successful&id__lt={}&order_by=-id&page_size=1",
+                job.id, run.id
+            ))
+            .await?;
+        let list = v.get("results").and_then(Value::as_array);
+        let list = list.into_iter().flatten();
+        Ok(list.map(|j| self::run(j, &self.web)).collect())
+    }
+
+    async fn made(&mut self, _job: &Job, run: &Run) -> Result<Made> {
+        let v = self.http.get_json(&format!("/jobs/{}/", run.id)).await?;
+        let mut params = ran_with(&s(&v, "extra_vars"));
+        params.push(("limit".into(), s(&v, "limit")));
+        Ok(Made {
+            revision: s(&v, "scm_revision"),
+            params: Ok(params),
+        })
     }
 
     async fn log(&mut self, _job: &Job, run: &Run, from: u64) -> Result<LogChunk> {

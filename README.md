@@ -600,6 +600,8 @@ One tab per build server or automation controller: **Jenkins**, **TeamCity**, **
 | **Dashboard** - saved servers with their products' marks, and totals from the servers open in tabs | **Runs and the log** - a job's runs with state, ref, duration and who, and the selected run's log followed while it runs |
 | ![Cancel a run](docs/screenshots/automation-cancel.png) | ![Settings → Automation](docs/screenshots/automation-settings.png) |
 | **Guards** - Cancel asks first; a protected environment's tab is read-only and the driver refuses Run and Cancel too, until the toolbar's unlock is confirmed: it asks first, naming the environment | **Settings → Automation** - a button per kind, and the credential the server takes (a Jenkins user and API token here), kept in the vault |
+| ![A failed run beside the last good one](docs/screenshots/automation-compare.png) | |
+| **Compare with Last Good Run** (Ctrl+Alt+Shift+4) - a failed run beside the last one that passed: the first line of its log that the good one does not have, times and ids left out, the parameters that differ and the commits between them; what a server does not give is said | |
 
 - **Jobs** - Jenkins jobs (folders flattened), TeamCity build configurations, workflows, a GitLab project's refs with pipelines, AWX job templates, Puppet nodes with their latest report, each with its last run.
 - **Projects** - a searchable column beside the jobs, hidden from the toolbar's first button: Jenkins folders, TeamCity and AWX projects, the connection's repository; pick one and the jobs list shows only its jobs.

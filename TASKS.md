@@ -368,18 +368,19 @@ Change Request : CR-0125
 
 ### FEAT-0252 · Automation: compare a failed run with the last good one
 
-- **State:** Pending · **Spec:** docs/tools/automation.md
+- **State:** Completed · **Spec:** docs/tools/automation.md
 - **Branch:** batch/v0.37.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** what differs: commits, parameters, time and the first line of the log that departs.
-- [ ] Spec first
-- [ ] The last good run found per driver; what a driver cannot give is said
-- [ ] Test: the log compare without times and ids; no good run at all
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — Jenkins and Forgejo on the bench
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] The last good run found per driver; what a driver cannot give is said
+- [x] Test: the log compare without times and ids; no good run at all
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — Jenkins and Forgejo on the bench
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ---
+- **Notes:** App: Jenkins (a parameter differs, the log departs; a first run with no good one before it) and Forgejo (two commits between; it gives neither inputs nor logs, and that is said). Found there and fixed: an id glued to a name stopped the comparison at a job's first step, Forgejo lists commits the other way round from GitHub, and a job without source control was said to have the same code. GitHub, GitLab, TeamCity, AWX and Puppet were not run live: their readers follow the APIs' documents. Security: read only; a secret parameter shows only that it differs; log lines are masked; revisions and ids are encoded into the address. Speed: off the UI thread, each log up to Settings' limit, laid out once.
 
 ## v0.36.1 — Done 2026-12-30
 

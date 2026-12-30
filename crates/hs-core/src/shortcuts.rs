@@ -220,6 +220,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ssh.many", "Ctrl+Alt+Shift+1"),
     ("logs.patterns", "Ctrl+Alt+Shift+2"),
     ("containers.why", "Ctrl+Alt+Shift+3"),
+    ("automation.compare", "Ctrl+Alt+Shift+4"),
     ("env.switch", "Ctrl+Shift+E"),
     ("app.settings", "Ctrl+,"),
     ("app.audit", "Ctrl+Alt+Shift+A"),

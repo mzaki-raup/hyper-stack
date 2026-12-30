@@ -7,6 +7,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
+use crate::compare::{self, Compared};
 use crate::driver::{self, Caps, Job, Listing, QueueItem, Run, RunForm, ServerInfo};
 use crate::profile::ConnectConfig;
 
@@ -26,6 +27,8 @@ pub enum Cmd {
     Cancel(Job, Run),
     /// Read the run's log on from where the last read stopped.
     Log(Job, Run),
+    /// Compare a run that did not pass with the last good one (FEAT-0252).
+    Compare(Job, Run),
     Queue,
 }
 
@@ -62,6 +65,8 @@ pub struct Shared {
     pub runs: Option<For<Vec<Run>>>,
     pub form: Option<For<RunForm>>,
     pub log: Option<LogBuf>,
+    /// The run compared last, and what came of it.
+    pub compare: Option<(String, For<Option<Arc<Compared>>>)>,
     pub queue: Option<Result<Vec<QueueItem>, String>>,
     /// What is running now, as a Fluent key, for the spinner.
     pub busy: Option<&'static str>,
@@ -136,6 +141,7 @@ fn busy_key(cmd: &Cmd) -> &'static str {
         Cmd::Trigger(..) => "automation-busy-trigger",
         Cmd::Cancel(..) => "automation-busy-cancel",
         Cmd::Log(..) => "automation-busy-log",
+        Cmd::Compare(..) => "automation-busy-compare",
         Cmd::Queue => "automation-busy-queue",
     }
 }
@@ -254,6 +260,17 @@ async fn serve(
                     buf.error = Some(e);
                 }
             }
+        }
+        Cmd::Compare(job, run) => {
+            let r = compare::read(d, &job, &run, log_max, audit.redactor()).await;
+            let result = r.map(|c| c.map(Arc::new));
+            shared.lock().compare = Some((
+                run.id,
+                For {
+                    job: job.id,
+                    result,
+                },
+            ));
         }
         Cmd::Queue => {
             let r = d.queue().await;

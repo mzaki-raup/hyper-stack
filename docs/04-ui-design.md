@@ -696,6 +696,7 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Ctrl+Alt+Shift+1 | run one command on many hosts (SSH) |
 | Ctrl+Alt+Shift+2 | the Patterns panel (Logs) |
 | Ctrl+Alt+Shift+3 | why the selected pod or container restarted (Containers) |
+| Ctrl+Alt+Shift+4 | compare the selected failed run with the last good one (Automation) |
 | F1 | shortcuts page |
 | Ctrl+S | save (editor, request, query) |
 | Ctrl+Enter / F5 | run (query, request) |

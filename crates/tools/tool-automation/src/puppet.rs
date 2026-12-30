@@ -11,7 +11,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::driver::{
-    Caps, Driver, Job, Listing, LogChunk, MAX_JOBS, MAX_RUNS, Param, ParamKind, Result, Run,
+    Caps, Driver, Job, Listing, LogChunk, MAX_JOBS, MAX_RUNS, Made, Param, ParamKind, Result, Run,
     RunForm, RunState, ServerInfo, iso_ms, slice_from, time_ms,
 };
 use crate::profile::ConnectConfig;
@@ -278,6 +278,24 @@ impl Driver for Puppet {
 
     async fn cancel(&mut self, _job: &Job, _run: &Run) -> Result<String> {
         Err("a Puppet report cannot be cancelled: it is already over".into())
+    }
+
+    async fn made(&mut self, _job: &Job, run: &Run) -> Result<Made> {
+        let by_hash = json!(["=", "hash", run.id]).to_string();
+        let v = self
+            .db
+            .get_json(&format!(
+                "/pdb/query/v4/reports{}",
+                query(&[("query", by_hash.as_str())])
+            ))
+            .await?;
+        Ok(Made {
+            revision: v
+                .get(0)
+                .map(|r| s(r, "configuration_version"))
+                .unwrap_or_default(),
+            params: Err("a Puppet run has no parameters".into()),
+        })
     }
 
     async fn log(&mut self, _job: &Job, run: &Run, from: u64) -> Result<LogChunk> {

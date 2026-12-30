@@ -1376,3 +1376,6 @@ older `/etc/app-version`, and one address where nothing listens.
 patterns, with the sidebar hidden.
 
 `containers-why.png`: a pod on a local k3s that fills its 24 MiB on purpose.
+
+`automation-compare.png`: a Jenkins job run twice, the second time with
+`FAIL` set.

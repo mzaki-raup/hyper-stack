@@ -11,19 +11,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- Added: Pin keeps a query result and Compare to Pinned shows the rows added,
-  removed and changed by the next run (FEAT-0243).
-- Added: a storage map of a bucket or a folder shows which folders use the
-  space (FEAT-0244).
-- Added: Send Back returns the messages of a RabbitMQ dead-letter queue to
-  where they came from (FEAT-0245).
-- Added: Why? on a user's role lists every way they come to it, through
-  groups and composite roles (FEAT-0246).
-- Added: Tables lists which transforms and actions of a Hop project read or
-  write a database table (FEAT-0247).
-- Fixed: Compare Table Data took rows both sides have for new and missing when
-  a number key was missing on one side, and wrote NULL as an empty text in the
-  generated row changes (BUG-0227).
+- (nothing yet)
+
+## 0.198.0 — 2026-12-30
+
+### Added
+
+- List the tables a project reads and writes (857c9906)
+- Show every way a user comes to a role (3f37d93f)
+- Send dead letters back to where they came from (113665ea)
+- Show which folders use the space as a map (599bc6a8)
+- Pin a result and compare the next run with it (0a583888)
+
+### Fixed
+
+- Match a data compare's rows by key order, and keep NULL (be1ac6c0)
 
 ## 0.197.0 — 2026-12-30
 

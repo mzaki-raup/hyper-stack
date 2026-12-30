@@ -33,6 +33,7 @@ mod idm_tests;
 mod launcher;
 #[cfg(test)]
 mod logs_tests;
+mod mail_view;
 #[cfg(test)]
 mod nosql_tests;
 #[cfg(test)]

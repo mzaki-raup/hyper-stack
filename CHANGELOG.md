@@ -11,7 +11,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Added: Width View draws a caught mail at the width of a phone or a
+  desktop, with scripts, forms, links and everything remote blocked
+  (FEAT-0241).
+- Fixed: a test of gRPC requests failed now and then, when a saved time held
+  the digits it looks for (BUG-0225).
+- Security: `zbus` 5.19.2 and `zvariant` 5.15.2, for RUSTSEC-2026-0740, -0741
+  and -0724. Only the Linux accessibility bridge uses them; no Windows build
+  contains them (BUG-0226).
 
 ## 0.196.0 — 2026-12-29
 

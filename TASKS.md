@@ -528,17 +528,17 @@ Change Request : CR-0125
 ### FEAT-0241 · Email: compare two messages, and a preview by width
 
 - **State:** In-Progress · **Spec:** docs/tools/email.md
-- **Branch:** batch/v0.35.0
+- **Branch:** batch/v0.35.0, feat/email-width-view
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** two versions of a mail compared, and the mail at phone and desktop width. The preview is cleaned text today, so the width view needs the web view and is decided in the spec first.
 - [x] Spec first
 - [x] Compare by text, headers and links
-- [ ] The width view: whether a mail's HTML may be drawn at all, and with what blocked
+- [x] The width view: whether a mail's HTML may be drawn at all, and with what blocked
 - [x] Test: the compare; nothing remote is loaded by the preview
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — two mails on Mailpit
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** The compare is built; the width view waits for the owner's decision and is not. App: two mails on a stand-in that answers as Mailpit does (its image is not here), so the real server is still to be tried; the stand-in saw no request for the mails' picture. Security: nothing the mails link to is loaded; nothing kept.
+- **Notes:** Compare: two mails on a stand-in that answers as Mailpit does (its image is not here), so the real server is still to be tried. Width view: the owner, 2026-12-30, "Build it, all blocked" (ADR-046). App, on the stand-in: a mail at both widths with its own picture; a hostile mail that, opened in an ordinary headless browser, made 17 requests and a silent connection, made none here, and its web, mail, download, new-window and script links and its form did nothing when pressed; none of its text was found under the data folder. Hidden under a dialog and away from the tab. Security: three layers, each tested for what it says. Speed: the page is made once; the window answered within 11 ms while the view was made and took no measurable processor time with it open (WebView2 answers messages while it is made, so a held frame would not show in that figure); it ends 30 s after it was last seen. To be tried by hand: scrolling with the mouse wheel, and the app's shortcuts after a real click in the mail - posted messages cannot show either.
 
 ### FEAT-0242 · Scratchpad: link a note to a connection, issue or query
 
@@ -553,6 +553,29 @@ Change Request : CR-0125
 - [x] App: `--data-dir` on a scratch folder — a note linked to a connection and opened from it
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** Links are in `notes/links.json`, not in the note's text. The Notes menu is in the header band of a tab with a connection. App: a note made from a Redis connection, an issue (a stand-in that answers as Redmine does) and a saved query, each opened from the note. Security: names and addresses only, no credential. Speed: the links are read from disk when they change, not each frame; the files behind them are looked for on the Scratchpad's background walk.
+
+### BUG-0225 · API: a gRPC test takes a saved time for a leaked answer
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md
+- **Branch:** feat/email-width-view
+- **Source:** CI run 981, 2026-12-30; the owner: "Yes, change it"
+- **Scope:** Low, a test only. `a_grpc_request_is_picked_filled_called_and_kept_off_the_disk` looks for the digits `4200` in every saved file to prove the answer is not kept. A workspace's creation time can hold them (`18:55:38.404684200`), so it fails now and then with nothing leaked.
+- [x] The test looks for two words only the answer has, `totalCents` and `SHIPPED`
+- [x] Test: with the answer saved on purpose it fails; without, it passes 60 times of 60
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** No App box: nothing in the app changed.
+
+### BUG-0226 · Build: advisories for zbus and zvariant
+
+- **State:** Completed · **Spec:** docs/09-ci-cd-and-updates.md
+- **Branch:** feat/email-width-view
+- **Source:** `cargo deny check` in the gate, 2026-12-30: RUSTSEC-2026-0740 and RUSTSEC-2026-0741
+- **Scope:** a message on D-Bus can use up memory, cause a panic or end the connection. The crates reach us only through accesskit_unix and atspi, the Linux accessibility bridge; no Windows build contains them. zbus and zbus_macros move to 5.19.2, zvariant to 5.15.2 and zvariant_utils to 4.2.1; nothing else in the lock file moves.
+- [x] The exception for RUSTSEC-2026-0724, accepted 2026-12-28, is taken out of `deny.toml`: 5.19.2 is not affected
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** No Test or App box: no code changed, and nothing on this machine loads them. A Linux build is still to be tried when Linux releases are taken up.
 
 ---
 

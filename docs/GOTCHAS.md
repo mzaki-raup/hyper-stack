@@ -118,6 +118,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 - **CI runs `cargo deny check`; the local gate does not.** A branch whose `fmt`, `clippy`, tests and `--self-test` all pass locally can still go red on the runner, because `cargo deny`'s advisories come from the RustSec database and that moves on its own: run 485 failed on `RUSTSEC-2026-0433` (`pulldown-cmark` 0.13.5) with no dependency change on the branch at all. The fix is usually one line - `cargo update -p <crate>` for a patch bump - but find out first whether the code is actually exposed and say so, rather than implying a vulnerability was shipped. Run `cargo deny check` before a push if the branch has been open a while; the other CI step the local gate skips is the release build plus `--version` / `--self-test` on the exe.
 - **A local `cargo deny check` can miss a yank that CI's reports.** On 2026-12-09 and -10 it said `advisories ok` here while GitHub's runs failed with `error[yanked]` for serde 1.0.229 and then ecdsa 0.17.0 - the second time even after `cargo deny fetch`. When CI's audit disagrees with yours, read the crate's lines in the crates.io index (`https://index.crates.io/se/rd/serde`, `"yanked":true`) and `cargo update -p <crate>`; one yank fixed can uncover the next, so look at the whole audit output, not the first error - or check every crate of `Cargo.lock` against the index in one pass. The ecdsa yank came with a real advisory on `p521` (RUSTSEC-2026-0662), which only the Forgejo run showed (BUG-0120, BUG-0122).
+- **`cargo update -p` can move more of the lock file than it says.** For zbus and zvariant it printed four updates and also pointed fifteen dependencies of other crates at older copies of `windows-sys` and `getrandom` already in the file, a change to the Windows build from a Linux-only fix. Read `git diff Cargo.lock`, not the printed list; where the rest is not wanted, put back everything but the crates' own blocks and check it with `cargo metadata --locked`. Look at `deny.toml` too: an exception the bump made needless shows up as `advisory-not-detected`, and is taken out (BUG-0226, 2026-12-30).
 - **Edition 2024 reserved keyword.** `gen` fails to parse ("expected identifier, found reserved keyword"), which broke 18 places from one field. Name it `generate`.
 - **`egui::Id::new(x)`** needs `x: Hash + Debug`. A helper taking `id_salt: impl Hash` must add `+ std::fmt::Debug`, or use `Id::new(base).with(salt)`.
 - **Items after a test module.** Appending functions to a file puts them after `#[cfg(test)] mod tests`, which clippy refuses ("items after a test module"). Insert before the test module. `cat >>` is safe only for files without one.
@@ -691,6 +692,14 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **JavaScript on/off** is fixed at view creation. Flipping it rebuilds the view (`Cmd` handling in `BrowserHost::sync`).
 - **Keyboard focus.** A WebView2 child holds native keyboard focus even when egui's field has it. `SetFocus` on the parent and `wry`'s `focus_parent()` both fail; the child takes focus back on its next message, and hiding the view lost a tab. `EnableWindow(child, FALSE)` works, because a disabled window can't be focused. The host disables it while the address bar has egui focus and re-enables it on blur (`Cmd::AddressFocus`, sent every frame, since one frame's gap lets the view take the keyboard back).
 - **`open_devtools`** needs the `devtools` feature (see Releases).
+- **A page's policy does not cover every way out.** `connect-src` and
+  `default-src 'none'` say nothing of `<link rel=preconnect>` or
+  `dns-prefetch`. A view that must not reach a network needs a browser
+  process without one (`width::BROWSER_ARGS`), and other arguments need a
+  data folder of their own, or WebView2 refuses to start (FEAT-0241).
+- **`request_repaint_after` lasts until the next frame.** A frame drawn for
+  anything else forgets it, so a timer asks again on every frame until it
+  is due (the mail view that never ended, FEAT-0241).
 
 ## Tool-Specific: SFTP and Connection Forms
 - **"Follow Shell Folder" cannot depend on the remote prompt.** The
@@ -1012,6 +1021,8 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **A URL field that takes a product's base also takes its address-bar URL.** `https://k/s/team/app/home#/` pasted as the Kibana URL built `https://k/s/team/app/home#/app/discover#/…` and a saved-objects read that failed. Cut a base back at its fragment, its query and the product's own page routes (`/app`, `/login`, `/status`), keeping a space path (`kibana_base`, FEAT-0170 review, 2026-12-04).
 
 ## Headless and GUI Testing
+
+- **Digits are no proof that something is not on the disk.** The gRPC test looked for the answer's total, `4200`, in every file of the data folder and failed CI on a branch that never touched it: a workspace's creation time was `18:55:38.404684200`. A saved time has nine digits after the second, so any short number turns up in one sooner or later. A test that greps the data folder looks for words that no time and no id can hold (`SHIPPED`, `totalCents`), and is tried once with the thing saved on purpose (BUG-0225, 2026-12-30).
 
 - **`current_connection()` does not mean connected.** A Database tab answers it from its saved state, before the session is up, and `db.run_script` sent then does nothing, as Run is disabled. A test that waited for it passed alone and failed in a full run ("no result"). Wait for an enabled Run Script button, and check `is_disabled()`: a disabled button is found by its label too. To prove such a wait, delay `driver::connect` in `runner.rs` by 700 ms for one run: the old wait fails every time (2026-12-28, FEAT-0223).
 

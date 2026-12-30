@@ -303,3 +303,35 @@ the log well.
   step, the body indented by its depth, GitHub's per-line timestamps
   dropped and `[Pipeline]` bookkeeping muted. Laid out once per change of
   the text, drawn with `show_rows`.
+
+## Addendum (2026-12-30): a failed run beside the last good one (FEAT-0252)
+
+**Compare with Last Good Run** (under a selected run that did not pass, the
+palette, Ctrl+Alt+Shift+4) fills the **Compare** tab.
+
+- **The good run** is the newest one before it that passed: on the same
+  branch when there is one, else on another. Only runs the server still has
+  are looked at; with none, the page says so.
+- **Where the logs part:** the first line of the failed run that the good
+  one does not have, with what is around it, and what the good run did
+  next. Times, durations, ids and long numbers are left out, also inside a
+  word (`/tmp/jenkins120007993.sh`), and so are lines that only say who
+  started the run and where. A small number stays: `exit code 1` is not
+  `exit code 0`. A line counts as shared wherever the good log has it, so
+  steps that ran side by side do not differ.
+- **Parameters** that differ, by name. A secret's value is never shown,
+  only that it is another one.
+- **Commits** between the two, newest first.
+- **What a server does not give is said**, not left blank:
+
+| Server | Parameters | Commits | Log |
+|---|---|---|---|
+| Jenkins, TeamCity, GitLab | yes | yes | yes |
+| GitHub | no | yes | yes |
+| AWX | yes | the project's revision only | yes |
+| Forgejo | no | yes | no |
+| Puppet | no | the configuration version only | the report's lines |
+
+- **Bounds:** a log is read up to Settings → Automation → Log Kept per Run;
+  past that its beginning is compared, and the page says so. Everything is
+  read off the UI thread and laid out once. Nothing is written or stored.

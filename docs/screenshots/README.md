@@ -1362,3 +1362,20 @@ note, its SQLite file and the API behind it are made up.
 and the Keycloak are stand-ins on the loopback address, the broker is a
 throwaway RabbitMQ, and the databases, the Hop project and every name in
 them are made up.
+
+## 2026-12-30: the operations tools (FEAT-0248 to FEAT-0252)
+
+`terminal-commands.png`, from the debug build of `batch/v0.37.0` on a scratch
+`--data-dir`, quantised with `magick -colors 256 -depth 8`; the prompt is a
+plain one set for the picture.
+
+`ssh-many-hosts.png`: three temporary containers with OpenSSH, one with an
+older `/etc/app-version`, and one address where nothing listens.
+
+`logs-patterns.png`: the log of a TeamCity build agent, 12,604 lines in 274
+patterns, with the sidebar hidden.
+
+`containers-why.png`: a pod on a local k3s that fills its 24 MiB on purpose.
+
+`automation-compare.png`: a Jenkins job run twice, the second time with
+`FAIL` set.

@@ -10,8 +10,8 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::driver::{
-    Caps, Driver, Job, Listing, LogChunk, MAX_JOBS, MAX_RUNS, Param, ParamKind, Result, Run,
-    RunForm, RunState, ServerInfo, iso_ms, slice_from,
+    Caps, Commit, Driver, Job, Listing, LogChunk, MAX_JOBS, MAX_RUNS, Made, Param, ParamKind,
+    Result, Run, RunForm, RunState, ServerInfo, iso_ms, slice_from,
 };
 use crate::profile::ConnectConfig;
 use hs_core::service_http::{Http, s, seg};
@@ -197,6 +197,56 @@ impl Driver for GitLab {
             ))
             .await?;
         Ok(format!("cancelled pipeline {}", run.number))
+    }
+
+    async fn good_runs(&mut self, job: &Job, _run: &Run) -> Result<Vec<Run>> {
+        let v = self
+            .http
+            .get_json(&format!(
+                "/projects/{}/pipelines?ref={}&status=success&per_page={MAX_RUNS}",
+                self.project,
+                seg(&job.id)
+            ))
+            .await?;
+        Ok(v.as_array().into_iter().flatten().map(run).collect())
+    }
+
+    async fn made(&mut self, _job: &Job, run: &Run) -> Result<Made> {
+        let one = format!("/projects/{}/pipelines/{}", self.project, seg(&run.id));
+        let v = self.http.get_json(&one).await?;
+        // Only a maintainer may read a pipeline's variables.
+        let vars = self.http.get_json(&format!("{one}/variables")).await;
+        Ok(Made {
+            revision: s(&v, "sha"),
+            params: vars.map(|v| {
+                let list = v.as_array().into_iter().flatten();
+                list.map(|p| (s(p, "key"), s(p, "value"))).collect()
+            }),
+        })
+    }
+
+    async fn commits(
+        &mut self,
+        _job: &Job,
+        good: (&Run, &str),
+        bad: (&Run, &str),
+    ) -> Result<Vec<Commit>> {
+        let v = self
+            .http
+            .get_json(&format!(
+                "/projects/{}/repository/compare?from={}&to={}",
+                self.project,
+                seg(good.1),
+                seg(bad.1)
+            ))
+            .await?;
+        let list = v.get("commits").and_then(Value::as_array);
+        Ok(list
+            .into_iter()
+            .flatten()
+            .rev()
+            .map(|c| Commit::new(s(c, "short_id"), &s(c, "title"), s(c, "author_name")))
+            .collect())
     }
 
     async fn log(&mut self, _job: &Job, run: &Run, from: u64) -> Result<LogChunk> {

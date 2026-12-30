@@ -57,6 +57,9 @@ pub struct Shared {
     pub format: Format,
     /// Bumped on every change, so the UI knows when to re-filter.
     pub version: u64,
+    /// Bumped when the window is put together anew rather than added to at
+    /// its end, so who counted its records starts over.
+    pub epoch: u64,
     /// The file was truncated or replaced since it was opened.
     pub rotations: u32,
     /// Stderr of a command, for the status line.
@@ -272,6 +275,7 @@ impl Shared {
         self.records = all.into();
         self.renumber = renumber;
         self.version += 1;
+        self.epoch += 1;
     }
 
     /// A record a service already parsed and labelled (the Grafana source,
@@ -300,6 +304,7 @@ impl Shared {
     /// few dozen records at most and never runs once the format settles.
     fn reparse(&mut self, format: Format, sample: &[String]) {
         self.records.clear();
+        self.epoch += 1;
         self.lines = 0;
         // A different parser may name levels differently.
         self.aliases.clear();

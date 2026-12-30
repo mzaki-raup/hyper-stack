@@ -28,7 +28,7 @@ impl ExecStream {
         self.rx.recv().await
     }
 
-    /// Stop the command (EOF + close on the channel).
+    /// Stop the command (TERM, then EOF + close on the channel).
     pub fn stop(&mut self) {
         if let Some(s) = self.stop.take() {
             let _ = s.send(());
@@ -87,6 +87,9 @@ pub fn spawn(mut channel: russh::Channel<Msg>) -> ExecStream {
                     }
                 }
                 _ = &mut stop_rx => {
+                    // Without a terminal, closing the channel leaves the
+                    // command running on the host.
+                    let _ = channel.signal(russh::Sig::TERM).await;
                     let _ = channel.eof().await;
                     let _ = channel.close().await;
                     break;

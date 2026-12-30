@@ -9,8 +9,12 @@
 //! - [`widget`] — the egui view: rendering, scrolling, selection, input.
 //! - [`pty`] — the portable-pty spawn helper (also used by `--self-test`).
 //! - [`search`] — scrollback search (plain/regex, case).
+//! - [`commands`] — the commands a shell ran, from its prompt's marks.
+//! - [`integration`] — has PowerShell, bash and zsh send those marks.
 //! - [`links`] — URL and `path:line:col` detection for Ctrl+click.
 
+pub mod commands;
+pub mod integration;
 pub mod keys;
 pub mod links;
 pub mod pty;

@@ -83,6 +83,11 @@ impl std::fmt::Debug for Scope {
 }
 
 impl Scope {
+    /// What the audit log hides, for a result that is shown.
+    pub fn redactor(&self) -> &Redactor {
+        self.audit.redactor()
+    }
+
     /// The same scope, asking `env` for its environment.
     pub fn with_env(self, env: EnvNow) -> Scope {
         Scope { env, ..self }

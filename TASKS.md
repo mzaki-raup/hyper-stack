@@ -305,77 +305,82 @@ Change Request : CR-0125
 
 ---
 
-## v0.37.0 — Planned
+## v0.37.0 — In-Progress
 
 > Operations tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 
 ### FEAT-0248 · Terminal: commands, their output and their time
 
-- **State:** Pending · **Spec:** docs/tools/terminal.md (OSC 133)
+- **State:** In-Progress · **Spec:** docs/tools/terminal.md (OSC 133)
 - **Branch:** batch/v0.37.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** jump between commands, copy the output of one, and see how long it took and its exit code.
-- [ ] Spec first
-- [ ] Shell integration for PowerShell, bash and zsh, off where a prompt cannot take it
-- [ ] Joins Notify When Done (FEAT-0231)
-- [ ] Test: the marks parsed; a shell without them works as before
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Spec first
+- [x] Shell integration for PowerShell, bash and zsh, off where a prompt cannot take it
+- [x] Joins Notify When Done (FEAT-0231)
+- [x] Test: the marks parsed; a shell without them works as before
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — the three shells here
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: PowerShell 7 and bash in WSL, both with the owner's Oh My Posh prompt, and Command Prompt, which stays as it was; Windows PowerShell and Git Bash by the same test on the real shells (`tests/marks.rs`). Windows PowerShell sends no marks where Windows' `Restricted` script policy keeps its line editor from loading, as CI's account does; it works as before, and a test has that case. Open: zsh, which is not installed here, so its file has only been read, not run. Security: a mark can be forged by anything that prints, so none is acted on; the notification has the program's name and no argument; nothing is stored; no file of the user's is written and the script's variables do not reach what the shell starts. Speed: one pass over the bytes on the reader's thread; at most 1,000 commands kept, and only those in sight are drawn.
 
 ### FEAT-0249 · SSH: one command on many hosts
 
-- **State:** Pending · **Spec:** docs/tools/ssh-sftp.md
+- **State:** Completed · **Spec:** docs/tools/ssh-sftp.md
 - **Branch:** batch/v0.37.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a command run on chosen hosts, its results in a table with exit code and output, and the odd ones out marked.
-- [ ] Spec first
-- [ ] A Job per host, a few at a time, with cancel; protected hosts need the same confirmation as a write
-- [ ] Test: grouping of equal outputs; a host that does not answer
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — three containers with SSH
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] A Job per host, a few at a time, with cancel; protected hosts need the same confirmation as a write
+- [x] Test: grouping of equal outputs; a host that does not answer
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — three containers with SSH
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: three containers with OpenSSH, one in a protected environment, and one address with nothing there: the question names the environment, the odd one out is marked, a host with an unknown key is refused and says so. The first Stop left `sleep` running on the hosts; fixed in `hs_ssh::exec` (TERM before the close) and seen gone with `ps`. Security: every command counts as a write, and the guard is asked again as each host's command is sent; a secret in `{{name}}` is refused; the audit record and the job name the program only; nothing is kept. Speed: five hosts at once, 1 MB a host, 20,000 characters drawn, the comparison made once per answer.
 
 ### FEAT-0250 · Logs: patterns
 
-- **State:** Pending · **Spec:** docs/tools/logs.md
+- **State:** Completed · **Spec:** docs/tools/logs.md
 - **Branch:** batch/v0.37.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** similar errors as one row with a count, first and last seen, and new since a chosen time. Collapse Repeats folds only neighbours, and Compare Windows needs two windows.
-- [ ] Spec first
-- [ ] Built on `shape::key`; a click filters to the pattern
-- [ ] Test: counts; first seen; a large file stays off the UI thread
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a real log with repeated errors
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Built on `shape::key`; a click filters to the pattern
+- [x] Test: counts; first seen; a large file stays off the UI thread
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a real log with repeated errors
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a TeamCity build agent's own log, 12,604 lines in 274 patterns; the two largest warnings counted 1,531 and 93, as `grep` does, and a click left 1,531 records. New Since refused the form its own columns show and read a full time as UTC; both fixed. Security: a message is masked before it is shaped, because a pattern becomes a filter that is saved. Speed: 2,000 records at a time on a worker thread, 2,000 bytes a message, 5,000 patterns; the table's rows are made again only when a count or a setting changed; closing stops the reader.
 
 ### FEAT-0251 · Containers: why did it restart
 
-- **State:** Pending · **Spec:** docs/tools/containers.md
+- **State:** Completed · **Spec:** docs/tools/containers.md
 - **Branch:** batch/v0.37.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** one page with the last exit code and reason, the log of the run before, the events and the memory limit.
-- [ ] Spec first
-- [ ] The last state, limits and previous log read from Kubernetes and Docker
-- [ ] Test: out of memory, a failing command and a failing probe
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — the three on a local cluster
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] The last state, limits and previous log read from Kubernetes and Docker
+- [x] Test: out of memory, a failing command and a failing probe
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the three on a local cluster
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: on k3s a pod that fills its memory, one whose command ends with 3 and one whose liveness probe fails; the first two on Docker as well, where a failing health check restarts nothing and is shown as a fact. Found there and fixed: the kubelet thins repeated events, so a probe's kill read as one from outside, and Docker's log ran on from the runs before. Security: read only, nothing stored; the container is named by its id, through the same call as every other verb; the log and the events are masked. Speed: read off the UI thread when asked, 200 lines and 256 KB of a log.
 
 ### FEAT-0252 · Automation: compare a failed run with the last good one
 
-- **State:** Pending · **Spec:** docs/tools/automation.md
+- **State:** Completed · **Spec:** docs/tools/automation.md
 - **Branch:** batch/v0.37.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** what differs: commits, parameters, time and the first line of the log that departs.
-- [ ] Spec first
-- [ ] The last good run found per driver; what a driver cannot give is said
-- [ ] Test: the log compare without times and ids; no good run at all
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — Jenkins and Forgejo on the bench
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] The last good run found per driver; what a driver cannot give is said
+- [x] Test: the log compare without times and ids; no good run at all
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — Jenkins and Forgejo on the bench
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ---
+- **Notes:** App: Jenkins (a parameter differs, the log departs; a first run with no good one before it) and Forgejo (two commits between; it gives neither inputs nor logs, and that is said). Found there and fixed: an id glued to a name stopped the comparison at a job's first step, Forgejo lists commits the other way round from GitHub, and a job without source control was said to have the same code. GitHub, GitLab, TeamCity, AWX and Puppet were not run live: their readers follow the APIs' documents. Security: read only; a secret parameter shows only that it differs; log lines are masked; revisions and ids are encoded into the address. Speed: off the UI thread, each log up to Settings' limit, laid out once.
 
 ## v0.36.1 — Done 2026-12-30
 

@@ -460,6 +460,10 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Tool-Specific: Terminal and Editor
 
+- **Bash runs a copy of `PROMPT_COMMAND` when it is an array** (FEAT-0248, 2026-12-30). A hook that adds an element to it from inside it is first run at the *next* prompt, and a prompt tool whose hook comes later (Oh My Posh) writes `PS1` again after ours at the first one. The marks' end-of-prompt is therefore missing once, and the code has to read a command without it. Git Bash, where the variable is a plain string, showed nothing of this: try a shell with a prompt tool in it.
+- **What is typed before a shell's first prompt can be eaten** by what its profile runs (FEAT-0248). A test that starts a real shell waits until the screen has been still for a moment, then types.
+- **PowerShell can start without PSReadLine** (FEAT-0248, run 988). The runner's service account has no script policy of its own, so it gets `Restricted`, and the shell prints "Cannot load PSReadline module": no marks, by design, and a test that waited for them failed there only. A test of a real shell sets the policy it needs with `PSExecutionPolicyPreference` in the shell's environment, and the other case has a test of its own.
+- **The grid does not say how many lines it has dropped** (FEAT-0248). Once the scrollback is full `history_size()` stays the same, so a line number kept from before means another line. `hs_term::commands` lets the grid keep a few more lines than the setting, feeds it no more bytes at a time than that, and cuts and counts the rest itself.
 - **The Editor's group in front is not its project.** `self.projects[self.active]` is the group of the file in front, and with an untitled file that is "Other Files", whose `root` is `None`; the tab's project folder is `self.root()`. The Maven module reader asked the first and so read nothing: no stripe button, no badges, while every unit test of the reader passed. Anything that is about the project asks `root()` (FEAT-0184).
 - **A place counted from the start of the text, once per item, is the item count times the text's size.** `byte_to_char(&text, at)` and `char_to_byte(&text, at)` walk the text from its start. Called for each of a search's matches they made Find cost 15 s for 9,797 matches spread through 16 MB, and Replace All 66 s for 10,000 in 8 MB (BUG-0130) - while a query that matched nothing, or 20,000 times near the start, looked fine, which is why it went unseen: time a search with its matches spread to the end of a large text. Items that come in order (a regex's matches do) are placed by carrying the count on from the one before. `Cursors::select_all_occurrences` counted the same way, 1.6 s for 10,000 occurrences in 8 MB (BUG-0131). The other trap of the same shape is a loop over every item inside a loop over every item: typing and deleting at many cursors moved every other cursor for each one, 3.3 s for three characters at 40,000 cursors; put the items in order and carry a running total through one pass instead (BUG-0132). And a view that culls its lines must cull what it draws on them: every cursor was asked about for every line in sight, and on one very long line every selection was handed to the painter wherever it was, 40 to 100 ms a frame at 587,820 - count the shapes in a frame's output in a test, not only the time (BUG-0132).
 - **Edits at several cursors are worked out on the text as it was, all of them, before any is made.** `delete_at_cursors` took each cursor's range as if the cursors after it had already deleted theirs - it moved a cursor down to the start of the last deletion and asked again from there. Two carets in one word then asked for ranges that overlap (Ctrl+Delete: `abc def` left `aef`, and Undo put back the wrong text because the second edit's "removed" text was read before the first edit ran), or a cursor swallowed by another's deletion deleted a further word or character of its own (Ctrl+Backspace, and Backspace at a caret on the end of a one-character selection). Take every cursor's range from the unchanged text, join the ranges that reach each other, and hand `Buffer::apply` ranges that do not meet. The comparison that passed BUG-0132 (new code beside old on 200,000 random cases) could not see it: both were wrong the same way. Compare with a model that does not share the code - mark the characters each cursor asks for, drop them, count what is left before each cursor (BUG-0133).
@@ -557,6 +561,10 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **A URL the user did not type can carry a sign-in too.** The form refused `user:pw@host`, but a listing's link and a redirect's address were taken as they came, and a picked entry's address is what the saved source keeps. `http::without_sign_in` is applied to every address that did not come from the form (2026-12-03).
 
 ## Tool-Specific: Containers (tool-containers)
+
+- **The kubelet stops recording an event that repeats** (FEAT-0251, 2026-12-30). After a few restarts for a failed probe there is a kill with exit code 137 and no event for it, which read as "killed from outside". A missing event proves nothing: look for the same event on an earlier run, and say "most likely".
+- **`docker logs` goes on across restarts** (FEAT-0251). Up to the end of a run is also every run before it; `--since` its start as well, where that is still known. A running container's state is of the new run, so the start of the last one is then gone.
+- **`limit_bytes` on a pod's log cuts its end, not its beginning** (FEAT-0251). Ask for more than is kept, with `tail_lines`, and cut the front here.
 - **A program's refusal matched by its words has more than one
   wording.** `sudo_refusal` matched "a password is required", which is
   classic sudo; Ubuntu 25.10 and later ship sudo-rs, which says
@@ -705,6 +713,8 @@ Known mistakes and their fixes. Read the section for your area before starting w
   is due (the mail view that never ended, FEAT-0241).
 
 ## Tool-Specific: SFTP and Connection Forms
+
+- **Closing an SSH exec channel does not end its command** (FEAT-0249, 2026-12-30). `sleep`, `tail -F` and anything else that writes nothing went on on the host after Stop, and the row said "Stopped". `ExecStream` sends TERM before it closes. The test server ended its `sleep` on a close, which sshd does not, so the test passed while the app was wrong: a stand-in must be no kinder than the real one.
 - **"Follow Shell Folder" cannot depend on the remote prompt.** The
   xterm title (`user@host: dir`) is set by a configured bash/zsh prompt
   and by nothing else - a bare `sh`, a root prompt or a minimal
@@ -789,6 +799,8 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Tool-Specific: Automation (tool-automation)
 
+- **Forgejo's compare lists the newest commit first, GitHub's the oldest** (FEAT-0252, 2026-12-30), in the same JSON shape. A driver that shares the other's parser still needs an answer from its own server.
+- **An id is not always a word of its own** (FEAT-0252, 2026-12-30). Jenkins runs a step as `/tmp/jenkins120007993.sh`, digits glued to a name, so a compare that leaves out whole words stopped at the first step of every job. Only a real server's log showed it: put a line of each into the test.
 - **Jenkins does not answer a trigger with a build.** `build` / `buildWithParameters` return a queue item in `Location`; the build exists only after the quiet period (5 s by default). Read the runs again rather than expecting a number.
 - **Jenkins hides console notes in the plain-text log** (`ESC[8mha:<base64>ESC[0m`, serialised hyperlinks). `logText/progressiveText` includes them; strip them before showing the text, never before computing offsets.
 - **Jenkins tree queries contain `[`, `]`, `{`, `}`.** reqwest sends them fine; curl needs `-g` (`--globoff`), or it fails with exit code 3.
@@ -1052,6 +1064,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Headless and GUI Testing
 
+- **A click test that hits the row next to the right one** (FEAT-0250, 2026-12-30): the panel was still settling its height when the position was read. `run_steps(4)` after it opens, then find the row and click.
 - **Rows on screen are not the end of the run (2026-12-30, FEAT-0243).** A
   result's rows are drawn while its statement still runs, and Run, Pin and
   the swap to another query tab's results wait for the end. A test that went

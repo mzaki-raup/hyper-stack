@@ -395,8 +395,8 @@ answers only.
 | **Terminal** — shell profiles in the sidebar, colours, restart/clear, opened here from the editor with "Open Terminal Here" | **Search** (Ctrl+Shift+F) — plain or regex, match case, every hit highlighted, "n of m" |
 | ![Shell list](docs/screenshots/terminal-shells.png) | ![Ctrl+click a file location](docs/screenshots/terminal-links.png) |
 | **Shell list** - the shells found on the machine, ordered by preference: here PowerShell 7, Windows PowerShell, Command Prompt, Nushell, Git Bash and a WSL distro (Ubuntu 24.04) | **Links** - hold Ctrl to underline a URL or `path:line:col`; Ctrl+click opens it in the browser or the editor |
-| ![CLI tools](docs/screenshots/terminal-cli.png) | |
-| **CLI tools** (Settings → Terminal) - a profile such as `cmd /k echo Hello from CLI`, `mysql`, `psql`, `claude` or `opencode` opens a terminal tab and types its command line once the shell is ready | |
+| ![CLI tools](docs/screenshots/terminal-cli.png) | ![Commands with their time and exit code](docs/screenshots/terminal-commands.png) |
+| **CLI tools** (Settings → Terminal) - a profile such as `cmd /k echo Hello from CLI`, `mysql`, `psql`, `claude` or `opencode` opens a terminal tab and types its command line once the shell is ready | **Commands** - in PowerShell, bash and zsh each command has a bar (green, or red where it failed), its time and its exit code; Ctrl+Shift+Up and Down go from one to the next, Copy Output (Ctrl+Shift+Y) takes what one printed. Your own prompt and profile stay as they are; Settings → Terminal → Shell Integration turns it off |
 
 Shells and CLIs wear their products' logos - PowerShell, Command Prompt,
 Git Bash, WSL distros, Nushell, and Claude Code, OpenCode, Kilo Code and
@@ -415,6 +415,8 @@ shell's tab and the keyboard goes straight to the shell.
 | **Protected environment** — the file pane is read-only until Allow Writes; a refused change names the environment | |
 | ![SSH tunnels](docs/screenshots/ssh-tunnels.png) | ![Monitor strip and broadcast](docs/screenshots/ssh-monitor.png) |
 | **Tunnels** — local port forwards (`ssh -L`); New Tunnel form in the sidebar; a Tunnels pane above the shell with forwards **kept on the host** that start on connect | **Monitor and Broadcast** — CPU, load, memory, disk, uptime and top processes read every five seconds over the exec channel; Broadcast sends what is typed to every other open shell of the host |
+| ![One command on many hosts](docs/screenshots/ssh-many-hosts.png) | |
+| **Run on Many Hosts** (Ctrl+Alt+Shift+1) — one command on the saved hosts you tick, five at a time: a row per host with exit code, time and output, and the ones that answer differently from most marked. A protected environment asks first, a read-only host cannot be ticked, and Stop ends the command on the hosts | |
 | | |
 | **Clipboard** — Copy puts a remote entry (a folder with everything in it) on the system clipboard; paste uploads what the clipboard holds (Windows) | |
 
@@ -472,8 +474,8 @@ downloads and presigned URLs are not held back; the typed delete stays on top.
 |---|---|
 | ![Containers dashboard](docs/screenshots/containers-dashboard.png) | ![A Docker engine: containers](docs/screenshots/containers-docker.png) |
 | **Dashboard** — every engine and cluster the workspace knows (Docker and Podman engines, Kubernetes contexts, Windows containers), **Scan Local** to find the ones on this machine and in WSL, the saved commands and Compose files, and the open tabs with their last picture | **An engine's tab** — the host's figures (running, stopped, images, volumes, networks), then Containers, Projects (Compose), Images, Volumes, Networks and the Swarm stacks, services and nodes as tables with a filter; a selected container's row offers start, stop, restart, remove, its logs (streamed into the Logs activity) and a shell in it |
-| ![Images](docs/screenshots/containers-images.png) | |
-| **Images and the rest** — images with size, age and id (pull, remove, prune), volumes and networks; a Kubernetes context shows namespaces, pods, workloads, services, config, nodes, events and custom resources, with YAML, pod logs, restart / scale / delete, `apply` behind a server-side dry-run diff, and port forwards; destructive verbs are guarded and read-only on a protected environment | |
+| ![Images](docs/screenshots/containers-images.png) | ![Why did it restart](docs/screenshots/containers-why.png) |
+| **Images and the rest** — images with size, age and id (pull, remove, prune), volumes and networks; a Kubernetes context shows namespaces, pods, workloads, services, config, nodes, events and custom resources, with YAML, pod logs, restart / scale / delete, `apply` behind a server-side dry-run diff, and port forwards; destructive verbs are guarded and read-only on a protected environment | **Why Did It Restart** (Ctrl+Alt+Shift+3) — how the last run of a pod or a container ended, in a sentence: out of memory with its limit, a failed probe, a command that failed or could not start, or stopped from outside; then the exit code, the times, the log of that run and the events |
 
 The column of item kinds (Containers, Projects, Images, Volumes, Networks,
 Swarm…) uses larger pictures, each kind in its own colour, and a
@@ -534,6 +536,8 @@ finds. Db2 is not yet verified against a server.
 | **Parsers and filters** — plain, JSON lines, logfmt, syslog, Nginx/Apache, PostgreSQL and JVM thread dumps detected from the first lines, levels normalised, terminal colour codes stripped at ingest so a coloured container log is readable *and* parsable, stack traces glued to their line; a thread dump becomes one record per thread with its state, locks and top frame as filterable fields (**Open Thread Dump…**, or paste one); filter chips (text, regex, level ≥, field, time; negatable), highlight rules, Follow and Pause, Find, Jump to Time, bookmarks, Save Filtered… | **App log in the dock** — the bottom dock's Logs tab shows HyperStack's own log at the level set in Settings → General → Behaviour, with a level picker, search, Copy and Clear; every error a tool reports lands there too |
 | ![Merged sources with statistics](docs/screenshots/logs-merge.png) | ![Windows Event Log](docs/screenshots/logs-eventlog.png) |
 | **Merge and statistics** — several saved sources in one view in time order, each record tagged with its source; the Statistics panel counts the filtered window by level, rate per minute, commonest messages and field values; highlight rules can **Alert** (a toast in front, a bell count on the tab behind, with a cooldown) | **journald and the Windows Event Log** — `journalctl -o json` on this machine or an SSH host with the unit's fields kept, and the Event Log followed through `Get-WinEvent` with levels mapped |
+| ![Patterns](docs/screenshots/logs-patterns.png) | |
+| **Patterns** (Ctrl+Alt+Shift+2) — every kind of message as one row, its numbers, names and ids left out: how often, the worst level, first and last seen, and **New** when it was first seen after a time you give. A click filters the list to it; counted in the background, so a large file stays usable | |
 
 Each saved source wears a colour of its own, picked by its place in the
 list so it is stable across restarts, on its sidebar row, its tab and its
@@ -596,6 +600,8 @@ One tab per build server or automation controller: **Jenkins**, **TeamCity**, **
 | **Dashboard** - saved servers with their products' marks, and totals from the servers open in tabs | **Runs and the log** - a job's runs with state, ref, duration and who, and the selected run's log followed while it runs |
 | ![Cancel a run](docs/screenshots/automation-cancel.png) | ![Settings → Automation](docs/screenshots/automation-settings.png) |
 | **Guards** - Cancel asks first; a protected environment's tab is read-only and the driver refuses Run and Cancel too, until the toolbar's unlock is confirmed: it asks first, naming the environment | **Settings → Automation** - a button per kind, and the credential the server takes (a Jenkins user and API token here), kept in the vault |
+| ![A failed run beside the last good one](docs/screenshots/automation-compare.png) | |
+| **Compare with Last Good Run** (Ctrl+Alt+Shift+4) - a failed run beside the last one that passed: the first line of its log that the good one does not have, times and ids left out, the parameters that differ and the commits between them; what a server does not give is said | |
 
 - **Jobs** - Jenkins jobs (folders flattened), TeamCity build configurations, workflows, a GitLab project's refs with pipelines, AWX job templates, Puppet nodes with their latest report, each with its last run.
 - **Projects** - a searchable column beside the jobs, hidden from the toolbar's first button: Jenkins folders, TeamCity and AWX projects, the connection's repository; pick one and the jobs list shows only its jobs.
@@ -1048,8 +1054,8 @@ whether it is the same, and everything is read-only.
 **Notify When Long Work Is Done** (Settings → General): when a query, an
 export or another job of ten seconds or more ends while you are in another
 window, the taskbar button flashes and the bell lists what ended and how it
-went; a click there opens it. A terminal or SSH tab that rings its bell does
-the same.
+went; a click there opens it. A long command in a terminal counts too, and a
+terminal or SSH tab that rings its bell does the same.
 
 **Presentation mode** (Ctrl+Alt+Shift+P) is for sharing the window: host
 names, user names and IP addresses in the tabs, headers, lists, cards,

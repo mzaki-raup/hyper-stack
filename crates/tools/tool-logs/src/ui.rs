@@ -997,6 +997,8 @@ pub struct LogsTool {
     /// The comparison table is open, and how big a move it reports.
     diff_open: bool,
     diff_threshold: u32,
+    /// The Patterns panel (§23), while it is open.
+    patterns: Option<PatternPanel>,
     /// The monospace glyph width, and the scale it was measured at.
     /// Measuring takes egui's font write lock, so it is done when the
     /// scale changes rather than every frame.
@@ -1049,6 +1051,39 @@ pub struct LogsTool {
     /// Open in Kibana's state, whether it acts and its tooltip, as last
     /// worded.
     kibana_tip: Option<((usize, u8), bool, String)>,
+}
+
+/// The Patterns panel (docs/tools/logs.md §23): the count so far, the
+/// reader that adds to it, and its rows as last worded.
+#[derive(Default)]
+struct PatternPanel {
+    /// The window and the filters it counts; another one starts it over.
+    of: Option<(Arc<Mutex<Shared>>, u64, Vec<Chip>)>,
+    found: Arc<Mutex<crate::patterns::Patterns>>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    reader: Option<tokio::task::JoinHandle<()>>,
+    since: String,
+    only_new: bool,
+    table: hs_ui::table::TableState,
+    /// What `rows` was made for: the count's version, the time and Only
+    /// New, and the view's time zone.
+    rows_of: Option<(u64, Option<chrono::DateTime<chrono::Utc>>, bool, bool)>,
+    rows: Vec<Vec<String>>,
+    /// Of each row, its pattern, its level and whether it is new.
+    facts: Vec<(String, Option<Level>, bool)>,
+    new: usize,
+}
+
+impl PatternPanel {
+    fn stop(&self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Drop for PatternPanel {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 /// What Open in Kibana's button says, and whether it acts: the Fluent key
@@ -1348,6 +1383,7 @@ impl LogsTool {
             window_a: None,
             window_b: None,
             diff_open: false,
+            patterns: None,
             diff_threshold: 1,
             glyph_w: 0.0,
             glyph_at: 0.0,
@@ -2761,6 +2797,10 @@ impl Tool for LogsTool {
             c("logs.add_source", "Logs: Add Source…"),
             c("logs.merge", "Logs: Merge Saved Sources…"),
             c("logs.statistics", "Logs: Toggle Statistics"),
+            CommandDescriptor {
+                shortcut_action: Some("logs.patterns".into()),
+                ..c("logs.patterns", "Logs: Toggle Patterns")
+            },
             c("logs.paste", "Logs: Paste Text…"),
             c("logs.follow", "Logs: Toggle Follow"),
             c("logs.pause", "Logs: Pause / Resume"),
@@ -2826,6 +2866,13 @@ impl Tool for LogsTool {
             }
             "logs.statistics" => {
                 self.stats_open = !self.stats_open;
+                true
+            }
+            "logs.patterns" => {
+                self.patterns = match self.patterns {
+                    Some(_) => None,
+                    None => Some(PatternPanel::default()),
+                };
                 true
             }
             "logs.save_investigation" => {
@@ -3500,6 +3547,18 @@ impl Tool for LogsTool {
             if hs_ui::toolbar::tab(
                 ui,
                 &theme,
+                self.patterns.is_some(),
+                ph::STACK,
+                &s.t("logs-patterns"),
+            )
+            .tip(s.t("logs-patterns-tip"))
+            .clicked()
+            {
+                self.run_command("logs.patterns", cx);
+            }
+            if hs_ui::toolbar::tab(
+                ui,
+                &theme,
                 self.state.collapse,
                 ph::ARROWS_IN_LINE_VERTICAL,
                 &s.t("logs-collapse"),
@@ -3637,7 +3696,11 @@ impl Tool for LogsTool {
         self.highlights_editor(ui, cx, &theme);
         self.find_everywhere_panel(ui, cx, &theme);
         self.diff_panel(ui, &s, &theme);
-        if self.state.detail_open && self.selected.is_some() {
+        self.patterns_panel(ui, &s, &theme);
+        // In a low window the list, a record's detail and Patterns do not all
+        // fit; the detail then waits until Patterns is closed.
+        let room = self.patterns.is_none() || ui.available_height() >= 240.0;
+        if self.state.detail_open && self.selected.is_some() && room {
             egui::Panel::bottom("logs-detail")
                 .default_size(200.0)
                 .size_range(100.0..=(ui.available_height() * 0.6).max(100.0))
@@ -4306,6 +4369,236 @@ impl LogsTool {
         }
         if close {
             self.diff_open = false;
+        }
+    }
+
+    /// Read on where the Patterns panel's count left off, off this thread.
+    fn count_patterns(&self, p: &mut PatternPanel, s: &Services) {
+        let (epoch, read_upto) = {
+            let sh = self.shared.lock();
+            (sh.epoch, sh.read_upto())
+        };
+        let others = |c: &&Chip| !matches!(c.kind, ChipKind::Pattern(_));
+        let same = p.of.as_ref().is_some_and(|(shared, e, chips)| {
+            Arc::ptr_eq(shared, &self.shared)
+                && *e == epoch
+                && self.state.chips.iter().filter(others).eq(chips)
+        });
+        if !same {
+            p.stop();
+            p.stop = Default::default();
+            p.found = Default::default();
+            p.reader = None;
+            p.rows_of = None;
+            let chips = self.state.chips.iter().filter(others).cloned().collect();
+            p.of = Some((self.shared.clone(), epoch, chips));
+        }
+        let busy = p.reader.as_ref().is_some_and(|r| !r.is_finished());
+        if busy || p.found.lock().upto >= read_upto {
+            return;
+        }
+        let Some((shared, _, chips)) = p.of.clone() else {
+            return;
+        };
+        let (found, stop) = (p.found.clone(), p.stop.clone());
+        let (red, waker) = (self.redactor.clone(), s.runtime.waker());
+        p.reader = Some(s.runtime.spawn_blocking(move || {
+            let filter = Filter::compile(&chips);
+            crate::patterns::read(&shared, epoch, &filter, &red, &found, &stop, || {
+                waker.request_repaint();
+            });
+        }));
+    }
+
+    /// The Patterns panel's rows, made again when the count or what is
+    /// asked of it changed.
+    fn word_patterns(&self, p: &mut PatternPanel, s: &Services) {
+        let since = self.time_typed(&p.since);
+        let found = p.found.lock();
+        let of = (found.version, since, p.only_new, self.state.local_time);
+        if p.rows_of == Some(of) {
+            return;
+        }
+        p.rows_of = Some(of);
+        let is_new = |x: &crate::patterns::Pattern| match (since, x.first) {
+            (Some(since), Some(first)) => first >= since,
+            _ => false,
+        };
+        p.new = found.list.iter().filter(|x| is_new(x)).count();
+        let only_new = p.only_new && since.is_some();
+        let mut shown: Vec<_> = found
+            .list
+            .iter()
+            .filter(|x| !only_new || is_new(x))
+            .collect();
+        shown.sort_by(|a, b| {
+            (b.level, b.count)
+                .cmp(&(a.level, a.count))
+                .then_with(|| a.key.cmp(&b.key))
+        });
+        let time = |t: Option<chrono::DateTime<chrono::Utc>>| match t {
+            Some(t) if self.state.local_time => t
+                .with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string(),
+            Some(t) => t.format("%Y-%m-%d %H:%M:%S").to_string(),
+            None => String::new(),
+        };
+        let new = s.t("logs-patterns-new");
+        p.rows = shown
+            .iter()
+            .map(|x| {
+                vec![
+                    x.count.to_string(),
+                    x.level.map(|l| l.label().to_string()).unwrap_or_default(),
+                    if is_new(x) {
+                        new.clone()
+                    } else {
+                        String::new()
+                    },
+                    time(x.first),
+                    time(x.last),
+                    x.key.clone(),
+                ]
+            })
+            .collect();
+        p.facts = shown
+            .iter()
+            .map(|x| (x.key.clone(), x.level, is_new(x)))
+            .collect();
+    }
+
+    /// One row for every kind of message (docs/tools/logs.md §23).
+    fn patterns_panel(&mut self, ui: &mut egui::Ui, s: &Services, theme: &Theme) {
+        let Some(mut p) = self.patterns.take() else {
+            return;
+        };
+        self.count_patterns(&mut p, s);
+        self.word_patterns(&mut p, s);
+        let selected_time = self
+            .selected
+            .and_then(|i| self.shared.lock().records.get(i)?.ts);
+        let on = self.state.chips.iter().find_map(|c| match &c.kind {
+            ChipKind::Pattern(k) if !c.negate => Some(k.clone()),
+            _ => None,
+        });
+        let (mut close, mut pick) = (false, None);
+        egui::Panel::bottom("logs-patterns")
+            .default_size(260.0)
+            .size_range(140.0..=(ui.available_height() * 0.7).max(140.0))
+            .resizable(true)
+            .show(ui, |ui| {
+                ui.add_space(form::PANE_GAP);
+                form::centred_row_wrapped(ui, |ui| {
+                    ui.label(egui::RichText::new(s.t("logs-patterns")).strong());
+                    hs_ui::toolbar::label(ui, s.t("logs-patterns-since"));
+                    ui.add(
+                        form::line_edit(&mut p.since)
+                            .hint_text(s.t("logs-patterns-since-hint"))
+                            .desired_width(190.0),
+                    )
+                    .tip(s.t("logs-jump-hint"));
+                    let take = ui
+                        .add_enabled(selected_time.is_some(), |ui: &mut egui::Ui| {
+                            form::button(ui, theme, ph::CLOCK, &s.t("logs-patterns-from-record"))
+                        })
+                        .tip_disabled(s.t("logs-patterns-from-record-off"));
+                    if let Some(t) = selected_time.filter(|_| take.clicked()) {
+                        p.since = t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                    }
+                    let since = self.time_typed(&p.since).is_some();
+                    ui.add_enabled(
+                        since,
+                        egui::Checkbox::new(&mut p.only_new, s.t("logs-patterns-only-new")),
+                    )
+                    .tip_disabled(s.t("logs-patterns-only-new-off"));
+                    if form::button(ui, theme, ph::X, &s.t("close")).clicked() {
+                        close = true;
+                    }
+                });
+                ui.add_space(form::ROW_GAP);
+                let (all, left_out) = {
+                    let f = p.found.lock();
+                    (f.list.len(), f.left_out)
+                };
+                let reading = p.reader.as_ref().is_some_and(|r| !r.is_finished());
+                ui.horizontal_wrapped(|ui| {
+                    if reading {
+                        ui.spinner();
+                    }
+                    let mut line = s
+                        .i18n
+                        .t_args("logs-patterns-count", &[("count", &all.to_string())]);
+                    if self.time_typed(&p.since).is_some() {
+                        line.push_str(" · ");
+                        line.push_str(
+                            &s.i18n
+                                .t_args("logs-patterns-new-count", &[("n", &p.new.to_string())]),
+                        );
+                    } else if !p.since.trim().is_empty() {
+                        line.push_str(" · ");
+                        line.push_str(&s.t("logs-patterns-since-bad"));
+                    }
+                    if left_out > 0 {
+                        line.push_str(" · ");
+                        line.push_str(
+                            &s.i18n
+                                .t_args("logs-patterns-left-out", &[("n", &left_out.to_string())]),
+                        );
+                    }
+                    ui.label(egui::RichText::new(line).color(theme.text_muted));
+                });
+                ui.add_space(form::PANE_GAP);
+                // The others take 540; the message has what is left.
+                let wide = (ui.available_width() - 620.0).max(420.0);
+                let columns = [
+                    hs_ui::table::ColumnSpec::new(s.t("logs-patterns-col-count"), 80.0).numeric(),
+                    hs_ui::table::ColumnSpec::new(s.t("logs-patterns-col-level"), 80.0),
+                    hs_ui::table::ColumnSpec::new(s.t("logs-patterns-new"), 60.0),
+                    hs_ui::table::ColumnSpec::new(s.t("logs-patterns-first"), 160.0),
+                    hs_ui::table::ColumnSpec::new(s.t("logs-patterns-last"), 160.0),
+                    hs_ui::table::ColumnSpec::new(s.t("logs-patterns-pattern"), wide),
+                ];
+                p.table.selected = on
+                    .as_ref()
+                    .and_then(|k| p.facts.iter().position(|(key, ..)| key == k));
+                let copy = s.t("table-copy-row");
+                let empty = s.t(if p.only_new && self.time_typed(&p.since).is_some() {
+                    "logs-patterns-none-new"
+                } else {
+                    "logs-patterns-none"
+                });
+                let table = hs_ui::table::DataTable {
+                    theme,
+                    columns: &columns,
+                    rows: &p.rows,
+                    row_height: hs_ui::table::ROW_HEIGHT,
+                    show_filter: false,
+                    copy_row_label: &copy,
+                    built_in_menu: true,
+                    row_icons: None,
+                    empty_hint: (!reading).then_some(empty.as_str()),
+                };
+                let facts = &p.facts;
+                let colour = |row: usize, col: usize| match (col, facts.get(row)?) {
+                    (1, (_, Some(l), _)) => Some(level_colour(theme, *l)),
+                    (2, (_, _, true)) => Some(theme.warning),
+                    _ => None,
+                };
+                let r = table.show_coloured(ui, &mut p.table, &colour);
+                pick = r.clicked.and_then(|i| facts.get(i)).map(|f| f.0.clone());
+            });
+        if let Some(key) = pick {
+            self.state
+                .chips
+                .retain(|c| !matches!(c.kind, ChipKind::Pattern(_)));
+            if on.as_ref() != Some(&key) {
+                self.state.chips.push(Chip::new(ChipKind::Pattern(key)));
+            }
+            self.chips_changed();
+        }
+        if !close {
+            self.patterns = Some(p);
         }
     }
 
@@ -7186,25 +7479,7 @@ impl LogsTool {
     /// the view's time zone), or a full timestamp. Binary search over the
     /// parsed timestamps, which are in order for any real log.
     fn position_for_time(&self, text: &str) -> Option<usize> {
-        let text = text.trim();
-        let target = crate::parse::parse_timestamp(text).or_else(|| {
-            let t = chrono::NaiveTime::parse_from_str(text, "%H:%M:%S")
-                .or_else(|_| chrono::NaiveTime::parse_from_str(text, "%H:%M"))
-                .ok()?;
-            let today = if self.state.local_time {
-                chrono::Local::now().date_naive()
-            } else {
-                chrono::Utc::now().date_naive()
-            };
-            let naive = today.and_time(t);
-            Some(if self.state.local_time {
-                chrono::TimeZone::from_local_datetime(&chrono::Local, &naive)
-                    .single()?
-                    .with_timezone(&chrono::Utc)
-            } else {
-                chrono::TimeZone::from_utc_datetime(&chrono::Utc, &naive)
-            })
-        })?;
+        let target = self.time_typed(text)?;
         let sh = self.shared.lock();
         let timed: Vec<(usize, chrono::DateTime<chrono::Utc>)> = self
             .filtered
@@ -7217,6 +7492,48 @@ impl LogsTool {
         }
         let at = timed.partition_point(|(_, t)| *t < target);
         timed.get(at).or(timed.last()).map(|(pos, _)| *pos)
+    }
+
+    /// A time as typed, on the clock the list shows.
+    fn time_typed(&self, text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+        time_typed(text, self.state.local_time)
+    }
+}
+
+/// A time as typed: `HH:MM[:SS]` today, a date and time as the list writes
+/// them, both on the clock shown (`local`, else UTC), or a timestamp that
+/// names its own zone.
+fn time_typed(text: &str, local: bool) -> Option<chrono::DateTime<chrono::Utc>> {
+    use chrono::{Local, NaiveDateTime, NaiveTime, TimeZone, Utc};
+    let text = text.trim();
+    let full = [
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M",
+    ]
+    .iter()
+    .find_map(|f| NaiveDateTime::parse_from_str(text, f).ok());
+    let naive = full.or_else(|| {
+        let t = NaiveTime::parse_from_str(text, "%H:%M:%S")
+            .or_else(|_| NaiveTime::parse_from_str(text, "%H:%M"))
+            .ok()?;
+        let today = if local {
+            Local::now().date_naive()
+        } else {
+            Utc::now().date_naive()
+        };
+        Some(today.and_time(t))
+    });
+    match naive {
+        Some(n) if local => Some(
+            Local
+                .from_local_datetime(&n)
+                .earliest()?
+                .with_timezone(&Utc),
+        ),
+        Some(n) => Some(Utc.from_utc_datetime(&n)),
+        None => crate::parse::parse_timestamp(text),
     }
 }
 
@@ -7231,6 +7548,29 @@ fn opens_in_new_tab(is_home: bool, has_source: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_time_is_on_the_clock_the_list_shows() {
+        let utc = |t: &str| crate::parse::parse_timestamp(t);
+        for t in [
+            "2026-12-30 09:05",
+            "2026-12-30 09:05:00",
+            "2026-12-30T09:05",
+        ] {
+            assert_eq!(time_typed(t, false), utc("2026-12-30T09:05:00Z"), "{t}");
+            let shown = time_typed(t, true).unwrap().with_timezone(&chrono::Local);
+            assert_eq!(
+                shown.format("%Y-%m-%d %H:%M").to_string(),
+                "2026-12-30 09:05"
+            );
+        }
+        for local in [true, false] {
+            let zoned = time_typed("2026-12-30T09:05:00+02:00", local);
+            assert_eq!(zoned, utc("2026-12-30T07:05:00Z"));
+            assert!(time_typed("09:05", local).is_some());
+            assert!(time_typed("yesterday", local).is_none());
+        }
+    }
 
     /// BUG-0213: the rows follow what the window cut, rather than being
     /// made again from every record.

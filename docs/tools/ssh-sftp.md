@@ -407,3 +407,35 @@ them and the place, as one job (docs/04). A protected host refuses them.
 
 A file of the listing dragged onto an Editor tab opens there, as a
 double-click opens it, and a save goes back to the host (FEAT-0223).
+
+## Addendum (2026-12-30): one command on many hosts (FEAT-0249)
+
+**Run on Many Hosts** (the dashboard's Start Here, the palette,
+Ctrl+Alt+Shift+1) takes a command and a tick for each saved host. It
+fills the tab until Back to Hosts, and is there again as it was.
+
+- **A job for each host**, five at once; Stop ends those running and those
+  waiting. A job is named by the program and the host, never by the
+  arguments. The hosts are reached through the tunnel manager, as a
+  runbook step's are: one session a host, kept for the next command, and
+  no question on the way - a host whose key is not known yet is a failed
+  row that says so, until it has been opened once in a tab of its own.
+- **Every command is a write.** What a shell line does cannot be told from
+  its text. A read-only connection cannot be ticked. When a ticked host's
+  environment is protected, a question names the environments, the number
+  of hosts and the command first; and each host is asked about again at
+  the moment its command is sent, so one that became protected while it
+  waited is refused. One audit record a host, with the program only.
+- **Variables** (`{{name}}`) are filled in from each host's own
+  environment. A secret is refused: a command line is seen by every user
+  of the host.
+- **The table:** host, result (Waiting, Running, Exit *n*, No Answer,
+  Stopped), compared, time, and the first line of the answer. A click
+  shows the whole answer under the table, with Copy Output. One megabyte
+  a host is kept, and the first 20,000 characters are drawn.
+- **Compared:** two hosts agree when exit code and output (its trailing
+  space aside) are the same. When more hosts gave one answer than any
+  other, and at least two did, that answer is Like Most and the others
+  Differ; `hostname`, where no two agree, marks none, and neither does two
+  against two. A host with no answer is not compared.
+- **Not kept:** the command, the ticks and the answers go with the tab.

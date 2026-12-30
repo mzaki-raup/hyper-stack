@@ -4,6 +4,7 @@
 //! per server.
 
 pub mod awx;
+pub mod compare;
 pub mod driver;
 pub mod forgejo;
 pub mod github;

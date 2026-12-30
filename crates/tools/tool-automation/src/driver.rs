@@ -4,6 +4,7 @@
 
 use async_trait::async_trait;
 
+use crate::compare::pick;
 use crate::profile::ConnectConfig;
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -159,6 +160,43 @@ pub struct Listing {
     pub note: Option<String>,
 }
 
+/// A commit between two runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Commit {
+    pub id: String,
+    /// Its message's first line.
+    pub title: String,
+    pub who: String,
+}
+
+impl Commit {
+    pub fn new(id: String, message: &str, who: String) -> Commit {
+        Commit {
+            id,
+            title: message.lines().next().unwrap_or_default().to_string(),
+            who,
+        }
+    }
+}
+
+/// What a run was made from, as far as its server says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Made {
+    /// The commit, or the project's revision. Empty when it is not given.
+    pub revision: String,
+    /// The values it was started with, or why they are not given.
+    pub params: Result<Vec<(String, String)>>,
+}
+
+impl Default for Made {
+    fn default() -> Self {
+        Made {
+            revision: String::new(),
+            params: Err("this server's API does not give a run's parameters".into()),
+        }
+    }
+}
+
 #[async_trait]
 pub trait Driver: Send {
     fn info(&self) -> &ServerInfo;
@@ -172,6 +210,37 @@ pub trait Driver: Send {
     async fn log(&mut self, job: &Job, run: &Run, from: u64) -> Result<LogChunk>;
     async fn queue(&mut self) -> Result<Vec<QueueItem>> {
         Ok(Vec::new())
+    }
+    /// The job's successful runs before `run`, asked for by themselves: for
+    /// a job that has failed for longer than `runs` goes back. Empty for a
+    /// kind that cannot be asked.
+    async fn good_runs(&mut self, _job: &Job, _run: &Run) -> Result<Vec<Run>> {
+        Ok(Vec::new())
+    }
+    /// The last good run before `run` (FEAT-0252): on the same branch if
+    /// there is one.
+    async fn last_good(&mut self, job: &Job, run: &Run) -> Result<Option<Run>> {
+        let near = self.runs(job).await?;
+        if let Some(r) = pick(&near, run, false) {
+            return Ok(Some(r));
+        }
+        let far = self.good_runs(job, run).await?;
+        Ok(pick(&far, run, false)
+            .or_else(|| pick(&near, run, true))
+            .or_else(|| pick(&far, run, true)))
+    }
+    /// What the run was made from.
+    async fn made(&mut self, _job: &Job, _run: &Run) -> Result<Made> {
+        Ok(Made::default())
+    }
+    /// The commits after `good` up to `bad`, each a run and its revision.
+    async fn commits(
+        &mut self,
+        _job: &Job,
+        _good: (&Run, &str),
+        _bad: (&Run, &str),
+    ) -> Result<Vec<Commit>> {
+        Err("this server's API does not give the commits between two runs".into())
     }
 }
 
@@ -260,6 +329,23 @@ impl Driver for Guarded {
     }
     async fn queue(&mut self) -> Result<Vec<QueueItem>> {
         self.inner.queue().await
+    }
+    async fn good_runs(&mut self, job: &Job, run: &Run) -> Result<Vec<Run>> {
+        self.inner.good_runs(job, run).await
+    }
+    async fn last_good(&mut self, job: &Job, run: &Run) -> Result<Option<Run>> {
+        self.inner.last_good(job, run).await
+    }
+    async fn made(&mut self, job: &Job, run: &Run) -> Result<Made> {
+        self.inner.made(job, run).await
+    }
+    async fn commits(
+        &mut self,
+        job: &Job,
+        good: (&Run, &str),
+        bad: (&Run, &str),
+    ) -> Result<Vec<Commit>> {
+        self.inner.commits(job, good, bad).await
     }
 }
 

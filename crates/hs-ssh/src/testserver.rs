@@ -271,7 +271,7 @@ impl russh::server::Handler for ClientSession {
         Ok(())
     }
 
-    /// `sleep` never ends by itself, `killed` ends as a signal ends a
+    /// `sleep` ends with a signal only, `killed` ends as a signal ends a
     /// program, `false` fails; anything else is echoed.
     async fn exec_request(
         &mut self,
@@ -300,9 +300,12 @@ impl russh::server::Handler for ClientSession {
         Ok(())
     }
 
-    async fn channel_close(
+    /// As sshd does it: a command without a terminal ends with a signal,
+    /// and goes on when only its channel is closed.
+    async fn signal(
         &mut self,
         channel: ChannelId,
+        _signal: russh::Sig,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
         if self.sleeps.remove(&channel) {

@@ -287,6 +287,30 @@ impl Engine {
         ])
     }
 
+    /// How a container's last run ended and what it may use
+    /// ([`crate::why`]).
+    pub fn inspect_run(&self, id: &str) -> Invocation {
+        self.invoke(["inspect", "--format", crate::why::INSPECT, id])
+    }
+
+    /// [`Self::container_events`] of one container.
+    pub fn events_of(&self, id: &str, from: i64, to: i64) -> Invocation {
+        let mut inv = self.container_events(from, to);
+        inv.args
+            .extend(["--filter".into(), format!("container={id}")]);
+        inv
+    }
+
+    /// The last lines a container wrote between two times (Unix seconds;
+    /// 0 is from its beginning).
+    pub fn log_between(&self, id: &str, since: i64, until: i64, tail: u32) -> Invocation {
+        let (since, until) = (since.to_string(), until.to_string());
+        let tail = tail.to_string();
+        self.invoke([
+            "logs", "--since", &since, "--until", &until, "--tail", &tail, id,
+        ])
+    }
+
     /// `docker version`, used to tell "the engine is there" from "the
     /// engine refused us".
     pub fn version(&self) -> Invocation {

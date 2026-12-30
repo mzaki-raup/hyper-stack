@@ -17,6 +17,7 @@ pub mod configs;
 pub mod docker;
 pub mod runbook;
 pub mod timeline;
+pub mod why;
 
 use std::borrow::Cow;
 
@@ -226,6 +227,8 @@ pub struct ContainersTool {
     /// inbox. Cleared by every read, so a pane posts once per read
     /// rather than once per frame (§10.9).
     posted: bool,
+    /// Why Did It Restart (FEAT-0251), in place of the lists while open.
+    why: Option<why::Page>,
     /// The review-only assistant (ADR-019, §10.8). It is told what is on
     /// screen - the host, the list, the selected object and its YAML -
     /// and nothing it writes reaches the cluster without the same
@@ -459,6 +462,7 @@ impl ContainersTool {
             cluster_pending: None,
             cluster_selected: None,
             cluster_selected_at: 0.0,
+            why: None,
             yaml: None,
             yaml_pending: None,
             yaml_edit: None,
@@ -1205,6 +1209,12 @@ impl ContainersTool {
             }
         });
         ui.separator();
+        if let Some(page) = &mut self.why {
+            if !page.ui(ui, &theme, &s, &profile) {
+                self.why = None;
+            }
+            return;
+        }
         if is_cluster {
             self.cluster_pane(ui, &theme, &s, cx.actions, &profile);
             return;
@@ -1579,6 +1589,17 @@ impl ContainersTool {
                 ui.ctx().copy_text(yaml.clone());
             }
             if res == cluster::Resource::Pods {
+                let why = ui.add_enabled(
+                    !fresh,
+                    egui::Button::new(format!(
+                        "{} {}",
+                        ph::ARROW_COUNTER_CLOCKWISE,
+                        s.t("why-button")
+                    )),
+                );
+                if why.tip(s.t("why-tip")).clicked() {
+                    self.ask_why(s, ui.input(|i| i.time));
+                }
                 // One button per container when there are several: a
                 // sidecar's log is a different log, and picking the
                 // first silently would hide that there is a choice.
@@ -1673,6 +1694,38 @@ impl ContainersTool {
         self.custom_block(ui, theme, s, inv, i);
         self.forward_block(ui, theme, s, cx_actions);
         self.yaml_block(ui, theme, s, profile, &target, fresh);
+    }
+
+    /// Open Why Did It Restart on the selected pod or container. `false`
+    /// when none is.
+    fn ask_why(&mut self, s: &Services, at: f64) -> bool {
+        let Some(profile) = self.host(s) else {
+            return false;
+        };
+        let of = if hs_core::connections::is_cluster_kind(&profile.kind) {
+            match (&self.cluster_selected, &self.cluster) {
+                (Some((cluster::Resource::Pods, i)), Some(Ok(inv))) => {
+                    inv.pods.get(*i).map(|p| why::Of::Pod {
+                        namespace: p.namespace.clone(),
+                        name: p.name.clone(),
+                    })
+                }
+                _ => None,
+            }
+        } else {
+            match (&self.selected, &self.inventory) {
+                (Some((docker::Resource::Containers, id)), Some(Ok(inv))) => {
+                    let c = inv.containers.iter().find(|c| c.id == *id);
+                    c.map(|c| why::Of::Container {
+                        id: c.id.clone(),
+                        name: c.name.clone(),
+                    })
+                }
+                _ => None,
+            }
+        };
+        self.why = of.map(|of| why::Page::open(s, &profile, of, at));
+        self.why.is_some()
     }
 
     /// The Port Forward field and button, for a pod.
@@ -2673,6 +2726,18 @@ impl ContainersTool {
                 self.open_logs(s, cx_actions, profile, &c);
             }
             if ui
+                .button(format!(
+                    "{} {}",
+                    ph::ARROW_COUNTER_CLOCKWISE,
+                    s.t("why-button")
+                ))
+                .tip(s.t("why-tip"))
+                .clicked()
+                && !fresh
+            {
+                self.ask_why(s, ui.input(|i| i.time));
+            }
+            if ui
                 .button(format!("{} {}", ph::TERMINAL_WINDOW, s.t("container-exec")))
                 .clicked()
                 && !fresh
@@ -3627,6 +3692,11 @@ impl Tool for ContainersTool {
                 title: "Containers: Refresh".into(),
                 shortcut_action: None,
             },
+            CommandDescriptor {
+                id: "containers.why".into(),
+                title: "Containers: Why Did It Restart".into(),
+                shortcut_action: Some("containers.why".into()),
+            },
         ]
     }
 
@@ -3636,6 +3706,15 @@ impl Tool for ContainersTool {
                 cx.actions.push(Action::RunCommand {
                     id: "settings:containers:new".into(),
                 });
+                true
+            }
+            "containers.why" => {
+                if !self.ask_why(cx.services, 0.0) {
+                    cx.toast(
+                        hs_core::tool::ToastLevel::Info,
+                        cx.services.t("why-pick-first"),
+                    );
+                }
                 true
             }
             "containers.refresh" => {

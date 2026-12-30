@@ -19,6 +19,10 @@ pub const MOST: usize = 1_000;
 /// from is held in memory whole.
 const MOST_BYTES: usize = 16 * 1024 * 1024;
 
+/// A quorum queue is held in memory whole while it is sent back, so one
+/// with more bytes than this is not.
+const MOST_WHOLE: u64 = 64 * 1024 * 1024;
+
 /// Where a message died and why.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Origin {
@@ -77,6 +81,9 @@ pub fn origins(messages: &[Message]) -> Vec<(Option<Origin>, usize)> {
     out
 }
 
+/// The headers a quorum queue counts its deliveries and reads in.
+const COUNTS: [&str; 2] = ["x-delivery-count", "x-acquired-count"];
+
 /// The properties of the copy: as they were, types and all, without what
 /// the broker wrote about the death and without `CC` and `BCC`, which
 /// would send it to more queues than the one.
@@ -91,7 +98,7 @@ fn fresh(properties: &Value) -> Value {
             !(k == "x-death"
                 || k.starts_with("x-first-death-")
                 || k.starts_with("x-last-death-")
-                || k == "x-delivery-count"
+                || COUNTS.contains(&k.as_str())
                 || k == "CC"
                 || k == "BCC")
         });
@@ -105,7 +112,7 @@ fn same(a: &Value, b: &Value) -> bool {
     let bare = |m: &Value| {
         let mut p = m.get("properties").cloned().unwrap_or_default();
         if let Some(h) = p.get_mut("headers").and_then(Value::as_object_mut) {
-            h.remove("x-delivery-count");
+            h.retain(|k, _| !COUNTS.contains(&k.as_str()));
         }
         p
     };
@@ -117,8 +124,13 @@ fn same(a: &Value, b: &Value) -> bool {
 
 /// The head of the queue: left there, or taken off it.
 async fn head(r: &Rabbit, from: &Destination, take: bool) -> Result<Option<Value>> {
+    Ok(read(r, from, 1, take).await?.into_iter().next())
+}
+
+/// Up to `count` messages from the head on: left there, or taken.
+async fn read(r: &Rabbit, from: &Destination, count: usize, take: bool) -> Result<Vec<Value>> {
     let body = json!({
-        "count": 1,
+        "count": count,
         "ackmode": if take { "ack_requeue_false" } else { LEAVE },
         "encoding": "auto",
         "truncate": MOST_BYTES,
@@ -127,7 +139,32 @@ async fn head(r: &Rabbit, from: &Destination, take: bool) -> Result<Option<Value
     let got = r
         .send(r.request(reqwest::Method::POST, &path).json(&body))
         .await?;
-    Ok(got.as_array().and_then(|a| a.first()).cloned())
+    Ok(match got {
+        Value::Array(all) => all,
+        _ => Vec::new(),
+    })
+}
+
+/// Every message of a quorum queue, in order. Such a queue puts what was
+/// read at its end, so the head is only known after a read of the whole
+/// queue, which leaves the order as it was. It is read twice to see that.
+async fn whole_queue(r: &Rabbit, from: &Destination, queue: &Value) -> Result<Vec<Value>> {
+    let no = |why: &str| Err(format!("“{}” {why}; nothing was sent", from.name));
+    if queue.get("message_bytes_ready").and_then(Value::as_u64) > Some(MOST_WHOLE) {
+        return no("is a quorum queue of more than 64 MB, too much to read in one go");
+    }
+    let all = read(r, from, MOST, false).await?;
+    if all
+        .last()
+        .is_some_and(|m| m.get("message_count").and_then(Value::as_u64) != Some(0))
+    {
+        return no("is a quorum queue of more than 1,000 messages, too many to read in one go");
+    }
+    let again = read(r, from, MOST, false).await?;
+    if all.len() != again.len() || !all.iter().zip(&again).all(|(a, b)| same(a, b)) {
+        return no("changed while it was read");
+    }
+    Ok(all)
 }
 
 /// Whether the payload is all there, and not cut at the bound above.
@@ -189,18 +226,27 @@ pub async fn send_back(
             from.name
         ));
     }
-    let Some(mut next) = head(r, from, false).await? else {
-        return Ok(Sent::default());
-    };
     // Reading must leave the head where it was, or the one taken below is
     // not the one that was sent.
-    match head(r, from, false).await? {
-        Some(again) if same(&next, &again) => {}
-        _ => {
-            return Err(format!(
-                "“{}” gives another message each time it is read, so its messages cannot be sent back safely; nothing was sent",
-                from.name
-            ));
+    let quorum = queue.get("type").and_then(Value::as_str) == Some("quorum");
+    let (first, mut rest) = if quorum {
+        let mut all = whole_queue(r, from, &queue).await?.into_iter();
+        (all.next(), Some(all))
+    } else {
+        (head(r, from, false).await?, None)
+    };
+    let Some(mut next) = first else {
+        return Ok(Sent::default());
+    };
+    if !quorum {
+        match head(r, from, false).await? {
+            Some(again) if same(&next, &again) => {}
+            _ => {
+                return Err(format!(
+                    "“{}” gives another message each time it is read, so its messages cannot be sent back safely; nothing was sent",
+                    from.name
+                ));
+            }
         }
     }
     let vhost = vhost_of(from);
@@ -220,7 +266,11 @@ pub async fn send_back(
         if sent.count == count {
             break;
         }
-        match head(r, from, false).await {
+        let after = match &mut rest {
+            Some(all) => Ok(all.next()),
+            None => head(r, from, false).await,
+        };
+        match after {
             Ok(Some(m)) => next = m,
             Ok(None) => break,
             Err(e) => {

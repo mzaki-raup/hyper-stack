@@ -966,12 +966,12 @@ tabs, and the Linux and macOS delivery rows (on hold).
 |---|---|---|
 | Database: pin a result and compare the next run (FEAT-0243) | Completed | |
 | S3: storage map (FEAT-0244) | Completed | |
-| Queue: send dead letters back (FEAT-0245) | Completed | Tried on RabbitMQ 3 and 4; a quorum queue on 4 is refused (BUG-0229); other brokers do not say where a message died |
+| Queue: send dead letters back (FEAT-0245) | Completed | Tried on RabbitMQ 3 and 4; other brokers do not say where a message died |
 | Identity: why does this user have this role (FEAT-0246) | Completed | |
 | ETL: which pipelines read or write a table (FEAT-0247) | Completed | |
 | Database: the data compare mistakes rows and NULLs (BUG-0227) | Completed | |
-| v0.36.1 · Queue: peeking a quorum queue can lose its messages (BUG-0228) | Pending | |
-| v0.36.1 · Queue: Send Back refuses a quorum queue on RabbitMQ 4 (BUG-0229) | Pending | |
+| v0.36.1 · Queue: peeking a quorum queue can lose its messages (BUG-0228) | Completed | RabbitMQ 4.0 to 4.2 not run |
+| v0.36.1 · Queue: Send Back refuses a quorum queue on RabbitMQ 4 (BUG-0229) | Completed | |
 
 ### v0.37.0 — Operations tools (`batch/v0.37.0`)
 

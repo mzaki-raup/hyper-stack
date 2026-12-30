@@ -221,8 +221,8 @@ fn rabbitmq_peeks_a_quorum_queue_without_using_it_up() {
 }
 
 /// Dead letters go back to the queue that rejected them (FEAT-0245), from
-/// a classic and from a quorum queue, or nothing is touched where the
-/// broker moves a message that was read.
+/// a classic and from a quorum queue, which moves a message that was read
+/// (BUG-0229).
 #[test]
 fn rabbitmq_sends_dead_letters_back() {
     let Ok(spec) = std::env::var("HS_RABBITMQ") else {
@@ -288,29 +288,22 @@ fn rabbitmq_sends_dead_letters_back() {
             let origin = origins[0].0.as_ref().expect("it says where from");
             assert_eq!((origin.queue.as_str(), origin.reason.as_str()), (work.as_str(), "rejected"));
 
-            match d.send_back(&from, "", 3, &Progress::default()).await {
-                Ok(sent) => {
-                    assert_eq!((sent.count, sent.stopped), (3, None), "{kind}");
-                    let left = wait_for_depth(d.as_mut(), &dead, 2).await;
-                    let back = wait_for_depth(d.as_mut(), &work, 3).await;
-                    let got = d.peek(&back, &peek(10)).await.expect("peek");
-                    let bodies: Vec<_> = got.iter().map(|m| m.payload.clone()).collect();
-                    assert_eq!(bodies, [b"{\"n\":0}", b"{\"n\":1}", b"{\"n\":2}"], "{kind}");
-                    assert!(got.iter().all(|m| {
-                        m.headers.contains(&("hs-test".into(), "yes".into()))
-                            && !m.headers.iter().any(|(k, _)| k == "x-death")
-                    }));
-                    // The rest too; asking for more than there is, is no error.
-                    let sent = d.send_back(&left, "", 50, &Progress::default()).await;
-                    assert_eq!(sent.expect("send").count, 2);
-                    wait_for_depth(d.as_mut(), &work, 5).await;
-                }
-                Err(e) => {
-                    eprintln!("{kind}: {e}");
-                    assert!(kind == "quorum" && e.contains("nothing was sent"), "{e}");
-                    wait_for_depth(d.as_mut(), &dead, 5).await;
-                }
-            }
+            let sent = d.send_back(&from, "", 3, &Progress::default()).await;
+            let sent = sent.unwrap_or_else(|e| panic!("{kind}: {e}"));
+            assert_eq!((sent.count, sent.stopped), (3, None), "{kind}");
+            let left = wait_for_depth(d.as_mut(), &dead, 2).await;
+            let back = wait_for_depth(d.as_mut(), &work, 3).await;
+            let got = d.peek(&back, &peek(10)).await.expect("peek");
+            let bodies: Vec<_> = got.iter().map(|m| m.payload.clone()).collect();
+            assert_eq!(bodies, [b"{\"n\":0}", b"{\"n\":1}", b"{\"n\":2}"], "{kind}");
+            assert!(got.iter().all(|m| {
+                m.headers.contains(&("hs-test".into(), "yes".into()))
+                    && !m.headers.iter().any(|(k, _)| k == "x-death")
+            }));
+            // The rest too; asking for more than there is, is no error.
+            let sent = d.send_back(&left, "", 50, &Progress::default()).await;
+            assert_eq!(sent.expect("send").count, 2);
+            wait_for_depth(d.as_mut(), &work, 5).await;
             for q in [&work, &dead] {
                 call(
                     reqwest::Method::DELETE,

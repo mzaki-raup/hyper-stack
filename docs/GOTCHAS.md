@@ -806,12 +806,20 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Tool-Specific: Queue (tool-queue)
 
-- **Reading a RabbitMQ queue can move its head (2026-12-30, FEAT-0245).** The
-  management API's `get` with a requeue puts a classic queue's message back
-  where it was, and a quorum queue may put it at the end. Send Back reads the
-  head, copies it and then takes the head off, so on such a queue it would
-  take off another message. It reads the head twice first and refuses the
-  queue when the two differ, and refuses one with a consumer.
+- **Reading a quorum queue can use its messages up (2026-12-30, BUG-0228).**
+  The management API's `get` with `reject_requeue_true` is a failed delivery,
+  and past the queue's delivery limit (20 by default from RabbitMQ 4.0) the
+  message is dropped. `ack_requeue_true` is a nack, which does not count from
+  4.3 on; before that it counts too, so there a quorum queue with a limit is
+  not read. Classic queues have no such limit.
+- **Reading a RabbitMQ queue can move its head (2026-12-30, FEAT-0245,
+  BUG-0229).** A `get` with a requeue puts a classic queue's message back
+  where it was and a quorum queue's at the end; on 4.x that starts only once
+  several were read together, so a look at single reads shows a head that
+  stays. A read of the whole queue keeps its order.
+- **A live test that accepts a refusal hides a feature that never works
+  (2026-12-30, BUG-0229).** Send Back's test passed on quorum queues by being
+  refused. Assert the outcome, or print and look.
 - **A toast is not where a stopped run is told (2026-12-30, FEAT-0245).** Send
   Back that ended after 10 of 13 said why in a toast alone; a look at the pane
   a few seconds later showed no reason. What a run did and why it stopped

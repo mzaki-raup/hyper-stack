@@ -325,15 +325,21 @@ the queues they were dead-lettered from.
   refused or unrouted copy stops the run with the message where it was. A
   broken connection can leave a message in both queues, and the result says
   so; it cannot leave it in neither.
-- **What it will not start on:** a queue with a consumer, and a queue that
-  gives another message when it is read twice (some quorum queues put a
-  message that was read at their end), because the head taken would not be
-  the head that was sent. If another reader takes the head in between all the
+- **A quorum queue** puts a message that was read at its end, but keeps its
+  order when all of it is read at once. So it is read whole, twice to see
+  that the order holds, and then each copy is sent and the head taken as
+  above. The whole of it is held in memory: 1,000 messages and 64 MB at most
+  (BUG-0229).
+- **What it will not start on:** a queue with a consumer, a quorum queue over
+  those bounds or one a read uses up, and any other queue that gives another
+  message when it is read twice, because the head taken would not be the head
+  that was sent. If another reader takes the head in between all the
   same, the message in hand is sent on its own way, or put back, and the run
   stops and says so.
 - **What is sent:** the payload byte for byte and the properties and headers
   with their types. The broker's own headers about the death (`x-death`,
-  `x-first-death-*`, `x-last-death-*`, `x-delivery-count`) are left out, so
+  `x-first-death-*`, `x-last-death-*`, `x-delivery-count`,
+  `x-acquired-count`) are left out, so
   the message starts anew, and so are `CC` and `BCC`, which would send it to
   more queues. A message over 16 MB stops the run.
 - **Guards:** a write like Publish: refused on a protected environment in the

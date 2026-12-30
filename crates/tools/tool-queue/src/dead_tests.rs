@@ -400,6 +400,39 @@ fn peeking_never_uses_a_quorum_queues_message_up() {
     assert_eq!(b.has("dead"), ["1", "2"]);
 }
 
+/// BUG-0229: a quorum queue puts a message that was read at its end, and
+/// RabbitMQ 4.3 and later count the reads in a header.
+#[test]
+fn a_quorum_queue_is_read_whole_and_sent_back() {
+    let (said, b) = run(quorum("4.4.0", Some(3)), "", 1);
+    assert_eq!(said.unwrap().count, 1);
+    assert_eq!((b.has("orders"), b.has("dead")), (vec!["1"], vec!["2"]));
+    // The copy cannot be sent: the message stays.
+    let mut refused = quorum("4.4.0", Some(3));
+    refused.fail_publish = Some(2);
+    let (said, b) = run(refused, "", 2);
+    let said = said.unwrap();
+    assert_eq!(said.count, 1);
+    assert!(said.stopped.unwrap().contains("still in “dead”"));
+    assert_eq!((b.has("orders"), b.has("dead")), (vec!["1"], vec!["2"]));
+    // More than is held in one go is not begun.
+    let mut long = quorum("4.4.0", Some(3));
+    *long.queues.get_mut("dead").unwrap() = vec![letter("x", Some("orders")); MOST + 1];
+    let (said, b) = run(long, "", 1);
+    assert!(said.unwrap_err().contains("nothing was sent"));
+    assert_eq!((b.has("dead").len(), b.writes), (MOST + 1, 0));
+
+    let (said, b) = run(quorum("4.4.0", Some(3)), "", 2);
+    let said = said.unwrap();
+    assert_eq!((said.count, said.stopped), (2, None));
+    assert_eq!((b.has("orders"), b.has("mails")), (vec!["1"], vec!["2"]));
+    assert!(b.has("dead").is_empty());
+    assert_eq!(
+        b.queues["orders"][0]["properties"]["headers"],
+        json!({"tries": 3})
+    );
+}
+
 #[test]
 fn a_head_another_reader_moved_is_sent_on_and_ends_the_run() {
     let mut b = broker(vec![

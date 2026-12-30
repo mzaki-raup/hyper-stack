@@ -964,12 +964,12 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Database: pin a result and compare the next run (FEAT-0243) | In-Progress | |
-| S3: storage map (FEAT-0244) | Pending | |
-| Queue: send dead letters back (FEAT-0245) | Pending | |
-| Identity: why does this user have this role (FEAT-0246) | Pending | |
-| ETL: which pipelines read or write a table (FEAT-0247) | Pending | |
-| Database: the data compare mistakes rows and NULLs (BUG-0227) | In-Progress | |
+| Database: pin a result and compare the next run (FEAT-0243) | Completed | |
+| S3: storage map (FEAT-0244) | In-Progress | Built; tried on a stand-in server, MinIO still to be tried |
+| Queue: send dead letters back (FEAT-0245) | Completed | Tried on RabbitMQ 3; other brokers do not say where a message died |
+| Identity: why does this user have this role (FEAT-0246) | In-Progress | Built; tried on a stand-in server, a real Keycloak still to be tried |
+| ETL: which pipelines read or write a table (FEAT-0247) | Completed | |
+| Database: the data compare mistakes rows and NULLs (BUG-0227) | Completed | |
 
 ### v0.37.0 — Operations tools (`batch/v0.37.0`)
 

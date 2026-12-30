@@ -383,7 +383,7 @@ Change Request : CR-0125
 
 ### FEAT-0243 · Database: pin a result and compare the next run
 
-- **State:** In-Progress · **Spec:** docs/tools/database.md
+- **State:** Completed · **Spec:** docs/tools/database.md
 - **Branch:** batch/v0.36.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a pinned result kept beside later runs, with rows added, removed and changed.
@@ -391,74 +391,80 @@ Change Request : CR-0125
 - [x] Pin on a result; the compare by the key columns, chosen where none is known
 - [x] Reuses the row compare of `compare.rs`
 - [x] Test: with and without a key; a changed column list
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a query before and after an update
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a query before and after an update
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a query on SQLite pinned, the row changed from outside, run again and compared. Security: the compare runs no SQL; the pinned rows are held in memory only and are not in the saved tab. Speed: compared once per run, not per frame.
 
 ### FEAT-0244 · S3: storage map
 
-- **State:** Pending · **Spec:** docs/tools/s3.md
+- **State:** In-Progress · **Spec:** docs/tools/s3.md
 - **Branch:** batch/v0.36.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** which folders use the space: a size per prefix and a map of areas.
-- [ ] Spec first
-- [ ] A walk as a Job with progress, cancel and a cap that says so
-- [ ] Test: sizes per prefix; a cancelled walk; the cap
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Spec first
+- [x] A walk as a Job with progress, cancel and a cap that says so
+- [x] Test: sizes per prefix; a cancelled walk; the cap
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — a bucket of nested folders on MinIO
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: run against a stand-in S3 server of 7,197 objects made for it - progress, the map, a folder opened, Open in Browser, and Cancel, after which no request came. **Not tried on MinIO**: its image is not on this machine. Security: it only lists; a server that names a folder twice or one outside the prefix is not followed. Speed: a Job, stopped at 500,000 objects and 100,000 folders and saying so; the rows are made once per folder opened.
 
 ### FEAT-0245 · Queue: send dead letters back
 
-- **State:** Pending · **Spec:** docs/tools/queue.md
+- **State:** Completed · **Spec:** docs/tools/queue.md
 - **Branch:** batch/v0.36.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** messages of a dead-letter queue sent back to where they came from, with a preview.
-- [ ] Spec first
-- [ ] Which brokers can say where a message came from, and what is done where they cannot
-- [ ] Behind the read-only guard and a typed confirmation; in the audit log
-- [ ] Test: a message is never lost when the publish fails; refused on a protected environment
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — RabbitMQ on the bench, with a failure half-way
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Which brokers can say where a message came from, and what is done where they cannot
+- [x] Behind the read-only guard and a typed confirmation; in the audit log
+- [x] Test: a message is never lost when the publish fails; refused on a protected environment
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — RabbitMQ on the bench, with a failure half-way
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: RabbitMQ 3 (`rabbitmq:3-management`), 13 dead letters of three origins, the third one's queue deleted: 10 went back, the run stopped with the reason, 3 stayed. RabbitMQ 4 and a quorum queue were not tried; a queue whose head moves when read is refused. Security: refused on a read-only connection by the button, at the confirm and in the driver; the audit log has the queue, the count and the reason, never a message. Speed: one message at a time in the session's task, at most 1,000 in one go and 16 MB each.
 
 ### FEAT-0246 · Identity: why does this user have this role
 
-- **State:** Pending · **Spec:** docs/tools/idm.md
+- **State:** In-Progress · **Spec:** docs/tools/idm.md
 - **Branch:** batch/v0.36.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** the path that gives a user a role: directly, through a group or through a composite. Effective roles are shown today without the path.
-- [ ] Spec first
-- [ ] The path worked out from groups and composites, read-only
-- [ ] Test: several paths; nested groups; a composite in a composite
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Spec first
+- [x] The path worked out from groups and composites, read-only
+- [x] Test: several paths; nested groups; a composite in a composite
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — Keycloak on the bench
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: run against a stand-in Keycloak made for it - a role reached three ways, through a group, the group above it and a composite, in a realm whose composites hold each other in a circle. **Not tried on a real Keycloak**: its image is not on this machine. Security: only reads, and what the account may not read is said to be missing. Speed: read in a Job with cancel, at most 500 requests; the ways are worked out once per role asked.
 
 ### FEAT-0247 · ETL: which pipelines read or write a table
 
-- **State:** Pending · **Spec:** docs/tools/etl.md
+- **State:** Completed · **Spec:** docs/tools/etl.md
 - **Branch:** batch/v0.36.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** lineage by table across a project.
-- [ ] Spec first
-- [ ] Table names read from each transform's fields, and what cannot be read said so
-- [ ] Test: input, output and SQL transforms; variables in a name
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — the bench's Hop project
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Table names read from each transform's fields, and what cannot be read said so
+- [x] Test: input, output and SQL transforms; variables in a name
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the bench's Hop project
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a made-up Hop project of five pipelines and a workflow, and Apache Hop's own samples from the crate's fixtures, which use no database and show the empty page; the bench has no Hop project. Only the made-up project has tables, so no real project's have been read. Security: a secret variable is never put into a name, and an encoded password reads as empty. Speed: read in the Job that already reads each file for the search, once per Refresh; the rows are kept, not made per frame.
 
 ### BUG-0227 · Database: the data compare mistakes rows and writes NULL as an empty text
 
-- **State:** In-Progress · **Spec:** docs/tools/database.md
+- **State:** Completed · **Spec:** docs/tools/database.md
 - **Branch:** batch/v0.36.0
 - **Source:** read while building FEAT-0243 on the same code, 2026-12-30
 - **Scope:** High. Compare Table Data walks both sides in the text order of their keys, and the server sends a number key in the order of its value. Where one side lacks a row, rows both sides have can be reported as new and as missing, and Generate Row Changes writes an INSERT for them. NULL and an empty text read as the same, and a NULL is written as `''`. The script is only shown, never run by the app.
 - [x] Each side is put in key order before the walk; NULL is its own value, written as `NULL`
 - [x] Test: number keys with a row missing on one side; NULL against an empty text, and in the script; both fail before the fix
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — two SQLite files compared over the row 9 to 10
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — two SQLite files compared over the row 9 to 10
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** A script made by Generate Row Changes before this fix may hold inserts for rows that exist, and an empty text where the source had NULL. Security: no change; the script is still only shown. Speed: one sort per side.
 
 ---
 

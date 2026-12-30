@@ -150,6 +150,109 @@ fn rabbitmq_lists_peeks_publishes_and_purges_a_queue() {
     });
 }
 
+/// Dead letters go back to the queue that rejected them (FEAT-0245), from
+/// a classic and from a quorum queue, or nothing is touched where the
+/// broker moves a message that was read.
+#[test]
+fn rabbitmq_sends_dead_letters_back() {
+    let Ok(spec) = std::env::var("HS_RABBITMQ") else {
+        eprintln!("HS_RABBITMQ not set; skipping");
+        return;
+    };
+    let parts: Vec<&str> = spec.splitn(4, ':').collect();
+    let [host, port, user, password] = parts[..] else {
+        panic!("HS_RABBITMQ is host:port:user:password");
+    };
+    let base = format!("http://{host}:{port}");
+    let http = reqwest::Client::new();
+    let call = async |method: reqwest::Method, path: String, body: serde_json::Value| {
+        http.request(method, format!("{base}/api{path}"))
+            .basic_auth(user, Some(password))
+            .json(&body)
+            .send()
+            .await
+            .expect("the API")
+            .error_for_status()
+            .expect("the API")
+    };
+    runtime().block_on(async {
+        let auth = Auth::Password {
+            user: user.into(),
+            password: password.into(),
+        };
+        let mut d = driver::connect(&config("rabbitmq", base.clone(), auth))
+            .await
+            .expect("connect");
+        for kind in ["classic", "quorum"] {
+            let work = unique("hstest.work");
+            let dead = format!("{work}.dead");
+            call(
+                reqwest::Method::PUT,
+                format!("/queues/%2F/{dead}"),
+                serde_json::json!({"durable": true, "arguments": {"x-queue-type": kind}}),
+            )
+            .await;
+            call(
+                reqwest::Method::PUT,
+                format!("/queues/%2F/{work}"),
+                serde_json::json!({"durable": true, "arguments": {
+                    "x-dead-letter-exchange": "", "x-dead-letter-routing-key": dead}}),
+            )
+            .await;
+            for i in 0..5 {
+                d.publish(&publish("", &work, &format!("{{\"n\":{i}}}")))
+                    .await
+                    .expect("publish");
+            }
+            wait_for_depth(d.as_mut(), &work, 5).await;
+            call(
+                reqwest::Method::POST,
+                format!("/queues/%2F/{work}/get"),
+                serde_json::json!({"count": 5, "ackmode": "reject_requeue_false", "encoding": "auto"}),
+            )
+            .await;
+            let from = wait_for_depth(d.as_mut(), &dead, 5).await;
+            let seen = d.peek(&from, &peek(10)).await.expect("peek");
+            let origins = tool_queue::dead::origins(&seen);
+            assert_eq!(origins.len(), 1, "{origins:?}");
+            let origin = origins[0].0.as_ref().expect("it says where from");
+            assert_eq!((origin.queue.as_str(), origin.reason.as_str()), (work.as_str(), "rejected"));
+
+            match d.send_back(&from, "", 3, &Progress::default()).await {
+                Ok(sent) => {
+                    assert_eq!((sent.count, sent.stopped), (3, None), "{kind}");
+                    let left = wait_for_depth(d.as_mut(), &dead, 2).await;
+                    let back = wait_for_depth(d.as_mut(), &work, 3).await;
+                    let got = d.peek(&back, &peek(10)).await.expect("peek");
+                    let bodies: Vec<_> = got.iter().map(|m| m.payload.clone()).collect();
+                    assert_eq!(bodies, [b"{\"n\":0}", b"{\"n\":1}", b"{\"n\":2}"], "{kind}");
+                    assert!(got.iter().all(|m| {
+                        m.headers.contains(&("hs-test".into(), "yes".into()))
+                            && !m.headers.iter().any(|(k, _)| k == "x-death")
+                    }));
+                    // The rest too; asking for more than there is, is no error.
+                    let sent = d.send_back(&left, "", 50, &Progress::default()).await;
+                    assert_eq!(sent.expect("send").count, 2);
+                    wait_for_depth(d.as_mut(), &work, 5).await;
+                }
+                Err(e) => {
+                    eprintln!("{kind}: {e}");
+                    assert!(kind == "quorum" && e.contains("nothing was sent"), "{e}");
+                    wait_for_depth(d.as_mut(), &dead, 5).await;
+                }
+            }
+            for q in [&work, &dead] {
+                call(
+                    reqwest::Method::DELETE,
+                    format!("/queues/%2F/{q}"),
+                    serde_json::Value::Null,
+                )
+                .await;
+            }
+        }
+    });
+}
+
 #[test]
 fn kafka_lists_peeks_publishes_and_purges_a_topic() {
     let Ok(addr) = std::env::var("HS_KAFKA") else {

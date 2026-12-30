@@ -31,6 +31,15 @@ pub enum Cmd {
     PublishTargets(String),
     Purge(Destination),
     Delete(Destination),
+    /// Read the first messages for the Send Back dialog.
+    DeadLetters(Destination),
+    /// Send `count` dead letters back: each to where it came from, or all
+    /// to `to`.
+    SendBack {
+        dest: Destination,
+        to: String,
+        count: usize,
+    },
 }
 
 /// A result for one destination, so a late answer for the queue the user
@@ -49,6 +58,10 @@ pub struct Shared {
     pub listing: Option<Listing>,
     pub listing_error: Option<String>,
     pub messages: Option<For<Vec<Message>>>,
+    /// The first messages of a queue, for the Send Back dialog.
+    pub dead: Option<For<Vec<Message>>>,
+    /// The queue of the last Send Back that ended early, and why.
+    pub send_back_stopped: Option<(String, String)>,
     pub consumers: Option<For<Vec<ConsumerGroup>>>,
     pub bindings: Option<For<Vec<Binding>>>,
     /// Keyed by the vhost they were read for.
@@ -116,6 +129,8 @@ fn busy_key(cmd: &Cmd) -> &'static str {
         Cmd::PublishTargets(_) => "queue-busy-publish-targets",
         Cmd::Purge(_) => "queue-busy-purge",
         Cmd::Delete(_) => "queue-busy-delete",
+        Cmd::DeadLetters(_) => "queue-busy-peek",
+        Cmd::SendBack { .. } => "queue-busy-send-back",
     }
 }
 
@@ -207,6 +222,58 @@ async fn serve(
                 result: r,
             });
             false
+        }
+        Cmd::DeadLetters(dest) => {
+            let req = PeekRequest {
+                count: driver::PEEK_MAX,
+                ..Default::default()
+            };
+            let r = d.peek(&dest, &req).await;
+            shared.lock().dead = Some(For {
+                dest: dest.name,
+                result: r,
+            });
+            false
+        }
+        Cmd::SendBack { dest, to, count } => {
+            progress.start(count);
+            shared.lock().send_back_stopped = None;
+            let r = d.send_back(&dest, &to, count, progress).await;
+            // A run that ended early is recorded as what it did and why.
+            let done = match &r {
+                Ok(s) => format!("{} of {count} sent", s.count),
+                Err(_) => String::new(),
+            };
+            let recorded = match &r {
+                Ok(s) => s.stopped.as_ref().map_or(Ok(()), Err),
+                Err(e) => Err(e),
+            };
+            audit.done("send back", &dest.name, &done, &recorded);
+            match r {
+                Ok(s) => {
+                    tracing::info!("queue: {} dead letters sent back", s.count);
+                    let said = match &s.stopped {
+                        Some(why) => format!("{} sent back, then stopped: {why}", s.count),
+                        None => format!("{} sent back", s.count),
+                    };
+                    if s.stopped.is_some() {
+                        shared.lock().send_back_stopped = Some((dest.name.clone(), said.clone()));
+                    }
+                    if let Some(m) = s.held {
+                        shared.lock().messages = Some(For {
+                            dest: dest.name,
+                            result: Ok(vec![m]),
+                        });
+                    }
+                    toast(s.stopped.is_none(), said);
+                    true
+                }
+                Err(e) => {
+                    shared.lock().send_back_stopped = Some((dest.name, e.clone()));
+                    toast(false, e);
+                    false
+                }
+            }
         }
         Cmd::Purge(dest) => match audit.through("purge", &dest.name, "", d.purge(&dest).await) {
             Ok(said) => {

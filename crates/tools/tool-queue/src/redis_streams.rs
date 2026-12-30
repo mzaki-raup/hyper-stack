@@ -254,6 +254,7 @@ impl Driver for Streams {
             delete: true,
             bindings: false,
             peek_from: true,
+            send_back: false,
         }
     }
 

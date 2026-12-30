@@ -694,8 +694,8 @@ One tab per message broker: **RabbitMQ** (through its management API), **Kafka**
 | **Dashboard** - saved brokers, and totals of queues, topics and ready messages from the brokers open in tabs | **Peek** - a RabbitMQ queue read without losing its messages: the requeue is stated first, then headers, properties and the body |
 | ![Kafka consumer lag](docs/screenshots/queue-kafka-lag.png) | ![Settings → Queue](docs/screenshots/queue-settings.png) |
 | **Consumer lag** - a Kafka group's committed offset, latest offset and lag per partition, beside the topic list | **Settings → Queue** - one button per broker kind, the brokers list, and a credential of whichever kind the broker takes, kept in the vault |
-| ![Publish with broker picks](docs/screenshots/queue-publish-picks.png) | |
-| **Publish** - a RabbitMQ message's Exchange and Routing Key filled from what the broker lists, the exchange list open | |
+| ![Publish with broker picks](docs/screenshots/queue-publish-picks.png) | ![Sending dead letters back](docs/screenshots/queue-send-back.png) |
+| **Publish** - a RabbitMQ message's Exchange and Routing Key filled from what the broker lists, the exchange list open | **Send Back** - where the messages of a RabbitMQ dead-letter queue came from and why, before any of them is moved |
 
 - **Destinations** - queues, topics or streams with the figures their kind has (RabbitMQ ready / unacked / consumers / rates per vhost, Kafka partitions and offsets, a stream's length and groups, NATS messages and consumers, and for MQTT the topics seen during a bounded look at `#`), refreshed while the tab is on screen.
 - **Peek** reads up to 50 messages (1 MB) without consuming them, JSON pretty-printed and binary shown as hex with its headers; RabbitMQ can only read by requeueing, and the pane says so before the first peek.
@@ -703,6 +703,7 @@ One tab per message broker: **RabbitMQ** (through its management API), **Kafka**
 - **Consumers** - Kafka groups with lag per partition (cancellable, with progress), Redis stream groups with pending and lag, NATS consumers, RabbitMQ consumers; **Bindings** for a RabbitMQ queue.
 - **Guards** - Purge asks first, Delete asks for the name to be typed, and a protected environment's tab is read-only with the driver refusing writes too, until the toolbar's unlock is confirmed for that tab: it asks first, naming the environment.
 - **Credentials** - username and password, token or API key, whichever the broker takes, in the vault; Kafka SASL PLAIN, SCRAM-SHA-256/512 and OAUTHBEARER.
+- **Send Back** (RabbitMQ, Ctrl+Alt+Shift+F4) returns the messages of a dead-letter queue to the queues they came from, or to one you pick: each is copied first and taken off only when the broker has it there; the first that cannot be sent ends the run with the reason, and the queue's name is typed to confirm.
 
 ### Email
 

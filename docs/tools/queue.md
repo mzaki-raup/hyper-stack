@@ -300,3 +300,40 @@ again after a refresh. The Kafka consumer-lag table is a `DataTable`
 
 A list that stopped at its limit, and MQTT's, which is what was seen in a few
 seconds, are not the whole: what is missing there is Not Known.
+
+## Addendum (2026-12-30): dead letters sent back (FEAT-0245)
+
+**Send Back…** in the Messages pane of a RabbitMQ queue moves its messages to
+the queues they were dead-lettered from.
+
+- **Where from:** RabbitMQ writes an `x-death` header, the latest death first.
+  Its queue is where the message goes, through the default exchange, so other
+  queues bound to the old exchange do not get it a second time. For messages
+  without that header, or to send them somewhere else, one queue can be
+  chosen for all.
+- **The other brokers do not have it.** Kafka's dead-letter topics are a
+  convention of the client, and a single record cannot be taken out; NATS
+  names a dead message only in an advisory; Redis Streams and MQTT have none.
+- **The dialog** reads the first messages (a peek, with the same side effect)
+  and lists how many came from which queue and why. The user sets how many to
+  send, 1,000 at most in one go, and types the queue's name.
+- **No message is lost.** For each one: read the head and leave it there, send
+  the copy, and only when the broker says it was routed take the head off. A
+  refused or unrouted copy stops the run with the message where it was. A
+  broken connection can leave a message in both queues, and the result says
+  so; it cannot leave it in neither.
+- **What it will not start on:** a queue with a consumer, and a queue that
+  gives another message when it is read twice (some quorum queues put a
+  message that was read at their end), because the head taken would not be
+  the head that was sent. If another reader takes the head in between all the
+  same, the message in hand is sent on its own way, or put back, and the run
+  stops and says so.
+- **What is sent:** the payload byte for byte and the properties and headers
+  with their types. The broker's own headers about the death (`x-death`,
+  `x-first-death-*`, `x-last-death-*`, `x-delivery-count`) are left out, so
+  the message starts anew, and so are `CC` and `BCC`, which would send it to
+  more queues. A message over 16 MB stops the run.
+- **Guards:** a write like Publish: refused on a protected environment in the
+  tab and in the driver, and one line in the audit log for each run. It can
+  be stopped between two messages.
+- `queue.send_back` is Ctrl+Alt+Shift+F4.

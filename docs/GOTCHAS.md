@@ -806,6 +806,16 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Tool-Specific: Queue (tool-queue)
 
+- **Reading a RabbitMQ queue can move its head (2026-12-30, FEAT-0245).** The
+  management API's `get` with a requeue puts a classic queue's message back
+  where it was, and a quorum queue may put it at the end. Send Back reads the
+  head, copies it and then takes the head off, so on such a queue it would
+  take off another message. It reads the head twice first and refuses the
+  queue when the two differ, and refuses one with a consumer.
+- **A toast is not where a stopped run is told (2026-12-30, FEAT-0245).** Send
+  Back that ended after 10 of 13 said why in a toast alone; a look at the pane
+  a few seconds later showed no reason. What a run did and why it stopped
+  stays in the pane until the next run.
 - **Merging repeated commands must not drop the next one.** `while let Ok(Cmd::Refresh) = rx.try_recv() {}` stops on the first message that is not a Refresh and throws it away; a poll's Refresh followed by Consumers lost the Consumers. Use `hs_core::runtime::next_coalesced`, which keeps it.
 - **RabbitMQ's management statistics lag.** `messages_ready` is updated on the statistics interval (5 s by default), so a queue read straight after a publish still shows the old depth. The live tests poll for the depth they expect instead of reading once.
 - **RabbitMQ 4 refuses new transient queues** (`PUT /api/queues/…` with `"durable": false` answers 400). Make test queues durable and delete them.

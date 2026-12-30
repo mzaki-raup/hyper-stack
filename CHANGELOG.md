@@ -11,7 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Queue: Peek and Send Back no longer use up the messages of a RabbitMQ quorum queue; before RabbitMQ 4.3, where every read counts, a quorum queue with a delivery limit is not read and the pane says why (BUG-0228)
+- Queue: Send Back works on RabbitMQ quorum queues, up to 1,000 messages and 64 MB (BUG-0229)
 
 ## 0.198.0 — 2026-12-30
 

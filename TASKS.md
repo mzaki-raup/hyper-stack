@@ -377,9 +377,46 @@ Change Request : CR-0125
 
 ---
 
-## v0.36.0 — In-Progress
+## v0.36.1 — Done 2026-12-30
+
+> Found on a real RabbitMQ 4 while checking v0.36.0, 2026-12-30.
+
+### BUG-0228 · Queue: peeking a quorum queue can lose its messages
+
+- **State:** Completed · **Spec:** docs/tools/queue.md
+- **Branch:** batch/v0.36.1
+- **Source:** the RabbitMQ 4 check of FEAT-0245, 2026-12-30
+- **Scope:** High. Peek reads with `ackmode = reject_requeue_true`, which a quorum queue counts as a failed delivery. RabbitMQ 4 limits those to 20 by default, so the 21st read removes the message: dropped, or dead-lettered where the queue has a dead-letter exchange. Seen on RabbitMQ 4.4.0: one message was gone after 21 reads. Send Back's own reads count too. With `ack_requeue_true` the message was still there, in order, after 30 reads.
+- [x] Spec first
+- [x] Peek and Send Back read without counting as a failed delivery; before RabbitMQ 4.3, where every read counts, a quorum queue with a limit is refused with the reason
+- [x] Test: a quorum queue's message is still there after more reads than its limit; fails before the fix
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a quorum queue on RabbitMQ 4, peeked past its limit
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** RabbitMQ 3.13.7 and 4.4.0, a quorum queue with a limit of 3: on 4 five peeks left all ten messages; on 3 the pane says why it is not read. 4.0 to 4.2 were not run: RabbitMQ's documentation says a nack counts there. Security: no change; the driver decides from the broker's own answer. Speed: one more request for each peek, and only before 4.3.
+
+### BUG-0229 · Queue: Send Back refuses a quorum queue on RabbitMQ 4
+
+- **State:** Completed · **Spec:** docs/tools/queue.md
+- **Branch:** batch/v0.36.1
+- **Depends on:** BUG-0228
+- **Source:** the RabbitMQ 4 check of FEAT-0245, 2026-12-30
+- **Scope:** Send Back reads the head twice and refuses if the two differ. RabbitMQ 4 adds `x-acquired-count` to a quorum queue's message on each read, and only `x-delivery-count` is left out of the comparison, so the same message looks like another. That was half of the cause: a quorum queue also puts what was read at its end, once several messages were read together, as the dialog does. Nothing is lost: it stops before sending.
+- [x] Spec first
+- [x] Both counters are left out of the comparison and of the copy; a quorum queue is read whole, which keeps its order
+- [x] Test: a queue that counts its reads and moves what was read is sent back in order; fails before the fix; the live test no longer accepts a refusal
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — Send Back from a quorum queue on RabbitMQ 4
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** RabbitMQ 4.4.0 in the app: ten dead letters of two origins back in their queues, in order. RabbitMQ 3.13.7 by the live test. Security: the read-only guard, the typed confirmation and the audit log are as they were. Speed: a quorum queue is held in memory, 1,000 messages and 64 MB at most, else refused; the size comes from the broker's statistics, which lag a few seconds.
+
+---
+
+## v0.36.0 — Done 2026-12-30
 
 > Data tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+>
+> **Shipped in:** app v0.198.0, 2026-12-30
 
 ### FEAT-0243 · Database: pin a result and compare the next run
 
@@ -398,7 +435,7 @@ Change Request : CR-0125
 
 ### FEAT-0244 · S3: storage map
 
-- **State:** In-Progress · **Spec:** docs/tools/s3.md
+- **State:** Completed · **Spec:** docs/tools/s3.md
 - **Branch:** batch/v0.36.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** which folders use the space: a size per prefix and a map of areas.
@@ -406,9 +443,9 @@ Change Request : CR-0125
 - [x] A walk as a Job with progress, cancel and a cap that says so
 - [x] Test: sizes per prefix; a cancelled walk; the cap
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a bucket of nested folders on MinIO
+- [x] App: `--data-dir` on a scratch folder — a bucket of nested folders on MinIO
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** App: run against a stand-in S3 server of 7,197 objects made for it - progress, the map, a folder opened, Open in Browser, and Cancel, after which no request came. **Not tried on MinIO**: its image is not on this machine. Security: it only lists; a server that names a folder twice or one outside the prefix is not followed. Speed: a Job, stopped at 500,000 objects and 100,000 folders and saying so; the rows are made once per folder opened.
+- **Notes:** App: run against a stand-in S3 server of 7,197 objects made for it - progress, the map, a folder opened, Open in Browser, and Cancel, after which no request came. Then on a real MinIO (2025-07-23, a temporary container on the bench host, 2026-12-30): 2,256 objects over three pages, a folder name with a space and an empty object; every size and count as made. Security: it only lists; a server that names a folder twice or one outside the prefix is not followed. Speed: a Job, stopped at 500,000 objects and 100,000 folders and saying so; the rows are made once per folder opened.
 
 ### FEAT-0245 · Queue: send dead letters back
 
@@ -423,11 +460,11 @@ Change Request : CR-0125
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [x] App: `--data-dir` on a scratch folder — RabbitMQ on the bench, with a failure half-way
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** App: RabbitMQ 3 (`rabbitmq:3-management`), 13 dead letters of three origins, the third one's queue deleted: 10 went back, the run stopped with the reason, 3 stayed. RabbitMQ 4 and a quorum queue were not tried; a queue whose head moves when read is refused. Security: refused on a read-only connection by the button, at the confirm and in the driver; the audit log has the queue, the count and the reason, never a message. Speed: one message at a time in the session's task, at most 1,000 in one go and 16 MB each.
+- **Notes:** App: RabbitMQ 3 (`rabbitmq:3-management`), 13 dead letters of three origins, the third one's queue deleted: 10 went back, the run stopped with the reason, 3 stayed. Then the live test on the bench's RabbitMQ 4.4.0 (2026-12-30): classic queues are sent back in order; a quorum dead-letter queue was refused with nothing sent, fixed by BUG-0229. Any other queue whose head moves when read is refused. Security: refused on a read-only connection by the button, at the confirm and in the driver; the audit log has the queue, the count and the reason, never a message. Speed: one message at a time in the session's task, at most 1,000 in one go and 16 MB each.
 
 ### FEAT-0246 · Identity: why does this user have this role
 
-- **State:** In-Progress · **Spec:** docs/tools/idm.md
+- **State:** Completed · **Spec:** docs/tools/idm.md
 - **Branch:** batch/v0.36.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** the path that gives a user a role: directly, through a group or through a composite. Effective roles are shown today without the path.
@@ -435,9 +472,9 @@ Change Request : CR-0125
 - [x] The path worked out from groups and composites, read-only
 - [x] Test: several paths; nested groups; a composite in a composite
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — Keycloak on the bench
+- [x] App: `--data-dir` on a scratch folder — Keycloak on the bench
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** App: run against a stand-in Keycloak made for it - a role reached three ways, through a group, the group above it and a composite, in a realm whose composites hold each other in a circle. **Not tried on a real Keycloak**: its image is not on this machine. Security: only reads, and what the account may not read is said to be missing. Speed: read in a Job with cancel, at most 500 requests; the ways are worked out once per role asked.
+- **Notes:** App: run against a stand-in Keycloak made for it - a role reached three ways, through a group, the group above it and a composite, in a realm whose composites hold each other in a circle. Then on the bench's Keycloak 26.8.2 (realm `hs-demo`, 2026-12-30), only read: a client role held through a group and through a composite, and one from the group above the user's. Security: only reads, and what the account may not read is said to be missing. Speed: read in a Job with cancel, at most 500 requests; the ways are worked out once per role asked.
 
 ### FEAT-0247 · ETL: which pipelines read or write a table
 

@@ -377,6 +377,37 @@ Change Request : CR-0125
 
 ---
 
+## v0.36.1 — Planned
+
+> Found on a real RabbitMQ 4 while checking v0.36.0, 2026-12-30.
+
+### BUG-0228 · Queue: peeking a quorum queue can lose its messages
+
+- **State:** Pending · **Spec:** docs/tools/queue.md
+- **Source:** the RabbitMQ 4 check of FEAT-0245, 2026-12-30
+- **Scope:** High. Peek reads with `ackmode = reject_requeue_true`, which a quorum queue counts as a failed delivery. RabbitMQ 4 limits those to 20 by default, so the 21st read removes the message: dropped, or dead-lettered where the queue has a dead-letter exchange. Seen on RabbitMQ 4.4.0: one message was gone after 21 reads. Send Back's own reads count too. With `ack_requeue_true` the message was still there, in order, after 30 reads.
+- [ ] Spec first
+- [ ] Peek and Send Back read without counting as a failed delivery; the same on RabbitMQ 3
+- [ ] Test: a quorum queue's message is still there after more reads than its limit; fails before the fix
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — a quorum queue on RabbitMQ 4, peeked past its limit
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0229 · Queue: Send Back refuses a quorum queue on RabbitMQ 4
+
+- **State:** Pending · **Spec:** docs/tools/queue.md
+- **Depends on:** BUG-0228
+- **Source:** the RabbitMQ 4 check of FEAT-0245, 2026-12-30
+- **Scope:** Send Back reads the head twice and refuses if the two differ. RabbitMQ 4 adds `x-acquired-count` to a quorum queue's message on each read, and only `x-delivery-count` is left out of the comparison, so the same message looks like another. Nothing is lost: it stops before sending. The cause is read from the code and the headers seen, not yet proved by a fix.
+- [ ] Spec first
+- [ ] Both counters are left out of the comparison and of the copy
+- [ ] Test: a head read twice with a higher `x-acquired-count` is the same message; fails before the fix
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — Send Back from a quorum queue on RabbitMQ 4
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
 ## v0.36.0 — Done 2026-12-30
 
 > Data tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
@@ -425,7 +456,7 @@ Change Request : CR-0125
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [x] App: `--data-dir` on a scratch folder — RabbitMQ on the bench, with a failure half-way
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** App: RabbitMQ 3 (`rabbitmq:3-management`), 13 dead letters of three origins, the third one's queue deleted: 10 went back, the run stopped with the reason, 3 stayed. RabbitMQ 4 and a quorum queue were not tried; a queue whose head moves when read is refused. Security: refused on a read-only connection by the button, at the confirm and in the driver; the audit log has the queue, the count and the reason, never a message. Speed: one message at a time in the session's task, at most 1,000 in one go and 16 MB each.
+- **Notes:** App: RabbitMQ 3 (`rabbitmq:3-management`), 13 dead letters of three origins, the third one's queue deleted: 10 went back, the run stopped with the reason, 3 stayed. Then the live test on the bench's RabbitMQ 4.4.0 (2026-12-30): classic queues are sent back in order; a quorum dead-letter queue is refused with nothing sent, though its head does not move (BUG-0229). The dialog itself was not opened on RabbitMQ 4. A queue whose head moves when read is refused. Security: refused on a read-only connection by the button, at the confirm and in the driver; the audit log has the queue, the count and the reason, never a message. Speed: one message at a time in the session's task, at most 1,000 in one go and 16 MB each.
 
 ### FEAT-0246 · Identity: why does this user have this role
 

@@ -10,7 +10,7 @@ use base64::Engine;
 use serde_json::{Value, json};
 
 use crate::driver::{Destination, Message, Progress, Result};
-use crate::rabbitmq::{Rabbit, seg, vhost_of};
+use crate::rabbitmq::{LEAVE, Rabbit, seg, vhost_of};
 
 /// The most messages sent back in one go.
 pub const MOST: usize = 1_000;
@@ -119,7 +119,7 @@ fn same(a: &Value, b: &Value) -> bool {
 async fn head(r: &Rabbit, from: &Destination, take: bool) -> Result<Option<Value>> {
     let body = json!({
         "count": 1,
-        "ackmode": if take { "ack_requeue_false" } else { "reject_requeue_true" },
+        "ackmode": if take { "ack_requeue_false" } else { LEAVE },
         "encoding": "auto",
         "truncate": MOST_BYTES,
     });
@@ -181,8 +181,9 @@ pub async fn send_back(
     if to == from.name {
         return Err("the messages are in that queue already".into());
     }
-    let consumers = r.get(&Rabbit::queue_path(from)).await?;
-    if consumers.get("consumers").and_then(Value::as_u64) != Some(0) {
+    let queue = r.get(&Rabbit::queue_path(from)).await?;
+    r.may_read(&from.name, &queue)?;
+    if queue.get("consumers").and_then(Value::as_u64) != Some(0) {
         return Err(format!(
             "“{}” has a consumer, which may take a message while it is being sent back; stop it first",
             from.name

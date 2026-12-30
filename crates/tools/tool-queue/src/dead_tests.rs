@@ -23,12 +23,19 @@ struct Broker {
     raced_at: Option<usize>,
     /// Requests that change a queue.
     writes: usize,
+    /// What the overview says; empty is no version.
+    version: &'static str,
+    /// The queues are quorum queues, with this delivery limit when set.
+    quorum: Option<Option<u64>>,
 }
 
 impl Broker {
     fn answer(&mut self, path: &str, body: &Value) -> (u16, Value) {
         if path == "/api/overview" {
-            return (200, json!({"product_name": "RabbitMQ"}));
+            return (
+                200,
+                json!({"product_name": "RabbitMQ", "rabbitmq_version": self.version}),
+            );
         }
         if let Some(name) = path
             .strip_prefix("/api/queues/%2F/")
@@ -40,6 +47,32 @@ impl Broker {
             if q.is_empty() {
                 return (200, json!([]));
             }
+            if let (Some(limit), false) = (self.quorum, take) {
+                // What was read goes to the end, in the order it had.
+                let n = q.len().min(body["count"].as_u64().unwrap() as usize);
+                let left = q.len() - n;
+                let mut read: Vec<Value> = q.drain(..n).collect();
+                let mut said = read.clone();
+                for (i, m) in said.iter_mut().enumerate() {
+                    m["message_count"] = json!(left + n - 1 - i);
+                }
+                // Before 4.3 each read is a delivery that failed; since
+                // then only a reject is.
+                let failed = body["ackmode"] == "reject_requeue_true" || self.version < "4.3";
+                read.retain_mut(|m| {
+                    let h = &mut m["properties"]["headers"];
+                    let more = |v: &Value| json!(v.as_u64().unwrap_or(0) + 1);
+                    if self.version >= "4.3" {
+                        h["x-acquired-count"] = more(&h["x-acquired-count"]);
+                    }
+                    if failed {
+                        h["x-delivery-count"] = more(&h["x-delivery-count"]);
+                    }
+                    !limit.is_some_and(|l| h["x-delivery-count"].as_u64() > Some(l))
+                });
+                q.extend(read);
+                return (200, json!(said));
+            }
             let m = q[0].clone();
             if take {
                 q.remove(0);
@@ -50,7 +83,14 @@ impl Broker {
             return (200, json!([m]));
         }
         if path.starts_with("/api/queues/") {
-            return (200, json!({"consumers": self.consumers}));
+            let mut q = json!({"consumers": self.consumers, "arguments": {}});
+            if let Some(limit) = self.quorum {
+                q["type"] = json!("quorum");
+                if let Some(l) = limit {
+                    q["arguments"]["x-delivery-limit"] = json!(l);
+                }
+            }
+            return (200, q);
         }
         assert_eq!(path, "/api/exchanges/%2F/amq.default/publish");
         self.published += 1;
@@ -300,6 +340,64 @@ fn nothing_is_sent_where_the_head_cannot_be_trusted() {
     let (said, b) = run(b, "", 2);
     assert!(said.unwrap_err().contains("nothing was sent"));
     assert_eq!(b.writes, 0);
+}
+
+/// Peek the queue `times` over; the last answer, and the broker after.
+fn peeked(b: Broker, times: usize) -> (Result<Vec<Message>>, Broker) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let b = Arc::new(Mutex::new(b));
+    let said = rt.block_on(async {
+        let mut d = session(serve(b.clone()).await, false).await;
+        let one = crate::driver::PeekRequest {
+            count: 1,
+            ..Default::default()
+        };
+        let mut last = Ok(Vec::new());
+        for _ in 0..times {
+            last = d.peek(&dead(), &one).await;
+        }
+        last
+    });
+    drop(rt);
+    let b = Arc::into_inner(b).expect("the server is gone").into_inner();
+    (said, b)
+}
+
+fn quorum(version: &'static str, limit: Option<u64>) -> Broker {
+    Broker {
+        version,
+        quorum: Some(limit),
+        ..broker(vec![
+            letter("1", Some("orders")),
+            letter("2", Some("mails")),
+        ])
+    }
+}
+
+/// BUG-0228: a quorum queue drops a message whose deliveries failed more
+/// often than its limit, and a peek was such a delivery.
+#[test]
+fn peeking_never_uses_a_quorum_queues_message_up() {
+    let (said, b) = peeked(quorum("4.4.0", Some(3)), 12);
+    assert_eq!(said.unwrap().len(), 1);
+    assert_eq!(b.has("dead"), ["1", "2"]);
+    // Before 4.3 every way to read counts, so it is not read at all.
+    for (version, limit) in [("3.13.7", Some(3)), ("4.2.1", Some(3)), ("4.0.1", None)] {
+        let (said, b) = peeked(quorum(version, limit), 12);
+        let e = said.unwrap_err();
+        assert!(e.contains("delivery limit"), "{version}: {e}");
+        assert_eq!(b.has("dead"), ["1", "2"], "{version}");
+        let (said, b) = run(quorum(version, limit), "", 2);
+        assert!(said.unwrap_err().contains("delivery limit"), "{version}");
+        assert_eq!((b.has("dead"), b.writes), (vec!["1", "2"], 0));
+    }
+    // RabbitMQ 3 has no limit unless one is set.
+    let (said, b) = peeked(quorum("3.13.7", None), 12);
+    assert_eq!(said.unwrap().len(), 1);
+    assert_eq!(b.has("dead"), ["1", "2"]);
 }
 
 #[test]

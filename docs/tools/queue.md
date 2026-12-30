@@ -79,10 +79,13 @@ Notes per kind:
 
 - **RabbitMQ** is read and driven through its **management HTTP API**, not
   AMQP (ADR-027). *Peek* is the API's `get` with
-  `ackmode = reject_requeue_true`: the message goes back on the queue. That is
+  `ackmode = ack_requeue_true`: the message goes back on the queue. That is
   the same call the RabbitMQ web UI's *Get Messages* makes, and it has the same
   side effect, which the Messages pane states: a peeked message comes back with
-  `redelivered = true`.
+  `redelivered = true`. Before RabbitMQ 4.3 a quorum queue counts every read
+  towards its delivery limit (20 by default from 4.0, none on 3.x unless set)
+  and then drops the message, so a quorum queue with a limit is not read there:
+  Peek and Send Back say why (BUG-0228).
 - **Kafka** lists topics, partitions and offsets and fetches and produces
   records through `rskafka`. Consumer groups and their committed offsets come
   from the group coordinator through `kafka-protocol` messages on a small client

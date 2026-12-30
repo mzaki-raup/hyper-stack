@@ -1,10 +1,10 @@
 //! RabbitMQ through its management HTTP API (ADR-027): the same calls the
 //! broker's own web UI makes, so what this shows is what that shows.
 //!
-//! Peek is the API's `get` with `ackmode = reject_requeue_true`: the
-//! message goes back on the queue, marked redelivered. There is no way to
-//! read a RabbitMQ queue without that side effect, which is why the
-//! Messages pane says so before the first peek (docs/tools/queue.md §6).
+//! Peek is the API's `get` with [`LEAVE`]: the message goes back on the
+//! queue, marked redelivered. There is no way to read a RabbitMQ queue
+//! without that side effect, which is why the Messages pane says so before
+//! the first peek (docs/tools/queue.md §6).
 
 use async_trait::async_trait;
 use base64::Engine;
@@ -16,12 +16,50 @@ use crate::driver::{
 };
 use crate::profile::{Auth, ConnectConfig};
 
+/// The `ackmode` that reads a message and puts it back with a nack.
+/// `reject_requeue_true` puts it back too, but as a delivery that failed,
+/// and a quorum queue drops a message that failed too often (BUG-0228).
+pub(crate) const LEAVE: &str = "ack_requeue_true";
+
 pub struct Rabbit {
     http: reqwest::Client,
     base: String,
     auth: Auth,
     vhost: String,
     info: ServerInfo,
+    /// The broker's major and minor version, where it says.
+    version: Option<(u32, u32)>,
+}
+
+/// `4.2.1` as `(4, 2)`.
+fn version_of(v: &str) -> Option<(u32, u32)> {
+    let mut parts = v.split('.').map(|n| n.parse().ok());
+    Some((parts.next()??, parts.next()??))
+}
+
+/// How many reads a message of this queue survives, when reading uses it
+/// up at all: on a quorum queue with a delivery limit before RabbitMQ 4.3,
+/// which counts a nack as well. `q` is the API's answer about the queue.
+fn read_limit(q: &Value, version: Option<(u32, u32)>) -> Option<u64> {
+    if version >= Some((4, 3)) || q.get("type").and_then(Value::as_str) != Some("quorum") {
+        return None;
+    }
+    // A limit under zero, or the word "unlimited", is none.
+    if let Some(l) = q.get("delivery_limit") {
+        return l.as_u64();
+    }
+    let set: Vec<&Value> = [
+        "/arguments/x-delivery-limit",
+        "/effective_policy_definition/delivery-limit",
+    ]
+    .iter()
+    .filter_map(|at| q.pointer(at))
+    .collect();
+    if set.is_empty() {
+        // The default since RabbitMQ 4.0.
+        return (version >= Some((4, 0))).then_some(20);
+    }
+    set.into_iter().filter_map(Value::as_u64).min()
 }
 
 /// A path segment, percent-encoded: vhost `/` is `%2F`, and a queue name
@@ -182,6 +220,7 @@ impl Rabbit {
             auth: cfg.auth.clone(),
             vhost: cfg.vhost.clone(),
             info: ServerInfo::default(),
+            version: None,
         };
         let overview = r
             .get("/api/overview")
@@ -200,7 +239,22 @@ impl Rabbit {
                 .unwrap_or_default()
                 .to_string(),
         };
+        r.version = overview
+            .get("rabbitmq_version")
+            .and_then(Value::as_str)
+            .and_then(version_of);
         Ok(r)
+    }
+
+    /// Refuse a queue whose messages a read uses up; `q` is the API's
+    /// answer about it.
+    pub(crate) fn may_read(&self, name: &str, q: &Value) -> Result<()> {
+        match read_limit(q, self.version) {
+            None => Ok(()),
+            Some(limit) => Err(format!(
+                "“{name}” was not read: it is a quorum queue with a delivery limit of {limit}, and before RabbitMQ 4.3 every read counts towards it, after which the broker drops the message"
+            )),
+        }
     }
 
     pub(crate) fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
@@ -314,9 +368,12 @@ impl Driver for Rabbit {
     }
 
     async fn peek(&mut self, dest: &Destination, req: &PeekRequest) -> Result<Vec<Message>> {
+        if self.version < Some((4, 3)) {
+            self.may_read(&dest.name, &self.get(&Self::queue_path(dest)).await?)?;
+        }
         let body = json!({
             "count": req.count,
-            "ackmode": "reject_requeue_true",
+            "ackmode": LEAVE,
             "encoding": "auto",
             "truncate": crate::driver::PEEK_MAX_BYTES,
         });
@@ -471,6 +528,29 @@ impl Driver for Rabbit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_read_uses_a_message_up_only_where_a_limit_counts_it() {
+        let limit = |v: &str, mut q: Value| {
+            q["type"] = json!("quorum");
+            read_limit(&q, version_of(v))
+        };
+        assert_eq!(limit("4.0.9", json!({})), Some(20));
+        assert_eq!(limit("4.2.1", json!({"delivery_limit": 7})), Some(7));
+        assert_eq!(limit("4.2.1", json!({"delivery_limit": "unlimited"})), None);
+        assert_eq!(limit("4.3.0", json!({"delivery_limit": 7})), None);
+        assert_eq!(limit("10.0.0", json!({"delivery_limit": 7})), None);
+        assert_eq!(limit("3.13.7", json!({})), None);
+        let both = json!({"arguments": {"x-delivery-limit": 9},
+            "effective_policy_definition": {"delivery-limit": 5}});
+        assert_eq!(limit("3.13.7", both.clone()), Some(5));
+        // A broker that does not say its version is taken for an old one.
+        assert_eq!(limit("", both), Some(5));
+        let none = json!({"arguments": {"x-delivery-limit": -1}});
+        assert_eq!(limit("4.1.0", none), None);
+        let classic = json!({"type": "classic", "arguments": {"x-delivery-limit": 3}});
+        assert_eq!(read_limit(&classic, version_of("3.13.7")), None);
+    }
 
     /// The publish form offers the named exchanges and each one's bound
     /// routing keys, sorted, once each; the default exchange is the

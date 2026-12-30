@@ -566,6 +566,17 @@ Change Request : CR-0125
 - [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** No App box: nothing in the app changed.
 
+### BUG-0226 · Build: advisories for zbus and zvariant
+
+- **State:** Completed · **Spec:** docs/09-ci-cd-and-updates.md
+- **Branch:** feat/email-width-view
+- **Source:** `cargo deny check` in the gate, 2026-12-30: RUSTSEC-2026-0740 and RUSTSEC-2026-0741
+- **Scope:** a message on D-Bus can use up memory, cause a panic or end the connection. The crates reach us only through accesskit_unix and atspi, the Linux accessibility bridge; no Windows build contains them. zbus and zbus_macros move to 5.19.2, zvariant to 5.15.2 and zvariant_utils to 4.2.1; nothing else in the lock file moves.
+- [x] The exception for RUSTSEC-2026-0724, accepted 2026-12-28, is taken out of `deny.toml`: 5.19.2 is not affected
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** No Test or App box: no code changed, and nothing on this machine loads them. A Linux build is still to be tried when Linux releases are taken up.
+
 ---
 
 ## v0.34.0 — Done 2026-12-29

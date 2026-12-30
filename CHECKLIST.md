@@ -958,6 +958,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Email: compare two messages, and a preview by width (FEAT-0241) | In-Progress | Both are built; a real Mailpit is still to be tried |
 | Scratchpad: link a note to a connection, issue or query (FEAT-0242) | Completed | |
 | API: a gRPC test took a saved time for a leaked answer (BUG-0225) | Completed | Test only; the app did not change |
+| Build: zbus and zvariant advisories (BUG-0226) | Completed | Linux only; no Windows build contains them |
 
 ### v0.36.0 — Data tools (`batch/v0.36.0`)
 

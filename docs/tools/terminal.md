@@ -301,6 +301,11 @@ command starts, `D;<code>` at its end).
   own. No file of the user's is written, and their prompt keeps its `$?`.
   Neither variable reaches what the shell starts. A shell that sends marks
   by itself (fish 4, or bash on a server or in a pod) is read the same way.
+- **PowerShell without its line editor** (PSReadLine, which the script
+  policy `Restricted` can keep from loading; the shell says so when it
+  starts) sends no marks and works as before. `Restricted` is what Windows
+  PowerShell has until a policy is set; PowerShell 7 comes with
+  `RemoteSigned`.
 - **Off** in Command Prompt, Nushell, bash before 4.4, zsh inside WSL, and
   PowerShell in constrained language mode: those terminals are as they
   were. Settings → Terminal → Shell Integration turns it off for all.

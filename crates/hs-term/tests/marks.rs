@@ -87,14 +87,19 @@ fn check(profile: ShellProfile, native: &str) {
     assert_eq!(told[3], ("echo two".into(), "two".into(), Some(0)), "{id}");
 }
 
+/// PowerShell's line editor is a script module, which an account with no
+/// policy of its own (a service's) may not run: each test sets its own.
+const POLICY: &str = "PSExecutionPolicyPreference";
+
 fn all(prefix: &str) -> Vec<ShellProfile> {
     let mut found: Vec<_> = shells::detect()
         .into_iter()
         .filter(|p| p.id.starts_with(prefix))
         .collect();
-    if std::env::var_os("HS_PROFILE").is_none() {
-        for p in &mut found {
-            if matches!(p.id.as_str(), "pwsh" | "powershell") {
+    for p in &mut found {
+        if matches!(p.id.as_str(), "pwsh" | "powershell") {
+            p.env.push((POLICY.into(), "RemoteSigned".into()));
+            if std::env::var_os("HS_PROFILE").is_none() {
                 p.args.push("-NoProfile".into());
             }
         }
@@ -113,6 +118,37 @@ fn powershell_7_sends_its_marks() {
 fn windows_powershell_sends_its_marks() {
     for p in all("powershell") {
         check(p, "cmd /c exit 7");
+    }
+}
+
+/// Where scripts may not run, PowerShell can start without its line editor:
+/// nothing is marked then, and it works as before.
+#[test]
+fn powershell_without_its_line_editor_is_left_as_it_is() {
+    for mut p in all("pwsh").into_iter().chain(all("powershell")) {
+        p.env.retain(|(name, _)| name != POLICY);
+        p.env.push((POLICY.into(), "Restricted".into()));
+        let s = Session::spawn(
+            with_marks(p, &std::env::temp_dir()),
+            None,
+            100,
+            30,
+            200,
+            Arc::new(|| {}),
+        )
+        .expect("a shell");
+        settled(&s);
+        if !s.visible_text(50).contains("without PSReadline") {
+            continue; // Windows let it load: the test above has that case.
+        }
+        s.write(b"echo ('le' + 'ft')\r");
+        let start = Instant::now();
+        while !s.visible_text(50).contains("left") {
+            assert!(start.elapsed() < Duration::from_secs(60), "no answer");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert!(s.commands.lock().iter().next().is_none());
+        assert!(!s.visible_text(50).contains("133;"));
     }
 }
 

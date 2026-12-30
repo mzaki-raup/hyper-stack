@@ -16,6 +16,7 @@ pub mod filter;
 pub mod grafana;
 pub mod http;
 pub mod parse;
+pub mod patterns;
 pub mod redact;
 pub mod searcher;
 pub mod services;

@@ -359,3 +359,67 @@ fn a_jump_picks_the_record_it_names_behind_a_filter() {
     let told = |a: &Action| matches!(a, Action::Toast { .. });
     assert!(h.state().actions.iter().any(told));
 }
+
+/// The Patterns panel (FEAT-0250): one row a kind of message, what is new
+/// since a time, and a click that filters the list to the row.
+#[test]
+fn a_click_on_a_pattern_filters_the_list_to_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let boot = boot(tmp.path());
+    let log = tmp.path().join("app.log");
+    let mut lines: Vec<String> = (0..30)
+        .map(|i| format!("2026-12-29T10:00:{i:02}Z INFO request {i} served in {i}ms"))
+        .collect();
+    lines.push("2026-12-29T10:01:00Z ERROR payment 7 refused by 10.0.0.4".into());
+    lines.push("2026-12-29T10:02:00Z ERROR payment 9 refused by 10.0.0.5".into());
+    std::fs::write(&log, lines.join("\n") + "\n").unwrap();
+    let state = tool_logs::State {
+        spec: Some(tool_logs::source::SourceSpec::LocalFile {
+            path: log.to_string_lossy().into_owned(),
+        }),
+        tail_lines: 100,
+        ..Default::default()
+    };
+    let state = serde_json::to_value(&state).unwrap();
+    let mut h = harness(&boot.services, false);
+    h.state_mut().tool = tool_logs::LogsFactory.create(&boot.services, Some(state));
+    h.state_mut().is_home = false;
+    h.state_mut().command = Some("logs.patterns");
+    let wait = |h: &mut Harness<'_, Home<'_>>, text: &str| {
+        for _ in 0..500 {
+            h.step();
+            if h.query_all_by_label_contains(text).next().is_some() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("no {text}");
+    };
+    wait(&mut h, "2 patterns");
+    let served = "request 29 served";
+    assert!(h.query_all_by_label_contains(served).next().is_some());
+    // The rows move up once the count is in; click where they come to rest.
+    h.run_steps(4);
+    h.get_by_label_contains("refused by <ip>").click();
+    h.run_steps(4);
+    assert!(
+        h.query_all_by_label_contains("payment 7 refused")
+            .next()
+            .is_some()
+    );
+    assert!(h.query_all_by_label_contains(served).next().is_none());
+    // The panel still has both, and a second click takes the filter off.
+    wait(&mut h, "2 patterns");
+    h.run_steps(4);
+    let row = h.query_all_by_label_contains("refused by <ip>").last();
+    row.unwrap().click();
+    h.run_steps(4);
+    assert!(h.query_all_by_label_contains(served).next().is_some());
+    let hint = h.get_by_role(egui::accesskit::Role::TextInput);
+    hint.focus();
+    h.run_steps(1);
+    h.get_by_role(egui::accesskit::Role::TextInput)
+        .type_text("2026-12-29T10:00:30Z");
+    h.run_steps(3);
+    assert!(h.query_all_by_label_contains("1 new").next().is_some());
+}

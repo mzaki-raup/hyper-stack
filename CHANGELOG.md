@@ -14,6 +14,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Terminal: each command in PowerShell, bash and zsh is marked with its time and exit code; jump between commands and copy the output of one, and Notify When Done hears of a long one (FEAT-0248)
 - SSH: Run on Many Hosts runs one command on the saved hosts you tick, five at a time, and marks the hosts that answered differently (FEAT-0249)
 - Stopping a command that runs over SSH now ends it on the host too; until now it went on there (FEAT-0249)
+- Logs: Patterns lists every kind of message once, with its count, worst level and first and last time; pick a time to see what is new since, and click a row to filter to it (FEAT-0250)
+- Logs: a date and time typed into Jump to Time without a zone is now on the clock the list shows, and may leave out the seconds; it was read as UTC (FEAT-0250)
 
 ## 0.198.1 — 2026-12-30
 

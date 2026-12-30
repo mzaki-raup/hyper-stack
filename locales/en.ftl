@@ -5499,6 +5499,29 @@ logs-chart-set-b = Set as B
 logs-chart-compare = Compare Windows
 logs-chart-compare-tip = Count records by shape in A and in B, and show what changed.
 logs-chart-clear-windows = Clear A and B
+logs-patterns = Patterns
+logs-patterns-tip = One row for every kind of message, with how often it came and when it was first and last seen. Click a row to filter to it.
+logs-patterns-since = New Since
+logs-patterns-since-hint = HH:MM or a full time
+logs-patterns-since-bad = that time does not read
+logs-patterns-from-record = Selected Record's Time
+logs-patterns-from-record-off = Select a record that has a time first
+logs-patterns-only-new = Only New
+logs-patterns-only-new-off = Give a time under New Since first
+logs-patterns-count = { $count ->
+    [one] 1 pattern
+   *[other] { $count } patterns
+ }
+logs-patterns-new-count = { $n } new
+logs-patterns-left-out = { $n } records of further patterns not counted
+logs-patterns-col-count = Count
+logs-patterns-col-level = Level
+logs-patterns-new = New
+logs-patterns-first = First Seen
+logs-patterns-last = Last Seen
+logs-patterns-pattern = Pattern
+logs-patterns-none = No messages here yet.
+logs-patterns-none-new = No pattern was first seen since that time.
 logs-diff-title = Compare Windows
 logs-diff-threshold = Moved by at least
 logs-diff-change = Change

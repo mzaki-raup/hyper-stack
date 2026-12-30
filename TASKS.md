@@ -340,16 +340,17 @@ Change Request : CR-0125
 
 ### FEAT-0250 · Logs: patterns
 
-- **State:** Pending · **Spec:** docs/tools/logs.md
+- **State:** Completed · **Spec:** docs/tools/logs.md
 - **Branch:** batch/v0.37.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** similar errors as one row with a count, first and last seen, and new since a chosen time. Collapse Repeats folds only neighbours, and Compare Windows needs two windows.
-- [ ] Spec first
-- [ ] Built on `shape::key`; a click filters to the pattern
-- [ ] Test: counts; first seen; a large file stays off the UI thread
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a real log with repeated errors
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Built on `shape::key`; a click filters to the pattern
+- [x] Test: counts; first seen; a large file stays off the UI thread
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a real log with repeated errors
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a TeamCity build agent's own log, 12,604 lines in 274 patterns; the two largest warnings counted 1,531 and 93, as `grep` does, and a click left 1,531 records. New Since refused the form its own columns show and read a full time as UTC; both fixed. Security: a message is masked before it is shaped, because a pattern becomes a filter that is saved. Speed: 2,000 records at a time on a worker thread, 2,000 bytes a message, 5,000 patterns; the table's rows are made again only when a count or a setting changed; closing stops the reader.
 
 ### FEAT-0251 · Containers: why did it restart
 

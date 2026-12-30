@@ -1371,3 +1371,6 @@ plain one set for the picture.
 
 `ssh-many-hosts.png`: three temporary containers with OpenSSH, one with an
 older `/etc/app-version`, and one address where nothing listens.
+
+`logs-patterns.png`: the log of a TeamCity build agent, 12,604 lines in 274
+patterns, with the sidebar hidden.

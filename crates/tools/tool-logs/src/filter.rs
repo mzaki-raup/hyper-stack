@@ -19,6 +19,8 @@ pub enum ChipKind {
     Field(String, String),
     After(DateTime<Utc>),
     Before(DateTime<Utc>),
+    /// Every message of one shape (docs/tools/logs.md §23).
+    Pattern(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,6 +57,10 @@ impl Chip {
             ChipKind::Field(k, v) => format!("{k} = {v}"),
             ChipKind::After(t) => format!("after {}", t.format("%H:%M:%S")),
             ChipKind::Before(t) => format!("before {}", t.format("%H:%M:%S")),
+            ChipKind::Pattern(p) if p.chars().count() > 60 => {
+                format!("pattern: {}…", p.chars().take(60).collect::<String>())
+            }
+            ChipKind::Pattern(p) => format!("pattern: {p}"),
         };
         if self.negate {
             format!("NOT {body}")
@@ -78,6 +84,7 @@ impl Filter {
                 .map(|c| {
                     let re = match &c.kind {
                         ChipKind::Regex(r) => Regex::new(&format!("(?i){r}")).ok(),
+                        ChipKind::Pattern(p) => crate::patterns::regex(p),
                         _ => None,
                     };
                     let lower = match &c.kind {
@@ -99,6 +106,9 @@ impl Filter {
             let hit = match &chip.kind {
                 ChipKind::Contains(_) => r.raw.to_lowercase().contains(lower.as_str()),
                 ChipKind::Regex(_) => re.as_ref().is_some_and(|re| re.is_match(&r.raw)),
+                ChipKind::Pattern(_) => re
+                    .as_ref()
+                    .is_some_and(|re| re.is_match(crate::patterns::body(r))),
                 ChipKind::LevelAtLeast(l) => r.level.is_some_and(|rl| rl >= *l),
                 ChipKind::Field(k, v) => r.field(k).is_some_and(|fv| fv == v),
                 ChipKind::After(t) => r.ts.is_some_and(|ts| ts >= *t),

@@ -1057,6 +1057,7 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Headless and GUI Testing
 
+- **A click test that hits the row next to the right one** (FEAT-0250, 2026-12-30): the panel was still settling its height when the position was read. `run_steps(4)` after it opens, then find the row and click.
 - **Rows on screen are not the end of the run (2026-12-30, FEAT-0243).** A
   result's rows are drawn while its statement still runs, and Run, Pin and
   the swap to another query tab's results wait for the end. A test that went

@@ -377,9 +377,11 @@ Change Request : CR-0125
 
 ---
 
-## v0.36.0 — In-Progress
+## v0.36.0 — Done 2026-12-30
 
 > Data tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+>
+> **Shipped in:** app v0.198.0, 2026-12-30
 
 ### FEAT-0243 · Database: pin a result and compare the next run
 
@@ -398,7 +400,7 @@ Change Request : CR-0125
 
 ### FEAT-0244 · S3: storage map
 
-- **State:** In-Progress · **Spec:** docs/tools/s3.md
+- **State:** Completed · **Spec:** docs/tools/s3.md
 - **Branch:** batch/v0.36.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** which folders use the space: a size per prefix and a map of areas.
@@ -406,9 +408,9 @@ Change Request : CR-0125
 - [x] A walk as a Job with progress, cancel and a cap that says so
 - [x] Test: sizes per prefix; a cancelled walk; the cap
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a bucket of nested folders on MinIO
+- [x] App: `--data-dir` on a scratch folder — a bucket of nested folders on MinIO
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** App: run against a stand-in S3 server of 7,197 objects made for it - progress, the map, a folder opened, Open in Browser, and Cancel, after which no request came. **Not tried on MinIO**: its image is not on this machine. Security: it only lists; a server that names a folder twice or one outside the prefix is not followed. Speed: a Job, stopped at 500,000 objects and 100,000 folders and saying so; the rows are made once per folder opened.
+- **Notes:** App: run against a stand-in S3 server of 7,197 objects made for it - progress, the map, a folder opened, Open in Browser, and Cancel, after which no request came. Then on a real MinIO (2025-07-23, a temporary container on the bench host, 2026-12-30): 2,256 objects over three pages, a folder name with a space and an empty object; every size and count as made. Security: it only lists; a server that names a folder twice or one outside the prefix is not followed. Speed: a Job, stopped at 500,000 objects and 100,000 folders and saying so; the rows are made once per folder opened.
 
 ### FEAT-0245 · Queue: send dead letters back
 
@@ -427,7 +429,7 @@ Change Request : CR-0125
 
 ### FEAT-0246 · Identity: why does this user have this role
 
-- **State:** In-Progress · **Spec:** docs/tools/idm.md
+- **State:** Completed · **Spec:** docs/tools/idm.md
 - **Branch:** batch/v0.36.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** the path that gives a user a role: directly, through a group or through a composite. Effective roles are shown today without the path.
@@ -435,9 +437,9 @@ Change Request : CR-0125
 - [x] The path worked out from groups and composites, read-only
 - [x] Test: several paths; nested groups; a composite in a composite
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — Keycloak on the bench
+- [x] App: `--data-dir` on a scratch folder — Keycloak on the bench
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** App: run against a stand-in Keycloak made for it - a role reached three ways, through a group, the group above it and a composite, in a realm whose composites hold each other in a circle. **Not tried on a real Keycloak**: its image is not on this machine. Security: only reads, and what the account may not read is said to be missing. Speed: read in a Job with cancel, at most 500 requests; the ways are worked out once per role asked.
+- **Notes:** App: run against a stand-in Keycloak made for it - a role reached three ways, through a group, the group above it and a composite, in a realm whose composites hold each other in a circle. Then on the bench's Keycloak 26.8.2 (realm `hs-demo`, 2026-12-30), only read: a client role held through a group and through a composite, and one from the group above the user's. Security: only reads, and what the account may not read is said to be missing. Speed: read in a Job with cancel, at most 500 requests; the ways are worked out once per role asked.
 
 ### FEAT-0247 · ETL: which pipelines read or write a table
 

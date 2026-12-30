@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::hopfile::{self, Kind, Outline};
-use crate::project::Walk;
+use crate::lineage::{self, Lineage, Uses};
+use crate::project::{Variable, Walk};
 
 /// Why a file has no outline. The file is still listed and still found by
 /// its name.
@@ -85,16 +86,21 @@ pub struct Hit {
 pub struct Index {
     files: Vec<Indexed>,
     by_path: HashMap<String, usize>,
+    lineage: Lineage,
 }
 
 impl Index {
-    fn from_files(files: Vec<Indexed>) -> Index {
+    fn from_files(files: Vec<Indexed>, lineage: Lineage) -> Index {
         let by_path = files
             .iter()
             .enumerate()
             .map(|(i, f)| (f.path.clone(), i))
             .collect();
-        Index { files, by_path }
+        Index {
+            files,
+            by_path,
+            lineage,
+        }
     }
 
     /// Read every file the walk listed. `cancelled` is asked before each
@@ -109,6 +115,8 @@ impl Index {
         progress: &dyn Fn(usize, usize),
     ) -> Result<Index, String> {
         let total = walk.pipelines.len() + walk.workflows.len();
+        let variables = lineage::open(&walk.config.variables);
+        let mut uses = Vec::with_capacity(total);
         let mut files = Vec::with_capacity(total);
         let all = walk
             .pipelines
@@ -119,14 +127,26 @@ impl Index {
             if cancelled() {
                 return Err("Cancelled".into());
             }
-            files.push(Indexed::new(
-                path.clone(),
+            let got = read(
+                &crate::project::absolute(root, path),
                 kind,
-                read(&crate::project::absolute(root, path), kind, max_mb),
-            ));
+                max_mb,
+                &variables,
+            );
+            let (outline, used) = match got {
+                Ok((outline, used)) => (Ok(outline), Some(used)),
+                Err(p) => (Err(p), None),
+            };
+            uses.push((path.clone(), used));
+            files.push(Indexed::new(path.clone(), kind, outline));
             progress(done + 1, total);
         }
-        Ok(Index::from_files(files))
+        Ok(Index::from_files(files, Lineage::of(uses.into_iter())))
+    }
+
+    /// Which transforms and actions use each table (§4.6a).
+    pub fn lineage(&self) -> &Lineage {
+        &self.lineage
     }
 
     pub fn files(&self) -> &[Indexed] {
@@ -182,8 +202,14 @@ pub(crate) fn read_text(path: &Path, max_mb: u32) -> Result<String, Problem> {
         .map_err(|e| Problem::Unreadable(crate::secrets::redact(&e.to_string())))
 }
 
-fn read(path: &Path, kind: Kind, max_mb: u32) -> Result<Outline, Problem> {
-    hopfile::outline(kind, &read_text(path, max_mb)?).map_err(Problem::Malformed)
+fn read(
+    path: &Path,
+    kind: Kind,
+    max_mb: u32,
+    variables: &[Variable],
+) -> Result<(Outline, Uses), Problem> {
+    hopfile::outline_and_uses(kind, &read_text(path, max_mb)?, variables)
+        .map_err(Problem::Malformed)
 }
 
 #[cfg(test)]

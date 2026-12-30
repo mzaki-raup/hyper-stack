@@ -970,7 +970,7 @@ impl ClientsView {
         let Some(m) = self.sa_roles.ready().cloned() else {
             return;
         };
-        if let Some(req) = mapping_rows(ui, cx, &who, &user.username, &m, None, &may) {
+        if let Some(req) = mapping_rows(ui, cx, &who, &user.username, &m, None, &may, None) {
             cx.out.writes.push(retarget(req));
             self.sa_roles = Load::Idle;
         }

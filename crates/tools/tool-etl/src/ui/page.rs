@@ -12,6 +12,7 @@ use hs_ui::theme::Theme;
 
 use super::canvas::{Built, Canvas};
 use super::detail::FieldsView;
+use super::lineage::TablesPage;
 use super::metadata::MetaPage;
 use super::variables::VarsPage;
 use super::{Project, Words};
@@ -48,6 +49,7 @@ pub(crate) struct Page {
     node: FieldsView,
     pub meta: MetaPage,
     pub vars: VarsPage,
+    pub tables: TablesPage,
 }
 
 /// What the user asked for on the page this frame.
@@ -56,6 +58,8 @@ pub(crate) enum Ask {
     Node(String),
     /// Open in Database, for the selected connection.
     OpenDatabase,
+    /// A file of the project, with a transform or an action in it.
+    File(String, Option<String>),
 }
 
 impl Page {
@@ -64,6 +68,7 @@ impl Page {
         self.built_for = None;
         self.meta.reset();
         self.vars.reset();
+        self.tables.reset();
     }
 }
 
@@ -133,6 +138,10 @@ pub(crate) fn show(
             }
         }
         Pick::Variables => super::variables::show(ui, s, theme, &mut page.vars, project, material),
+        Pick::Tables => {
+            return super::lineage::show(ui, s, theme, &mut page.tables, project, material)
+                .map(|(file, node)| Ask::File(file, node));
+        }
     }
     None
 }

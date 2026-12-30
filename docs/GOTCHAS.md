@@ -522,6 +522,9 @@ Known mistakes and their fixes. Read the section for your area before starting w
   `set_config` or `DISCARD ALL`. Classify every place a verb can run from, and
   where that cannot be known, count it anywhere.
 
+- **Two sorted lists are only sorted together if both sort the same way.** Compare Table Data walked two samples side by side by the text of their keys, but `ORDER BY id` sends 9 before 10 and text puts it after: one row missing at 9 made every row from 10 on both new and missing, with an INSERT for each in the script (BUG-0227, 2026-12-30). The walk puts each side in its own order first. The first test for it, a missing row 1, passed on the broken code, because that list never falls out of step; run a new test on the old code before believing it.
+- **`Value::display()` is for a cell on screen, not for comparing.** It shows NULL as an empty text and cuts long bytes, so two different values compared equal and a NULL was written as `''`. Compare with `compare::text` (BUG-0227).
+
 ## Tool-Specific: Logs (tool-logs)
 
 - **Two numbers for one row (BUG-0223, 2026-12-29).** `selected` is a record's place in the window, `filtered` holds those places, and a row's own number is its place in `filtered`. The jump to a line stored the row's number as the selection, and Find Everywhere read the selection as a row's number: both right without a filter, so the tests passed, and both wrong with one. A test of anything that picks a record needs a filter that leaves some out.
@@ -803,6 +806,16 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Tool-Specific: Queue (tool-queue)
 
+- **Reading a RabbitMQ queue can move its head (2026-12-30, FEAT-0245).** The
+  management API's `get` with a requeue puts a classic queue's message back
+  where it was, and a quorum queue may put it at the end. Send Back reads the
+  head, copies it and then takes the head off, so on such a queue it would
+  take off another message. It reads the head twice first and refuses the
+  queue when the two differ, and refuses one with a consumer.
+- **A toast is not where a stopped run is told (2026-12-30, FEAT-0245).** Send
+  Back that ended after 10 of 13 said why in a toast alone; a look at the pane
+  a few seconds later showed no reason. What a run did and why it stopped
+  stays in the pane until the next run.
 - **Merging repeated commands must not drop the next one.** `while let Ok(Cmd::Refresh) = rx.try_recv() {}` stops on the first message that is not a Refresh and throws it away; a poll's Refresh followed by Consumers lost the Consumers. Use `hs_core::runtime::next_coalesced`, which keeps it.
 - **RabbitMQ's management statistics lag.** `messages_ready` is updated on the statistics interval (5 s by default), so a queue read straight after a publish still shows the old depth. The live tests poll for the depth they expect instead of reading once.
 - **RabbitMQ 4 refuses new transient queues** (`PUT /api/queues/…` with `"durable": false` answers 400). Make test queues durable and delete them.
@@ -891,6 +904,15 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Tool-Specific: ETL (tool-etl)
 
+- **Hop's tags are not always the obvious ones (2026-12-30, FEAT-0247).** The
+  Oracle bulk loader writes its schema as `<shema>`, Snowflake's writes
+  `<target_schema>` and `<target_table>`, Insert/Update keeps both inside
+  `<lookup>`, and Truncate Tables calls a table `<name>`. Read them from the
+  `*Meta` class's `@HopMetadataProperty` keys, not from the dialog.
+- **Two tables that take turns in one place need an id each (2026-12-30).**
+  egui keeps a table's column widths by its id: the Not Read list, drawn
+  under the id of the list of uses, had its long Why column at the width of
+  Use. `push_id` with what tells them apart.
 - **Hop writes `/` after `${PROJECT_HOME}`, on Windows too.** `"${PROJECT_HOME}/metadata"` with the home replaced is `D:\work\etl/metadata`: it opens, and `PathBuf` equality compares parts, so a test with `assert_eq!` on the path passed while the screen showed both separators. `project::resolve` rebuilds the path from its components; the test checks the shown text, not the path (FEAT-0138, found in the running app).
 - **The same trap, one item later: `root.join("a/b.hpl")`.** The walk keeps each file as a path from the project's folder with `/` between its parts (one spelling on every platform, for the tree, the index and the stored recent list). Joining that string onto the folder for the file page and for Open in Editor showed `D:\work\etl\transforms/abort-basic.hpl`, although the entry above was a day old. A `/`-separated path of the walk is turned into a machine path only by `project::absolute`, which extends the folder part by part; nothing else joins one (FEAT-0139, found in the running app).
 - **A lock held through a file write in `spawn_blocking` still stalls the UI.** The first save of the recent list ran `list.read().save()` off the UI thread - and the read guard lived through `write_atomic`'s fsync and rename, so the next pick on the UI thread (`list.write()`) waited for the disk, and parking_lot then queues the dashboard's readers behind that writer too. Moving I/O off the UI thread is not enough when the UI thread shares a lock with it: copy what is to be written under the lock, drop the guard, then write. Two such saves must also take turns (`recent::SAVING`), because `write_atomic`'s temporary file has one name per process and two writers of it can leave neither on disk. Found in review (FEAT-0139).
@@ -1022,6 +1044,12 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Headless and GUI Testing
 
+- **Rows on screen are not the end of the run (2026-12-30, FEAT-0243).** A
+  result's rows are drawn while its statement still runs, and Run, Pin and
+  the swap to another query tab's results wait for the end. A test that went
+  on as soon as it saw a row passed alone and failed 5 times in 36 with
+  twelve copies at once. Wait until Run Script is enabled again, as
+  `a_pinned_result_is_compared_with_the_next_run` does.
 - **Digits are no proof that something is not on the disk.** The gRPC test looked for the answer's total, `4200`, in every file of the data folder and failed CI on a branch that never touched it: a workspace's creation time was `18:55:38.404684200`. A saved time has nine digits after the second, so any short number turns up in one sooner or later. A test that greps the data folder looks for words that no time and no id can hold (`SHIPPED`, `totalCents`), and is tried once with the thing saved on purpose (BUG-0225, 2026-12-30).
 
 - **`current_connection()` does not mean connected.** A Database tab answers it from its saved state, before the session is up, and `db.run_script` sent then does nothing, as Run is disabled. A test that waited for it passed alone and failed in a full run ("no result"). Wait for an enabled Run Script button, and check `is_disabled()`: a disabled button is found by its label too. To prove such a wait, delay `driver::connect` in `runner.rs` by 700 ms for one run: the old wait fails every time (2026-12-28, FEAT-0223).

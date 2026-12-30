@@ -1353,3 +1353,12 @@ loopback address; the hosts are `example.com` names, never connected.
 `scratchpad-runbook.png`, from the debug build of `batch/v0.33.0` on a
 scratch `--data-dir`, quantised with `magick -colors 256 -depth 8`. The
 note, its SQLite file and the API behind it are made up.
+
+## 2026-12-30: the data tools (FEAT-0243 to FEAT-0247)
+
+`db-pin.png`, `s3-map.png`, `queue-send-back.png`, `identity-why.png` and
+`etl-tables.png`, from the debug build of `batch/v0.36.0` on a scratch
+`--data-dir`, quantised with `magick -colors 256 -depth 8`. The S3 store
+and the Keycloak are stand-ins on the loopback address, the broker is a
+throwaway RabbitMQ, and the databases, the Hop project and every name in
+them are made up.

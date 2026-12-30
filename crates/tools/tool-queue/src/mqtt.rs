@@ -181,6 +181,7 @@ impl Driver for Mqtt {
             delete: false,
             bindings: false,
             peek_from: false,
+            send_back: false,
         }
     }
 

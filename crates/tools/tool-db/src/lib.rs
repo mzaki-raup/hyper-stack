@@ -22,6 +22,7 @@ pub mod export;
 pub mod grid;
 pub mod history;
 pub mod import;
+pub mod pin;
 pub mod plan;
 pub mod profile;
 pub mod runbook;
@@ -577,6 +578,8 @@ pub struct DbTool {
     seen_run: u64,
     /// The results shown as a chart, by their place (FEAT-0240).
     charts: std::collections::HashMap<usize, chart::ResultChart>,
+    /// Each query tab's pinned result, by the tab's uid (FEAT-0243).
+    pins: HashMap<u64, pin::Pinned>,
     popup: Option<Popup>,
     dialog: Option<Dialog>,
     history: Arc<history::History>,
@@ -710,7 +713,7 @@ fn side_colour(side: compare::Side, theme: &Theme) -> egui::Color32 {
 /// A composite primary key as the report shows it: the separator
 /// [`compare::row_key`] joins with is not printable.
 fn show_key(key: &str) -> String {
-    key.replace('\u{1f}', " · ")
+    key.replace('\u{1f}', " · ").replace('\u{0}', "NULL")
 }
 
 fn short_sql(s: &str) -> String {
@@ -862,6 +865,7 @@ impl DbTool {
             grids: Vec::new(),
             seen_run: 0,
             charts: Default::default(),
+            pins: HashMap::new(),
             popup: None,
             dialog: None,
             history: Arc::new(history::History::new(services.paths.history_db())),
@@ -1948,6 +1952,9 @@ impl DbTool {
             self.active_result = 0;
             self.grids.clear();
             self.charts.clear();
+            if let Some(p) = self.pins.get_mut(&self.results_doc) {
+                p.here = None;
+            }
             self.edits.clear();
             self.not_editable.clear();
             self.plans.retain(|(run, _), _| *run == run_id);
@@ -2209,6 +2216,7 @@ impl DbTool {
         let mut open_cell = None;
         let mut edit_cell = None;
         let mut dragged = None;
+        let mut pin_ask = None;
         let shown;
         let total;
         {
@@ -2220,6 +2228,14 @@ impl DbTool {
             shown = order.len();
             total = r.rows.len();
             ui.allocate_ui(egui::vec2(ui.available_width(), grid_h), |ui| {
+                let pin = self.pins.get_mut(&self.results_doc);
+                if let Some(pin) = pin.filter(|p| p.comparing && p.here != Some(i)) {
+                    ui.set_min_height(grid_h);
+                    let known = edits.map(|e| e.target.key_cols.as_slice());
+                    pin_ask =
+                        form::pane(ui, |ui| pin.show(ui, s, theme, self.seen_run, i, r, known));
+                    return;
+                }
                 if let Some(chart) = self.charts.get_mut(&i).filter(|c| c.on) {
                     ui.set_min_height(grid_h);
                     let (filter, sort) = (&state.filter, state.sort);
@@ -2242,6 +2258,13 @@ impl DbTool {
                 edit_cell = resp.edit_cell;
                 dragged = resp.dragged;
             });
+        }
+        match pin_ask {
+            Some(pin::Ask::Unpin) => {
+                self.pins.remove(&self.results_doc);
+            }
+            Some(pin::Ask::PinThis) => self.pin_result(i, cx),
+            None => {}
         }
         if let Some((label, item)) = dragged.and_then(|d| self.drag_item(i, d, s)) {
             hs_ui::drops::start(ui.ctx(), label, item);
@@ -2315,6 +2338,7 @@ impl DbTool {
                 let text = format!("{} {}", ph::CHART_BAR, s.t("db-chart"));
                 form::toggle_button(ui, &mut self.charts.entry(i).or_default().on, &text)
                     .tip(s.t("db-chart-tip"));
+                self.pin_button(ui, i, running, cx);
                 ui.separator();
                 // The filter gives up its width before anything else,
                 // down to a box still worth typing in.
@@ -2359,6 +2383,57 @@ impl DbTool {
                 });
             });
         });
+    }
+
+    /// Pin, or against a pinned result Compare to Pinned (FEAT-0243).
+    fn pin_button(&mut self, ui: &mut egui::Ui, i: usize, running: bool, cx: &mut ToolContext) {
+        let s = cx.services;
+        let (icon, label, tip, on) = match self.pins.get(&self.results_doc) {
+            None => (ph::PUSH_PIN, "db-pin", "db-pin-tip", false),
+            Some(p) if p.here == Some(i) => (ph::PUSH_PIN, "db-pinned", "db-pinned-tip", true),
+            Some(p) => (
+                ph::GIT_DIFF,
+                "db-compare-pinned",
+                "db-compare-pinned-tip",
+                p.comparing,
+            ),
+        };
+        let text = egui::RichText::new(format!("{icon} {}", s.t(label)));
+        let r = ui.add_enabled(!running, |ui: &mut egui::Ui| {
+            form::selectable_button(ui, on, text)
+        });
+        if !r.tip(s.t(tip)).clicked() {
+            return;
+        }
+        match self.pins.get_mut(&self.results_doc) {
+            None => self.pin_result(i, cx),
+            Some(p) if p.here == Some(i) => {
+                self.pins.remove(&self.results_doc);
+            }
+            Some(p) => p.comparing = !p.comparing,
+        }
+    }
+
+    /// Keep result `i` beside this query tab's later runs, in place of any
+    /// pinned before it.
+    fn pin_result(&mut self, i: usize, cx: &mut ToolContext) {
+        let pinned = match self.shared.lock().results.get(i) {
+            Some(r) if !r.running && r.error.is_none() && !r.columns.is_empty() => {
+                pin::Pinned::new(r, i)
+            }
+            _ => return,
+        };
+        match pinned {
+            Some(p) => {
+                self.pins.insert(self.results_doc, p);
+            }
+            None => cx.toast(
+                ToastLevel::Error,
+                cx.services
+                    .i18n
+                    .t_args("db-pin-too-large", &[("most", &pin::MOST.to_string())]),
+            ),
+        }
     }
 
     fn render_result(&self, i: usize, f: Format) -> String {
@@ -6212,6 +6287,7 @@ impl DbTool {
             // The last one is emptied rather than removed: a connection
             // tab with no query in it has nothing to show.
             self.stashes.remove(&uid);
+            self.pins.remove(&uid);
             if self.docs.len() == 1 {
                 self.docs[0] = QueryDoc::new(s, "");
             } else {
@@ -6712,6 +6788,16 @@ impl DbTool {
                 "Database: Show the Result as a Chart",
                 Some("db.chart"),
             ),
+            c(
+                "db.pin",
+                "Database: Pin or Unpin the Result",
+                Some("db.pin"),
+            ),
+            c(
+                "db.compare_pinned",
+                "Database: Compare to the Pinned Result",
+                Some("db.compare_pinned"),
+            ),
             c("db.export_xlsx", "Database: Export Result as Excel", None),
             c("db.cancel", "Database: Cancel", None),
             c("db.commit", "Database: Commit", Some("db.commit")),
@@ -6762,6 +6848,20 @@ impl DbTool {
             "db.chart" => {
                 let chart = self.charts.entry(self.active_result).or_default();
                 chart.on = !chart.on;
+            }
+            "db.pin" => {
+                let i = self.active_result;
+                let here = self.pins.get(&self.results_doc).map(|p| p.here);
+                if here == Some(Some(i)) {
+                    self.pins.remove(&self.results_doc);
+                } else {
+                    self.pin_result(i, cx);
+                }
+            }
+            "db.compare_pinned" => {
+                if let Some(p) = self.pins.get_mut(&self.results_doc) {
+                    p.comparing = !p.comparing;
+                }
             }
             "db.export_xlsx" => {
                 let i = self.active_result;

@@ -102,6 +102,7 @@ impl Driver for Nats {
             delete: false,
             bindings: false,
             peek_from: true,
+            send_back: false,
         }
     }
 

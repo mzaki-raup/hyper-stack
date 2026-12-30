@@ -3,6 +3,7 @@
 //! [`driver::Driver`] trait, one tab per broker.
 
 pub mod compare;
+pub mod dead;
 pub mod driver;
 pub mod kafka;
 pub mod kafka_groups;

@@ -26,7 +26,7 @@ pub struct Rabbit {
 
 /// A path segment, percent-encoded: vhost `/` is `%2F`, and a queue name
 /// may hold anything.
-fn seg(s: &str) -> String {
+pub(crate) fn seg(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
@@ -40,7 +40,7 @@ fn seg(s: &str) -> String {
 }
 
 /// The vhost a destination belongs to; `/` when the listing had none.
-fn vhost_of(d: &Destination) -> &str {
+pub(crate) fn vhost_of(d: &Destination) -> &str {
     if d.scope.is_empty() { "/" } else { &d.scope }
 }
 
@@ -124,6 +124,46 @@ fn text_of(v: &Value) -> String {
     }
 }
 
+/// One message of the API's `get`, the `i`th of its answer.
+pub(crate) fn message_of(i: usize, m: &Value) -> Result<Message> {
+    let raw = m.get("payload").and_then(Value::as_str).unwrap_or_default();
+    let payload = if m.get("payload_encoding").and_then(Value::as_str) == Some("base64") {
+        base64::engine::general_purpose::STANDARD
+            .decode(raw)
+            .map_err(|e| e.to_string())?
+    } else {
+        raw.as_bytes().to_vec()
+    };
+    let mut headers = Vec::new();
+    for k in ["exchange", "routing_key", "redelivered"] {
+        if let Some(v) = m.get(k) {
+            headers.push((k.to_string(), text_of(v)));
+        }
+    }
+    for (k, v) in hs_core::fmt::by_name(m.get("properties")) {
+        if k == "headers" {
+            for (hk, hv) in hs_core::fmt::by_name(Some(v)) {
+                headers.push((hk.clone(), text_of(hv)));
+            }
+        } else {
+            headers.push((k.clone(), text_of(v)));
+        }
+    }
+    let timestamp = m
+        .get("properties")
+        .and_then(|p| p.get("timestamp"))
+        .and_then(Value::as_i64)
+        .map(|s| crate::driver::time_ms(s * 1000))
+        .unwrap_or_default();
+    Ok(Message {
+        position: (i + 1).to_string(),
+        payload,
+        headers,
+        timestamp,
+        ..Default::default()
+    })
+}
+
 impl Rabbit {
     pub async fn connect(cfg: &ConnectConfig) -> Result<Rabbit> {
         let base = cfg.address.trim_end_matches('/').to_string();
@@ -163,7 +203,7 @@ impl Rabbit {
         Ok(r)
     }
 
-    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+    pub(crate) fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         let rb = self.http.request(method, format!("{}{path}", self.base));
         match &self.auth {
             Auth::None => rb,
@@ -173,7 +213,7 @@ impl Rabbit {
         }
     }
 
-    async fn send(&self, rb: reqwest::RequestBuilder) -> Result<Value> {
+    pub(crate) async fn send(&self, rb: reqwest::RequestBuilder) -> Result<Value> {
         let resp = rb.send().await.map_err(|e| e.to_string())?;
         let status = resp.status();
         let body = resp.text().await.map_err(|e| e.to_string())?;
@@ -195,11 +235,11 @@ impl Rabbit {
         serde_json::from_str(&body).map_err(|e| e.to_string())
     }
 
-    async fn get(&self, path: &str) -> Result<Value> {
+    pub(crate) async fn get(&self, path: &str) -> Result<Value> {
         self.send(self.request(reqwest::Method::GET, path)).await
     }
 
-    fn queue_path(d: &Destination) -> String {
+    pub(crate) fn queue_path(d: &Destination) -> String {
         format!("/api/queues/{}/{}", seg(vhost_of(d)), seg(&d.name))
     }
 }
@@ -217,6 +257,7 @@ impl Driver for Rabbit {
             delete: true,
             bindings: true,
             peek_from: false,
+            send_back: true,
         }
     }
 
@@ -285,42 +326,7 @@ impl Driver for Rabbit {
             .await?;
         let mut out = Vec::new();
         for (i, m) in got.as_array().into_iter().flatten().enumerate() {
-            let raw = m.get("payload").and_then(Value::as_str).unwrap_or_default();
-            let payload = if m.get("payload_encoding").and_then(Value::as_str) == Some("base64") {
-                base64::engine::general_purpose::STANDARD
-                    .decode(raw)
-                    .map_err(|e| e.to_string())?
-            } else {
-                raw.as_bytes().to_vec()
-            };
-            let mut headers = Vec::new();
-            for k in ["exchange", "routing_key", "redelivered"] {
-                if let Some(v) = m.get(k) {
-                    headers.push((k.to_string(), text_of(v)));
-                }
-            }
-            for (k, v) in hs_core::fmt::by_name(m.get("properties")) {
-                if k == "headers" {
-                    for (hk, hv) in hs_core::fmt::by_name(Some(v)) {
-                        headers.push((hk.clone(), text_of(hv)));
-                    }
-                } else {
-                    headers.push((k.clone(), text_of(v)));
-                }
-            }
-            let timestamp = m
-                .get("properties")
-                .and_then(|p| p.get("timestamp"))
-                .and_then(Value::as_i64)
-                .map(|s| crate::driver::time_ms(s * 1000))
-                .unwrap_or_default();
-            out.push(Message {
-                position: (i + 1).to_string(),
-                payload,
-                headers,
-                timestamp,
-                ..Default::default()
-            });
+            out.push(message_of(i, m)?);
         }
         Ok(out)
     }
@@ -408,6 +414,16 @@ impl Driver for Rabbit {
         self.send(self.request(reqwest::Method::DELETE, &path))
             .await?;
         Ok(format!("purged “{}”", dest.name))
+    }
+
+    async fn send_back(
+        &mut self,
+        dest: &Destination,
+        to: &str,
+        count: usize,
+        progress: &Progress,
+    ) -> Result<crate::dead::Sent> {
+        crate::dead::send_back(self, dest, to, count, progress).await
     }
 
     async fn delete(&mut self, dest: &Destination) -> Result<()> {

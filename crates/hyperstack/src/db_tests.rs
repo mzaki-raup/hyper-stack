@@ -793,3 +793,84 @@ fn a_result_is_dragged_by_its_cells_and_its_row_numbers() {
     assert_eq!(rows.as_array().map(Vec::len), Some(2));
     assert_eq!(rows[0]["email"], "a@x");
 }
+
+/// FEAT-0243: a pinned result is compared with the next run by the table's
+/// key, stays with its query tab, and none of its rows reach the disk.
+#[test]
+fn a_pinned_result_is_compared_with_the_next_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("pin.db");
+    make_db(&file, false);
+    let insert = |from: i64, to: i64| {
+        (from..=to)
+            .map(|i| format!("INSERT INTO customers (id, email) VALUES ({i}, 'pinned{i}@x')"))
+            .collect::<Vec<_>>()
+    };
+    let rows = insert(8, 11);
+    seed(&file, &rows.iter().map(String::as_str).collect::<Vec<_>>());
+    let boot = boot(tmp.path());
+    let s = &boot.services;
+    let p = profile("pin", &file);
+    let id = p.id.clone();
+    s.connections.write().upsert(p).unwrap();
+    let mut h = harness_with_sql(s, id, "SELECT * FROM customers ORDER BY id");
+    h.state_mut().toolbar = true;
+    // `step`, not `pump`: a spinner turns while a statement runs.
+    let until = |h: &mut Harness<'_, Tab<'_>>, text: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while h.query_all_by_label_contains(text).next().is_none() {
+            assert!(std::time::Instant::now() < deadline, "no {text:?}");
+            h.step();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // Rows show before the run they come from has ended, and until then
+    // Run, Pin and another tab's results wait for it.
+    let ready = |h: &mut Harness<'_, Tab<'_>>| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !h
+            .query_all_by_label_contains("Run Script")
+            .any(|n| !n.accesskit_node().is_disabled())
+        {
+            assert!(std::time::Instant::now() < deadline, "still running");
+            h.step();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    ready(&mut h);
+    h.state_mut().command = Some("db.run_script".into());
+    until(&mut h, "pinned11@x");
+    ready(&mut h);
+    h.state_mut().command = Some("db.pin".into());
+    until(&mut h, "Pinned");
+
+    seed(
+        &file,
+        &[
+            "DELETE FROM customers WHERE id = 8",
+            "UPDATE customers SET email = 'other@x' WHERE id = 10",
+            "INSERT INTO customers (id, email) VALUES (12, 'late@x')",
+        ],
+    );
+    h.state_mut().command = Some("db.run_script".into());
+    until(&mut h, "late@x");
+    ready(&mut h);
+    until(&mut h, "Compare to Pinned");
+    h.state_mut().command = Some("db.compare_pinned".into());
+    until(&mut h, "1 added, 1 removed, 1 changed, 2 the same.");
+    until(&mut h, "email: pinned10@x → other@x");
+
+    // Another query tab has none; the pin is there on the way back.
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "New Query")
+        .click();
+    h.step();
+    h.step();
+    assert!(h.query_all_by_label_contains("1 added").next().is_none());
+
+    let kept: String = crate::settings_tests::files_under(&tmp.path().join("data"))
+        .iter()
+        .filter_map(|p| std::fs::read(p).ok())
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .collect();
+    assert!(!kept.contains("pinned10@x"), "a row is not on the disk");
+}

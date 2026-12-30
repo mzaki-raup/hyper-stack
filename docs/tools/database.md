@@ -820,3 +820,34 @@ filter and sort - as bars or lines in place of the grid.
 
 The planner and the drawing are `hs_ui::chart`, moved there from
 `tool-analytics`, which draws its cards with it as before.
+
+## Addendum (2026-12-30): pin a result and compare the next run (FEAT-0243)
+
+**Pin** in a result's footer keeps that result, with its time, beside the
+runs that come after it in the same query tab. On a later result the button
+is **Compare to Pinned**: the rows added, removed and changed since take the
+grid's place, as Chart does.
+
+- One pinned result per query tab. It stays while the tab is open, over other
+  runs and other tabs in front; it is kept in memory and never written to
+  disk, so a restart or a closed tab ends it. **Unpin** and **Pin This
+  Instead** are in the compare.
+- Rows are matched by the key columns: the table's primary key where the
+  result is of one table and holds it, else the ones the user ticks. Nothing
+  is guessed from a column's name. Rows that share a key are paired in the
+  order they came, and a line says so.
+- Only columns both results have are compared, by name (a second column of
+  one name is `name (2)`); a line names those only one of them has.
+- NULL is not an empty text. A changed row says each column's value before
+  and after.
+- A line warns when the row limit cut either result: a row past it reads as
+  added or removed.
+- Up to 20,000 rows on either side; a larger result says it is too large. The
+  compare is worked out off the UI thread, once per run and choice of key.
+  Nothing is sent to the server.
+- `db.pin` is Ctrl+Alt+Shift+F2, `db.compare_pinned` Ctrl+Alt+Shift+F3.
+
+The rows are walked by `compare.rs`, as the data compare's are. Both match
+keys by their text, whatever order the server sent them in, and take NULL as
+its own value; a script made of a data compare writes it as `NULL`
+(BUG-0227).

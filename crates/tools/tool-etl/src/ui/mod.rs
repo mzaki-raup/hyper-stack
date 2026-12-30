@@ -6,6 +6,7 @@ mod canvas;
 mod dashboard;
 mod detail;
 mod export;
+mod lineage;
 mod metadata;
 mod page;
 mod picture;
@@ -164,6 +165,10 @@ pub(crate) fn variables_art(material: bool, theme: &Theme) -> Art {
     kind_art("variable", ph::SLIDERS_HORIZONTAL, material, theme)
 }
 
+pub(crate) fn tables_art(material: bool, theme: &Theme) -> Art {
+    kind_art("table", ph::TABLE, material, theme)
+}
+
 /// The picture of one row of the tree.
 pub(crate) fn row_art(node: &Node, material: bool, theme: &Theme) -> Art {
     match (node.item, &node.pick) {
@@ -176,6 +181,7 @@ pub(crate) fn row_art(node: &Node, material: bool, theme: &Theme) -> Art {
             kind_art("metadata", ph::DATABASE, material, theme)
         }
         (Item::Variables, _) => variables_art(material, theme),
+        (Item::Tables, _) => tables_art(material, theme),
     }
 }
 
@@ -407,7 +413,7 @@ impl EtlTool {
                         .insert(id.clone(), (walk.pipelines.len(), walk.workflows.len()));
                 }
                 let kind = |folder: &str| kind_label(s, folder);
-                let tree = Tree::build(
+                let mut tree = Tree::build(
                     &walk,
                     &Labels {
                         pipelines: s.t("etl-section-pipelines"),
@@ -417,6 +423,7 @@ impl EtlTool {
                         kind: &kind,
                     },
                 );
+                tree.add_tables(s.t("etl-section-tables"), index.lineage().tables.len());
                 self.browse.reset(&tree);
                 if let Some(pick) = &self.state.picked {
                     self.browse.reveal(&tree, pick);

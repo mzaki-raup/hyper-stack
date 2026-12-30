@@ -447,6 +447,8 @@ overwrite and delete confirmations stay on top.
 | **Guarded delete** — prefixes and protected environments need the bucket name typed; shows versioning | **Edit objects** — double-click opens it in the editor; saving puts it back |
 | ![S3 preview column](docs/screenshots/s3-preview.png) | ![S3 on a protected environment](docs/screenshots/s3-allow-writes.png) |
 | **Preview** - the clicked object in a column of its own: a Preview heading, the file with its kind's icon, and its content | **Protected environment** - writes are refused with the environment's name until Allow Writes |
+| ![Storage map of a bucket](docs/screenshots/s3-map.png) | |
+| **Storage Map** (Ctrl+Alt+Shift+F1) - which folders use the space: the areas by size, the same as a table, and a click into a folder; it reads the listing only, with progress and Cancel | |
 
 Stores wear their provider's logo (AWS, MinIO…) in the sidebar, the tab
 and the dashboard. Click an object and a **preview** column beside its
@@ -506,8 +508,8 @@ finds. Db2 is not yet verified against a server.
 | **Table designer** — Design Table… or New Table… opens a tab beside the queries: columns, indexes and foreign keys as a form (index and key columns picked from the table's and the referenced table's columns), the ALTER or CREATE script underneath, what the engine cannot do in place said in the script, and Apply through the same guards as a typed script; New Query or a history entry brings its own tab back to the front | **Schemas and databases** — right-click the tree to create, rename or drop a schema (a database on MySQL and ClickHouse), and on PostgreSQL and SQL Server a Databases group does the same for whole databases; a dialog shows the statement first, a drop asks for the name to be typed, CASCADE is an option that starts off, and what an engine cannot do is disabled with the reason |
 | ![Schema compare and migration](docs/screenshots/db-compare.png) | ![Data compare](docs/screenshots/db-data-compare.png) |
 | **Compare Schema** against another saved connection — tables, columns, keys and indexes as New / Missing / Differs with both spellings side by side, and a generated migration whose additive steps are SQL and whose drops are commented out | **Compare Table Data** — one table sampled on both sides by primary key under a row bound, the rows that are new, missing or differ (with the columns that differ named), and generated INSERT / UPDATE with deletes left commented |
-| ![A result as a chart](docs/screenshots/db-chart.png) | |
-| **Chart** (Ctrl+Alt+Shift+F11) - the rows shown as bars or lines: which column is the axis and which are the values is picked for you and can be changed; series of a far smaller scale get an axis of their own at the right | |
+| ![A result as a chart](docs/screenshots/db-chart.png) | ![A result compared with a pinned one](docs/screenshots/db-pin.png) |
+| **Chart** (Ctrl+Alt+Shift+F11) - the rows shown as bars or lines: which column is the axis and which are the values is picked for you and can be changed; series of a far smaller scale get an axis of their own at the right | **Pin** (Ctrl+Alt+Shift+F2) and **Compare to Pinned** (Ctrl+Alt+Shift+F3) - keep a result, run the query again, and see the rows added, removed and changed by the table's key or by the columns picked |
 
 ### Redis
 
@@ -653,8 +655,8 @@ Apache **Hop** projects, read from their folder and read-only, and **Hop Servers
 | **A transform's detail** - beside the canvas and the list: its facts and its type's own fields, the SQL statement in the read-only editor | **Metadata → Connections** - the project's connections with the clicked one's detail, its password *Not shown*, and Open in Database |
 | ![A Hop project's variables](docs/screenshots/etl-variables.png) | ![A Hop Server's tab](docs/screenshots/etl-server.png) |
 | **Variables** - what `project-config.json` sets, a value masked when its name is a secret by whole words | **A Hop Server** - its status figures, its pipelines and workflows newest first, and the picked run beside them: its facts, its transforms with their row counts and its log, coloured by level |
-| ![Settings → ETL](docs/screenshots/etl-settings.png) | |
-| **Settings → ETL** - the Hop projects and the Hop Servers, and the picked server's form: its name, URL, credential, TLS and environments, with Test Connection | |
+| ![Settings → ETL](docs/screenshots/etl-settings.png) | ![The tables a Hop project reads and writes](docs/screenshots/etl-tables.png) |
+| **Settings → ETL** - the Hop projects and the Hop Servers, and the picked server's form: its name, URL, credential, TLS and environments, with Test Connection | **Tables** - every database table the project names, how many transforms and actions read and write it, and which ones |
 
 ### Identity
 
@@ -666,10 +668,12 @@ One tab per identity server, **Keycloak** first (22 to 26), through its Admin RE
 | **Dashboard** - saved servers with the Keycloak mark, figures from the open tabs, and every change this workspace sent, with its outcome | **Users** - search with Exact and a status filter, paged with the server's count; the user's Details, Attributes, Credentials, Groups, Role Mapping and Sessions beside the list |
 | ![Delete with a typed confirmation](docs/screenshots/identity-delete.png) | ![Settings → Identity](docs/screenshots/identity-settings.png) |
 | **Guards** - deleting, regenerating a secret or logging out a realm asks for the name to be typed; a save shows each changed field before → after | **Settings → Identity** - Client Credentials, Admin Password or an Offline Token, the secret in the vault, Verify TLS or a CA file, and Test Connection filling the realm lists |
+| ![Why a user has a role](docs/screenshots/identity-why.png) | |
+| **Why?** - each way a user comes to a role: assigned to them, or through a group and the composite roles that hold it | |
 
 - **Sections** - Users, Groups (a tree loaded a level at a time), Realm Roles, Client Roles, Clients (settings, secret shown for 30 s and copied with the clipboard cleared after 60 s, regenerate, service-account roles), Sessions, Login Events and Admin Events (filters, the level word in the log colours), Realm Settings, and Export Realm as a cancellable job.
 - **Writes** - add users, groups, sub-groups, roles and clients; edit through read-merge-write so fields not on the form are kept; enable, disable, reset a password (temporary by default, with the realm's password policy shown), log out, join groups, assign roles.
-- **Looking deeper** - Show Effective lists the realm and client roles a user holds through composites and groups; Include Sub-Group Users lists a group's members across its whole subtree; the realm export and admin events open as JSON in the read-only editor (colours, search).
+- **Looking deeper** - Show Effective lists the realm and client roles a user holds through composites and groups, and **Why?** on a role lists every way they come to it; Include Sub-Group Users lists a group's members across its whole subtree; the realm export and admin events open as JSON in the read-only editor (colours, search).
 - **Version** - Keycloak shows its version only to master-realm admins; a realm-scoped account can add an optional Version Lookup account in Settings → Identity, used once on connect to read it for the tab's header.
 - **LDAP directories** - OpenLDAP, 389 Directory Server, FreeIPA, OpenDJ and any LDAP v3 directory through the same Users and Groups pages: `ldap://`, `ldaps://` or StartTLS, a bind DN with its password in the vault (or an anonymous, read-only bind), the users and groups bases and filters; search, create, edit attributes, rename, reset a password, nested and posix groups, join and leave. A directory's naming contexts are its realms; the **Directory** section shows the tree a level at a time, with every attribute of an entry in a raw editor (reviewed before save), Move To and Delete; the sections a directory has no use for are shown disabled with the reason.
 - **Active Directory** - a domain controller (Active Directory or Samba AD) as its own connection kind, bound with a user principal name over `ldaps://` or StartTLS. Accounts are listed by logon name with their Enabled state; a user's page has Enable / Disable, a Locked Out chip with **Unlock**, Change Password at Next Logon and an **Account Expires** date. Reset Password is sent only over an encrypted connection and refused in words on a plain one. A new account starts disabled until it has a password. Groups show their kind (Security or Distribution) and scope; a user's Groups tab lists the effective membership, with the groups reached through another group marked Inherited.
@@ -692,13 +696,14 @@ One tab per message broker: **RabbitMQ** (through its management API), **Kafka**
 | **Dashboard** - saved brokers, and totals of queues, topics and ready messages from the brokers open in tabs | **Peek** - a RabbitMQ queue read without losing its messages: the requeue is stated first, then headers, properties and the body |
 | ![Kafka consumer lag](docs/screenshots/queue-kafka-lag.png) | ![Settings → Queue](docs/screenshots/queue-settings.png) |
 | **Consumer lag** - a Kafka group's committed offset, latest offset and lag per partition, beside the topic list | **Settings → Queue** - one button per broker kind, the brokers list, and a credential of whichever kind the broker takes, kept in the vault |
-| ![Publish with broker picks](docs/screenshots/queue-publish-picks.png) | |
-| **Publish** - a RabbitMQ message's Exchange and Routing Key filled from what the broker lists, the exchange list open | |
+| ![Publish with broker picks](docs/screenshots/queue-publish-picks.png) | ![Sending dead letters back](docs/screenshots/queue-send-back.png) |
+| **Publish** - a RabbitMQ message's Exchange and Routing Key filled from what the broker lists, the exchange list open | **Send Back** - where the messages of a RabbitMQ dead-letter queue came from and why, before any of them is moved |
 
 - **Destinations** - queues, topics or streams with the figures their kind has (RabbitMQ ready / unacked / consumers / rates per vhost, Kafka partitions and offsets, a stream's length and groups, NATS messages and consumers, and for MQTT the topics seen during a bounded look at `#`), refreshed while the tab is on screen.
 - **Peek** reads up to 50 messages (1 MB) without consuming them, JSON pretty-printed and binary shown as hex with its headers; RabbitMQ can only read by requeueing, and the pane says so before the first peek.
 - **Publish** to a destination picked from the broker's list, with headers, a routing key or record key, a partition, or QoS and retain; the RabbitMQ exchange and routing key, the NATS subject and the Kafka partition are picked from what the broker lists, or typed.
 - **Consumers** - Kafka groups with lag per partition (cancellable, with progress), Redis stream groups with pending and lag, NATS consumers, RabbitMQ consumers; **Bindings** for a RabbitMQ queue.
+- **Send Back** (RabbitMQ, Ctrl+Alt+Shift+F4) returns the messages of a dead-letter queue to the queues they came from, or to one you pick: each is copied first and taken off only when the broker has it there; the first that cannot be sent ends the run with the reason, and the queue's name is typed to confirm.
 - **Guards** - Purge asks first, Delete asks for the name to be typed, and a protected environment's tab is read-only with the driver refusing writes too, until the toolbar's unlock is confirmed for that tab: it asks first, naming the environment.
 - **Credentials** - username and password, token or API key, whichever the broker takes, in the vault; Kafka SASL PLAIN, SCRAM-SHA-256/512 and OAUTHBEARER.
 

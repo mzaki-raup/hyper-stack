@@ -208,6 +208,7 @@ pub fn commands() -> Vec<CommandDescriptor> {
         c("etl.refresh", "ETL: Refresh", Some("run.alt")),
         c("etl.search", "ETL: Search…", Some("etl.search")),
         c("etl.browse", "ETL: Show or Hide Browse", Some("etl.browse")),
+        c("etl.tables", "ETL: Tables", Some("etl.tables")),
         c("etl.editor", "ETL: Open in Editor", None),
         c("etl.copy-path", "ETL: Copy Path", None),
         c("etl.database", "ETL: Open in Database", None),
@@ -236,6 +237,12 @@ pub fn run_command(tool: &mut EtlTool, id: &str, cx: &mut ToolContext) -> bool {
         }
         "etl.browse" => {
             tool.state.browse = !tool.state.browse;
+            true
+        }
+        "etl.tables" => {
+            if matches!(tool.loaded, Loaded::Ready(_)) {
+                tool.pick(cx.services, Pick::Tables, None);
+            }
             true
         }
         "etl.editor" => {
@@ -523,6 +530,7 @@ pub fn body(tool: &mut EtlTool, ui: &mut egui::Ui, cx: &mut ToolContext) {
         // A transform or an action selected on the canvas or in its list.
         Some(page::Ask::Node(node)) => tool.picked_node = Some(node),
         Some(page::Ask::OpenDatabase) => open_database(tool, cx),
+        Some(page::Ask::File(path, node)) => tool.pick(s, Pick::File(path), node),
         None => {}
     }
     if let Some(chosen) = chosen {

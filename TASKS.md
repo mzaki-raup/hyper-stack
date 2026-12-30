@@ -377,20 +377,20 @@ Change Request : CR-0125
 
 ---
 
-## v0.36.0 — Planned
+## v0.36.0 — In-Progress
 
 > Data tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 
 ### FEAT-0243 · Database: pin a result and compare the next run
 
-- **State:** Pending · **Spec:** docs/tools/database.md
+- **State:** In-Progress · **Spec:** docs/tools/database.md
 - **Branch:** batch/v0.36.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a pinned result kept beside later runs, with rows added, removed and changed.
-- [ ] Spec first
-- [ ] Pin on a result; the compare by the key columns, chosen where none is known
-- [ ] Reuses the row compare of `compare.rs`
-- [ ] Test: with and without a key; a changed column list
+- [x] Spec first
+- [x] Pin on a result; the compare by the key columns, chosen where none is known
+- [x] Reuses the row compare of `compare.rs`
+- [x] Test: with and without a key; a changed column list
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — a query before and after an update
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
@@ -446,6 +446,18 @@ Change Request : CR-0125
 - [ ] Test: input, output and SQL transforms; variables in a name
 - [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — the bench's Hop project
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+### BUG-0227 · Database: the data compare mistakes rows and writes NULL as an empty text
+
+- **State:** In-Progress · **Spec:** docs/tools/database.md
+- **Branch:** batch/v0.36.0
+- **Source:** read while building FEAT-0243 on the same code, 2026-12-30
+- **Scope:** High. Compare Table Data walks both sides in the text order of their keys, and the server sends a number key in the order of its value. Where one side lacks a row, rows both sides have can be reported as new and as missing, and Generate Row Changes writes an INSERT for them. NULL and an empty text read as the same, and a NULL is written as `''`. The script is only shown, never run by the app.
+- [x] Each side is put in key order before the walk; NULL is its own value, written as `NULL`
+- [x] Test: number keys with a row missing on one side; NULL against an empty text, and in the script; both fail before the fix
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: `--data-dir` on a scratch folder — two SQLite files compared over the row 9 to 10
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ---

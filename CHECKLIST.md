@@ -964,11 +964,12 @@ tabs, and the Linux and macOS delivery rows (on hold).
 
 | Item | State | Notes |
 |---|---|---|
-| Database: pin a result and compare the next run (FEAT-0243) | Pending | |
+| Database: pin a result and compare the next run (FEAT-0243) | In-Progress | |
 | S3: storage map (FEAT-0244) | Pending | |
 | Queue: send dead letters back (FEAT-0245) | Pending | |
 | Identity: why does this user have this role (FEAT-0246) | Pending | |
 | ETL: which pipelines read or write a table (FEAT-0247) | Pending | |
+| Database: the data compare mistakes rows and NULLs (BUG-0227) | In-Progress | |
 
 ### v0.37.0 — Operations tools (`batch/v0.37.0`)
 

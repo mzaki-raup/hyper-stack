@@ -286,6 +286,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("nosql.compare", "Ctrl+Alt+Shift+F8"),
     ("redis.watch", "Ctrl+Alt+Shift+Z"),
     ("db.chart", "Ctrl+Alt+Shift+F11"),
+    ("db.pin", "Ctrl+Alt+Shift+F2"),
+    ("db.compare_pinned", "Ctrl+Alt+Shift+F3"),
     ("db.run_script", "Ctrl+Shift+Enter"),
     ("db.explain", "Ctrl+Shift+Q"),
     ("db.refresh_schema", "Ctrl+Shift+R"),

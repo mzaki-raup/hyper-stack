@@ -904,6 +904,15 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Tool-Specific: ETL (tool-etl)
 
+- **Hop's tags are not always the obvious ones (2026-12-30, FEAT-0247).** The
+  Oracle bulk loader writes its schema as `<shema>`, Snowflake's writes
+  `<target_schema>` and `<target_table>`, Insert/Update keeps both inside
+  `<lookup>`, and Truncate Tables calls a table `<name>`. Read them from the
+  `*Meta` class's `@HopMetadataProperty` keys, not from the dialog.
+- **Two tables that take turns in one place need an id each (2026-12-30).**
+  egui keeps a table's column widths by its id: the Not Read list, drawn
+  under the id of the list of uses, had its long Why column at the width of
+  Use. `push_id` with what tells them apart.
 - **Hop writes `/` after `${PROJECT_HOME}`, on Windows too.** `"${PROJECT_HOME}/metadata"` with the home replaced is `D:\work\etl/metadata`: it opens, and `PathBuf` equality compares parts, so a test with `assert_eq!` on the path passed while the screen showed both separators. `project::resolve` rebuilds the path from its components; the test checks the shown text, not the path (FEAT-0138, found in the running app).
 - **The same trap, one item later: `root.join("a/b.hpl")`.** The walk keeps each file as a path from the project's folder with `/` between its parts (one spelling on every platform, for the tree, the index and the stored recent list). Joining that string onto the folder for the file page and for Open in Editor showed `D:\work\etl\transforms/abort-basic.hpl`, although the entry above was a day old. A `/`-separated path of the walk is turned into a machine path only by `project::absolute`, which extends the folder part by part; nothing else joins one (FEAT-0139, found in the running app).
 - **A lock held through a file write in `spawn_blocking` still stalls the UI.** The first save of the recent list ran `list.read().save()` off the UI thread - and the read guard lived through `write_atomic`'s fsync and rename, so the next pick on the UI thread (`list.write()`) waited for the disk, and parking_lot then queues the dashboard's readers behind that writer too. Moving I/O off the UI thread is not enough when the UI thread shares a lock with it: copy what is to be written under the lock, drop the guard, then write. Two such saves must also take turns (`recent::SAVING`), because `write_atomic`'s temporary file has one name per process and two writers of it can leave neither on disk. Found in review (FEAT-0139).

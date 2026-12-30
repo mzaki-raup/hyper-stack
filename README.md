@@ -655,8 +655,8 @@ Apache **Hop** projects, read from their folder and read-only, and **Hop Servers
 | **A transform's detail** - beside the canvas and the list: its facts and its type's own fields, the SQL statement in the read-only editor | **Metadata → Connections** - the project's connections with the clicked one's detail, its password *Not shown*, and Open in Database |
 | ![A Hop project's variables](docs/screenshots/etl-variables.png) | ![A Hop Server's tab](docs/screenshots/etl-server.png) |
 | **Variables** - what `project-config.json` sets, a value masked when its name is a secret by whole words | **A Hop Server** - its status figures, its pipelines and workflows newest first, and the picked run beside them: its facts, its transforms with their row counts and its log, coloured by level |
-| ![Settings → ETL](docs/screenshots/etl-settings.png) | |
-| **Settings → ETL** - the Hop projects and the Hop Servers, and the picked server's form: its name, URL, credential, TLS and environments, with Test Connection | |
+| ![Settings → ETL](docs/screenshots/etl-settings.png) | ![The tables a Hop project reads and writes](docs/screenshots/etl-tables.png) |
+| **Settings → ETL** - the Hop projects and the Hop Servers, and the picked server's form: its name, URL, credential, TLS and environments, with Test Connection | **Tables** - every database table the project names, how many transforms and actions read and write it, and which ones |
 
 ### Identity
 

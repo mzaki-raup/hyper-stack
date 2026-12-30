@@ -19,6 +19,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
   where they came from (FEAT-0245).
 - Added: Why? on a user's role lists every way they come to it, through
   groups and composite roles (FEAT-0246).
+- Added: Tables lists which transforms and actions of a Hop project read or
+  write a database table (FEAT-0247).
 - Fixed: Compare Table Data took rows both sides have for new and missing when
   a number key was missing on one side, and wrote NULL as an empty text in the
   generated row changes (BUG-0227).

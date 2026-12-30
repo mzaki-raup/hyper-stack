@@ -14,6 +14,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Added: Width View draws a caught mail at the width of a phone or a
   desktop, with scripts, forms, links and everything remote blocked
   (FEAT-0241).
+- Fixed: a test of gRPC requests failed now and then, when a saved time held
+  the digits it looks for (BUG-0225).
 
 ## 0.196.0 — 2026-12-29
 

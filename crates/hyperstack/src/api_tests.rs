@@ -665,7 +665,10 @@ fn a_grpc_request_is_picked_filled_called_and_kept_off_the_disk() {
         kept.contains(r#""service": "shop.v1.Orders""#),
         "saved with its method"
     );
-    assert!(!kept.contains("4200"), "the answer is not");
+    // Words, not the total's digits: a saved time can hold those by chance.
+    for word in ["totalCents", "SHIPPED"] {
+        assert!(!kept.contains(word), "the answer is not: {word}");
+    }
     drop(h);
     let _ = std::fs::remove_dir_all(&tmp);
 }

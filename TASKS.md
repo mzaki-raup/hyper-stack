@@ -554,6 +554,18 @@ Change Request : CR-0125
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** Links are in `notes/links.json`, not in the note's text. The Notes menu is in the header band of a tab with a connection. App: a note made from a Redis connection, an issue (a stand-in that answers as Redmine does) and a saved query, each opened from the note. Security: names and addresses only, no credential. Speed: the links are read from disk when they change, not each frame; the files behind them are looked for on the Scratchpad's background walk.
 
+### BUG-0225 · API: a gRPC test takes a saved time for a leaked answer
+
+- **State:** Completed · **Spec:** docs/tools/api-client.md
+- **Branch:** feat/email-width-view
+- **Source:** CI run 981, 2026-12-30; the owner: "Yes, change it"
+- **Scope:** Low, a test only. `a_grpc_request_is_picked_filled_called_and_kept_off_the_disk` looks for the digits `4200` in every saved file to prove the answer is not kept. A workspace's creation time can hold them (`18:55:38.404684200`), so it fails now and then with nothing leaked.
+- [x] The test looks for two words only the answer has, `totalCents` and `SHIPPED`
+- [x] Test: with the answer saved on purpose it fails; without, it passes 60 times of 60
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** No App box: nothing in the app changed.
+
 ---
 
 ## v0.34.0 — Done 2026-12-29

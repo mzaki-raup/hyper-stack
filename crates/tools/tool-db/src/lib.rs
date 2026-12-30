@@ -2232,7 +2232,8 @@ impl DbTool {
                 if let Some(pin) = pin.filter(|p| p.comparing && p.here != Some(i)) {
                     ui.set_min_height(grid_h);
                     let known = edits.map(|e| e.target.key_cols.as_slice());
-                    pin_ask = pin.show(ui, s, theme, self.seen_run, i, r, known);
+                    pin_ask =
+                        form::pane(ui, |ui| pin.show(ui, s, theme, self.seen_run, i, r, known));
                     return;
                 }
                 if let Some(chart) = self.charts.get_mut(&i).filter(|c| c.on) {

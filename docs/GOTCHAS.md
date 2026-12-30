@@ -1044,6 +1044,12 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Headless and GUI Testing
 
+- **Rows on screen are not the end of the run (2026-12-30, FEAT-0243).** A
+  result's rows are drawn while its statement still runs, and Run, Pin and
+  the swap to another query tab's results wait for the end. A test that went
+  on as soon as it saw a row passed alone and failed 5 times in 36 with
+  twelve copies at once. Wait until Run Script is enabled again, as
+  `a_pinned_result_is_compared_with_the_next_run` does.
 - **Digits are no proof that something is not on the disk.** The gRPC test looked for the answer's total, `4200`, in every file of the data folder and failed CI on a branch that never touched it: a workspace's creation time was `18:55:38.404684200`. A saved time has nine digits after the second, so any short number turns up in one sooner or later. A test that greps the data folder looks for words that no time and no id can hold (`SHIPPED`, `totalCents`), and is tried once with the thing saved on purpose (BUG-0225, 2026-12-30).
 
 - **`current_connection()` does not mean connected.** A Database tab answers it from its saved state, before the session is up, and `db.run_script` sent then does nothing, as Run is disabled. A test that waited for it passed alone and failed in a full run ("no result"). Wait for an enabled Run Script button, and check `is_disabled()`: a disabled button is found by its label too. To prove such a wait, delay `driver::connect` in `runner.rs` by 700 ms for one run: the old wait fails every time (2026-12-28, FEAT-0223).

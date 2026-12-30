@@ -369,9 +369,7 @@ impl Pinned {
         both: &[String],
     ) -> Option<Ask> {
         let mut ask = None;
-        ui.add_space(form::PANE_GAP);
         form::centred_row_wrapped(ui, |ui| {
-            ui.add_space(form::PANE_GAP);
             hs_ui::toolbar::label(
                 ui,
                 s.i18n.t_args(

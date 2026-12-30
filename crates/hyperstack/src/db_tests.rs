@@ -824,12 +824,23 @@ fn a_pinned_result_is_compared_with_the_next_run() {
             std::thread::sleep(Duration::from_millis(20));
         }
     };
-    pump(&mut h, "the session", |h| {
-        h.query_all_by_label_contains("Run Script")
+    // Rows show before the run they come from has ended, and until then
+    // Run, Pin and another tab's results wait for it.
+    let ready = |h: &mut Harness<'_, Tab<'_>>| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !h
+            .query_all_by_label_contains("Run Script")
             .any(|n| !n.accesskit_node().is_disabled())
-    });
+        {
+            assert!(std::time::Instant::now() < deadline, "still running");
+            h.step();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    ready(&mut h);
     h.state_mut().command = Some("db.run_script".into());
     until(&mut h, "pinned11@x");
+    ready(&mut h);
     h.state_mut().command = Some("db.pin".into());
     until(&mut h, "Pinned");
 
@@ -843,6 +854,7 @@ fn a_pinned_result_is_compared_with_the_next_run() {
     );
     h.state_mut().command = Some("db.run_script".into());
     until(&mut h, "late@x");
+    ready(&mut h);
     until(&mut h, "Compare to Pinned");
     h.state_mut().command = Some("db.compare_pinned".into());
     until(&mut h, "1 added, 1 removed, 1 changed, 2 the same.");

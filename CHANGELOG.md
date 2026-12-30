@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Terminal: each command in PowerShell, bash and zsh is marked with its time and exit code; jump between commands and copy the output of one, and Notify When Done hears of a long one (FEAT-0248)
 
 ## 0.198.1 — 2026-12-30
 

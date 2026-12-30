@@ -832,6 +832,8 @@ pub struct Terminal {
     pub right_click_copy_paste: bool,
     /// Ctrl+click opens URLs and `path:line:col` locations.
     pub link_detection: bool,
+    /// Ask PowerShell, bash and zsh to mark their commands (OSC 133).
+    pub shell_integration: bool,
     /// Shell profile ids in the order the sidebar lists them. Shells that
     /// are not named here follow, in the order they were detected, so a
     /// newly installed shell appears without the list being rewritten.
@@ -1120,6 +1122,7 @@ impl Default for Terminal {
             copy_on_select: false,
             right_click_copy_paste: true,
             link_detection: true,
+            shell_integration: true,
             shell_order: Vec::new(),
             cli: Vec::new(),
         }

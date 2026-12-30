@@ -1856,8 +1856,10 @@ Long work is left alone, and its end is easily missed from another window.
   shell collects in eframe's `logic`, which runs for a minimised window too.
   A bell is told from the thread that reads the shell, so a tab behind
   another is heard.
-- **Not covered:** the end of one command in a terminal, which needs shell
-  integration (FEAT-0248), and the Editor's own terminal panel.
+- **A command in a Terminal tab** counts as a job does, where the shell
+  marks its commands (FEAT-0248).
+- **Not covered:** a command in an SSH tab or in the Editor's own terminal
+  panel.
 
 ## Addendum (2026-12-29): environment health on Home (FEAT-0232)
 

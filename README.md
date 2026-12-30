@@ -395,8 +395,8 @@ answers only.
 | **Terminal** — shell profiles in the sidebar, colours, restart/clear, opened here from the editor with "Open Terminal Here" | **Search** (Ctrl+Shift+F) — plain or regex, match case, every hit highlighted, "n of m" |
 | ![Shell list](docs/screenshots/terminal-shells.png) | ![Ctrl+click a file location](docs/screenshots/terminal-links.png) |
 | **Shell list** - the shells found on the machine, ordered by preference: here PowerShell 7, Windows PowerShell, Command Prompt, Nushell, Git Bash and a WSL distro (Ubuntu 24.04) | **Links** - hold Ctrl to underline a URL or `path:line:col`; Ctrl+click opens it in the browser or the editor |
-| ![CLI tools](docs/screenshots/terminal-cli.png) | |
-| **CLI tools** (Settings → Terminal) - a profile such as `cmd /k echo Hello from CLI`, `mysql`, `psql`, `claude` or `opencode` opens a terminal tab and types its command line once the shell is ready | |
+| ![CLI tools](docs/screenshots/terminal-cli.png) | ![Commands with their time and exit code](docs/screenshots/terminal-commands.png) |
+| **CLI tools** (Settings → Terminal) - a profile such as `cmd /k echo Hello from CLI`, `mysql`, `psql`, `claude` or `opencode` opens a terminal tab and types its command line once the shell is ready | **Commands** - in PowerShell, bash and zsh each command has a bar (green, or red where it failed), its time and its exit code; Ctrl+Shift+Up and Down go from one to the next, Copy Output (Ctrl+Shift+Y) takes what one printed. Your own prompt and profile stay as they are; Settings → Terminal → Shell Integration turns it off |
 
 Shells and CLIs wear their products' logos - PowerShell, Command Prompt,
 Git Bash, WSL distros, Nushell, and Claude Code, OpenCode, Kilo Code and
@@ -1048,8 +1048,8 @@ whether it is the same, and everything is read-only.
 **Notify When Long Work Is Done** (Settings → General): when a query, an
 export or another job of ten seconds or more ends while you are in another
 window, the taskbar button flashes and the bell lists what ended and how it
-went; a click there opens it. A terminal or SSH tab that rings its bell does
-the same.
+went; a click there opens it. A long command in a terminal counts too, and a
+terminal or SSH tab that rings its bell does the same.
 
 **Presentation mode** (Ctrl+Alt+Shift+P) is for sharing the window: host
 names, user names and IP addresses in the tabs, headers, lists, cards,

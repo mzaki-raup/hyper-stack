@@ -1177,6 +1177,17 @@ terminal-profiles = Shells
 terminal-profile = Shell
 terminal-restart = Restart
 terminal-clear = Clear
+terminal-previous-command = Previous Command
+terminal-next-command = Next Command
+terminal-copy-output = Copy Output
+terminal-copy-output-tip = Copy what the marked command printed, or the last one when none is marked
+terminal-no-marks = No command yet that this shell told of. PowerShell, bash and zsh do, with Settings → Terminal → Shell Integration on.
+terminal-output-copied = Copied { $lines ->
+    [one] 1 line
+   *[other] { $lines } lines
+ } of output
+terminal-output-cut = Copied the last { $lines } lines of output: the beginning is no longer in the scrollback
+terminal-output-empty = That command printed nothing that is still here
 terminal-exited = The shell exited with code { $code }.
 terminal-no-shell = No shell was found on this machine.
 terminal-starting = Starting { $shell }…
@@ -1207,6 +1218,8 @@ settings-terminal-right-click = Right Click Copies and Pastes
 settings-terminal-right-click-hint = Right-click copies the selected text; right-click with nothing selected pastes the clipboard (PuTTY style).
 settings-terminal-links = Detect Links
 settings-terminal-links-hint = Hold Ctrl over a URL or a file location such as src/main.rs:10:5 to underline it; Ctrl+click opens it in the browser or the editor.
+settings-terminal-marks = Shell Integration
+settings-terminal-marks-hint = Marks each command in PowerShell, bash and zsh with its time and exit code, to jump between them and copy their output. Your own shell profile is read as before and not changed. Applies to shells opened from now on.
 settings-terminal-list = Terminal List
 settings-terminal-list-hint = The shells and CLI tools the Terminal activity lists, in this order. A disabled CLI stays here and leaves the sidebar.
 settings-terminal-shells = Shells

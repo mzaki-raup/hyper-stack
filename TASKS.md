@@ -305,23 +305,24 @@ Change Request : CR-0125
 
 ---
 
-## v0.37.0 — Planned
+## v0.37.0 — In-Progress
 
 > Operations tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 
 ### FEAT-0248 · Terminal: commands, their output and their time
 
-- **State:** Pending · **Spec:** docs/tools/terminal.md (OSC 133)
+- **State:** In-Progress · **Spec:** docs/tools/terminal.md (OSC 133)
 - **Branch:** batch/v0.37.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** jump between commands, copy the output of one, and see how long it took and its exit code.
-- [ ] Spec first
-- [ ] Shell integration for PowerShell, bash and zsh, off where a prompt cannot take it
-- [ ] Joins Notify When Done (FEAT-0231)
-- [ ] Test: the marks parsed; a shell without them works as before
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Spec first
+- [x] Shell integration for PowerShell, bash and zsh, off where a prompt cannot take it
+- [x] Joins Notify When Done (FEAT-0231)
+- [x] Test: the marks parsed; a shell without them works as before
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — the three shells here
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: PowerShell 7 and bash in WSL, both with the owner's Oh My Posh prompt, and Command Prompt, which stays as it was; Windows PowerShell and Git Bash by the same test on the real shells (`tests/marks.rs`). Open: zsh, which is not installed here, so its file has only been read, not run. Security: a mark can be forged by anything that prints, so none is acted on; the notification has the program's name and no argument; nothing is stored; no file of the user's is written and the script's variables do not reach what the shell starts. Speed: one pass over the bytes on the reader's thread; at most 1,000 commands kept, and only those in sight are drawn.
 
 ### FEAT-0249 · SSH: one command on many hosts
 

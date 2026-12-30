@@ -163,6 +163,8 @@ pub struct TerminalTool {
     find: Find,
     /// Give the terminal keyboard focus on the next frame.
     pending_focus: Option<egui::Id>,
+    /// Copy the marked command's output on the next frame.
+    copy_requested: bool,
     /// The frame this tab was last drawn on: a gap means it has just
     /// been brought to the front, and the shell takes the keyboard.
     last_ui_frame: Option<u64>,
@@ -191,6 +193,14 @@ struct Find {
     error: Option<String>,
 }
 
+/// Whether the end of a command is told of, and as a success. One the user
+/// interrupted is not: Ctrl+C is 130 to a shell and `STATUS_CONTROL_C_EXIT`
+/// to Windows.
+fn worth_telling(code: Option<i32>) -> Option<bool> {
+    code.filter(|c| !matches!(c, 130 | -1073741510))
+        .map(|c| c == 0)
+}
+
 impl TerminalTool {
     fn new(services: &Services, state: State) -> Self {
         // Not `profiles()`, which waits for the detection thread: a tab
@@ -214,6 +224,7 @@ impl TerminalTool {
             bell: false,
             find: Find::default(),
             pending_focus: None,
+            copy_requested: false,
             last_ui_frame: None,
             focus_frames: 0,
             assistant: hs_ui::ai_assistant::AssistantPanel::default(),
@@ -243,6 +254,7 @@ impl TerminalTool {
         self.view.copy_on_select = st.terminal.copy_on_select;
         self.view.right_click_copy_paste = st.terminal.right_click_copy_paste;
         self.view.link_detection = st.terminal.link_detection;
+        self.view.show_commands = true;
     }
 
     /// Re-run the search over the current grid; keeps the current hit near
@@ -783,11 +795,69 @@ impl TerminalTool {
         let out = slot.clone();
         self.local_pending = Some(slot);
         let wake = waker.clone();
+        let marks = services
+            .settings
+            .read()
+            .terminal
+            .shell_integration
+            .then(|| services.paths.cache_dir().join("shell-marks"));
+        self.view.command = None;
         services.runtime.spawn_blocking(move || {
+            let profile = match marks {
+                Some(files) => hs_term::integration::with_marks(profile, &files),
+                None => profile,
+            };
             let started = Session::spawn(profile, cwd.as_deref(), 100, 30, scrollback, waker);
             *out.lock() = Some(started);
             wake();
         });
+    }
+
+    /// Go to the command before or after the one marked.
+    fn step_command(&mut self, older: bool) {
+        let Some(sess) = &self.session else { return };
+        let mut term = sess.term.lock();
+        let commands = sess.commands.lock();
+        self.view.command = commands.step(self.view.command, older);
+        match self.view.command {
+            Some(id) => commands.reveal(&mut term, id),
+            // Past the newest: back to the prompt.
+            None => term.scroll_display(Scroll::Bottom),
+        }
+    }
+
+    /// What the marked command printed, or the last one; and whether all of
+    /// it is still in the scrollback.
+    fn command_output(&self) -> Option<(String, bool)> {
+        let sess = self.session.as_ref()?;
+        let term = sess.term.lock();
+        let commands = sess.commands.lock();
+        let c = self
+            .view
+            .command
+            .and_then(|id| commands.get(id))
+            .or_else(|| commands.iter().next_back())?;
+        Some(commands.output(&term, c))
+    }
+
+    fn copy_output(&self, ctx: &egui::Context, cx: &mut ToolContext) {
+        let s = cx.services;
+        let (level, text) = match self.command_output() {
+            None => (ToastLevel::Info, s.t("terminal-no-marks")),
+            Some((text, _)) if text.is_empty() => (ToastLevel::Info, s.t("terminal-output-empty")),
+            Some((text, whole)) => {
+                let key = if whole {
+                    "terminal-output-copied"
+                } else {
+                    "terminal-output-cut"
+                };
+                let lines = text.lines().count().to_string();
+                ctx.copy_text(text);
+                let said = s.i18n.t_args(key, &[("lines", &lines)]);
+                (ToastLevel::Success, said)
+            }
+        };
+        cx.toast(level, text);
     }
 
     /// Take the shell the worker started, or why it could not.
@@ -983,6 +1053,35 @@ impl Tool for TerminalTool {
         {
             // Clear screen and scrollback (xterm: ESC c would reset; use CSI 3J + 2J + H).
             sess.write(b"\x1b[3J\x1b[2J\x1b[H");
+        }
+        let any = self
+            .session
+            .as_ref()
+            .is_some_and(|s| !s.commands.lock().is_empty());
+        let mut act = |icon: &str, key: &str, tip: String| {
+            hs_ui::toolbar::btn_enabled(ui, &theme, any, icon, &s.t(key))
+                .tip(tip)
+                .tip_disabled(s.t("terminal-no-marks"))
+                .clicked()
+        };
+        use hs_ui::icons::ph;
+        if act(
+            ph::ARROW_UP,
+            "terminal-previous-command",
+            "Ctrl+Shift+Up".into(),
+        ) {
+            self.step_command(true);
+        }
+        if act(
+            ph::ARROW_DOWN,
+            "terminal-next-command",
+            "Ctrl+Shift+Down".into(),
+        ) {
+            self.step_command(false);
+        }
+        let tip = s.t("terminal-copy-output-tip");
+        if act(ph::COPY, "terminal-copy-output", tip) {
+            self.copy_requested = true;
         }
         if self.bell {
             ui.colored_label(
@@ -1205,6 +1304,9 @@ impl Tool for TerminalTool {
         // frame start, as every background result arrives (ADR-013).
         self.drain_cluster(cx.services);
         self.drain_local();
+        if std::mem::take(&mut self.copy_requested) {
+            self.copy_output(ui.ctx(), cx);
+        }
         if let Some(sess) = &self.session
             && !sess.has_bell_hook()
         {
@@ -1217,6 +1319,22 @@ impl Tool for TerminalTool {
                     title: title.clone(),
                     tab: Some(tab),
                 });
+            }));
+            let jobs = cx.services.jobs.clone();
+            let title = self.title().into_owned();
+            sess.on_command(Box::new(move |e| {
+                if let Some(ok) = worth_telling(e.code) {
+                    let title = match e.program.as_str() {
+                        "" => title.clone(),
+                        program => format!("{program} · {title}"),
+                    };
+                    jobs.report(hs_core::jobs::Finished {
+                        kind: hs_core::jobs::FinishedKind::Work { took: e.took, ok },
+                        tool: "terminal".into(),
+                        title,
+                        tab: Some(tab),
+                    });
+                }
             }));
         }
         // First draw of a real terminal tab: this is where the shell is
@@ -1274,6 +1392,9 @@ impl Tool for TerminalTool {
                 let r = self.view.show(ui, sess, &theme);
                 if r.clicked {
                     self.bell = false;
+                }
+                if !r.input.is_empty() {
+                    self.view.command = None;
                 }
                 find_requested = r.find_requested;
                 link = r.link;
@@ -1461,6 +1582,21 @@ impl Tool for TerminalTool {
                 shortcut_action: Some("terminal.find".into()),
             },
             CommandDescriptor {
+                id: "terminal.previous_command".into(),
+                title: "Terminal: Previous Command".into(),
+                shortcut_action: Some("terminal.previous_command".into()),
+            },
+            CommandDescriptor {
+                id: "terminal.next_command".into(),
+                title: "Terminal: Next Command".into(),
+                shortcut_action: Some("terminal.next_command".into()),
+            },
+            CommandDescriptor {
+                id: "terminal.copy_output".into(),
+                title: "Terminal: Copy Output of Command".into(),
+                shortcut_action: Some("terminal.copy_output".into()),
+            },
+            CommandDescriptor {
                 id: "terminal.new".into(),
                 title: "Terminal: New Terminal".into(),
                 shortcut_action: Some("terminal.new".into()),
@@ -1481,6 +1617,18 @@ impl Tool for TerminalTool {
             }
             "terminal.find" => {
                 self.open_find();
+                true
+            }
+            "terminal.previous_command" => {
+                self.step_command(true);
+                true
+            }
+            "terminal.next_command" => {
+                self.step_command(false);
+                true
+            }
+            "terminal.copy_output" => {
+                self.copy_requested = true;
                 true
             }
             "terminal.clear" => {
@@ -1696,6 +1844,15 @@ fn shell_icon(id: &str) -> &'static str {
 #[cfg(test)]
 mod order_tests {
     use super::*;
+
+    #[test]
+    fn a_command_the_user_interrupted_is_not_told_of() {
+        assert_eq!(worth_telling(Some(0)), Some(true));
+        assert_eq!(worth_telling(Some(101)), Some(false));
+        assert_eq!(worth_telling(Some(130)), None);
+        assert_eq!(worth_telling(Some(-1073741510)), None);
+        assert_eq!(worth_telling(None), None);
+    }
 
     /// The shell takes focus on the frame its tab comes to the front,
     /// not on every frame while it stays there.

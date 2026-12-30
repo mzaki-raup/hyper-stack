@@ -7446,6 +7446,13 @@ fn terminal(
                 &s.t("settings-terminal-links-hint"),
             )
             .changed();
+            changed |= form::checkbox_row_with_description(
+                ui,
+                &mut settings.terminal.shell_integration,
+                &s.t("settings-terminal-marks"),
+                &s.t("settings-terminal-marks-hint"),
+            )
+            .changed();
         });
     });
     form::section(ui, theme, &s.t("settings-terminal-list"), |ui| {

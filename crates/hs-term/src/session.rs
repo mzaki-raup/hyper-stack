@@ -13,6 +13,7 @@ use alacritty_terminal::term::{Config, Osc52, Term};
 use alacritty_terminal::vte::ansi::Processor;
 use parking_lot::Mutex;
 
+use crate::commands::{Commands, Ended, Scanner};
 use crate::pty::Pty;
 use crate::shells::ShellProfile;
 use crate::transport::Transport;
@@ -69,6 +70,9 @@ impl EventListener for Listener {
     }
 }
 
+/// See [`Session::on_command`].
+pub type CommandHook = Box<dyn Fn(&Ended) + Send + Sync>;
+
 pub type SharedTerm = Arc<FairMutex<Term<Listener>>>;
 
 /// See [`Session::writer`].
@@ -88,6 +92,9 @@ impl SessionWriter {
 
 pub struct Session {
     pub term: SharedTerm,
+    /// The commands the shell told of. Lock `term` first, then this.
+    pub commands: Arc<Mutex<Commands>>,
+    on_command: Arc<Mutex<Option<CommandHook>>>,
     listener: Listener,
     pty: Arc<Mutex<Box<dyn Transport>>>,
     exited: Arc<AtomicBool>,
@@ -139,11 +146,13 @@ impl Session {
             on_bell: Arc::default(),
         };
         let config = grid_config(scrollback);
-        let term = Term::new(
+        let mut term = Term::new(
             config,
             &TermSize::new(cols as usize, rows as usize),
             listener.clone(),
         );
+        let commands = Arc::new(Mutex::new(Commands::new(&mut term, scrollback)));
+        let on_command: Arc<Mutex<Option<CommandHook>>> = Arc::default();
         let term = Arc::new(FairMutex::new(term));
         let pty = Arc::new(Mutex::new(pty));
         let exited = Arc::new(AtomicBool::new(false));
@@ -153,6 +162,8 @@ impl Session {
         // (DSR etc.) are flushed right after each chunk.
         {
             let term = term.clone();
+            let commands = commands.clone();
+            let on_command = on_command.clone();
             let listener = listener.clone();
             let pty = pty.clone();
             let exited = exited.clone();
@@ -162,6 +173,8 @@ impl Session {
                 .spawn(move || {
                     let mut processor: Processor<alacritty_terminal::vte::ansi::StdSyncHandler> =
                         Processor::new();
+                    let mut scanner = Scanner::default();
+                    let mut ended = Vec::new();
                     let mut buf = [0u8; 8192];
                     loop {
                         match reader.read(&mut buf) {
@@ -169,7 +182,18 @@ impl Session {
                             Ok(n) => {
                                 {
                                     let mut t = term.lock();
-                                    processor.advance(&mut *t, &buf[..n]);
+                                    commands.lock().feed(
+                                        &mut *t,
+                                        &mut processor,
+                                        &mut scanner,
+                                        &buf[..n],
+                                        &mut ended,
+                                    );
+                                }
+                                for e in ended.drain(..) {
+                                    if let Some(tell) = &*on_command.lock() {
+                                        tell(&e);
+                                    }
                                 }
                                 let replies: Vec<Vec<u8>> =
                                     std::mem::take(&mut *listener.pty_writes.lock());
@@ -224,6 +248,8 @@ impl Session {
         let title = profile.name.clone();
         Ok(Self {
             term,
+            commands,
+            on_command,
             listener,
             pty,
             exited,
@@ -262,7 +288,9 @@ impl Session {
         // unrelated text (visible since the highlight itself became
         // readable). Every terminal drops the selection on resize.
         term.selection = None;
-        term.resize(TermSize::new(cols as usize, rows as usize));
+        self.commands
+            .lock()
+            .resize(&mut *term, TermSize::new(cols as usize, rows as usize));
         drop(term);
         self.pty.lock().resize(cols, rows);
     }
@@ -339,6 +367,12 @@ impl Session {
 
     pub fn has_bell_hook(&self) -> bool {
         self.listener.on_bell.lock().is_some()
+    }
+
+    /// Call `tell` when a command has ended, from the thread that reads the
+    /// shell, as [`Self::on_bell`] does.
+    pub fn on_command(&self, tell: CommandHook) {
+        *self.on_command.lock() = Some(tell);
     }
 
     /// Events since the last call; titles are applied to `self.title`.

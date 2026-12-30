@@ -305,13 +305,14 @@ Change Request : CR-0125
 
 ---
 
-## v0.37.0 — In-Progress
+## v0.37.0 — Done 2026-12-30
 
 > Operations tools. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
+> **Shipped in:** app v0.199.0, 2026-12-30
 
 ### FEAT-0248 · Terminal: commands, their output and their time
 
-- **State:** In-Progress · **Spec:** docs/tools/terminal.md (OSC 133)
+- **State:** Completed · **Spec:** docs/tools/terminal.md (OSC 133)
 - **Branch:** batch/v0.37.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** jump between commands, copy the output of one, and see how long it took and its exit code.
@@ -320,9 +321,9 @@ Change Request : CR-0125
 - [x] Joins Notify When Done (FEAT-0231)
 - [x] Test: the marks parsed; a shell without them works as before
 - [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — the three shells here
+- [x] App: `--data-dir` on a scratch folder — the three shells here
 - [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-- **Notes:** App: PowerShell 7 and bash in WSL, both with the owner's Oh My Posh prompt, and Command Prompt, which stays as it was; Windows PowerShell and Git Bash by the same test on the real shells (`tests/marks.rs`). Windows PowerShell sends no marks where Windows' `Restricted` script policy keeps its line editor from loading, as CI's account does; it works as before, and a test has that case. Open: zsh, which is not installed here, so its file has only been read, not run. Security: a mark can be forged by anything that prints, so none is acted on; the notification has the program's name and no argument; nothing is stored; no file of the user's is written and the script's variables do not reach what the shell starts. Speed: one pass over the bytes on the reader's thread; at most 1,000 commands kept, and only those in sight are drawn.
+- **Notes:** App: PowerShell 7 and bash in WSL, both with the owner's Oh My Posh prompt, and Command Prompt, which stays as it was; Windows PowerShell and Git Bash by the same test on the real shells (`tests/marks.rs`). Windows PowerShell sends no marks where Windows' `Restricted` script policy keeps its line editor from loading, as CI's account does; it works as before, and a test has that case. zsh 5.9: the file the app writes, run by the zsh in WSL through our own session (`HS_WSL=1`), with files in the home folder, with a `.zshenv` that moves `ZDOTDIR` and with a `ZDOTDIR` already set; it found that under `ksh_arrays` the user's own prompt hooks were dropped, fixed. In the app zsh starts only on Linux and macOS, which are not built here. The setting turned off and on again in the app: shells opened after it follow it. Security: a mark can be forged by anything that prints, so none is acted on; the notification has the program's name and no argument; nothing is stored; no file of the user's is written and the script's variables do not reach what the shell starts. Speed: one pass over the bytes on the reader's thread; at most 1,000 commands kept, and only those in sight are drawn.
 
 ### FEAT-0249 · SSH: one command on many hosts
 
@@ -385,6 +386,7 @@ Change Request : CR-0125
 ## v0.36.1 — Done 2026-12-30
 
 > Found on a real RabbitMQ 4 while checking v0.36.0, 2026-12-30.
+> **Shipped in:** app v0.198.1, 2026-12-30
 
 ### BUG-0228 · Queue: peeking a quorum queue can lose its messages
 

@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Terminal: in zsh with the option `ksh_arrays`, Shell Integration no longer drops the prompt hooks of your own files (FEAT-0248)
 
 ## 0.199.0 — 2026-12-30
 

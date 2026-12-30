@@ -45,9 +45,12 @@ fn settled(s: &Session) {
 }
 
 fn check(profile: ShellProfile, native: &str) {
-    let id = profile.id.clone();
     let files = std::env::temp_dir().join(format!("hs-marks-{}", std::process::id()));
-    let profile = with_marks(profile, &files);
+    check_as_is(with_marks(profile, &files), native);
+}
+
+fn check_as_is(profile: ShellProfile, native: &str) -> Session {
+    let id = profile.id.clone();
     let s = Session::spawn(profile, None, 100, 30, 200, Arc::new(|| {})).expect("a shell");
     settled(&s);
     // A prompt tool that writes the prompt after our hook leaves the first
@@ -85,6 +88,9 @@ fn check(profile: ShellProfile, native: &str) {
     assert!(told[2].1.contains("nosuchcommand_hs"), "{id}");
     assert!(told[2].2.is_some_and(|c| c != 0 && c != 7), "{id}");
     assert_eq!(told[3], ("echo two".into(), "two".into(), Some(0)), "{id}");
+    drop(term);
+    drop(commands);
+    s
 }
 
 /// PowerShell's line editor is a script module, which an account with no
@@ -169,6 +175,41 @@ fn bash_in_wsl_sends_its_marks() {
             check(p, "sh -c 'exit 7'");
         }
     }
+}
+
+/// The file written for a zsh of this machine, run by the one in WSL. Its
+/// user has a `ZDOTDIR` of their own, a hook that writes the prompt anew
+/// each time, and an option that changes how arrays are read.
+#[test]
+fn zsh_in_wsl_sends_its_marks() {
+    if std::env::var_os("HS_WSL").is_none() {
+        return;
+    }
+    let tmp = std::env::temp_dir().join(format!("hs-zsh-marks-{}", std::process::id()));
+    let own = tmp.join("own");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join(".zshenv"), "FROM_ENV=1\n").unwrap();
+    std::fs::write(
+        own.join(".zshrc"),
+        "setopt ksharrays\nown() { local s=$?; PS1=\"own$FROM_ENV $s %# \" }\nprecmd_functions+=(own)\n",
+    )
+    .unwrap();
+    for mut p in all("wsl:") {
+        let zsh = with_marks(
+            ShellProfile::new("sh:/bin/zsh", "zsh", "", "/bin/zsh", &[]),
+            &tmp,
+        );
+        p.args.extend(["-e", "zsh"].map(String::from));
+        p.env
+            .extend(zsh.env.into_iter().filter(|e| e.0 == "ZDOTDIR"));
+        p.env
+            .push(("HS_ZDOTDIR".into(), own.to_string_lossy().into_owned()));
+        p.env
+            .push(("WSLENV".into(), "ZDOTDIR/p:HS_ZDOTDIR/p".into()));
+        let s = check_as_is(p, "sh -c 'exit 7'");
+        assert!(s.visible_text(50).contains("own1 7 % "), "their own prompt");
+    }
+    std::fs::remove_dir_all(&tmp).unwrap();
 }
 
 #[test]

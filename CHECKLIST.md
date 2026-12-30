@@ -980,7 +980,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Terminal: commands, their output and their time (FEAT-0248) | In-Progress | zsh not run: it is not installed on this machine |
 | SSH: one command on many hosts (FEAT-0249) | Completed | |
 | Logs: patterns (FEAT-0250) | Completed | |
-| Containers: why did it restart (FEAT-0251) | Pending | |
+| Containers: why did it restart (FEAT-0251) | Completed | |
 | Automation: compare a failed run with the last good one (FEAT-0252) | Pending | |
 
 ### v0.38.0 — Developer tools (`batch/v0.38.0`)

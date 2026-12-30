@@ -1374,3 +1374,5 @@ older `/etc/app-version`, and one address where nothing listens.
 
 `logs-patterns.png`: the log of a TeamCity build agent, 12,604 lines in 274
 patterns, with the sidebar hidden.
+
+`containers-why.png`: a pod on a local k3s that fills its 24 MiB on purpose.

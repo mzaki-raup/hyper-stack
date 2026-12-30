@@ -354,16 +354,17 @@ Change Request : CR-0125
 
 ### FEAT-0251 · Containers: why did it restart
 
-- **State:** Pending · **Spec:** docs/tools/containers.md
+- **State:** Completed · **Spec:** docs/tools/containers.md
 - **Branch:** batch/v0.37.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** one page with the last exit code and reason, the log of the run before, the events and the memory limit.
-- [ ] Spec first
-- [ ] The last state, limits and previous log read from Kubernetes and Docker
-- [ ] Test: out of memory, a failing command and a failing probe
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — the three on a local cluster
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] The last state, limits and previous log read from Kubernetes and Docker
+- [x] Test: out of memory, a failing command and a failing probe
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the three on a local cluster
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: on k3s a pod that fills its memory, one whose command ends with 3 and one whose liveness probe fails; the first two on Docker as well, where a failing health check restarts nothing and is shown as a fact. Found there and fixed: the kubelet thins repeated events, so a probe's kill read as one from outside, and Docker's log ran on from the runs before. Security: read only, nothing stored; the container is named by its id, through the same call as every other verb; the log and the events are masked. Speed: read off the UI thread when asked, 200 lines and 256 KB of a log.
 
 ### FEAT-0252 · Automation: compare a failed run with the last good one
 

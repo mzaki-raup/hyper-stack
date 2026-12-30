@@ -628,8 +628,18 @@ pub async fn nodes(client: &Client) -> Result<Vec<NodeRow>> {
 /// nearly useless, because the reason anyone opens it is "what just
 /// happened".
 pub async fn events(client: &Client, ns: &str) -> Result<Vec<EventRow>> {
+    event_rows(client, ns, ListParams::default()).await
+}
+
+/// One pod's events, newest first.
+pub async fn pod_events(client: &Client, ns: &str, pod: &str) -> Result<Vec<EventRow>> {
+    let of = format!("involvedObject.kind=Pod,involvedObject.name={pod}");
+    event_rows(client, ns, ListParams::default().fields(&of)).await
+}
+
+async fn event_rows(client: &Client, ns: &str, which: ListParams) -> Result<Vec<EventRow>> {
     let api: Api<Event> = scoped(client, ns);
-    let list = api.list(&ListParams::default()).await.map_err(classify)?;
+    let list = api.list(&which).await.map_err(classify)?;
     let mut rows: Vec<(i64, EventRow)> = list
         .iter()
         .map(|e| {
@@ -856,6 +866,33 @@ pub async fn log_stream(
         ..Default::default()
     };
     api.log_stream(pod, &params).await.map_err(classify)
+}
+
+pub async fn pod(client: &Client, ns: &str, name: &str) -> Result<Pod> {
+    let api: Api<Pod> = scoped(client, ns);
+    api.get(name).await.map_err(classify)
+}
+
+/// The end of a container's log: of the run `before` this one, or of the
+/// one there is.
+pub async fn log_before(
+    client: &Client,
+    ns: &str,
+    pod: &str,
+    container: &str,
+    before: bool,
+    tail: i64,
+    most_bytes: i64,
+) -> Result<String> {
+    let api: Api<Pod> = scoped(client, ns);
+    let params = kube::api::LogParams {
+        container: Some(container.to_string()),
+        previous: before,
+        tail_lines: Some(tail),
+        limit_bytes: Some(most_bytes),
+        ..Default::default()
+    };
+    api.logs(pod, &params).await.map_err(classify)
 }
 
 /// Scale a workload. `kind` is the row's own kind.

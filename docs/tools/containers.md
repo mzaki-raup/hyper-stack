@@ -710,3 +710,31 @@ workload. In a cluster a workload is a Deployment, StatefulSet or DaemonSet,
 named with its namespace unless the connection is set to one; on an engine it
 is a Compose or Swarm service, whose containers count as one, or the
 container itself. Images that differ inside one service are all listed.
+
+## Addendum (2026-12-30): why did it restart (FEAT-0251)
+
+**Why Did It Restart** (a selected pod's or container's row, the palette,
+Ctrl+Alt+Shift+3) opens a page over the list: one part per container, in
+the pod's own order with its init containers first. Each says in a
+sentence how its last run ended, then what that rests on. Back to the List closes it, Read Again asks the server again.
+
+- **Read, never written:** in a cluster the pod, its events and the log of
+  the run before (`--previous`); on an engine `inspect`, its events and the
+  log between the start and the end of the run that ended. When Docker has
+  started a new run, the start of the one before is no longer known, and
+  the log then goes back further.
+- **The answers:** it has not restarted; out of memory, with its limit, or
+  with no limit of its own; a probe failed; its command could not be
+  started, with the runtime's reason; stopped or killed from outside; its
+  command failed with exit code *n*; it ended without an error; or how it
+  ended is no longer kept. What is not known is said, not guessed.
+- **A failed probe** is known only by its event, and the kubelet stops
+  recording an event that repeats too often. When the last run was killed
+  without one and an earlier run was killed for a probe, the page says
+  "most likely" and why.
+- **On an engine a health check restarts nothing.** Its last answer is
+  shown as a fact, never as the cause.
+- **Facts:** restarts, exit code, reason, when the run started and ended,
+  memory limit, probes or health check, restart policy.
+- **Bounds:** the last 200 lines and at most 256 KB of a log. Secrets this
+  session knows are masked in the log and the events. Nothing is stored.

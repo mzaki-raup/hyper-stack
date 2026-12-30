@@ -560,6 +560,10 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **A URL the user did not type can carry a sign-in too.** The form refused `user:pw@host`, but a listing's link and a redirect's address were taken as they came, and a picked entry's address is what the saved source keeps. `http::without_sign_in` is applied to every address that did not come from the form (2026-12-03).
 
 ## Tool-Specific: Containers (tool-containers)
+
+- **The kubelet stops recording an event that repeats** (FEAT-0251, 2026-12-30). After a few restarts for a failed probe there is a kill with exit code 137 and no event for it, which read as "killed from outside". A missing event proves nothing: look for the same event on an earlier run, and say "most likely".
+- **`docker logs` goes on across restarts** (FEAT-0251). Up to the end of a run is also every run before it; `--since` its start as well, where that is still known. A running container's state is of the new run, so the start of the last one is then gone.
+- **`limit_bytes` on a pod's log cuts its end, not its beginning** (FEAT-0251). Ask for more than is kept, with `tail_lines`, and cut the front here.
 - **A program's refusal matched by its words has more than one
   wording.** `sudo_refusal` matched "a password is required", which is
   classic sudo; Ubuntu 25.10 and later ship sudo-rs, which says

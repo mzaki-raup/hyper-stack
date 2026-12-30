@@ -16,6 +16,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - Stopping a command that runs over SSH now ends it on the host too; until now it went on there (FEAT-0249)
 - Logs: Patterns lists every kind of message once, with its count, worst level and first and last time; pick a time to see what is new since, and click a row to filter to it (FEAT-0250)
 - Logs: a date and time typed into Jump to Time without a zone is now on the clock the list shows, and may leave out the seconds; it was read as UTC (FEAT-0250)
+- Containers: Why Did It Restart says how a pod's or container's last run ended - out of memory, a failed probe, a failing command - with its exit code, memory limit, events and the log of that run (FEAT-0251)
 
 ## 0.198.1 — 2026-12-30
 

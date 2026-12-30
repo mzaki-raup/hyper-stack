@@ -16,6 +16,7 @@ use hs_core::jobs::Progress;
 mod preview;
 mod sync;
 mod tree;
+mod usage;
 use tree::FolderTree;
 
 use hs_core::objstore::http_profile::{NexusFields, WebdavFields};
@@ -365,6 +366,9 @@ pub struct S3Tool {
     /// The saved profile's own mark (a MinIO store shows MinIO), so the
     /// tab wears what the sidebar row wears (CR-0079).
     tab_mark: Option<hs_ui::icons::ConnIcon>,
+    /// The storage map, in the browser's place while it is open
+    /// (FEAT-0244).
+    map: Option<usage::Map>,
 }
 
 impl S3Tool {
@@ -469,6 +473,7 @@ impl S3Tool {
             shared: Arc::new(Mutex::new(Shared::default())),
             client: None,
             tab_mark: None,
+            map: None,
             client_error: None,
             waiting_for_vault: false,
             table: TableState::default(),
@@ -2567,7 +2572,34 @@ impl S3Tool {
             );
             return;
         }
+        // The map is of one place; the pane went to another.
+        if self.map.as_ref().is_some_and(|m| {
+            Some(&m.bucket) != self.state.bucket.as_ref() || m.prefix != self.state.prefix
+        }) {
+            self.map = None;
+        }
+        if let Some(map) = &mut self.map {
+            let ask = form::pane(ui, |ui| map.show(ui, cx.services, theme));
+            match ask {
+                Some(usage::Ask::Close) => self.map = None,
+                Some(usage::Ask::ScanAgain) => self.open_map(cx.services),
+                Some(usage::Ask::Open(prefix)) => {
+                    self.map = None;
+                    self.navigate(cx.services, prefix);
+                }
+                None => {}
+            }
+            return;
+        }
         self.browser(ui, cx, theme);
+    }
+
+    /// Count what is under the open prefix and show it as a map.
+    fn open_map(&mut self, services: &Services) {
+        if let (Some(client), Some(bucket)) = (self.client.clone(), self.state.bucket.clone()) {
+            let prefix = self.state.prefix.clone();
+            self.map = Some(usage::Map::start(services, client, bucket, prefix));
+        }
     }
 
     /// Nothing is previewed any more: stop a fetch still running, and
@@ -3145,6 +3177,9 @@ impl Tool for S3Tool {
             self.folders.forget();
             self.load_objects(s, None);
         }
+        if btn(ui, in_bucket, ph::CHART_PIE_SLICE, "s3-map") {
+            self.open_map(s);
+        }
         ui.separator();
         if btn(ui, in_bucket, ph::UPLOAD_SIMPLE, "s3-upload") {
             self.upload(s);
@@ -3530,6 +3565,10 @@ impl Tool for S3Tool {
             c("s3.ai", "AI: Toggle Assistant"),
             c("s3.refresh", "S3: Refresh"),
             c("s3.up", "S3: Parent Folder"),
+            CommandDescriptor {
+                shortcut_action: Some("s3.map".into()),
+                ..c("s3.map", "S3: Storage Map")
+            },
             c("s3.upload", "S3: Upload Files"),
             c("s3.new_folder", "S3: New Folder"),
             c("s3.delete", "S3: Delete"),
@@ -3564,6 +3603,7 @@ impl Tool for S3Tool {
                 self.load_objects(s, None);
             }
             "s3.up" => self.up(s),
+            "s3.map" => self.open_map(s),
             "s3.upload" => self.upload(s),
             "s3.new_folder" => self.ask_new_folder(s),
             "s3.allow_writes" => self.ask_allow_writes(s),

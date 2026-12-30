@@ -13,6 +13,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 - Added: Pin keeps a query result and Compare to Pinned shows the rows added,
   removed and changed by the next run (FEAT-0243).
+- Added: a storage map of a bucket or a folder shows which folders use the
+  space (FEAT-0244).
 - Fixed: Compare Table Data took rows both sides have for new and missing when
   a number key was missing on one side, and wrote NULL as an empty text in the
   generated row changes (BUG-0227).

@@ -447,6 +447,8 @@ overwrite and delete confirmations stay on top.
 | **Guarded delete** — prefixes and protected environments need the bucket name typed; shows versioning | **Edit objects** — double-click opens it in the editor; saving puts it back |
 | ![S3 preview column](docs/screenshots/s3-preview.png) | ![S3 on a protected environment](docs/screenshots/s3-allow-writes.png) |
 | **Preview** - the clicked object in a column of its own: a Preview heading, the file with its kind's icon, and its content | **Protected environment** - writes are refused with the environment's name until Allow Writes |
+| ![Storage map of a bucket](docs/screenshots/s3-map.png) | |
+| **Storage Map** (Ctrl+Alt+Shift+F1) - which folders use the space: the areas by size, the same as a table, and a click into a folder; it reads the listing only, with progress and Cancel | |
 
 Stores wear their provider's logo (AWS, MinIO…) in the sidebar, the tab
 and the dashboard. Click an object and a **preview** column beside its

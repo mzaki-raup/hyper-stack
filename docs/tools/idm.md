@@ -1307,3 +1307,26 @@ is `provider/ldap/ad.rs`. Where the build differs from §4.12, or adds to it:
 - **The mark** is drawn for HyperStack in Microsoft's blue
   (`assets/icons/simple/activedirectory.svg`), as Power BI's is; it is not
   Microsoft's artwork.
+
+## Addendum (2026-12-30): why a user has a role (FEAT-0246)
+
+On a user's Role Mapping tab every role has **Why?**, which lists each way
+the user comes to it:
+
+- **Where it starts:** *Assigned to the user*, *Through group
+  `/staff/ops`*, or *Through group `/staff`, above a group they are in* - a
+  Keycloak group passes its roles to its sub-groups.
+- **What it goes through:** the roles from the one assigned to the one asked
+  about, each a composite that holds the next, a client's role written with
+  its client (`shop-api: orders.read`). The shortest way is first; 50 are
+  listed at most, and a line says when there are more.
+- It is offered on assigned roles too, as unassigning one does not help while
+  a group still gives it.
+- **What is read:** the user's groups, the groups above them, the role
+  mappings of each, and what each composite holds: one Job for all of the
+  user's roles, kept until the user is read again. It stops at 500 requests
+  and says that a way may be missing; so does a group or a role that the
+  account may not read.
+- Keycloak has no request that answers the question, so the ways are worked
+  out here from those answers. Nothing is written.
+- Directories have no roles, so there is no Why? on them.

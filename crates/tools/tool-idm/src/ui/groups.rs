@@ -728,7 +728,7 @@ impl GroupsView {
         let Some(m) = self.roles.ready().cloned() else {
             return;
         };
-        if let Some(req) = mapping_rows(ui, cx, &who, &g.path, &m, None, may) {
+        if let Some(req) = mapping_rows(ui, cx, &who, &g.path, &m, None, may, None) {
             cx.out.writes.push(req);
         }
     }

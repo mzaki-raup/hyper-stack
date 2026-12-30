@@ -438,27 +438,81 @@ pub struct RowDiff {
     pub columns: Vec<String>,
 }
 
-/// Walks two key-ordered samples together.
+/// One row of a [`walk`], by its place in each sample.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// The row has the same key on both sides: source, target.
+    Both(usize, usize),
+    /// Only the source has it.
+    Source(usize),
+    /// Only the target has it.
+    Target(usize),
+}
+
+/// Matches the rows of two keyed samples: the source's in their own order,
+/// then those only the target has, in theirs.
 ///
-/// Both sides must be ordered by the same key and carry the same columns, as
-/// [`data_query`] arranges. Keys are compared as the strings the servers sent,
-/// which is why both sides are read with the same column order: it keeps two
-/// engines' spellings of a number or a date lined up.
+/// Keys are compared as the strings the servers sent, and each side is put
+/// in that order here: a server orders a number by its value, so `9` comes
+/// before `10` there and after it here (BUG-0227). Rows that share a key are
+/// paired in the order they came.
+pub fn walk(source: &[(String, Vec<String>)], target: &[(String, Vec<String>)]) -> Vec<Step> {
+    let by_key = |rows: &[(String, Vec<String>)]| {
+        let mut at: Vec<usize> = (0..rows.len()).collect();
+        at.sort_by(|&a, &b| rows[a].0.cmp(&rows[b].0));
+        at
+    };
+    let (s, t) = (by_key(source), by_key(target));
+    let mut out = Vec::with_capacity(s.len().max(t.len()));
+    let (mut i, mut j) = (0, 0);
+    while i < s.len() && j < t.len() {
+        match source[s[i]].0.cmp(&target[t[j]].0) {
+            std::cmp::Ordering::Equal => {
+                out.push(Step::Both(s[i], t[j]));
+                i += 1;
+                j += 1;
+            }
+            std::cmp::Ordering::Less => {
+                out.push(Step::Source(s[i]));
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                out.push(Step::Target(t[j]));
+                j += 1;
+            }
+        }
+    }
+    out.extend(s[i..].iter().map(|&i| Step::Source(i)));
+    out.extend(t[j..].iter().map(|&j| Step::Target(j)));
+    out.sort_unstable_by_key(|step| match *step {
+        Step::Both(i, _) | Step::Source(i) => (false, i),
+        Step::Target(j) => (true, j),
+    });
+    out
+}
+
+/// Judges two samples that carry the same columns, as [`data_query`]
+/// arranges.
 pub fn rows(
     source: &[(String, Vec<String>)],
     target: &[(String, Vec<String>)],
     columns: &[String],
 ) -> Vec<RowDiff> {
-    let mut out = Vec::new();
-    let (mut i, mut j) = (0, 0);
-    while i < source.len() && j < target.len() {
-        let (sk, sv) = &source[i];
-        let (tk, tv) = &target[j];
-        match sk.cmp(tk) {
-            std::cmp::Ordering::Equal => {
-                let differing: Vec<String> = sv
+    let one = |side, key: &str| RowDiff {
+        side,
+        key: key.to_string(),
+        columns: Vec::new(),
+    };
+    walk(source, target)
+        .into_iter()
+        .filter_map(|step| match step {
+            Step::Source(i) => Some(one(Side::New, &source[i].0)),
+            Step::Target(j) => Some(one(Side::Missing, &target[j].0)),
+            Step::Both(i, j) => {
+                let differing: Vec<String> = source[i]
+                    .1
                     .iter()
-                    .zip(tv.iter())
+                    .zip(&target[j].1)
                     .enumerate()
                     .filter(|(_, (a, b))| a != b)
                     .map(|(n, _)| {
@@ -468,49 +522,43 @@ pub fn rows(
                             .unwrap_or_else(|| format!("column {}", n + 1))
                     })
                     .collect();
-                if !differing.is_empty() {
-                    out.push(RowDiff {
-                        side: Side::Differs,
-                        key: sk.clone(),
-                        columns: differing,
-                    });
-                }
-                i += 1;
-                j += 1;
+                (!differing.is_empty()).then(|| RowDiff {
+                    columns: differing,
+                    ..one(Side::Differs, &source[i].0)
+                })
             }
-            std::cmp::Ordering::Less => {
-                out.push(RowDiff {
-                    side: Side::New,
-                    key: sk.clone(),
-                    columns: Vec::new(),
-                });
-                i += 1;
+        })
+        .collect()
+}
+
+/// NULL in a sample's text: no server sends this character in a value.
+const NULL: &str = "\u{0}";
+
+/// A value as a sample holds it: whole, and NULL told from an empty text.
+pub fn text(v: &crate::driver::Value) -> String {
+    use crate::driver::Value;
+    match v {
+        Value::Null => NULL.into(),
+        Value::Bytes(b) => {
+            use std::fmt::Write;
+            let mut out = String::with_capacity(2 + b.len() * 2);
+            out.push_str("\\x");
+            for x in b {
+                let _ = write!(out, "{x:02x}");
             }
-            std::cmp::Ordering::Greater => {
-                out.push(RowDiff {
-                    side: Side::Missing,
-                    key: tk.clone(),
-                    columns: Vec::new(),
-                });
-                j += 1;
-            }
+            out
         }
+        v => v.display(),
     }
-    for (k, _) in &source[i..] {
-        out.push(RowDiff {
-            side: Side::New,
-            key: k.clone(),
-            columns: Vec::new(),
-        });
+}
+
+/// A sample's text as the script writes it.
+fn literal(v: &str, engine: Engine) -> String {
+    if v == NULL {
+        "NULL".into()
+    } else {
+        quote_literal(v, engine)
     }
-    for (k, _) in &target[j..] {
-        out.push(RowDiff {
-            side: Side::Missing,
-            key: k.clone(),
-            columns: Vec::new(),
-        });
-    }
-    out
 }
 
 /// Renders a row's primary key for [`rows`], joining a composite key with a
@@ -531,7 +579,7 @@ pub fn to_sample(t: &TableSchema, rows: &[crate::driver::Row]) -> Vec<(String, V
         .collect();
     rows.iter()
         .map(|r| {
-            let values: Vec<String> = r.iter().map(|v| v.display()).collect();
+            let values: Vec<String> = r.iter().map(text).collect();
             let key = row_key(
                 &key_pos
                     .iter()
@@ -577,7 +625,7 @@ pub fn data_migration(
                         .join(", ");
                     let vals = values
                         .iter()
-                        .map(|v| quote_literal(v, engine))
+                        .map(|v| literal(v, engine))
                         .collect::<Vec<_>>()
                         .join(", ");
                     out.push_str(&format!("INSERT INTO {table} ({cols}) VALUES ({vals});\n"));
@@ -593,7 +641,7 @@ pub fn data_migration(
                             Some(format!(
                                 "{} = {}",
                                 quote_ident(name, engine),
-                                quote_literal(values.get(n)?, engine)
+                                literal(values.get(n)?, engine)
                             ))
                         })
                         .collect::<Vec<_>>()
@@ -606,7 +654,7 @@ pub fn data_migration(
                             Some(format!(
                                 "{} = {}",
                                 quote_ident(k, engine),
-                                quote_literal(values.get(n)?, engine)
+                                literal(values.get(n)?, engine)
                             ))
                         })
                         .collect::<Vec<_>>()
@@ -914,6 +962,37 @@ mod tests {
     fn a_composite_key_joins_with_a_separator_no_value_contains() {
         let k = row_key(&["1".into(), "a".into()]);
         assert_eq!(k, "1\u{1f}a");
+    }
+
+    /// BUG-0227: a server orders a number key by its value, the walk goes
+    /// by its text.
+    #[test]
+    fn number_keys_are_matched_whatever_order_the_server_sent() {
+        use crate::driver::Value::Int;
+        let t = table("orders", vec![col("id", "integer")]);
+        let ids = |list: &[i64]| -> Vec<crate::driver::Row> {
+            list.iter().map(|&i| vec![Int(i)]).collect()
+        };
+        // As ORDER BY id sends them; the source lacks 9.
+        let source = to_sample(&t, &ids(&[8, 10, 11]));
+        let target = to_sample(&t, &ids(&[8, 9, 10, 11]));
+        let d = rows(&source, &target, &["id".to_string()]);
+        let seen: Vec<_> = d.iter().map(|x| (x.side, x.key.as_str())).collect();
+        assert_eq!(seen, [(Side::Missing, "9")]);
+    }
+
+    /// BUG-0227: NULL is not an empty text, in the verdict or the script.
+    #[test]
+    fn a_null_differs_from_an_empty_text_and_is_written_as_null() {
+        use crate::driver::Value::{Int, Null, Text};
+        let t = table("orders", vec![col("id", "integer"), col("note", "text")]);
+        let source = to_sample(&t, &[vec![Int(1), Null], vec![Int(2), Null]]);
+        let target = to_sample(&t, &[vec![Int(1), Text(String::new())]]);
+        let d = rows(&source, &target, &["id".to_string(), "note".to_string()]);
+        assert_eq!(d.len(), 2, "{d:?}");
+        let sql = data_migration(&t, &d, &source, Engine::Postgres);
+        assert!(sql.contains("SET note = NULL WHERE"), "{sql}");
+        assert!(sql.contains("VALUES ('2', NULL)"), "{sql}");
     }
 
     #[test]

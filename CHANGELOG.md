@@ -11,7 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Fixed: Compare Table Data took rows both sides have for new and missing when
+  a number key was missing on one side, and wrote NULL as an empty text in the
+  generated row changes (BUG-0227).
 
 ## 0.197.0 — 2026-12-30
 

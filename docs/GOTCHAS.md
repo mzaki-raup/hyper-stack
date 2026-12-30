@@ -522,6 +522,9 @@ Known mistakes and their fixes. Read the section for your area before starting w
   `set_config` or `DISCARD ALL`. Classify every place a verb can run from, and
   where that cannot be known, count it anywhere.
 
+- **Two sorted lists are only sorted together if both sort the same way.** Compare Table Data walked two samples side by side by the text of their keys, but `ORDER BY id` sends 9 before 10 and text puts it after: one row missing at 9 made every row from 10 on both new and missing, with an INSERT for each in the script (BUG-0227, 2026-12-30). The walk puts each side in its own order first. The first test for it, a missing row 1, passed on the broken code, because that list never falls out of step; run a new test on the old code before believing it.
+- **`Value::display()` is for a cell on screen, not for comparing.** It shows NULL as an empty text and cuts long bytes, so two different values compared equal and a NULL was written as `''`. Compare with `compare::text` (BUG-0227).
+
 ## Tool-Specific: Logs (tool-logs)
 
 - **Two numbers for one row (BUG-0223, 2026-12-29).** `selected` is a record's place in the window, `filtered` holds those places, and a row's own number is its place in `filtered`. The jump to a line stored the row's number as the selection, and Find Everywhere read the selection as a row's number: both right without a filter, so the tests passed, and both wrong with one. A test of anything that picks a record needs a filter that leaves some out.

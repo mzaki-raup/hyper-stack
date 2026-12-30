@@ -111,7 +111,9 @@ if [[ -o interactive && "$TERM" != dumb ]]; then
   __hs_after() { local s=$?; [[ "$PS1" == *'133;B'* ]] || PS1="$PS1"$'%{\e]133;B\a%}'; return $s }
   __hs_start() { printf '\033]133;C\007' }
   # Put in at the first prompt, when the user's own files have been read.
+  # `emulate`: under ksh_arrays the user's hooks but the first would be lost.
   __hs_boot() {
+    emulate -L zsh
     precmd_functions=(__hs_before ${precmd_functions:#__hs_boot} __hs_after)
     preexec_functions+=(__hs_start)
     __hs_before; __hs_after

@@ -967,6 +967,29 @@ impl Collection {
         walk(&mut self.items, id)
     }
 
+    /// [`Collection::remove`], and where the item was: the folder it sat
+    /// in (`None`: the root) and its row there, for
+    /// [`Collection::insert_at`] to put it back (FEAT-0262).
+    pub fn remove_at(&mut self, id: &str) -> Option<(Option<String>, usize, Item)> {
+        let parent = self.parent_folder_of(id)?;
+        let items = self.items_mut(parent.as_deref())?;
+        let index = items.iter().position(|it| it.id() == id)?;
+        Some((parent, index, items.remove(index)))
+    }
+
+    /// Put `item` in the folder `parent` (`None`: the root) at row
+    /// `index`, or at its end when the folder has fewer rows now. False
+    /// when the folder is gone.
+    pub fn insert_at(&mut self, parent: Option<&str>, index: usize, item: Item) -> bool {
+        match self.items_mut(parent) {
+            Some(items) => {
+                items.insert(index.min(items.len()), item);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// How many requests the tree holds (no allocation).
     pub fn request_count(&self) -> usize {
         fn walk(items: &[Item]) -> usize {
@@ -1180,6 +1203,51 @@ fn short_id() -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// FEAT-0262: what `remove_at` takes out, `insert_at` puts back in
+    /// the same folder and the same row.
+    #[test]
+    fn a_removed_item_goes_back_to_its_folder_and_row() {
+        use super::{Collection, Folder, Item, Request};
+        let req = |name: &str| {
+            Item::Request(Request {
+                name: name.into(),
+                ..Default::default()
+            })
+        };
+        let get_item = req("Get");
+        let get = get_item.id().to_string();
+        let folder = Folder {
+            name: "Orders".into(),
+            items: vec![req("List"), get_item, req("Delete")],
+            ..Default::default()
+        };
+        let folder_id = folder.id.clone();
+        let mut c = Collection {
+            items: vec![req("Ping"), Item::Folder(folder)],
+            ..Default::default()
+        };
+        let before = c.clone();
+
+        let (parent, index, item) = c.remove_at(&get).expect("it is there");
+        assert_eq!(parent.as_deref(), Some(folder_id.as_str()));
+        assert_eq!(index, 1);
+        assert!(c.find(&get).is_none());
+        assert!(c.insert_at(parent.as_deref(), index, item));
+        assert_eq!(c, before, "the tree is as it was");
+
+        // A whole folder, from the root.
+        let (parent, index, item) = c.remove_at(&folder_id).expect("it is there");
+        assert_eq!((parent.as_deref(), index), (None, 1));
+        assert!(c.insert_at(None, index, item));
+        assert_eq!(c, before);
+
+        // A folder that is gone takes nothing; a row past the end is the end.
+        let (_, _, item) = c.remove_at(&get).unwrap();
+        assert!(!c.insert_at(Some("no-such-folder"), 0, item.clone()));
+        assert!(c.insert_at(None, 99, item));
+        assert_eq!(c.items.last().map(Item::name), Some("Get"));
+    }
 
     #[test]
     fn a_duplicated_folder_gets_new_ids_all_the_way_down() {

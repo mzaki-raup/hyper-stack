@@ -569,6 +569,9 @@ pub struct General {
     /// Fluent locale, e.g. "en"; empty = detect from the OS.
     pub language: String,
     pub show_fallback_notice: bool,
+    /// Home's first-run guide was hidden (FEAT-0261): it is not shown
+    /// again for an empty workspace, only when asked for.
+    pub guide_hidden: bool,
     /// Maximum number of undo steps kept by tools that implement their own
     /// history (image/icon edits today). Clamped to 1..=100.
     pub undo_limit: u32,
@@ -1147,6 +1150,7 @@ impl Default for General {
             restore_tabs: true,
             language: String::new(),
             show_fallback_notice: true,
+            guide_hidden: false,
             undo_limit: 20,
             log_level: "info".into(),
             double_shift_search: true,

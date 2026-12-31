@@ -703,6 +703,8 @@ Global defaults (all rebindable via `HyperStackData/shortcuts.toml`):
 | Ctrl+Alt+S | start work on the issue (Tracker) |
 | Ctrl+Alt+R | the requests the page makes (Browser) |
 | Ctrl+Alt+D | draw the Compose project or namespace as a diagram (Containers) |
+| Ctrl+Alt+Q | toggle the row density, Comfortable or Compact |
+| Ctrl+Alt+Z | undo the last delete while its toast is up |
 | F1 | shortcuts page |
 | Ctrl+S | save (editor, request, query) |
 | Ctrl+Enter / F5 | run (query, request) |
@@ -2008,3 +2010,80 @@ own and whether it signs in. The shell knows no tool's store or driver.
   it and the wheel has rested.
 - **A dropdown does not turn with the wheel** while it is closed: choosing an
   environment or a server by accident costs more than a click.
+
+## Addendum (2026-12-31): row density (FEAT-0260)
+
+- **Two densities.** Settings → Appearance → Row Density is Comfortable
+  (the default, the rows the app has always drawn) or Compact, which fits
+  more rows in the same pane. Toggle Row Density in the palette
+  (Ctrl+Alt+Q) switches between them.
+- **What it changes:** a table's data row (26 px, or 22), its header row
+  (34 or 30), an editable table's row (a field and 8 px of air, or 4), a
+  tree row (22 or 19) and a list row (34 or 28; with a subtitle 44 or 38).
+  Text sizes, field heights, the tab strips and the title bar stay as they
+  are: density is the air around a row, not the size of what is in it.
+- **One value.** `hs_ui::density` holds it for the window, and the shared
+  table, tree and list rows read their height from it
+  (`table::row_height()`, `table::header_height()`, `tree::row()`,
+  `form::list_row_height()`), so a screen has no row height of its own to
+  forget. A cell is centred on its row in both.
+- **Not everything is a shared row.** A row a tool paints by hand at a
+  height of its own (a log line, a key tree with badges, a card) keeps
+  that height until it is moved to the shared helpers.
+
+## Addendum (2026-12-31): Home's first-run guide (FEAT-0261)
+
+- **What it is.** A section at the top of Home, *Bring Your Work In*, with
+  one card for each thing that can be brought in from elsewhere: settings
+  (a settings bundle), SSH hosts (an OpenSSH config), a database (a new
+  connection, where a URL can be pasted), API collections (Postman,
+  Insomnia, Bruno, OpenAPI 3), an environment, and AWS profiles for S3.
+- **When it shows.** Unasked, in a workspace that has no connection, until
+  Hide This Guide is clicked; that is remembered
+  (`general.guide_hidden`) and it is not shown unasked again. Show the
+  First-Run Guide in the palette brings it back at any time.
+- **It reads nothing first.** Drawing the guide looks for no file. A card
+  opens its importer, and the importer reads what is picked in it.
+- **SSH hosts** (also Import SSH Hosts From an OpenSSH Config… in the
+  palette): a file dialog, opened in the user's `.ssh` folder when there is
+  one; the file is read off the UI thread, at most 1 MiB and 2000 hosts;
+  the hosts not saved yet by name are listed by count in a confirmation,
+  and a yes saves each as an SSH connection. `HostName`, `User`, `Port`
+  and the first `IdentityFile` are taken, with OpenSSH's first-value-wins
+  rule and `Host *` defaults. A host with an identity file signs in with
+  that key, the others ask the agent. No password is in such a file and
+  none is imported. `ProxyJump` and `ProxyCommand` are not imported, and
+  the confirmation says how many hosts have one; `Match` blocks are passed
+  over and `Include` is not followed.
+- **A file with no hosts** says so in a toast, as does one whose hosts are
+  all saved already.
+
+## Addendum (2026-12-31): undo a delete (FEAT-0262)
+
+- **What it is.** After a saved item is deleted, the toast that says so
+  has an Undo button for eight seconds. Undo Last Delete in the palette
+  (Ctrl+Alt+Z) is the same button from the keyboard.
+- **Which items:** a connection (Remove From List in a sidebar, Delete in
+  Settings → Connections), a Scratchpad note, and an API Client request,
+  folder or collection. A Scratchpad folder and the other kinds of saved
+  item are deleted as before, with no Undo.
+- **The confirmation stays.** Undo is a second chance, not the guard; each
+  delete still asks first, and its text now says Undo is offered.
+- **Back in its place:** a connection takes its old row; a note is written
+  with the text and the time it had, so it sorts where it did, and its pin
+  and links return; a request or folder returns to its folder and row (the
+  collection's root if that folder has been deleted since), a collection
+  to its file.
+- **Its tabs are not reopened.** They closed with the item, as BUG-0139
+  requires; Undo brings the item back, and it is opened like any other.
+- **A toast with a button takes the pointer;** the others still let a click
+  through to what is under them.
+- **A connection's secrets** stay in the vault while the toast is up, with
+  nothing on disk naming them, and are deleted when it goes, when the
+  workspace is switched or when the app closes, whichever is first. If the
+  vault has locked by then, the connection is put back and a toast says so:
+  a secret is never left with nothing pointing at it. A removal is refused
+  under a locked vault, as before.
+- **A request's secrets** are references in the collection file; deleting a
+  request never took them out of the vault, and Undo has nothing to put
+  back there.

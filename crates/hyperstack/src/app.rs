@@ -297,6 +297,8 @@ enum ShellAsk {
     },
     ExportSettings,
     ImportSettings,
+    /// The OpenSSH config whose hosts become connections (FEAT-0261).
+    ImportSshConfig,
     /// Where to save the snip; a cancel leaves it on the clipboard.
     Snip(egui::ColorImage),
 }
@@ -311,6 +313,8 @@ enum ShellLanded {
     Environment(Result<(String, Vec<tool_api::model::Kv>), String>),
     /// A settings file read.
     Settings(Result<Box<hs_core::portable::Bundle>, String>),
+    /// An OpenSSH config read: the hosts it names.
+    SshHosts(Result<Vec<hs_ssh::openssh::Host>, String>),
 }
 
 /// Settings export/import waits for the master password first.
@@ -413,6 +417,14 @@ pub struct HyperStackApp {
     /// sidebar (FEAT-0094): (id, name). Unlike a project or repository,
     /// this deletes the profile and its vault credentials.
     confirm_remove_connection: Option<(String, String)>,
+    /// Connections removed a moment ago, while their toast still offers
+    /// Undo (FEAT-0262): the profile is out of the list, its secrets
+    /// are still in the vault, and `settle_held_connections` takes
+    /// those out once the toast is gone.
+    held_connections: Vec<(Instant, hs_core::connections::HeldRemoval)>,
+    /// The hosts read from an OpenSSH config, awaiting the owner's yes
+    /// (FEAT-0261).
+    ssh_import: Option<Vec<hs_ssh::openssh::Host>>,
     /// Home's Recent menu (CR-0067), awaiting a yes: `Some(i)` removes
     /// closed tab `i`, `None` clears Recent.
     confirm_forget_closed: Option<Option<usize>>,
@@ -557,6 +569,7 @@ impl HyperStackApp {
             graphics_hub,
         );
         home_hub.lock().tools = factories.iter().map(|f| f.descriptor().clone()).collect();
+        home_hub.lock().guide = guide_due(&services);
         settings_hub.lock().state.ai.activity_icons = factories
             .iter()
             .map(|f| (f.descriptor().id, f.descriptor().icon))
@@ -616,6 +629,8 @@ impl HyperStackApp {
             confirm_remove_project: None,
             confirm_remove_repo: None,
             confirm_remove_connection: None,
+            held_connections: Vec::new(),
+            ssh_import: None,
             confirm_forget_closed: None,
             last_input: Instant::now(),
             clear_clipboard_at: None,
@@ -1738,6 +1753,44 @@ impl HyperStackApp {
             "app.presentation" => self.toggle_presentation(),
             "app.audit" => self.open_settings(Some(settings_ui::Page::Audit)),
             "home.show" => self.select_group("home"),
+            "guide.show" => {
+                self.select_group("home");
+                let mut home = self.home.lock();
+                home.compare = false;
+                home.timeline = false;
+                home.guide = true;
+            }
+            "guide.hide" => {
+                self.home.lock().guide = false;
+                self.services.settings.write().general.guide_hidden = true;
+                let _ = self.services.save_settings();
+            }
+            "guide.settings" => {
+                self.portable = PortableDialog::Import;
+                self.password.reset();
+            }
+            "guide.ssh" => {
+                self.file_ask.ask(ShellAsk::ImportSshConfig, || {
+                    // Where such a file usually is; the folder is only
+                    // where the dialog opens, nothing in it is read.
+                    let dir = std::path::PathBuf::from(hs_ssh::config::expand_home("~/.ssh"));
+                    let dialog = hs_core::file_dialog::Dialog::new();
+                    if dir.is_dir() {
+                        dialog.set_directory(dir).pick_file()
+                    } else {
+                        dialog.pick_file()
+                    }
+                });
+            }
+            "guide.env" => {
+                self.file_ask.ask(ShellAsk::ImportEnvironment, || {
+                    hs_core::file_dialog::Dialog::new()
+                        .add_filter("Environment JSON", &["json"])
+                        .pick_file()
+                });
+            }
+            "guide.api" => self.run_in_tool("api", "api.import"),
+            "guide.aws" => self.run_in_tool("s3", "s3.import_aws"),
             "home.health" => {
                 self.select_group("home");
                 let mut home = self.home.lock();
@@ -2024,6 +2077,12 @@ impl HyperStackApp {
                 }
                 let _ = self.services.save_settings();
             }
+            "undo.delete" => match self.toasts.take_action() {
+                Some(command) => self.run_action(&command),
+                None => self
+                    .toasts
+                    .push(ToastLevel::Info, self.services.t("undo-nothing")),
+            },
             "env.switch" => self.palette.open(PaletteMode::Commands),
             other => {
                 if let Some(env) = other.strip_prefix("env:") {
@@ -2050,6 +2109,12 @@ impl HyperStackApp {
                     if let Ok(at) = chrono::DateTime::parse_from_rfc3339(at) {
                         self.show_timeline(Some(at.to_utc()));
                     }
+                } else if let Some(id) = other.strip_prefix("connection.undo:") {
+                    self.restore_connection(id);
+                } else if let Some(rest) = other.strip_prefix("tool-undo:")
+                    && let Some((factory, command)) = rest.split_once(':')
+                {
+                    self.run_in_tool(factory, command);
                 } else if let Some(tool) = other.strip_prefix("open:") {
                     self.open_tool(tool, None);
                 } else if let Some(i) = other.strip_prefix("saved:") {
@@ -2231,7 +2296,18 @@ impl HyperStackApp {
                         "zoom.out",
                         "cmd-zoom-out",
                         hs_ui::icons::ph::MAGNIFYING_GLASS_MINUS,
+                    ),
                     ("density.toggle", "cmd-row-density", hs_ui::icons::ph::ROWS),
+                    (
+                        "undo.delete",
+                        "cmd-undo-delete",
+                        hs_ui::icons::ph::ARROW_COUNTER_CLOCKWISE,
+                    ),
+                    ("guide.show", "cmd-guide", hs_ui::icons::ph::SIGNPOST),
+                    (
+                        "guide.ssh",
+                        "cmd-import-ssh",
+                        hs_ui::icons::ph::DOWNLOAD_SIMPLE,
                     ),
                 ];
                 for (id, key, glyph) in shell {
@@ -2436,11 +2512,193 @@ impl HyperStackApp {
                     }
                     self.toasts.push(level, text)
                 }
+                Action::ToastUndo {
+                    text,
+                    factory_id,
+                    command,
+                } => {
+                    tracing::info!(target: "hyperstack::tool", "{text}");
+                    let label = self.services.t("undo");
+                    self.toasts.push_action(
+                        ToastLevel::Info,
+                        text,
+                        hs_ui::toast::ToastAction {
+                            icon: hs_ui::icons::ph::ARROW_COUNTER_CLOCKWISE,
+                            label,
+                            command: format!("tool-undo:{factory_id}:{command}"),
+                        },
+                    );
+                }
                 Action::SetStatus { text } => self.status = text,
                 Action::SetTitle { .. } => {}
                 Action::RunCommand { id } => self.run_action(&id),
             }
         }
+    }
+
+    /// The hosts of an OpenSSH config, read on the pool: those not saved
+    /// yet wait for a yes; none, and a toast says which kind of none.
+    fn ssh_hosts_read(&mut self, hosts: Vec<hs_ssh::openssh::Host>) {
+        let s = self.services.clone();
+        if hosts.is_empty() {
+            self.toasts.push(ToastLevel::Info, s.t("ssh-import-none"));
+            return;
+        }
+        let fresh = new_ssh_hosts(&s.connections.read(), hosts);
+        if fresh.is_empty() {
+            self.toasts
+                .push(ToastLevel::Info, s.t("ssh-import-all-there"));
+        } else {
+            self.ssh_import = Some(fresh);
+        }
+    }
+
+    /// The yes: each host becomes an SSH connection.
+    fn import_ssh_hosts(&mut self, hosts: Vec<hs_ssh::openssh::Host>) {
+        let s = self.services.clone();
+        let mut done = 0usize;
+        let mut failed = None;
+        {
+            let mut connections = s.connections.write();
+            for host in new_ssh_hosts(&connections, hosts) {
+                match connections.upsert(ssh_profile(&host)) {
+                    Ok(()) => done += 1,
+                    Err(e) => failed = Some(e.to_string()),
+                }
+            }
+        }
+        if done > 0 {
+            s.events.publish(Event::ConnectionsChanged);
+            self.toasts.push(
+                ToastLevel::Success,
+                s.i18n.t_args("ssh-imported", &[("n", &done.to_string())]),
+            );
+        }
+        if let Some(e) = failed {
+            self.toasts.push(ToastLevel::Error, e);
+        }
+    }
+
+    /// Remove a connection so that the delete can be undone (FEAT-0262):
+    /// out of the list now, with a toast that offers Undo; its secrets
+    /// stay in the vault until that toast is gone.
+    fn remove_connection_held(
+        &mut self,
+        id: &str,
+        name: &str,
+    ) -> Result<(), hs_core::connections::RemoveError> {
+        let s = self.services.clone();
+        let held = s.connections.write().remove_held(id, s.secrets.as_ref())?;
+        if let Some(held) = held {
+            self.held_connections.push((Instant::now(), held));
+            self.toasts.push_action(
+                ToastLevel::Info,
+                s.i18n.t_args("conn-removed", &[("name", name)]),
+                hs_ui::toast::ToastAction {
+                    icon: hs_ui::icons::ph::ARROW_COUNTER_CLOCKWISE,
+                    label: s.t("undo"),
+                    command: format!("connection.undo:{id}"),
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// Undo on a removed connection's toast: back in the list, in its
+    /// row, with the secrets it never lost.
+    fn restore_connection(&mut self, id: &str) {
+        let Some(at) = self
+            .held_connections
+            .iter()
+            .position(|(_, h)| h.profile.id == id)
+        else {
+            return;
+        };
+        let (_, held) = self.held_connections.remove(at);
+        let s = self.services.clone();
+        let name = held.profile.name.clone();
+        let res = s.connections.write().restore(held);
+        match res {
+            Ok(()) => {
+                s.events.publish(Event::ConnectionsChanged);
+                self.toasts.push(
+                    ToastLevel::Success,
+                    s.i18n.t_args("conn-restored", &[("name", &name)]),
+                );
+            }
+            Err(e) => self.toasts.push(ToastLevel::Error, e.to_string()),
+        }
+    }
+
+    /// The removed connections whose toast is gone (`all`: every one,
+    /// before the workspace or the app goes) stay removed: their secrets
+    /// leave the vault. Should the vault have locked meanwhile, the
+    /// profile is put back instead, so no secret is left with nothing
+    /// pointing at it.
+    fn settle_held_connections(&mut self, all: bool) {
+        if self.held_connections.is_empty() {
+            return;
+        }
+        let due = |at: &Instant| all || at.elapsed() >= hs_ui::toast::ACTION_TTL;
+        let (settle, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held_connections)
+            .into_iter()
+            .partition(|(at, _)| due(at));
+        self.held_connections = keep;
+        let s = self.services.clone();
+        for (_, held) in settle {
+            let res = s
+                .connections
+                .read()
+                .purge_removed(&held, s.secrets.as_ref());
+            if let Err(e) = res {
+                let name = held.profile.name.clone();
+                let back = s.connections.write().restore(held);
+                s.events.publish(Event::ConnectionsChanged);
+                tracing::warn!("a removed connection's secrets stayed: {e}");
+                match back {
+                    Ok(()) => self.toasts.push(
+                        ToastLevel::Warning,
+                        s.i18n.t_args("conn-remove-put-back", &[("name", &name)]),
+                    ),
+                    Err(e) => self.toasts.push(ToastLevel::Error, e.to_string()),
+                }
+            }
+        }
+    }
+
+    /// Run `command` in a tab of the activity `factory`: the one in
+    /// front if it is one, else any, else a new one. An Undo's way back
+    /// to the tool that deleted the item, whose own tab may have closed
+    /// with it.
+    fn run_in_tool(&mut self, factory: &str, command: &str) {
+        let of = |t: &crate::tabspace::TabEntry| t.factory_id == factory;
+        let front = self
+            .tabs
+            .active
+            .filter(|a| self.tabs.tabs.iter().any(|t| t.id == *a && of(t)));
+        let mut tab = front.or_else(|| self.tabs.tabs.iter().find(|t| of(t)).map(|t| t.id));
+        if tab.is_none() {
+            self.open_tool(factory, None);
+            tab = self.tabs.active;
+        }
+        let Some(tab) = tab else {
+            return;
+        };
+        let env = self.services.environments.read().active.clone();
+        let mut actions = Vec::new();
+        if let Some(t) = self.tabs.get_mut(tab) {
+            let mut cx = ToolContext {
+                services: &self.services,
+                tab_id: tab,
+                env_id: env.as_deref(),
+                actions: &mut actions,
+                is_home: false,
+            };
+            crate::stall::timed(&t.factory_id, "command", || {
+                t.tool.run_command(command, &mut cx)
+            });
+        }
+        self.pending_actions.extend(actions);
     }
 
     /// Sign in to a saved registry with `docker login`.
@@ -4770,6 +5028,21 @@ impl HyperStackApp {
                 }));
             }
             ShellAsk::ExportSettings => self.export_settings_to(path),
+            ShellAsk::ImportSshConfig => {
+                let too_big = self.services.t("ssh-import-too-big");
+                self.file_work.push(rt.offload(move || {
+                    // A config is typed by hand: a file far larger is
+                    // not one, and is not read into memory to find out.
+                    let size = std::fs::metadata(&path).map(|m| m.len());
+                    ShellLanded::SshHosts(match size {
+                        Ok(n) if n > hs_ssh::openssh::MAX_BYTES => Err(too_big),
+                        Ok(_) => std::fs::read_to_string(&path)
+                            .map(|text| hs_ssh::openssh::parse(&text))
+                            .map_err(|e| e.to_string()),
+                        Err(e) => Err(e.to_string()),
+                    })
+                }));
+            }
             ShellAsk::ImportSettings => {
                 self.file_work.push(rt.offload(move || {
                     ShellLanded::Settings(
@@ -4830,7 +5103,9 @@ impl HyperStackApp {
                 ShellLanded::Written(Ok(msg)) => self.toasts.push(ToastLevel::Success, msg),
                 ShellLanded::Written(Err(e))
                 | ShellLanded::Environment(Err(e))
+                | ShellLanded::SshHosts(Err(e))
                 | ShellLanded::Settings(Err(e)) => self.toasts.push(ToastLevel::Error, e),
+                ShellLanded::SshHosts(Ok(hosts)) => self.ssh_hosts_read(hosts),
                 ShellLanded::Environment(Ok((name, imported))) => {
                     self.apply_imported_environment(name, imported)
                 }
@@ -5437,6 +5712,7 @@ impl eframe::App for HyperStackApp {
         // From here a tool's `Drop` ends its child processes in place
         // rather than on a thread that would not outlive the exit.
         hs_core::runtime::begin_shutdown();
+        self.settle_held_connections(true);
         self.tabs.tabs.clear();
         self.parked.clear();
         self.services.audit.flush(std::time::Duration::from_secs(3));
@@ -5481,7 +5757,11 @@ impl eframe::App for HyperStackApp {
         // saying so has been shown.
         if let Some((name, true)) = self.switching.clone() {
             self.switching = None;
+            // The connections are the workspace's: what is held belongs
+            // to the one being left.
+            self.settle_held_connections(true);
             self.switch_to_workspace(&name);
+            self.home.lock().guide = guide_due(&self.services);
         }
         // The CJK fallback, once the scan thread has looked for it: the
         // fonts installed at start-up did not have it yet (BUG-0105).
@@ -5974,9 +6254,7 @@ impl eframe::App for HyperStackApp {
                             .remove(&id)
                             .map_err(hs_core::connections::RemoveError::Storage)
                     } else {
-                        s.connections
-                            .write()
-                            .remove_with_secrets(&id, s.secrets.as_ref())
+                        self.remove_connection_held(&id, &name)
                     };
                     match res {
                         Ok(()) => {
@@ -6007,6 +6285,37 @@ impl eframe::App for HyperStackApp {
                     self.settings_ui.lock().state.confirm_delete = None;
                 }
                 DialogResult::Cancel => self.settings_ui.lock().state.confirm_delete = None,
+                DialogResult::Open => {}
+            }
+        }
+        if let Some(hosts) = self.ssh_import.clone() {
+            let s = self.services.clone();
+            let skipped = hosts.iter().filter(|h| !h.skipped.is_empty()).count();
+            let mut body = s
+                .i18n
+                .t_args("ssh-import-confirm", &[("n", &hosts.len().to_string())]);
+            if skipped > 0 {
+                body.push(' ');
+                body.push_str(
+                    &s.i18n
+                        .t_args("ssh-import-skipped", &[("n", &skipped.to_string())]),
+                );
+            }
+            match dialog::confirm(
+                ctx,
+                &self.theme,
+                "ssh-import",
+                &s.t("ssh-import-title"),
+                &body,
+                &s.t("ssh-import-ok"),
+                &s.t("cancel"),
+                false,
+            ) {
+                DialogResult::Ok => {
+                    self.ssh_import = None;
+                    self.import_ssh_hosts(hosts);
+                }
+                DialogResult::Cancel => self.ssh_import = None,
                 DialogResult::Open => {}
             }
         }
@@ -6065,10 +6374,7 @@ impl eframe::App for HyperStackApp {
                 true,
             ) {
                 DialogResult::Ok => {
-                    let res = s
-                        .connections
-                        .write()
-                        .remove_with_secrets(&id, s.secrets.as_ref());
+                    let res = self.remove_connection_held(&id, &name);
                     match res {
                         Ok(()) => {
                             {
@@ -6274,7 +6580,11 @@ impl eframe::App for HyperStackApp {
         }
         self.handle_pending_actions();
         self.notification_popup(ctx);
-        self.toasts.show(ctx, &self.theme);
+        if let Some(command) = self.toasts.show(ctx, &self.theme) {
+            self.pending_actions
+                .push(Action::RunCommand { id: command });
+        }
+        self.settle_held_connections(false);
 
         self.enforce_min_size(ctx);
         // Layout persistence: debounced, and on close.
@@ -6918,6 +7228,124 @@ fn toggled_maximize(maximized: bool, inner_tabs: bool) -> Option<bool> {
         (true, _) => Some(false),
         (false, true) => Some(true),
         (false, false) => None,
+    }
+}
+
+/// Whether Home shows its first-run guide unasked (FEAT-0261): a
+/// workspace with no connection in it, until the guide is hidden.
+fn guide_due(s: &Services) -> bool {
+    !s.settings.read().general.guide_hidden && s.connections.read().all().is_empty()
+}
+
+/// The hosts not saved yet. A connection's file is named by its name's
+/// slug, so a host whose slug an SSH connection (or an earlier host of
+/// the same file) already has is left out: `web`, `WEB` and `web.` would
+/// all write one file.
+fn new_ssh_hosts(
+    connections: &hs_core::connections::Connections,
+    hosts: Vec<hs_ssh::openssh::Host>,
+) -> Vec<hs_ssh::openssh::Host> {
+    let mut taken: std::collections::HashSet<String> = connections
+        .all()
+        .iter()
+        .filter(|c| c.kind == "ssh")
+        .map(|c| hs_core::storage::slug(&c.name))
+        .collect();
+    hosts
+        .into_iter()
+        .filter(|h| taken.insert(hs_core::storage::slug(&h.alias)))
+        .collect()
+}
+
+/// An imported host as a connection profile, named by its alias.
+fn ssh_profile(host: &hs_ssh::openssh::Host) -> hs_core::connections::ConnectionProfile {
+    let mut profile = hs_core::connections::ConnectionProfile {
+        name: host.alias.clone(),
+        kind: "ssh".into(),
+        ..Default::default()
+    };
+    host.fields.write_into(&mut profile.fields);
+    profile
+}
+
+#[cfg(test)]
+mod guide_tests {
+    use std::sync::Arc;
+
+    use hs_core::paths::DataDir;
+    use hs_core::runtime::NoopWaker;
+    use hs_core::secrets::KdfParams;
+
+    use super::{guide_due, new_ssh_hosts, ssh_profile};
+
+    const CONFIG: &str = "Host web\n  HostName web.example.com\n  User deploy\n  Port 2200\n  IdentityFile ~/.ssh/id_web\n\nHost db\n  ProxyJump web\n";
+
+    /// FEAT-0261: the guide shows unasked for a workspace with no
+    /// connection, and never again once it was hidden or one exists.
+    #[test]
+    fn the_guide_is_due_for_an_empty_workspace_and_not_shown_twice() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+        let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+        let s = &boot.services;
+        assert!(guide_due(s), "an empty workspace");
+
+        // Hidden: it stays hidden through a restart, empty or not.
+        s.settings.write().general.guide_hidden = true;
+        s.save_settings().unwrap();
+        assert!(!guide_due(s));
+        let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+        let again =
+            crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+        assert!(again.services.settings.read().general.guide_hidden);
+        assert!(!guide_due(&again.services), "not shown twice");
+
+        // Not hidden, but no longer empty.
+        s.settings.write().general.guide_hidden = false;
+        let hosts = hs_ssh::openssh::parse(CONFIG);
+        s.connections
+            .write()
+            .upsert(ssh_profile(&hosts[0]))
+            .unwrap();
+        assert!(!guide_due(s));
+    }
+
+    /// An imported host is an SSH connection with what the config said,
+    /// no password, and is not offered a second time; a file with no
+    /// hosts offers nothing.
+    #[test]
+    fn imported_hosts_become_connections_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut conns = hs_core::connections::Connections::load(tmp.path());
+        assert!(new_ssh_hosts(&conns, hs_ssh::openssh::parse("# empty\n")).is_empty());
+
+        let hosts = hs_ssh::openssh::parse(CONFIG);
+        let fresh = new_ssh_hosts(&conns, hosts.clone());
+        assert_eq!(fresh.len(), 2);
+        for h in &fresh {
+            conns.upsert(ssh_profile(h)).unwrap();
+        }
+        let web = conns.all().iter().find(|c| c.name == "web").unwrap();
+        assert_eq!(web.kind, "ssh");
+        let f = hs_ssh::SshFields::from_table(&web.fields);
+        assert_eq!(
+            (f.host.as_str(), f.user.as_str(), f.port, f.auth.as_str()),
+            ("web.example.com", "deploy", 2200, "key")
+        );
+        assert_eq!(f.key_path, "~/.ssh/id_web");
+        assert!(f.password.is_empty() && web.secret_refs().is_empty());
+        let db = conns.all().iter().find(|c| c.name == "db").unwrap();
+        assert_eq!(hs_ssh::SshFields::from_table(&db.fields).auth, "agent");
+
+        // The same file again: every host is saved, whatever its case.
+        let mut shouted = hosts;
+        shouted[0].alias = "WEB".into();
+        assert!(new_ssh_hosts(&conns, shouted).is_empty());
+        // Two names that would be one file: the first is taken.
+        let twins = hs_ssh::openssh::parse("Host app.1 app-1 app_1\n");
+        let fresh = new_ssh_hosts(&conns, twins);
+        assert_eq!(fresh.len(), 1);
+        assert_eq!(fresh[0].alias, "app.1");
     }
 }
 

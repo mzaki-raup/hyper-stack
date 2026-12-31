@@ -60,6 +60,8 @@ mod timeline_ui;
 mod tools;
 #[cfg(test)]
 mod tracker_tests;
+#[cfg(test)]
+mod undo_tests;
 mod vault_work;
 mod window_state;
 

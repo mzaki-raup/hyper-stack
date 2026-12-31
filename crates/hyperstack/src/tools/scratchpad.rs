@@ -456,6 +456,61 @@ fn folder_name(wanted: &str) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
+/// A deleted note, kept in memory while its toast offers Undo
+/// (FEAT-0262). Kept for the process, not by a tab: the tab that
+/// deleted the note may have been showing it, and closed with it.
+struct HeldNote {
+    id: String,
+    at: Instant,
+    path: PathBuf,
+    text: Vec<u8>,
+    modified: Option<SystemTime>,
+    /// Its place among the pinned notes, if it was one.
+    pin: Option<usize>,
+    links: Vec<note_links::Link>,
+}
+
+static HELD_NOTES: std::sync::Mutex<Vec<HeldNote>> = std::sync::Mutex::new(Vec::new());
+
+/// How long a deleted note is kept: its toast's time and a little more,
+/// for an Undo clicked as the toast goes.
+const HELD_FOR: Duration = Duration::from_secs(15);
+
+fn hold_note(note: HeldNote) {
+    let mut held = HELD_NOTES.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|h| h.at.elapsed() < HELD_FOR);
+    held.push(note);
+}
+
+fn take_held_note(id: &str) -> Option<HeldNote> {
+    let mut held = HELD_NOTES.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|h| h.at.elapsed() < HELD_FOR);
+    let at = held.iter().position(|h| h.id == id)?;
+    Some(held.remove(at))
+}
+
+/// Write a held note back where it was. A file that has appeared there
+/// meanwhile is left alone.
+fn restore_note(held: &HeldNote) -> std::io::Result<()> {
+    if held.path.exists() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            held.path.display().to_string(),
+        ));
+    }
+    if let Some(parent) = held.path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&held.path, &held.text)?;
+    if let Some(at) = held.modified {
+        std::fs::File::options()
+            .write(true)
+            .open(&held.path)?
+            .set_modified(at)?;
+    }
+    Ok(())
+}
+
 /// Saved order of the unpinned notes, in `notes/order.json`.
 fn load_order(dir: &Path) -> Vec<String> {
     std::fs::read_to_string(dir.join("order.json"))
@@ -1591,6 +1646,17 @@ impl Scratchpad {
     fn delete(&mut self, id: &str, cx: &mut ToolContext) {
         let dir = notes_dir(cx.services);
         let path = find_note(&dir, id).unwrap_or_else(|| note_path(&dir, id));
+        // Kept while the toast offers Undo (FEAT-0262). A note that
+        // cannot be read is deleted all the same, without the offer.
+        let held = std::fs::read(&path).ok().map(|text| HeldNote {
+            id: id.to_string(),
+            at: Instant::now(),
+            modified: std::fs::metadata(&path).and_then(|m| m.modified()).ok(),
+            path: path.clone(),
+            text,
+            pin: self.pins.iter().position(|p| p == id),
+            links: note_links::read(&dir).get(id).cloned().unwrap_or_default(),
+        });
         if let Err(e) = std::fs::remove_file(&path) {
             cx.toast(ToastLevel::Error, e.to_string());
             return;
@@ -1611,7 +1677,44 @@ impl Scratchpad {
             let _ = save_pins(&notes_dir(cx.services), &self.pins);
         }
         self.rescan_now(cx.services);
-        cx.toast(ToastLevel::Info, cx.services.t("scratchpad-deleted"));
+        match held {
+            Some(held) => {
+                hold_note(held);
+                cx.toast_undo(
+                    cx.services.t("scratchpad-deleted"),
+                    "scratchpad",
+                    format!("scratchpad.undo:{id}"),
+                );
+            }
+            None => cx.toast(ToastLevel::Info, cx.services.t("scratchpad-deleted")),
+        }
+    }
+
+    /// Undo on a deleted note's toast: the file is written again with
+    /// the time it had, so it takes its old row, and its pin and links
+    /// come back with it.
+    fn undo_delete(&mut self, id: &str, cx: &mut ToolContext) {
+        let Some(held) = take_held_note(id) else {
+            return;
+        };
+        let dir = notes_dir(cx.services);
+        if let Err(e) = restore_note(&held) {
+            cx.toast(ToastLevel::Error, e.to_string());
+            return;
+        }
+        if let Some(at) = held.pin {
+            let mut pins = load_pins(&dir);
+            if !pins.contains(&held.id) {
+                pins.insert(at.min(pins.len()), held.id.clone());
+                let _ = save_pins(&dir, &pins);
+            }
+            self.pins = pins;
+        }
+        for link in held.links {
+            let _ = note_links::add(&dir, &held.id, link);
+        }
+        self.rescan_now(cx.services);
+        cx.toast(ToastLevel::Success, cx.services.t("scratchpad-restored"));
     }
 
     fn editor(&mut self, ui: &mut egui::Ui) {
@@ -2496,6 +2599,10 @@ impl Tool for Scratchpad {
     }
 
     fn run_command(&mut self, id: &str, cx: &mut ToolContext) -> bool {
+        if let Some(note) = id.strip_prefix("scratchpad.undo:") {
+            self.undo_delete(note, cx);
+            return true;
+        }
         match id {
             "scratchpad.save" => {
                 if self.save(cx) {
@@ -2715,6 +2822,89 @@ mod tests {
         assert!(!pad.pins.iter().any(|p| p == "n1"));
         assert!(!opened(&actions), "unpinning opens nothing");
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// FEAT-0262: a deleted note's toast offers Undo, and Undo - run by
+    /// another Scratchpad tab, since the one that deleted it may have
+    /// closed - puts the file back with its text, its time and its pin.
+    #[test]
+    fn an_undone_delete_puts_the_note_back_as_it_was() {
+        use std::sync::Arc;
+
+        use hs_core::paths::DataDir;
+        use hs_core::runtime::NoopWaker;
+        use hs_core::secrets::KdfParams;
+        use hs_core::tool::Action;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = DataDir::resolve(Some(tmp.path())).unwrap();
+        let boot = crate::bootstrap::services(paths, Arc::new(NoopWaker), KdfParams::FAST).unwrap();
+        let s = &boot.services;
+        let dir = notes_dir(s);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = note_path(&dir, "undo-me");
+        std::fs::write(&path, "# Kept\n\nevery word").unwrap();
+        let then = SystemTime::now() - Duration::from_secs(86_400);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+        save_pins(&dir, &["first".into(), "undo-me".into(), "last".into()]).unwrap();
+
+        let mut pad = Scratchpad::new(s, State::default(), None);
+        pad.pins = load_pins(&dir);
+        let mut actions = Vec::new();
+        let mut cx = ToolContext {
+            services: s,
+            tab_id: 1,
+            env_id: None,
+            actions: &mut actions,
+            is_home: true,
+        };
+        pad.delete("undo-me", &mut cx);
+        assert!(!path.exists(), "the delete is a delete");
+        assert_eq!(load_pins(&dir), ["first", "last"]);
+        let command = actions
+            .iter()
+            .find_map(|a| match a {
+                Action::ToastUndo {
+                    factory_id,
+                    command,
+                    ..
+                } if factory_id == "scratchpad" => Some(command.clone()),
+                _ => None,
+            })
+            .expect("the toast offers Undo");
+
+        // Another tab runs the Undo.
+        let mut other = Scratchpad::new(s, State::default(), None);
+        let mut actions = Vec::new();
+        let mut cx = ToolContext {
+            services: s,
+            tab_id: 2,
+            env_id: None,
+            actions: &mut actions,
+            is_home: true,
+        };
+        assert!(other.run_command(&command, &mut cx));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# Kept\n\nevery word"
+        );
+        let back = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let apart = back
+            .duration_since(then)
+            .or_else(|_| then.duration_since(back))
+            .unwrap();
+        assert!(apart < Duration::from_secs(2), "its time came back with it");
+        assert_eq!(load_pins(&dir), ["first", "undo-me", "last"]);
+
+        // Once undone, the same Undo does nothing more.
+        std::fs::write(&path, "edited since").unwrap();
+        assert!(other.run_command(&command, &mut cx));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "edited since");
     }
 
     /// BUG-0090: asking for a rescan does not read the folder on the UI

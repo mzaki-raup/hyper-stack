@@ -75,6 +75,9 @@ pub struct HomeHub {
     /// Workspace names from the registry, current first.
     pub workspaces: Vec<String>,
     pub requests: Vec<HomeRequest>,
+    /// The first-run guide is showing (FEAT-0261): set by the shell for
+    /// an empty workspace, and when it is asked for.
+    pub guide: bool,
     /// The shell's Check Environment Health: Home asks when it is drawn.
     pub check_health: bool,
     /// The shell's Compare Environments: Home shows that page instead.
@@ -354,6 +357,9 @@ impl Tool for HomeTool {
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         header(ui, &theme, s);
+                        if hub.guide {
+                            guide(ui, &theme, s, hub);
+                        }
                         get_started(ui, &theme, s, hub);
                         workspaces(ui, &theme, s, hub);
                         let ask = std::mem::take(&mut hub.check_health);
@@ -516,6 +522,75 @@ fn get_started(ui: &mut egui::Ui, theme: &Theme, s: &Services, hub: &mut HomeHub
             HomeRequest::RunAction("palette.quick_open"),
         ),
     ];
+    card_grid(ui, theme, s, hub, &cards);
+    ui.add_space(8.0);
+}
+
+/// The first-run guide (FEAT-0261): one card for each thing that can
+/// be brought in from elsewhere. A card only opens its importer; no
+/// file is looked for, let alone read, before one is chosen there.
+fn guide(ui: &mut egui::Ui, theme: &Theme, s: &Services, hub: &mut HomeHub) {
+    use hs_ui::icons::ph;
+    section_title(ui, theme, &s.t("home-guide"));
+    ui.add(
+        egui::Label::new(egui::RichText::new(s.t("home-guide-hint")).color(theme.text_muted))
+            .wrap(),
+    );
+    ui.add_space(hs_ui::form::ROW_GAP);
+    let cards: [(&str, &str, &str, HomeRequest); 6] = [
+        (
+            ph::GEAR_SIX,
+            "home-guide-settings",
+            "home-guide-settings-hint",
+            HomeRequest::RunAction("guide.settings"),
+        ),
+        (
+            ph::TERMINAL,
+            "home-guide-ssh",
+            "home-guide-ssh-hint",
+            HomeRequest::RunAction("guide.ssh"),
+        ),
+        (
+            ph::DATABASE,
+            "home-guide-db",
+            "home-guide-db-hint",
+            HomeRequest::NewConnection,
+        ),
+        (
+            ph::PAPER_PLANE_TILT,
+            "home-guide-api",
+            "home-guide-api-hint",
+            HomeRequest::RunAction("guide.api"),
+        ),
+        (
+            ph::GLOBE_HEMISPHERE_WEST,
+            "home-guide-env",
+            "home-guide-env-hint",
+            HomeRequest::RunAction("guide.env"),
+        ),
+        (
+            ph::CLOUD,
+            "home-guide-aws",
+            "home-guide-aws-hint",
+            HomeRequest::RunAction("guide.aws"),
+        ),
+    ];
+    card_grid(ui, theme, s, hub, &cards);
+    if hs_ui::form::button(ui, theme, ph::X, &s.t("home-guide-hide")).clicked() {
+        hub.requests.push(HomeRequest::RunAction("guide.hide"));
+    }
+    ui.add_space(hs_ui::form::ROW_GAP + 8.0);
+}
+
+/// Cards in three columns, two or one as the pane narrows; a click on
+/// one asks the shell for what it names.
+fn card_grid(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    s: &Services,
+    hub: &mut HomeHub,
+    cards: &[(&str, &str, &str, HomeRequest)],
+) {
     let avail = ui.available_width();
     let cols = if avail > 900.0 {
         3
@@ -541,7 +616,6 @@ fn get_started(ui: &mut egui::Ui, theme: &Theme, s: &Services, hub: &mut HomeHub
         ui.add_space(gap);
         i += cols;
     }
-    ui.add_space(8.0);
 }
 
 fn action_card(

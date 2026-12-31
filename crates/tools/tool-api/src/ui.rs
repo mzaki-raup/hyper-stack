@@ -1456,19 +1456,97 @@ fn name_row(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Th
     });
 }
 
+/// The toast a delete leaves, with Undo (FEAT-0262).
+fn told_deleted(cx: &mut ToolContext, name: &str, token: &str) {
+    cx.toast_undo(
+        cx.services.i18n.t_args("api-deleted", &[("name", name)]),
+        "api",
+        format!("api.undo:{token}"),
+    );
+}
+
+/// Undo on a delete's toast: the request or folder goes back to its
+/// row, a collection back to its file. Run by whichever API tab is at
+/// hand; its collections are read again first, so what it writes is
+/// what is on disk plus the item.
+pub(crate) fn undo_delete(t: &mut ApiTool, token: &str, cx: &mut ToolContext) {
+    let Some(held) = crate::undo::take(token) else {
+        return;
+    };
+    let dir = t.collections_dir();
+    Collection::forget_kept(&dir);
+    t.collections = Collection::load_all(&dir);
+    let (collection, name, placed) = match held {
+        crate::undo::Held::Item {
+            collection,
+            parent,
+            index,
+            item,
+        } => {
+            let name = item.name().to_string();
+            let placed = t
+                .collections
+                .iter_mut()
+                .find(|c| c.id == collection)
+                .is_some_and(|c| {
+                    // A folder deleted since: the collection's root.
+                    let parent = parent.filter(|p| c.items_mut(Some(p)).is_some());
+                    c.insert_at(parent.as_deref(), index, item)
+                });
+            (collection, name, placed)
+        }
+        crate::undo::Held::Collection(c) => {
+            let (id, name) = (c.id.clone(), c.name.clone());
+            let fresh = !t.collections.iter().any(|x| x.id == id);
+            if fresh {
+                t.collections.push(c);
+            }
+            (id, name, fresh)
+        }
+    };
+    if placed && t.save_collection(&collection, cx) {
+        Collection::forget_kept(&dir);
+        t.collections = Collection::load_all(&dir);
+        cx.toast(
+            ToastLevel::Success,
+            cx.services.i18n.t_args("api-restored", &[("name", &name)]),
+        );
+    } else {
+        cx.toast(
+            ToastLevel::Warning,
+            cx.services
+                .i18n
+                .t_args("api-restore-gone", &[("name", &name)]),
+        );
+    }
+}
+
 /// The confirmed Delete: a request or folder (`Some(id)`) or the whole
 /// collection (`None`).
 fn delete_now(t: &mut ApiTool, c: &str, item: Option<&str>, cx: &mut ToolContext) {
     match item {
         Some(id) => {
-            let gone = t
+            let removed = t
                 .collections
                 .iter_mut()
                 .find(|x| x.id == c)
-                .and_then(|col| col.remove(id))
-                .map(|it| it.request_ids())
+                .and_then(|col| col.remove_at(id));
+            let gone = removed
+                .as_ref()
+                .map(|(_, _, it)| it.request_ids())
                 .unwrap_or_default();
-            t.save_collection(c, cx);
+            // Only what was written as deleted is offered back.
+            if t.save_collection(c, cx)
+                && let Some((parent, index, item)) = removed
+            {
+                told_deleted(cx, item.name(), id);
+                crate::undo::hold(crate::undo::Held::Item {
+                    collection: c.to_string(),
+                    parent,
+                    index,
+                    item,
+                });
+            }
             // The tabs of the request, or of every request in the folder,
             // go with it (BUG-0139).
             for r in gone {
@@ -1491,8 +1569,12 @@ fn delete_now(t: &mut ApiTool, c: &str, item: Option<&str>, cx: &mut ToolContext
             }
         }
         None => {
-            let _ = std::fs::remove_file(Collection::path(&t.collections_dir(), c));
+            let removed = std::fs::remove_file(Collection::path(&t.collections_dir(), c)).is_ok();
             Collection::forget_kept(&t.collections_dir());
+            if removed && let Some(col) = t.collections.iter().find(|x| x.id == c) {
+                told_deleted(cx, &col.name, c);
+                crate::undo::hold(crate::undo::Held::Collection(col.clone()));
+            }
             t.collections.retain(|x| x.id != c);
             if t.state_collection().as_deref() == Some(c) {
                 t.new_request();

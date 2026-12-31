@@ -1070,6 +1070,30 @@ Known mistakes and their fixes. Read the section for your area before starting w
 
 ## Headless and GUI Testing
 
+- **A value the whole process shares needs a test binary of its own
+  (2026-12-31, FEAT-0260).** The row density is one atomic for the process,
+  and tests of one binary run side by side: a test that sets Compact would
+  change the row heights another test is measuring. Its test is
+  `crates/hs-ui/tests/density.rs`, alone in its binary. The same holds for
+  any test that sets a process-wide switch.
+- **What a tab holds for Undo is lost with the tab (2026-12-31, FEAT-0262).**
+  Deleting a note or a request closes the tab that showed it
+  (`Action::CloseTabsShowing`), and that tab may be the one that did the
+  delete. The held item lives in the tool's module (`HELD_NOTES`,
+  `tool_api::undo`), not in the tab, and the toast's command is run in any
+  tab of that tool, or a new one.
+- **A confirmation's button is found by its plain label (2026-12-31).**
+  `hs_ui::dialog::confirm` and `form::danger_button` take "icon label" and
+  give the accessibility tree the label alone: a kittest looks for
+  `get_by_label("Delete")`, not the text with its glyph. A menu item keeps
+  the glyph.
+- **The click helper cannot open a right-click menu (2026-12-31).** Posted
+  `WM_RBUTTONDOWN` / `UP` never reach egui's `context_menu` in the scratch
+  app; a flow behind one is checked with a kittest `click_secondary()`
+  and the app check says so. To reach a palette command without a key
+  chord, bind it to a function key in the scratch folder's
+  `shortcuts.toml`.
+
 - **A click test that hits the row next to the right one** (FEAT-0250, 2026-12-30): the panel was still settling its height when the position was read. `run_steps(4)` after it opens, then find the row and click.
 - **Rows on screen are not the end of the run (2026-12-30, FEAT-0243).** A
   result's rows are drawn while its statement still runs, and Run, Pin and

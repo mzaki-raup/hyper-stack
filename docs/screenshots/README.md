@@ -1399,3 +1399,15 @@ httpbin.
 `devtools-chain.png`: a made-up order, gzipped and in Base64.
 
 `graphics-from-namespace.png`: a namespace of a local k3s with a made-up shop.
+
+## 2026-12-31: shell comfort (FEAT-0260 to FEAT-0262)
+
+From the debug build of `batch/v0.39.0` on a scratch `--data-dir`, quantised
+with `magick -colors 256 -depth 8`; every host and name is made up.
+
+`shell-compact.png`: a query on a SQLite sample, rows set to Compact.
+
+`home-guide.png`: Home with Bring Your Work In showing.
+
+`undo-delete.png`: Settings → Connections just after a host imported from a
+made-up OpenSSH config was deleted.

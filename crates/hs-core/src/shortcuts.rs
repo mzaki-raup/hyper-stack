@@ -333,6 +333,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("zoom.in", "Ctrl+="),
     ("zoom.out", "Ctrl+-"),
     ("density.toggle", "Ctrl+Alt+Q"),
+    ("undo.delete", "Ctrl+Alt+Z"),
     ("snip.tab", "Ctrl+Alt+S"),
     ("snip.pane", "Ctrl+Alt+Shift+S"),
     ("print.tab", "Ctrl+Alt+P"),

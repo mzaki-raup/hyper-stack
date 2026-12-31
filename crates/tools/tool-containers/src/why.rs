@@ -341,7 +341,7 @@ fn events(ui: &mut egui::Ui, theme: &Theme, s: &Services, a: &Answer, state: &mu
         theme,
         columns: &columns,
         rows: &a.events,
-        row_height: hs_ui::table::ROW_HEIGHT,
+        row_height: hs_ui::table::row_height(),
         show_filter: false,
         copy_row_label: &copy,
         built_in_menu: true,
@@ -349,8 +349,8 @@ fn events(ui: &mut egui::Ui, theme: &Theme, s: &Services, a: &Answer, state: &mu
         empty_hint: Some(&empty),
     };
     let colour = |row: usize, col: usize| (col == 1 && a.warnings[row]).then_some(theme.warning);
-    let row = hs_ui::table::ROW_HEIGHT + ui.spacing().item_spacing.y;
-    let height = hs_ui::table::HEADER_HEIGHT + (a.events.len() as f32 + 1.5) * row;
+    let row = hs_ui::table::row_height() + ui.spacing().item_spacing.y;
+    let height = hs_ui::table::header_height() + (a.events.len() as f32 + 1.5) * row;
     ui.allocate_ui(egui::vec2(ui.available_width(), height.min(320.0)), |ui| {
         table.show_coloured(ui, state, &colour);
     });

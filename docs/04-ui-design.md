@@ -636,7 +636,7 @@ needed in `OpenRequest::Terminal`).
 
 ### A table's own measurements (2026-11-03, CR-0028)
 
-`hs_ui::table::ROW_HEIGHT` (26) and `HEADER_HEIGHT` (30) are the one pair
+`hs_ui::table::row_height()` (26) and `header_height()` (30; since CR-0046 34, and both a step shorter when rows are Compact, FEAT-0260) are the one pair
 of numbers a table is built from — the `DataTable` call sites and the
 Database result grid both take them, so a row is the same to read and
 the same to hit wherever it is drawn. A header is a **band**, not a

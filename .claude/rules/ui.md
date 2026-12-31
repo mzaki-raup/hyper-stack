@@ -540,8 +540,11 @@ Each rule names the item that decided it, so the history is in `TASKS.md`.
   table with no header (CR-0028).
 - **Every table** has the header band (`table::header_band`, the surface
   fill and a rule under it), bold header text at `table::HEADER_TEXT`
-  (14.5) on a `table::HEADER_HEIGHT` (34) row, data rows
-  `table::ROW_HEIGHT` (26) tall (editable rows `table::edit_row_height`),
+  (14.5) on a `table::header_height()` (34; 30 when rows are Compact)
+  row, data rows `table::row_height()` (26; 22 Compact) tall (editable
+  rows `table::edit_row_height`) - functions, not constants, since the
+  row density changes them (FEAT-0260); a tree row is `tree::row()` and
+  a list row `form::list_row_height()`, never a number of the tool's own,
   striped rows, and every cell laid out by `table::cell_layout()` - from
   the left, **vertically centred** in its row (CR-0028, CR-0046, CR-0061).
 - A table that scrolls on its own sits in `form::well`; a block of output

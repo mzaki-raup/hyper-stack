@@ -853,7 +853,7 @@ follows §6, with these differences and additions:
     and one of the saved objects carry a number, and an answer to an
     earlier one - Refresh pressed twice - is dropped. The browse column
     draws only the rows on screen (`culled_rows`, by
-    `form::LIST_ROW_HEIGHT`; not `show_rows`, since its headings and
+    `form::list_row_height()`; not `show_rows`, since its headings and
     sentences are taller than its rows). `DataTable`'s own sort, older
     code in `hs-ui`, is left as it is.
   - **The UI audit**: Lifecycle's column floors add up to 1,040 px and

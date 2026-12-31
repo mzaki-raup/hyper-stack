@@ -479,7 +479,7 @@ pub fn list_ui<T: Row>(
         theme,
         columns: &table.columns,
         rows: &table.rows,
-        row_height: hs_ui::table::ROW_HEIGHT,
+        row_height: hs_ui::table::row_height(),
         show_filter: false,
         copy_row_label: "",
         // The row's menu is the view's own items, not Copy Row.
@@ -527,8 +527,8 @@ pub fn list_ui<T: Row>(
 fn list_floor(ui: &egui::Ui) -> f32 {
     form::field_height(ui)
         + form::PANE_GAP
-        + hs_ui::table::HEADER_HEIGHT
-        + 4.0 * hs_ui::table::ROW_HEIGHT
+        + hs_ui::table::header_height()
+        + 4.0 * hs_ui::table::row_height()
 }
 
 /// A view's create panel with its list under it. The list takes the

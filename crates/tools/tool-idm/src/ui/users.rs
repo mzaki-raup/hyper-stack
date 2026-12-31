@@ -618,7 +618,7 @@ Federated: {}
                     theme,
                     columns: &cols,
                     rows: &rows,
-                    row_height: hs_ui::table::ROW_HEIGHT,
+                    row_height: hs_ui::table::row_height(),
                     show_filter: false,
                     copy_row_label: &cx.t("table-copy-row"),
                     built_in_menu: true,
@@ -1624,14 +1624,15 @@ pub fn table(
     };
     // The table lays each row out with the item spacing under it; without
     // it a list of eight rows cuts its last one in half.
-    let row = hs_ui::table::ROW_HEIGHT + ui.spacing().item_spacing.y;
-    let h = (hs_ui::table::HEADER_HEIGHT + rows.len().max(1) as f32 * row + 8.0 + bar).min(height);
+    let row = hs_ui::table::row_height() + ui.spacing().item_spacing.y;
+    let h =
+        (hs_ui::table::header_height() + rows.len().max(1) as f32 * row + 8.0 + bar).min(height);
     ui.allocate_ui(egui::vec2(ui.available_width(), h), |ui| {
         DataTable {
             theme: cx.theme,
             columns: cols,
             rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: &cx.t("table-copy-row"),
             built_in_menu: true,

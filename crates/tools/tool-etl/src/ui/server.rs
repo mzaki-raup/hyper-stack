@@ -1116,7 +1116,7 @@ impl ServerView {
             theme,
             columns: &columns,
             rows: &self.rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: true,
             copy_row_label: &s.t("table-copy-row"),
             built_in_menu: true,
@@ -1227,8 +1227,8 @@ impl ServerView {
         }
         // As tall as its rows, with room for the sideways bar its columns
         // need in a column this narrow (GOTCHAS, 2026-11-15).
-        let row = hs_ui::table::ROW_HEIGHT + ui.spacing().item_spacing.y;
-        let parts_height = (hs_ui::table::HEADER_HEIGHT
+        let row = hs_ui::table::row_height() + ui.spacing().item_spacing.y;
+        let parts_height = (hs_ui::table::header_height()
             + self.part_rows.len().max(1) as f32 * row
             + 8.0
             + ui.spacing().scroll.allocated_width())
@@ -1238,7 +1238,7 @@ impl ServerView {
                 theme,
                 columns: &columns,
                 rows: &self.part_rows,
-                row_height: hs_ui::table::ROW_HEIGHT,
+                row_height: hs_ui::table::row_height(),
                 show_filter: false,
                 copy_row_label: &s.t("table-copy-row"),
                 built_in_menu: true,

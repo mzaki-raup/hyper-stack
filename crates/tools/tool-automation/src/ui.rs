@@ -234,15 +234,15 @@ fn small_table(
         theme,
         columns,
         rows,
-        row_height: hs_ui::table::ROW_HEIGHT,
+        row_height: hs_ui::table::row_height(),
         show_filter: false,
         copy_row_label: &copy,
         built_in_menu: true,
         row_icons: None,
         empty_hint: None,
     };
-    let row = hs_ui::table::ROW_HEIGHT + ui.spacing().item_spacing.y;
-    let height = hs_ui::table::HEADER_HEIGHT + (rows.len() as f32 + 1.0) * row;
+    let row = hs_ui::table::row_height() + ui.spacing().item_spacing.y;
+    let height = hs_ui::table::header_height() + (rows.len() as f32 + 1.0) * row;
     let size = egui::vec2(ui.available_width(), height.min(280.0));
     ui.push_id(columns.len(), |ui| {
         ui.allocate_ui(size, |ui| table.show(ui, state));
@@ -1620,7 +1620,7 @@ impl AutomationTool {
             theme,
             columns: &columns,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: true,
             copy_row_label: &s.t("table-copy-row"),
             built_in_menu: true,
@@ -1749,7 +1749,7 @@ impl AutomationTool {
             theme,
             columns: &columns,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: &s.t("table-copy-row"),
             built_in_menu: true,
@@ -2108,7 +2108,7 @@ impl AutomationTool {
             theme,
             columns: &columns,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: &s.t("table-copy-row"),
             built_in_menu: true,

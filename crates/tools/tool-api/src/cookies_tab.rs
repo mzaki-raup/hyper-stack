@@ -191,7 +191,7 @@ fn body(t: &mut ApiTool, ui: &mut egui::Ui, cx: &mut ToolContext, theme: &Theme)
         theme,
         columns: &columns,
         rows: &v.cells,
-        row_height: hs_ui::table::ROW_HEIGHT,
+        row_height: hs_ui::table::row_height(),
         show_filter: false,
         copy_row_label: "",
         // The row's menu is Remove and Clear, not Copy Row: a copied row

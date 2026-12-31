@@ -113,7 +113,11 @@ pub struct TreeResponse {
     pub load: Vec<String>,
 }
 
-pub const ROW: f32 = 22.0;
+/// One row's height; shorter when the window's rows are Compact
+/// (FEAT-0260).
+pub fn row() -> f32 {
+    crate::density::pick(22.0, 19.0)
+}
 pub const INDENT: f32 = 16.0;
 /// Where a row's name starts, from the x [`paint_row_start`] returns.
 pub const LABEL_X: f32 = 34.0;
@@ -218,7 +222,7 @@ fn show_node(
     } else {
         Sense::click()
     };
-    let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), sense);
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row()), sense);
     if r.drag_started() {
         resp.dragged = Some(node.id.clone());
     }

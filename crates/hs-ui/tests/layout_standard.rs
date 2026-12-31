@@ -119,7 +119,7 @@ fn an_edit_table_row_holds_a_field_with_air_and_has_a_header() {
     harness.run();
     assert!(row_h.get() > field.get(), "a row is taller than its field");
     assert!(
-        first_cell_top.get() - table_top.get() >= hs_ui::table::HEADER_HEIGHT,
+        first_cell_top.get() - table_top.get() >= hs_ui::table::header_height(),
         "the first row starts below a header's height ({} from the top)",
         first_cell_top.get() - table_top.get()
     );

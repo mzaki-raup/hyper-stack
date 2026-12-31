@@ -435,7 +435,7 @@ impl ListView {
             theme,
             columns: &columns,
             rows: &self.rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: &copy,
             built_in_menu: true,
@@ -444,7 +444,7 @@ impl ListView {
         };
         // The status line and the paging row stay under the table.
         let footer = form::field_height(ui) * 2.0 + form::ROW_GAP + form::PANE_GAP * 2.0 + 4.0;
-        let height = (ui.available_height() - footer).max(hs_ui::table::ROW_HEIGHT * 5.0);
+        let height = (ui.available_height() - footer).max(hs_ui::table::row_height() * 5.0);
         let marked: Vec<bool> = self
             .summaries
             .iter()

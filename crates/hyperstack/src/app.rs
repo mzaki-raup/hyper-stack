@@ -2015,6 +2015,15 @@ impl HyperStackApp {
                 let z = s.appearance.ui_zoom + if action == "zoom.in" { 0.1 } else { -0.1 };
                 s.appearance.ui_zoom = z.clamp(0.75, 2.0);
             }
+            "density.toggle" => {
+                {
+                    let mut s = self.services.settings.write();
+                    let next = hs_ui::density::Density::from_id(&s.appearance.density).other();
+                    s.appearance.density = next.id().to_string();
+                    hs_ui::density::set(next);
+                }
+                let _ = self.services.save_settings();
+            }
             "env.switch" => self.palette.open(PaletteMode::Commands),
             other => {
                 if let Some(env) = other.strip_prefix("env:") {
@@ -2222,6 +2231,7 @@ impl HyperStackApp {
                         "zoom.out",
                         "cmd-zoom-out",
                         hs_ui::icons::ph::MAGNIFYING_GLASS_MINUS,
+                    ("density.toggle", "cmd-row-density", hs_ui::icons::ph::ROWS),
                     ),
                 ];
                 for (id, key, glyph) in shell {

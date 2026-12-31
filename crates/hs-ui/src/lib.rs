@@ -5,6 +5,7 @@ pub mod badge;
 pub mod chart;
 pub mod dashboard;
 pub mod datefield;
+pub mod density;
 pub mod dialog;
 pub mod diffview;
 pub mod drops;

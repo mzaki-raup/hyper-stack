@@ -323,7 +323,7 @@ fn recent_table(
         })
         .collect();
     let height =
-        hs_ui::table::HEADER_HEIGHT + data.len().max(1) as f32 * hs_ui::table::ROW_HEIGHT + 8.0;
+        hs_ui::table::header_height() + data.len().max(1) as f32 * hs_ui::table::row_height() + 8.0;
     let ok = theme.success;
     let bad = theme.error;
     let failed: Vec<bool> = rows.iter().map(|e| e.outcome != "ok").collect();
@@ -333,7 +333,7 @@ fn recent_table(
                 theme,
                 columns: &cols,
                 rows: &data,
-                row_height: hs_ui::table::ROW_HEIGHT,
+                row_height: hs_ui::table::row_height(),
                 show_filter: false,
                 copy_row_label: &s.t("table-copy-row"),
                 built_in_menu: false,

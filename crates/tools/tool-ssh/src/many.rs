@@ -488,7 +488,7 @@ impl Many {
             theme,
             columns: &columns,
             rows: &rows,
-            row_height: hs_ui::table::ROW_HEIGHT,
+            row_height: hs_ui::table::row_height(),
             show_filter: false,
             copy_row_label: &copy,
             built_in_menu: true,
@@ -501,8 +501,9 @@ impl Many {
             (2, _) if verdicts[row] == Verdict::Odd => Some(theme.warning),
             _ => None,
         };
-        let wanted = hs_ui::table::HEADER_HEIGHT
-            + (rows.len() as f32 + 1.0) * (hs_ui::table::ROW_HEIGHT + ui.spacing().item_spacing.y);
+        let wanted = hs_ui::table::header_height()
+            + (rows.len() as f32 + 1.0)
+                * (hs_ui::table::row_height() + ui.spacing().item_spacing.y);
         let room = wanted.min(ui.available_height() * 0.55);
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), room),

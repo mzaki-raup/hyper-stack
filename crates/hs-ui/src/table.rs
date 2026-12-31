@@ -11,12 +11,17 @@ use crate::theme::Theme;
 const MIN_COLUMN: f32 = 40.0;
 
 /// One data row's height. Every table in the app uses this, so a row is
-/// the same to read and the same to hit wherever it is drawn (CR-0028).
-pub const ROW_HEIGHT: f32 = 26.0;
+/// the same to read and the same to hit wherever it is drawn (CR-0028);
+/// shorter when the window's rows are Compact (FEAT-0260).
+pub fn row_height() -> f32 {
+    crate::density::pick(26.0, 22.0)
+}
 
 /// The header row's height: taller than a data row, which is part of
 /// what says it is a header, with air above and below the text (CR-0046).
-pub const HEADER_HEIGHT: f32 = 34.0;
+pub fn header_height() -> f32 {
+    crate::density::pick(34.0, 30.0)
+}
 
 /// Header text, larger than a cell's and always bold (CR-0046).
 pub const HEADER_TEXT: f32 = 14.5;
@@ -297,7 +302,7 @@ impl DataTable<'_> {
                 // would wedge at whatever width it first had.
                 builder = builder.column(Column::remainder());
                 builder
-                    .header(HEADER_HEIGHT, |mut header| {
+                    .header(header_height(), |mut header| {
                         for (i, c) in self.columns.iter().enumerate() {
                             header.col(|ui| {
                                 let arrow = match state.sort {
@@ -329,7 +334,7 @@ impl DataTable<'_> {
                         header.col(|_| {});
                     })
                     .body(|body| {
-                        body.rows(self.row_height.max(ROW_HEIGHT), order.len(), |mut row| {
+                        body.rows(self.row_height.max(row_height()), order.len(), |mut row| {
                             let data_idx = order[row.index()];
                             let selected = state.selected == Some(data_idx)
                                 || marked.is_some_and(|m| m(data_idx));
@@ -479,7 +484,7 @@ pub fn header_fill(theme: &Theme) -> egui::Color32 {
 pub fn end_header_band(ui: &egui::Ui, theme: &Theme, band: HeaderBand) {
     let rect = egui::Rect::from_min_max(
         egui::pos2(band.left, band.top),
-        egui::pos2(band.right, band.top + HEADER_HEIGHT),
+        egui::pos2(band.right, band.top + header_height()),
     );
     ui.painter().set(
         band.idx,
@@ -529,13 +534,13 @@ impl<'a> EditColumn<'a> {
 /// below it, so the inputs in a row sit in its middle with room between
 /// rows (CR-0061).
 pub fn edit_row_height(ui: &egui::Ui) -> f32 {
-    crate::form::field_height(ui) + 8.0
+    crate::form::field_height(ui) + crate::density::pick(8.0, 4.0)
 }
 
 /// A table whose cells are inputs - a form laid out in rows (a table's
 /// columns, a list of rules). It follows the table standard every
 /// `DataTable` does: the header band, bold header text at [`HEADER_TEXT`]
-/// on a [`HEADER_HEIGHT`] row, striped rows, every cell laid out from the
+/// on a [`header_height`] row, striped rows, every cell laid out from the
 /// left and centred on the row ([`cell_layout`]); and every control in a
 /// cell - field, dropdown, checkbox, button - is a field's height, so the
 /// inputs of a row line up (CR-0061). `cell(ui, row, column)` draws one
@@ -578,7 +583,7 @@ pub fn edit_table(
         });
     }
     builder
-        .header(HEADER_HEIGHT, |mut header| {
+        .header(header_height(), |mut header| {
             for c in columns {
                 header.col(|ui| {
                     ui.add_space(HEADER_INDENT);
@@ -965,7 +970,7 @@ mod tests {
             theme: &theme,
             columns: &[],
             rows: &rows,
-            row_height: ROW_HEIGHT,
+            row_height: row_height(),
             show_filter: false,
             copy_row_label: "Copy Row",
             built_in_menu: false,
@@ -997,7 +1002,7 @@ mod tests {
             theme: &theme,
             columns: &cols,
             rows: &rows,
-            row_height: ROW_HEIGHT,
+            row_height: row_height(),
             show_filter: false,
             copy_row_label: "Copy Row",
             built_in_menu: false,
@@ -1025,6 +1030,6 @@ mod tests {
             area.bottom()
         );
         // And it still shows rows: the header and at least three of them.
-        assert!(used.height() >= HEADER_HEIGHT + 3.0 * ROW_HEIGHT);
+        assert!(used.height() >= header_height() + 3.0 * row_height());
     }
 }

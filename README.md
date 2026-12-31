@@ -626,6 +626,10 @@ One tab per issue tracker or wiki: **Jira** (Cloud and Data Center), **Redmine**
 | ![Review an edit](docs/screenshots/tracker-review.png) | ![Settings → Tracker](docs/screenshots/tracker-settings.png) |
 | **Guards** - Edit shows what will change, field by field, before it is sent; a read-only or protected connection disables every write and the driver refuses them too; a protected one's unlock asks first, naming the environment | **Settings → Tracker** - a button per kind, Cloud or Data Center for Atlassian's, and the credential the tracker takes (a Redmine API key here), kept in the vault |
 
+- **Start Work** (Ctrl+Alt+S) - from an issue in one step: a branch named after it in the project you pick, its status moved and the project opened in the Editor. The branch comes first; when Git refuses, nothing else is done.
+
+![Start Work on an issue](docs/screenshots/tracker-start-work.png)
+
 - **Query** - JQL for Jira, CQL for Confluence, and for the others the words GitHub uses (`is:open label:bug assignee:ada`); saved queries are kept with the tracker.
 - **Projects and Search Builder** (Redmine and Jira) - a searchable projects column, hidden from the toolbar's first button, runs the list for the picked project; the Search Builder's dropdowns (status, assignee, author, type, priority, from the server) write the query into the bar and run it.
 - **Sub-tickets** - a ticket's page shows its parent and its sub-tickets (Redmine's, nested ones indented, and Jira's), each opening its own page.

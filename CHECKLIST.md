@@ -990,7 +990,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Editor: Local History (FEAT-0253) | Completed | |
 | Editor: run one test (FEAT-0254) | Completed | |
 | Git: bisect (FEAT-0255) | Completed | |
-| Tracker: start work on an issue (FEAT-0256) | Pending | |
+| Tracker: start work on an issue (FEAT-0256) | Completed | |
 | Browser: send a captured request to the API client (FEAT-0257) | Pending | |
 | Devtools: chains (FEAT-0258) | Pending | |
 | Graphics: a diagram from Compose or a namespace (FEAT-0259) | Pending | |

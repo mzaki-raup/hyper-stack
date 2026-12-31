@@ -253,17 +253,18 @@ Change Request : CR-0125
 
 ### FEAT-0256 · Tracker: start work on an issue
 
-- **State:** Pending · **Spec:** docs/tools/tracker.md
+- **State:** Completed · **Spec:** docs/tools/tracker.md
 - **Branch:** batch/v0.38.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** from an issue: a branch named after it, its status moved, its project opened.
-- [ ] Spec first
-- [ ] The status moved by the transition the tab already has (`tracker.transition`)
-- [ ] The branch through `Services`, not by a tool depending on Git
-- [ ] Test: the branch name; a refused transition; read-only
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — Redmine or Forgejo issues on the bench
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] The status moved by the transition the tab already has (`tracker.transition`)
+- [x] The branch through `Services`, not by a tool depending on Git
+- [x] Test: the branch name; a refused transition; read-only
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — Redmine or Forgejo issues on the bench
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: a Forgejo issue on the bench: the branch made, the issue closed, the project opened, and the issue opened again after. Security: read-only and protected are asked again when the status is sent, after the branch; the branch's name is checked by Git and cannot be an option; the branch is in the audit log. Speed: Git and the server are asked off the UI thread, one step at a time.
 
 ### FEAT-0257 · Browser: send a captured request to the API client
 

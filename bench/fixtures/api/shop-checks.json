@@ -1,0 +1,1024 @@
+{
+  "schema": 1,
+  "id": "shop-checks",
+  "name": "Shop Checks",
+  "order": 0,
+  "items": [
+    {
+      "type": "request",
+      "id": "login",
+      "name": "Login",
+      "method": "POST",
+      "url": "{{base}}/login",
+      "params": [],
+      "headers": [],
+      "body": {
+        "kind": "none",
+        "text": "",
+        "form": [],
+        "file": ""
+      },
+      "auth": {
+        "kind": "inherit",
+        "username": "",
+        "password": "",
+        "token": "",
+        "key": "",
+        "value": "",
+        "add_to": "",
+        "token_url": "",
+        "grant": "",
+        "client_id": "",
+        "client_secret": "",
+        "scope": "",
+        "audience": "",
+        "access_key": "",
+        "secret_key": "",
+        "session_token": "",
+        "region": "",
+        "service": ""
+      },
+      "pre_script": "",
+      "post_script": "pm.collectionVariables.set('token', pm.response.json().token);\nconsole.log('INFO token kept for the run');",
+      "assertions": [],
+      "docs": "",
+      "examples": [
+        {
+          "name": "200 OK",
+          "status": 200,
+          "headers": [
+            {
+              "enabled": true,
+              "key": "content-type",
+              "value": "application/json",
+              "description": ""
+            }
+          ],
+          "body": "{\n  \"token\": \"***\"\n}"
+        }
+      ]
+    },
+    {
+      "type": "folder",
+      "id": "account",
+      "name": "Account",
+      "items": [
+        {
+          "type": "request",
+          "id": "me",
+          "name": "Me",
+          "method": "GET",
+          "url": "{{base}}/me",
+          "params": [],
+          "headers": [
+            {
+              "enabled": true,
+              "key": "Authorization",
+              "value": "Bearer {{token}}",
+              "description": ""
+            }
+          ],
+          "body": {
+            "kind": "none",
+            "text": "",
+            "form": [],
+            "file": ""
+          },
+          "auth": {
+            "kind": "inherit",
+            "username": "",
+            "password": "",
+            "token": "",
+            "key": "",
+            "value": "",
+            "add_to": "",
+            "token_url": "",
+            "grant": "",
+            "client_id": "",
+            "client_secret": "",
+            "scope": "",
+            "audience": "",
+            "access_key": "",
+            "secret_key": "",
+            "session_token": "",
+            "region": "",
+            "service": ""
+          },
+          "pre_script": "",
+          "post_script": "",
+          "assertions": [
+            {
+              "enabled": true,
+              "source": "status",
+              "target": "",
+              "op": "equals",
+              "expected": "200"
+            },
+            {
+              "enabled": true,
+              "source": "json_path",
+              "target": "$.user",
+              "op": "equals",
+              "expected": "ada"
+            }
+          ],
+          "docs": ""
+        },
+        {
+          "type": "request",
+          "id": "user",
+          "name": "User by Name",
+          "method": "GET",
+          "url": "{{base}}/users/{{user}}",
+          "params": [],
+          "headers": [],
+          "body": {
+            "kind": "none",
+            "text": "",
+            "form": [],
+            "file": ""
+          },
+          "auth": {
+            "kind": "inherit",
+            "username": "",
+            "password": "",
+            "token": "",
+            "key": "",
+            "value": "",
+            "add_to": "",
+            "token_url": "",
+            "grant": "",
+            "client_id": "",
+            "client_secret": "",
+            "scope": "",
+            "audience": "",
+            "access_key": "",
+            "secret_key": "",
+            "session_token": "",
+            "region": "",
+            "service": ""
+          },
+          "pre_script": "",
+          "post_script": "",
+          "assertions": [
+            {
+              "enabled": true,
+              "source": "json_path",
+              "target": "$.name",
+              "op": "equals",
+              "expected": "{{user}}"
+            }
+          ],
+          "docs": ""
+        }
+      ],
+      "auth": {
+        "kind": "inherit",
+        "username": "",
+        "password": "",
+        "token": "",
+        "key": "",
+        "value": "",
+        "add_to": "",
+        "token_url": "",
+        "grant": "",
+        "client_id": "",
+        "client_secret": "",
+        "scope": "",
+        "audience": "",
+        "access_key": "",
+        "secret_key": "",
+        "session_token": "",
+        "region": "",
+        "service": ""
+      },
+      "pre_script": "",
+      "post_script": "",
+      "docs": ""
+    },
+    {
+      "type": "request",
+      "id": "order",
+      "name": "Get Order",
+      "method": "GET",
+      "url": "{{base}}/order",
+      "params": [],
+      "headers": [],
+      "body": {
+        "kind": "none",
+        "text": "",
+        "form": [],
+        "file": ""
+      },
+      "auth": {
+        "kind": "inherit",
+        "username": "",
+        "password": "",
+        "token": "",
+        "key": "",
+        "value": "",
+        "add_to": "",
+        "token_url": "",
+        "grant": "",
+        "client_id": "",
+        "client_secret": "",
+        "scope": "",
+        "audience": "",
+        "access_key": "",
+        "secret_key": "",
+        "session_token": "",
+        "region": "",
+        "service": ""
+      },
+      "pre_script": "",
+      "post_script": "",
+      "assertions": [
+        {
+          "enabled": true,
+          "source": "status",
+          "target": "",
+          "op": "equals",
+          "expected": "2xx"
+        },
+        {
+          "enabled": true,
+          "source": "json_path",
+          "target": "$.customer.name",
+          "op": "equals",
+          "expected": "Ada"
+        },
+        {
+          "enabled": true,
+          "source": "json_path",
+          "target": "$.items",
+          "op": "length",
+          "expected": "3"
+        }
+      ],
+      "docs": "The last assertion fails on purpose: the order has two items, not three.",
+      "examples": [
+        {
+          "name": "200 OK",
+          "status": 200,
+          "headers": [
+            {
+              "enabled": true,
+              "key": "content-type",
+              "value": "application/json",
+              "description": ""
+            }
+          ],
+          "body": "{\"id\": 7, \"status\": \"paid\", \"total\": 129.5, \"customer\": {\"name\": \"Ada\"}, \"items\": [{\"sku\": \"A-1\", \"qty\": 2}, {\"sku\": \"B-9\", \"qty\": 1}]}"
+        }
+      ]
+    },
+    {
+      "type": "request",
+      "id": "slow",
+      "name": "Slow Report",
+      "method": "GET",
+      "url": "{{base}}/slow",
+      "params": [],
+      "headers": [],
+      "body": {
+        "kind": "none",
+        "text": "",
+        "form": [],
+        "file": ""
+      },
+      "auth": {
+        "kind": "inherit",
+        "username": "",
+        "password": "",
+        "token": "",
+        "key": "",
+        "value": "",
+        "add_to": "",
+        "token_url": "",
+        "grant": "",
+        "client_id": "",
+        "client_secret": "",
+        "scope": "",
+        "audience": "",
+        "access_key": "",
+        "secret_key": "",
+        "session_token": "",
+        "region": "",
+        "service": ""
+      },
+      "pre_script": "",
+      "post_script": "",
+      "assertions": [],
+      "docs": "Answers after six seconds: time enough for Cancel."
+    },
+    {
+      "type": "folder",
+      "id": "cookies",
+      "name": "Cookies",
+      "items": [
+        {
+          "type": "request",
+          "id": "signin",
+          "name": "Sign In",
+          "method": "GET",
+          "url": "{{base}}/signin",
+          "params": [],
+          "headers": [],
+          "body": {
+            "kind": "none",
+            "text": "",
+            "form": [],
+            "file": ""
+          },
+          "auth": {
+            "kind": "inherit",
+            "username": "",
+            "password": "",
+            "token": "",
+            "key": "",
+            "value": "",
+            "add_to": "",
+            "token_url": "",
+            "grant": "",
+            "client_id": "",
+            "client_secret": "",
+            "scope": "",
+            "audience": "",
+            "access_key": "",
+            "secret_key": "",
+            "session_token": "",
+            "region": "",
+            "service": ""
+          },
+          "pre_script": "",
+          "post_script": "",
+          "assertions": [],
+          "docs": ""
+        },
+        {
+          "type": "request",
+          "id": "orders",
+          "name": "Orders",
+          "method": "GET",
+          "url": "{{base}}/orders",
+          "params": [],
+          "headers": [],
+          "body": {
+            "kind": "none",
+            "text": "",
+            "form": [],
+            "file": ""
+          },
+          "auth": {
+            "kind": "inherit",
+            "username": "",
+            "password": "",
+            "token": "",
+            "key": "",
+            "value": "",
+            "add_to": "",
+            "token_url": "",
+            "grant": "",
+            "client_id": "",
+            "client_secret": "",
+            "scope": "",
+            "audience": "",
+            "access_key": "",
+            "secret_key": "",
+            "session_token": "",
+            "region": "",
+            "service": ""
+          },
+          "pre_script": "",
+          "post_script": "",
+          "assertions": [],
+          "docs": ""
+        },
+        {
+          "type": "request",
+          "id": "hop",
+          "name": "Hop",
+          "method": "GET",
+          "url": "{{base}}/hop",
+          "params": [],
+          "headers": [],
+          "body": {
+            "kind": "none",
+            "text": "",
+            "form": [],
+            "file": ""
+          },
+          "auth": {
+            "kind": "inherit",
+            "username": "",
+            "password": "",
+            "token": "",
+            "key": "",
+            "value": "",
+            "add_to": "",
+            "token_url": "",
+            "grant": "",
+            "client_id": "",
+            "client_secret": "",
+            "scope": "",
+            "audience": "",
+            "access_key": "",
+            "secret_key": "",
+            "session_token": "",
+            "region": "",
+            "service": ""
+          },
+          "pre_script": "",
+          "post_script": "",
+          "assertions": [],
+          "docs": ""
+        }
+      ],
+      "auth": {
+        "kind": "inherit",
+        "username": "",
+        "password": "",
+        "token": "",
+        "key": "",
+        "value": "",
+        "add_to": "",
+        "token_url": "",
+        "grant": "",
+        "client_id": "",
+        "client_secret": "",
+        "scope": "",
+        "audience": "",
+        "access_key": "",
+        "secret_key": "",
+        "session_token": "",
+        "region": "",
+        "service": ""
+      },
+      "pre_script": "",
+      "post_script": "",
+      "docs": "Sign In sets two cookies, Hop one and redirects; Orders answers with the ones it was sent."
+    },
+    {
+      "type": "folder",
+      "id": "graphql",
+      "name": "GraphQL",
+      "items": [
+        {
+          "type": "request",
+          "id": "gql-orders",
+          "name": "Orders Query",
+          "method": "POST",
+          "url": "{{base}}/graphql",
+          "params": [],
+          "headers": [],
+          "body": {
+            "kind": "graphql",
+            "text": "query Orders($first: Int) {\n  orders(first: $first) {\n    id\n    total\n    status\n  }\n}\n",
+            "variables": "{ \"first\": 3 }",
+            "form": [],
+            "file": ""
+          },
+          "auth": {
+            "kind": "inherit",
+            "username": "",
+            "password": "",
+            "token": "",
+            "key": "",
+            "value": "",
+            "add_to": "",
+            "token_url": "",
+            "grant": "",
+            "client_id": "",
+            "client_secret": "",
+            "scope": "",
+            "audience": "",
+            "access_key": "",
+            "secret_key": "",
+            "session_token": "",
+            "region": "",
+            "service": ""
+          },
+          "pre_script": "",
+          "post_script": "",
+          "assertions": [],
+          "docs": ""
+        },
+        {
+          "type": "request",
+          "id": "gql-closed",
+          "name": "Closed Schema",
+          "method": "POST",
+          "url": "{{base}}/closed",
+          "params": [],
+          "headers": [],
+          "body": {
+            "kind": "graphql",
+            "text": "query Orders($first: Int) {\n  orders(first: $first) {\n    id\n    total\n    status\n  }\n}\n",
+            "form": [],
+            "file": ""
+          },
+          "auth": {
+            "kind": "inherit",
+            "username": "",
+            "password": "",
+            "token": "",
+            "key": "",
+            "value": "",
+            "add_to": "",
+            "token_url": "",
+            "grant": "",
+            "client_id": "",
+            "client_secret": "",
+            "scope": "",
+            "audience": "",
+            "access_key": "",
+            "secret_key": "",
+            "session_token": "",
+            "region": "",
+            "service": ""
+          },
+          "pre_script": "",
+          "post_script": "",
+          "assertions": [],
+          "docs": "Introspection is refused, so Fetch Schema says why."
+        }
+      ],
+      "auth": {
+        "kind": "inherit",
+        "username": "",
+        "password": "",
+        "token": "",
+        "key": "",
+        "value": "",
+        "add_to": "",
+        "token_url": "",
+        "grant": "",
+        "client_id": "",
+        "client_secret": "",
+        "scope": "",
+        "audience": "",
+        "access_key": "",
+        "secret_key": "",
+        "session_token": "",
+        "region": "",
+        "service": ""
+      },
+      "pre_script": "",
+      "post_script": "",
+      "docs": ""
+    },
+    {
+      "type": "folder",
+      "id": "live",
+      "name": "Live",
+      "items": [
+        {
+          "type": "request",
+          "id": "events",
+          "name": "Price Events",
+          "method": "GET",
+          "url": "{{base}}/events",
+          "params": [],
+          "headers": [],
+          "body": {
+            "kind": "none",
+            "text": "",
+            "form": [],
+            "file": ""
+          },
+          "auth": {
+            "kind": "inherit",
+            "username": "",
+            "password": "",
+            "token": "",
+            "key": "",
+            "value": "",
+            "add_to": "",
+            "token_url": "",
+            "grant": "",
+            "client_id": "",
+            "client_secret": "",
+            "scope": "",
+            "audience": "",
+            "access_key": "",
+            "secret_key": "",
+            "session_token": "",
+            "region": "",
+            "service": ""
+          },
+          "pre_script": "",
+          "post_script": "",
+          "assertions": [],
+          "docs": "The server hangs up after four events; the client asks again from the last one until Stop."
+        },
+        {
+          "type": "request",
+          "id": "echo",
+          "name": "Echo",
+          "method": "WS",
+          "url": "{{ws}}/echo",
+          "params": [],
+          "headers": [],
+          "body": {
+            "kind": "none",
+            "text": "",
+            "form": [],
+            "file": ""
+          },
+          "auth": {
+            "kind": "inherit",
+            "username": "",
+            "password": "",
+            "token": "",
+            "key": "",
+            "value": "",
+            "add_to": "",
+            "token_url": "",
+            "grant": "",
+            "client_id": "",
+            "client_secret": "",
+            "scope": "",
+            "audience": "",
+            "access_key": "",
+            "secret_key": "",
+            "session_token": "",
+            "region": "",
+            "service": ""
+          },
+          "pre_script": "",
+          "post_script": "",
+          "assertions": [],
+          "docs": "\"burst N\" answers N messages; \"bye\" closes with code 4001.",
+          "messages": [
+            {
+              "name": "Hello",
+              "kind": "text",
+              "text": "hello"
+            },
+            {
+              "name": "Order as JSON",
+              "kind": "json",
+              "text": "{\"id\": 7}"
+            },
+            {
+              "name": "Three Bytes",
+              "kind": "binary",
+              "text": "AQID"
+            },
+            {
+              "name": "Burst of 50",
+              "kind": "text",
+              "text": "burst 50"
+            },
+            {
+              "name": "Bye",
+              "kind": "text",
+              "text": "bye"
+            }
+          ]
+        }
+      ],
+      "auth": {
+        "kind": "inherit",
+        "username": "",
+        "password": "",
+        "token": "",
+        "key": "",
+        "value": "",
+        "add_to": "",
+        "token_url": "",
+        "grant": "",
+        "client_id": "",
+        "client_secret": "",
+        "scope": "",
+        "audience": "",
+        "access_key": "",
+        "secret_key": "",
+        "session_token": "",
+        "region": "",
+        "service": ""
+      },
+      "pre_script": "",
+      "post_script": "",
+      "docs": ""
+    },
+    {
+      "type": "folder",
+      "id": "grpc",
+      "name": "gRPC",
+      "items": [
+        {
+          "type": "request",
+          "id": "grpc-order",
+          "name": "Order by Number",
+          "method": "GRPC",
+          "url": "{{grpc}}",
+          "params": [],
+          "headers": [],
+          "body": {
+            "kind": "json",
+            "text": "{\n  \"orderId\": \"7\"\n}",
+            "form": [],
+            "file": ""
+          },
+          "auth": {
+            "kind": "inherit",
+            "username": "",
+            "password": "",
+            "token": "",
+            "key": "",
+            "value": "",
+            "add_to": "",
+            "token_url": "",
+            "grant": "",
+            "client_id": "",
+            "client_secret": "",
+            "scope": "",
+            "audience": "",
+            "access_key": "",
+            "secret_key": "",
+            "session_token": "",
+            "region": "",
+            "service": ""
+          },
+          "pre_script": "",
+          "post_script": "",
+          "assertions": [],
+          "docs": "",
+          "grpc": {
+            "service": "shop.v1.Orders",
+            "method": "GetOrder",
+            "protos": [],
+            "imports": []
+          }
+        },
+        {
+          "type": "request",
+          "id": "grpc-missing",
+          "name": "Missing Order",
+          "method": "GRPC",
+          "url": "{{grpc}}",
+          "params": [],
+          "headers": [],
+          "body": {
+            "kind": "json",
+            "text": "{\n  \"orderId\": \"404\"\n}",
+            "form": [],
+            "file": ""
+          },
+          "auth": {
+            "kind": "inherit",
+            "username": "",
+            "password": "",
+            "token": "",
+            "key": "",
+            "value": "",
+            "add_to": "",
+            "token_url": "",
+            "grant": "",
+            "client_id": "",
+            "client_secret": "",
+            "scope": "",
+            "audience": "",
+            "access_key": "",
+            "secret_key": "",
+            "session_token": "",
+            "region": "",
+            "service": ""
+          },
+          "pre_script": "",
+          "post_script": "",
+          "assertions": [],
+          "docs": "Answers 5 NOT_FOUND.",
+          "grpc": {
+            "service": "shop.v1.Orders",
+            "method": "GetOrder",
+            "protos": [],
+            "imports": []
+          }
+        },
+        {
+          "type": "request",
+          "id": "grpc-watch",
+          "name": "Watch Order",
+          "method": "GRPC",
+          "url": "{{grpc}}",
+          "params": [],
+          "headers": [],
+          "body": {
+            "kind": "json",
+            "text": "{\n  \"orderId\": \"7\",\n  \"events\": 40,\n  \"pauseMs\": 400\n}",
+            "form": [],
+            "file": ""
+          },
+          "auth": {
+            "kind": "inherit",
+            "username": "",
+            "password": "",
+            "token": "",
+            "key": "",
+            "value": "",
+            "add_to": "",
+            "token_url": "",
+            "grant": "",
+            "client_id": "",
+            "client_secret": "",
+            "scope": "",
+            "audience": "",
+            "access_key": "",
+            "secret_key": "",
+            "session_token": "",
+            "region": "",
+            "service": ""
+          },
+          "pre_script": "",
+          "post_script": "",
+          "assertions": [],
+          "docs": "Forty events, 0.4 s apart: time enough for Cancel.",
+          "grpc": {
+            "service": "shop.v1.Orders",
+            "method": "WatchOrder",
+            "protos": [],
+            "imports": []
+          }
+        },
+        {
+          "type": "request",
+          "id": "grpc-qdrant",
+          "name": "Qdrant Collections",
+          "method": "GRPC",
+          "url": "{{qdrant}}",
+          "params": [],
+          "headers": [],
+          "body": {
+            "kind": "json",
+            "text": "{}",
+            "form": [],
+            "file": ""
+          },
+          "auth": {
+            "kind": "inherit",
+            "username": "",
+            "password": "",
+            "token": "",
+            "key": "",
+            "value": "",
+            "add_to": "",
+            "token_url": "",
+            "grant": "",
+            "client_id": "",
+            "client_secret": "",
+            "scope": "",
+            "audience": "",
+            "access_key": "",
+            "secret_key": "",
+            "session_token": "",
+            "region": "",
+            "service": ""
+          },
+          "pre_script": "",
+          "post_script": "",
+          "assertions": [],
+          "docs": "",
+          "grpc": {
+            "service": "qdrant.Collections",
+            "method": "List",
+            "protos": [],
+            "imports": []
+          }
+        }
+      ],
+      "auth": {
+        "kind": "inherit",
+        "username": "",
+        "password": "",
+        "token": "",
+        "key": "",
+        "value": "",
+        "add_to": "",
+        "token_url": "",
+        "grant": "",
+        "client_id": "",
+        "client_secret": "",
+        "scope": "",
+        "audience": "",
+        "access_key": "",
+        "secret_key": "",
+        "session_token": "",
+        "region": "",
+        "service": ""
+      },
+      "pre_script": "",
+      "post_script": "",
+      "docs": "The first three need the grpc_server example, the last one the bench's Qdrant (bench/README.md)."
+    },
+    {
+      "type": "request",
+      "id": "partner",
+      "name": "Partner Orders",
+      "method": "GET",
+      "url": "{{partner}}/orders",
+      "params": [],
+      "headers": [],
+      "body": {
+        "kind": "none",
+        "text": "",
+        "form": [],
+        "file": ""
+      },
+      "auth": {
+        "kind": "inherit",
+        "username": "",
+        "password": "",
+        "token": "",
+        "key": "",
+        "value": "",
+        "add_to": "",
+        "token_url": "",
+        "grant": "",
+        "client_id": "",
+        "client_secret": "",
+        "scope": "",
+        "audience": "",
+        "access_key": "",
+        "secret_key": "",
+        "session_token": "",
+        "region": "",
+        "service": ""
+      },
+      "pre_script": "",
+      "post_script": "",
+      "assertions": [],
+      "docs": "Needs the server started with --mtls and, in Settings → API Client → Client Certificates, an entry for its host and port."
+    }
+  ],
+  "variables": [
+    {
+      "enabled": true,
+      "key": "base",
+      "value": "http://127.0.0.1:8766",
+      "description": "bench/mock/api/server.py"
+    },
+    {
+      "enabled": true,
+      "key": "ws",
+      "value": "ws://127.0.0.1:8766",
+      "description": ""
+    },
+    {
+      "enabled": true,
+      "key": "partner",
+      "value": "https://127.0.0.1:8767",
+      "description": "With --mtls"
+    },
+    {
+      "enabled": true,
+      "key": "grpc",
+      "value": "grpc://127.0.0.1:50051",
+      "description": "The grpc_server example"
+    },
+    {
+      "enabled": true,
+      "key": "qdrant",
+      "value": "grpc://127.0.0.1:6334",
+      "description": "The bench"
+    },
+    {
+      "enabled": true,
+      "key": "user",
+      "value": "ada",
+      "description": ""
+    },
+    {
+      "enabled": true,
+      "key": "token",
+      "value": "",
+      "description": "Set by Login"
+    }
+  ],
+  "auth": {
+    "kind": "none",
+    "username": "",
+    "password": "",
+    "token": "",
+    "key": "",
+    "value": "",
+    "add_to": "",
+    "token_url": "",
+    "grant": "",
+    "client_id": "",
+    "client_secret": "",
+    "scope": "",
+    "audience": "",
+    "access_key": "",
+    "secret_key": "",
+    "session_token": "",
+    "region": "",
+    "service": ""
+  },
+  "pre_script": "",
+  "post_script": "",
+  "libraries": [],
+  "library_refs": [],
+  "docs": "# Shop Checks\n\nThe requests HyperStack's API Client is tried out with. `bench/README.md` says how to start the servers they ask.\n"
+}

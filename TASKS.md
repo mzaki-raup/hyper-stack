@@ -158,6 +158,25 @@ Change Request : CR-0125
 
 ---
 
+## v0.41.1 — In-Progress
+
+> Filed 2026-12-31: the release run for BUG-0232 failed on this test, so that fix has not shipped yet.
+
+### BUG-0233 · Tests: the tracker's Start Work test can click its status dropdown too early
+
+- **State:** In-Progress · **Spec:** none (a test only)
+- **Branch:** chore/bench-kit (sent with that merge, so one run covers both)
+- **Source:** release run 1005 on the BUG-0232 merge, 2026-12-31: `tracker_tests::no_branch_means_nothing_else_happens` waited 15 s for the status to choose, with no list open
+- **Scope:** Small. `Bench::start` waited for the dropdown's text, which shows while the dropdown is still off (no statuses from the server yet); a click then opens nothing. The owner agreed to the change, 2026-12-31: "Yes, change it".
+- [x] The test waits until the dropdown is enabled
+- [x] Test: the tracker tests, several times over — 2026-12-31: six runs, 4 of 4 each
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: none, no code of the app changed
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** fmt and clippy on the `hyperstack` crate passed here; the whole gate was not run again for a change to one test, CI runs it. The cause is read from the code and from what the failed run had on screen; the failure itself was not reproduced here.
+
+---
+
 ## v0.41.0 — Done 2026-12-31
 
 > **Shipped in:** app v0.202.1, 2026-12-31 (BUG-0224 and BUG-0221)
@@ -1319,6 +1338,21 @@ Change Request : CR-0125
 - [x] App: `--data-dir` on a scratch folder — a bench gRPC server with reflection: tree, unary, stream, cancel, an error status; a proto file; the question before a protected environment — 2026-12-28
 - [x] Docs: spec · ADR · bench/README · README (text and a screenshot) · CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** tried against the crate's own test server and, for reflection, a refused field and a unary call, a real one: Qdrant 1.18.3, 2026-12-28. Compiling on Linux and macOS was not checked here: CI builds Windows only, and Linux/macOS delivery is on hold. Client and two-way streaming are not built (spec §12).
+
+### CR-0127 · Bench: the API Client's collection, its sample server, and more data
+
+- **State:** Completed · **Spec:** bench/README.md
+- **Branch:** chore/bench-kit
+- **Depends on:** FEAT-0227
+- **Scope:** asked for by the owner on 2026-12-28: "add the latest api collection you use for test. Put inside bench folder, and please update seed/data that you use in qdrant, etc. And then push it to bench branch". `fixtures/api/shop-checks.json` with one server for all its requests but gRPC (`mock/api/server.py`), 120 articles for Qdrant instead of 5, and MongoDB's `shop.invoices`. No application code changes.
+- [x] The collection and the server; no password, no private path
+- [x] The seeds, run twice with the same result — 2026-12-28: `articles` 120 and `faces` 1, on Qdrant 1.18.3 (the kit pins 1.20.0); `shop.invoices` 1,200 on MongoDB 7
+- [x] bench/README.md: how to load the collection and start what it asks
+- [x] Test: every endpoint of the server asked by a script, with and without the client certificate — 2026-12-28
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test — 2026-12-28, on the same Rust code (run for FEAT-0227)
+- [x] App: `--data-dir` on a scratch folder — all 17 requests sent and answered — 2026-12-28
+- [x] Docs: bench/README · CHANGELOG
+- **Notes:** CouchDB, DynamoDB and Cassandra already hold what was tested against (CR-0126).
 
 ---
 

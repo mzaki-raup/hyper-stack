@@ -189,8 +189,11 @@ impl Bench {
     /// Choose the status whose name has `to`, and press Start Work.
     fn start(&mut self, to: Option<&str>) {
         if let Some(to) = to {
+            // The dropdown is off until the server's statuses are in, and a
+            // click on it then opens nothing (BUG-0233).
             self.until("the statuses", |b| {
-                b.h.query_by_value("Leave as It Is").is_some()
+                (b.h.query_by_value("Leave as It Is"))
+                    .is_some_and(|n| !n.accesskit_node().is_disabled())
             });
             self.h.get_by_value("Leave as It Is").click();
             // The statuses come from the server: they may not be there yet.

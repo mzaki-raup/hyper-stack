@@ -158,36 +158,40 @@ Change Request : CR-0125
 
 ---
 
-## v0.40.0 — Planned
+## v0.40.0 — In-Progress
 
 > Filed 2026-12-31 from the work on v0.39.0.
 
 ### FEAT-0264 · Shell: import connections from DBeaver
 
-- **State:** Pending · **Spec:** docs/05-data-model-and-storage.md
+- **State:** Completed · **Spec:** docs/05-data-model-and-storage.md
 - **Source:** the owner, 2026-12-31, choosing "Add SSH config import" for FEAT-0261, with a DBeaver import filed for later
 - **Scope:** database connections from a DBeaver `data-sources.json` the user picks, offered in the first-run guide; no password is read from DBeaver's credentials file.
-- [ ] Spec first
-- [ ] Engine, host, port, database and user per connection; what cannot be mapped is counted and left out
-- [ ] Test: a file of several engines; a connection already saved is left alone
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — a made-up `data-sources.json`
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Engine, host, port, database and user per connection; what cannot be mapped is counted and left out
+- [x] Test: a file of several engines; a connection already saved is left alone
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — a made-up `data-sources.json`
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** `tool_db::dbeaver` parses the file; the shell (which may use a tool crate) picks it, reads it on the pool and saves the profiles, as for the SSH import. **App (debug build, empty scratch folder):** the guide's Import From DBeaver card opened the file dialog; a made-up file of six connections (PostgreSQL, MariaDB, SQLite, SQL Server, ClickHouse, MongoDB) gave the confirmation "Connections to save as database connections: 5 … not imported: 1"; Import saved five files, read back (engine, host, port 5433, database, user, folder `Dev`, an empty password) and listed in Database with their engines' marks; the same file again said every connection is already saved, and a JSON file with no connections said it is not a DBeaver file. The guide was looked at with its seven cards at the default size. Not checked in the app: a narrow window, and a real DBeaver's own file: DBeaver is not installed here, so the sample was written by hand in the shape DBeaver is known to write, and a connection DBeaver saved with only a URL and no host is counted as not imported. **Security:** the file is read only when picked, off the UI thread, 4 MiB and 2000 connections at most; only name, folder, provider, driver, host, port, database, url (to tell the engine) and user are read; a `password` in the file is ignored (a test has one) and DBeaver's credentials file is never opened; values go into a TOML profile through `DbFields::write_into`, never into a path or a command, and the file name is the name's slug as for every connection. **Speed:** one parse on the pool; nothing in a draw function but one more card. DBeaver's folders are saved in the profile; the Database sidebar does not group by folder today, which is not new.
 
 ### BUG-0231 · API Client: a deleted request leaves its secrets in the vault
 
-- **State:** Pending · **Spec:** docs/tools/api-client.md, docs/06-security.md
+- **State:** In-Progress · **Spec:** docs/tools/api-client.md, docs/06-security.md
 - **Source:** the security read of FEAT-0262, 2026-12-31
 - **Scope:** deleting a request, a folder or a collection removes its file and leaves the vault entries its auth saved. Nothing is shown and nothing leaks, but the vault keeps secrets nothing names. To confirm with a test first.
-- [ ] Test: a request with a saved token is deleted; the vault no longer holds it once the Undo is gone
-- [ ] The secrets no other request uses are deleted with the item, after the Undo window
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] Test: a request with a saved token is deleted; the vault no longer holds it once the Undo is gone
+- [x] The secrets no other request uses are deleted with the item, after the Undo window
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
 - [ ] App: `--data-dir` on a scratch folder — a request with bearer auth
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** confirmed by reading first: nothing in the API Client deleted a vault entry but the cookie jar. `tool_api::undo` now keeps, with each held item, the collections folder and the vault it came from; when the Undo time is over its `secret:` references are deleted unless a collection on disk or another held item names them; a timer started by the delete does it on the blocking pool. **Tests:** a unit test (own secret gone, a copy's shared secret kept, kept while Undo is offered, a locked vault left alone and done after unlock, the folder searched for the values), and a UI test that deletes a collection from its real menu and confirmation, leaves the Undo and sees the token leave the vault after the real 15 s. **App box not ticked:** the delete is only in a right-click menu, which the window helper on this machine cannot open (GOTCHAS, Headless and GUI Testing); the UI test above runs the same tool, menu, confirmation, timer and vault code instead. **Security:** only references are held, never values; nothing is deleted that anything else names, in any collection of the workspace; a locked vault is not written and the work is kept for later; a failed delete is logged without the value. **Speed:** the collections are read and the vault written on the blocking pool, once per delete, 16 s later. **Left as it was:** leaving the app inside the Undo time, or with the vault locked, leaves the entries; clearing or changing an Auth field leaves its old entry. Both are in the spec.
 
 ---
 
 ## v0.39.0 — Done 2026-12-31
+
+> **Shipped in:** app v0.201.0, 2026-12-31
 
 > Shell comfort. One of nine batches filed 2026-12-29 from the ideas the owner asked for. Two ideas were left out because they are built: a chart's SQL opened in Database, and Reopen Closed Tab.
 

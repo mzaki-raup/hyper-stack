@@ -1055,17 +1055,23 @@ in the same pane.
 **Bring Your Work In**: in a new workspace, Home starts with a guide to what
 can be imported: a settings file, the hosts of an OpenSSH config, a database
 from its URL, Postman, Insomnia, Bruno and OpenAPI collections, an
-environment, and AWS profiles. Nothing is looked for or read until you pick
+environment, AWS profiles, and the database connections of DBeaver (its
+`data-sources.json`; passwords are not in that file and are not imported).
+Nothing is looked for or read until you pick
 it. Hide it when you are done; Show the First-Run Guide in the palette brings
 it back. SSH hosts come in with their host name, user, port and identity
 file, never a password.
 
 ![Home's first-run guide](docs/screenshots/home-guide.png)
 
+![Importing connections from DBeaver](docs/screenshots/home-dbeaver.png)
+
 **Undo a delete**: after you delete a connection, a note or an API request,
 folder or collection, the toast offers Undo for eight seconds (Ctrl+Alt+Z
 does the same) and the item goes back where it was. A removed connection's
-credentials are deleted from the vault only once that toast is gone.
+credentials are deleted from the vault only once that toast is gone, and so
+are the secrets a deleted API request, folder or collection had saved, unless
+another request still uses them.
 
 ![A toast with Undo after a connection was deleted](docs/screenshots/undo-delete.png)
 

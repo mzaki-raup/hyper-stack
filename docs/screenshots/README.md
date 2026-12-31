@@ -1388,3 +1388,5 @@ with `magick -colors 256 -depth 8`; every project and name is made up.
 `editor-local-history.png`: a small Cargo project, one line changed and saved.
 
 `editor-tests.png`: a small Maven project with a mistake in it, one class run.
+
+`git-bisect.png`: a repository of a dozen made-up commits, the first try.

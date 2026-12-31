@@ -292,6 +292,8 @@ Across every activity (2026-11-06/07):
 | **Merge editor** — a conflicted file opens three ways: ours, base and theirs over a result you can edit. Changes of one side are already in it; each conflict takes Ours, Theirs, Both, Base or your own text, with Previous and Next between them; **Save** keeps Git's markers for what is still open, and **Save and Mark Resolved** stages the file | **Interactive Rebase** — commits oldest first with Pick / Squash / Fixup / Drop and move arrows; merge, rebase and cherry-pick offer Continue / Skip / Abort when Git pauses |
 | ![Tags](docs/screenshots/editor-git-tags.png) | ![Commit prefix](docs/screenshots/editor-git-prefix.png) |
 | **Tags** - lightweight or annotated, created from their own menu and pushed or deleted per tag | **Commit prefixes** - pick a Conventional Commit type; it is inserted once with its meaning, and Clear Prefix removes it |
+| ![Bisect](docs/screenshots/git-bisect.png) | |
+| **Bisect** (Ctrl+Alt+B) - give the last good commit and a bad one, try what Git checks out and press Good, Bad or Skip: the bar says how many tries are left and in the end names the first bad commit; Stop goes back to your branch | |
 
 **The Git activity** (2026-10-29/30, v0.98 to v0.103, spec
 [docs/tools/git-activity.md](docs/tools/git-activity.md)) sits right after

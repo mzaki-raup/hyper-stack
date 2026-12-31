@@ -70,6 +70,7 @@ pub enum Panel {
     Stash,
     Tag,
     Flow,
+    Bisect,
     Rename,
     Remote,
 }
@@ -95,6 +96,7 @@ impl FlowKind {
 pub struct Facts<'a> {
     pub branches: &'a [hs_git::Branch],
     pub remotes: &'a [hs_git::Remote],
+    pub tags: &'a [String],
     pub current: Option<&'a str>,
 }
 
@@ -129,6 +131,9 @@ pub struct Verbs {
     flow_kind: FlowKind,
     flow_name: String,
     flow_finish: bool,
+    // Bisect
+    bisect_bad: String,
+    bisect_good: String,
     // Rename
     rename_old: String,
     rename_new: String,
@@ -164,6 +169,8 @@ impl Default for Verbs {
             flow_kind: FlowKind::Feature,
             flow_name: String::new(),
             flow_finish: false,
+            bisect_bad: String::new(),
+            bisect_good: String::new(),
             rename_old: String::new(),
             rename_new: String::new(),
             remote_old: None,
@@ -196,6 +203,12 @@ impl Verbs {
     pub fn branch_at(&mut self, from: &str) {
         self.branch_from = from.to_string();
         self.panel = Panel::Branch;
+    }
+
+    pub fn bisect_from(&mut self, good: &str) {
+        self.bisect_good = good.to_string();
+        self.bisect_bad.clear();
+        self.panel = Panel::Bisect;
     }
 
     pub fn merge_from(&mut self, source: &str) {
@@ -239,6 +252,7 @@ impl Verbs {
             (Panel::Stash, ph::ARCHIVE, "git-verb-stash"),
             (Panel::Tag, ph::TAG, "git-verb-tag"),
             (Panel::Flow, ph::FLOW_ARROW, "git-verb-flow"),
+            (Panel::Bisect, ph::MAGNIFYING_GLASS, "git-verb-bisect"),
         ] {
             let b = egui::Button::selectable(self.panel == p, format!("{icon} {}", s.t(key)));
             if ui
@@ -281,6 +295,7 @@ impl Verbs {
                         Panel::Stash => "git-verb-stash",
                         Panel::Tag => "git-verb-tag",
                         Panel::Flow => "git-verb-flow",
+                        Panel::Bisect => "git-verb-bisect",
                         Panel::Rename => "git-verb-rename",
                         Panel::Remote => "git-verb-remote",
                         Panel::None => "",
@@ -301,6 +316,7 @@ impl Verbs {
                     Panel::Stash => self.stash_panel(ui, s, busy),
                     Panel::Tag => self.tag_panel(ui, theme, s, facts, busy),
                     Panel::Flow => self.flow_panel(ui, theme, s, facts, busy),
+                    Panel::Bisect => self.bisect_panel(ui, theme, s, facts, busy),
                     Panel::Rename => self.rename_panel(ui, s, busy),
                     Panel::Remote => self.remote_panel(ui, s, busy),
                     Panel::None => None,
@@ -658,6 +674,61 @@ impl Verbs {
             }
         });
         op
+    }
+
+    /// Which commit is broken and which was not (FEAT-0255).
+    fn bisect_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        s: &Services,
+        facts: &Facts<'_>,
+        busy: bool,
+    ) -> Option<Op> {
+        let refs: Vec<String> = facts
+            .tags
+            .iter()
+            .rev()
+            .cloned()
+            .chain(facts.branches.iter().map(|b| b.name.clone()))
+            .collect();
+        ui.label(egui::RichText::new(s.t("git-bisect-about")).color(theme.text_muted));
+        ui.add_space(hs_ui::form::ROW_GAP);
+        let mut start = false;
+        hs_ui::form::centred_row_wrapped(ui, |ui| {
+            for (key, value, empty) in [
+                ("git-bisect-good-is", &mut self.bisect_good, "v1.2.0"),
+                ("git-bisect-bad-is", &mut self.bisect_bad, "HEAD"),
+            ] {
+                hs_ui::toolbar::label(ui, s.t(key));
+                hs_ui::form::pick_field_width(ui, theme, value, &refs, empty, 240.0);
+            }
+            let on = !busy && !self.bisect_good.trim().is_empty();
+            let label = s.t("git-bisect-start");
+            start = ui
+                .add_enabled(on, |ui: &mut egui::Ui| {
+                    hs_ui::form::button(ui, theme, ph::PLAY, &label)
+                })
+                .clicked();
+        });
+        if !start {
+            return None;
+        }
+        let good = self.bisect_good.trim().to_string();
+        let bad = match self.bisect_bad.trim() {
+            "" => "HEAD".to_string(),
+            b => b.to_string(),
+        };
+        let (dirty, other) = (s.t("git-bisect-dirty"), s.t("git-bisect-other"));
+        Some(Op::new(s.t("git-verb-bisect"), move |r| {
+            use hs_git::bisect::{StartError, start};
+            match start(r, &bad, &good) {
+                Ok(()) => Ok(String::new()),
+                Err(StartError::Dirty) => Err(dirty),
+                Err(StartError::Busy) => Err(other),
+                Err(StartError::Git(e)) => Err(e.to_string()),
+            }
+        }))
     }
 
     fn flow_panel(

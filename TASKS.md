@@ -239,16 +239,17 @@ Change Request : CR-0125
 
 ### FEAT-0255 · Git: bisect
 
-- **State:** Pending · **Spec:** docs/tools/git-activity.md
+- **State:** Completed · **Spec:** docs/tools/git-activity.md
 - **Branch:** batch/v0.38.0
 - **Source:** the owner, 2026-12-29: "File all, and start to implement the top five"
 - **Scope:** a guided search for the commit that broke something: good, bad, skip, and the answer.
-- [ ] Spec first
-- [ ] Start, mark and stop; a dirty tree is refused; closing the app leaves a bisect that is picked up again
-- [ ] Test: found in a made-up repository; stop goes back to the branch
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — the same in the app
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- [x] Spec first
+- [x] Start, mark and stop; a dirty tree is refused; closing the app leaves a bisect that is picked up again
+- [x] Test: found in a made-up repository; stop goes back to the branch
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — the same in the app
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** App: twelve commits, the bad one found in three tries, with the app closed and opened again in the middle; Stop went back to `main`; a changed file refused the start with its reason. Security: a commit's name is given to Git after a check that it is one, never as an option; nothing is stored. Speed: the state is read from Git's files with each refresh, off the UI thread, and not at all while no search is under way.
 
 ### FEAT-0256 · Tracker: start work on an issue
 

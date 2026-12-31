@@ -352,6 +352,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("nosql/nosql.new_view", "Ctrl+Alt+Shift+W"),
     ("nosql/nosql.replication", "Ctrl+Alt+Y"),
     ("nosql/nosql.new_replication", "Ctrl+Alt+Shift+Y"),
+    ("git/git.bisect", "Ctrl+Alt+B"),
+    ("git/git.bisect_good", "Ctrl+Alt+G"),
+    ("git/git.bisect_bad", "Ctrl+Alt+N"),
+    ("git/git.bisect_skip", "Ctrl+Alt+K"),
+    ("git/git.bisect_stop", "Ctrl+Alt+Shift+B"),
     // IntelliJ's keys, while an Editor tab is in front (FEAT-0181). A
     // `scope/action` row wins over a global one with the same keys there
     // and is unknown everywhere else.

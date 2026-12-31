@@ -158,6 +158,25 @@ Change Request : CR-0125
 
 ---
 
+## v0.41.1 — In-Progress
+
+> Filed 2026-12-31: the release run for BUG-0232 failed on this test, so that fix has not shipped yet.
+
+### BUG-0233 · Tests: the tracker's Start Work test can click its status dropdown too early
+
+- **State:** In-Progress · **Spec:** none (a test only)
+- **Branch:** chore/bench-kit (sent with that merge, so one run covers both)
+- **Source:** release run 1005 on the BUG-0232 merge, 2026-12-31: `tracker_tests::no_branch_means_nothing_else_happens` waited 15 s for the status to choose, with no list open
+- **Scope:** Small. `Bench::start` waited for the dropdown's text, which shows while the dropdown is still off (no statuses from the server yet); a click then opens nothing. The owner agreed to the change, 2026-12-31: "Yes, change it".
+- [x] The test waits until the dropdown is enabled
+- [x] Test: the tracker tests, several times over — 2026-12-31: six runs, 4 of 4 each
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: none, no code of the app changed
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** fmt and clippy on the `hyperstack` crate passed here; the whole gate was not run again for a change to one test, CI runs it. The cause is read from the code and from what the failed run had on screen; the failure itself was not reproduced here.
+
+---
+
 ## v0.41.0 — Done 2026-12-31
 
 > **Shipped in:** app v0.202.1, 2026-12-31 (BUG-0224 and BUG-0221)

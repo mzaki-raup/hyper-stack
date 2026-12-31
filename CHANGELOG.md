@@ -12,6 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 ## Unreleased
 
 - Security: Git and Editor - the trust question covers a repository's hooks and every command its config names (ssh, credential helpers, signing, merge and diff drivers); until it is trusted only reading works (BUG-0232).
+- Tests: the tracker's Start Work test waits for its status dropdown to be enabled before clicking it (BUG-0233).
 - Bench: the API Client's **Shop Checks** collection and the sample server its requests ask, 120 articles for Qdrant, and 1,200 invoices for MongoDB (CR-0127)
 
 ## 0.202.1 — 2026-12-31

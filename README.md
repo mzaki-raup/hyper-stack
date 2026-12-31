@@ -300,6 +300,14 @@ Across every activity (2026-11-06/07):
 Editor in the rail and manages repositories SourceTree-style, apart from
 whatever the editor has open.
 
+**A repository's own filter commands wait for you**: when the config that
+came with a repository names commands for git to run on its files
+(`filter.*`, as git-crypt and LFS set up), the Git activity and the
+Editor's Commit column show a bar. Until you press Review Commands and
+Trust Repository the commands are off: reading and comparing work, and
+staging, committing and checking out wait. Filters from your own global
+git config are never asked about.
+
 <p align="center"><img src="docs/screenshots/git-walkthrough.gif" alt="Git activity walkthrough: the dashboard, File Status with a hunk's Stage and Discard under a paused merge, the conflict editor, the History graph with a commit's files, blame, the Git Flow panel, a branch's menu, the AI Assistant with the repository as context, Settings → Git and a credential form" width="960"></p>
 
 | | |
@@ -491,6 +499,9 @@ Also SQL Server, ClickHouse and DuckDB, and Oracle and Db2 through the
 vendor's ODBC driver, which you install (Oracle Instant Client ODBC, IBM Data
 Server Driver for ODBC and CLI); the connection form lists the drivers ODBC
 finds. Db2 is not yet verified against a server.
+
+**Query tabs keep their text**: every query tab comes back after a restart
+with what was typed in it, saved or not (up to 1 MiB a tab).
 
 <p align="center"><img src="docs/screenshots/database-walkthrough.gif" alt="Database tool walkthrough: expand the schema tree and open a table's rows, write a join with completion, run it, run a script whose last statement fails with the error underlined in the editor, then on the protected Production connection see a DELETE refused, allow writes, and get asked to type the table name" width="960"></p>
 

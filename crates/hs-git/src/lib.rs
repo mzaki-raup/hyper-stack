@@ -19,6 +19,7 @@ pub mod conflict;
 pub mod diff;
 pub mod graph;
 pub mod merge;
+pub mod trust;
 pub mod write;
 
 pub use diff::{DiffLine, FileDiff, Hunk, LineKind};
@@ -30,6 +31,12 @@ pub enum GitError {
     NotInstalled,
     #[error("git {command}: {message}")]
     Failed { command: String, message: String },
+    /// The repository's own config names filter commands the user has
+    /// not trusted yet, and this verb would write without them (BUG-0221).
+    #[error(
+        "This repository's own filter commands are not trusted yet. Review them in the bar over its changes."
+    )]
+    Untrusted,
 }
 
 pub type Result<T> = std::result::Result<T, GitError>;
@@ -47,6 +54,9 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
 /// credential helper the Git activity hands a token through
 /// (`write::credential_env`).
 pub fn git_with_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>> {
+    if trust::waits(root, args) {
+        return Err(GitError::Untrusted);
+    }
     let mut cmd = hs_core::paths::background_command("git");
     cmd.arg("-C")
         .arg(root)
@@ -61,6 +71,8 @@ pub fn git_with_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<
             "-c",
             "core.fsmonitor=false",
         ])
+        // Its own filter commands too, until they are trusted (BUG-0221).
+        .args(trust::off(root).iter().flat_map(|v| ["-c", v.as_str()]))
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C");
@@ -190,6 +202,9 @@ pub struct Status {
     pub ahead: u32,
     pub behind: u32,
     pub files: Vec<FileStatus>,
+    /// The repository's own filter commands the user has not trusted
+    /// yet; they are off, and the verbs that need them wait (BUG-0221).
+    pub untrusted: std::sync::Arc<Vec<trust::Named>>,
 }
 
 /// An in-progress Git sequencer operation that may need continuation or
@@ -257,7 +272,9 @@ pub fn status(root: &Path) -> Result<Status> {
             "--untracked-files=all",
         ],
     )?;
-    Ok(parse_status(&String::from_utf8_lossy(&out)))
+    let mut st = parse_status(&String::from_utf8_lossy(&out));
+    st.untrusted = trust::pending(root);
+    Ok(st)
 }
 
 /// Parse `git status --porcelain=v2 --branch -z`.

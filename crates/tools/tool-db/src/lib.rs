@@ -135,6 +135,9 @@ fn relative_to(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+/// The most of one query tab's unsaved text the layout keeps, in bytes.
+pub const KEPT_TEXT_MAX: usize = 1024 * 1024;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct State {
@@ -148,6 +151,10 @@ struct State {
     /// One entry per query tab: the saved query it holds, or `None` for a
     /// tab that has never been saved. Restoring a tab reopens them.
     queries: Vec<Option<String>>,
+    /// One entry per query tab: its text where the file would not give it
+    /// back - a tab never saved, or a saved one with changes - and `None`
+    /// otherwise or past [`KEPT_TEXT_MAX`] (BUG-0224).
+    texts: Vec<Option<String>>,
     /// Which query tab is in front.
     active_query: usize,
     /// Row limit; 0 = none.
@@ -166,6 +173,7 @@ impl Default for State {
             sql: String::new(),
             query_file: None,
             queries: Vec::new(),
+            texts: Vec::new(),
             active_query: 0,
             limit: 500,
             timeout_secs: 30,
@@ -885,9 +893,9 @@ impl DbTool {
             state,
         };
         // Reopen the query tabs this tab had. A saved one comes back with
-        // the file's text; one that was never saved comes back empty,
-        // because the layout keeps exactly one buffer's text — the tab
-        // that was in front — and that is put back afterwards.
+        // the file's text, and every tab with the text the layout kept
+        // for it (BUG-0224); a layout from before kept one, the front
+        // tab's, which is put back afterwards.
         let restored: Vec<Option<String>> = t.state.queries.clone();
         for (i, file) in restored.iter().enumerate() {
             if i > 0 {
@@ -914,13 +922,25 @@ impl DbTool {
             d.name = Some(name);
         }
         t.state.active_query = t.state.active_query.min(t.docs.len() - 1);
-        // The one buffer the layout keeps is the front tab's, so it goes
-        // back there rather than into the first tab.
-        if !t.state.sql.is_empty() {
-            let sql = t.state.sql.clone();
-            t.doc_mut().buf = Buffer::from_text(&sql);
+        let kept = std::mem::take(&mut t.state.texts);
+        if kept.len() == t.docs.len() {
+            for (d, text) in t.docs.iter_mut().zip(kept) {
+                let Some(text) = text else { continue };
+                d.buf = Buffer::from_text(&text);
+                if d.file.is_some() {
+                    // It differs from its file, so it still asks on close.
+                    d.buf.mark_modified_externally();
+                }
+            }
+        } else {
+            // The one buffer an older layout kept is the front tab's, so
+            // it goes back there rather than into the first tab.
+            if !t.state.sql.is_empty() {
+                let sql = t.state.sql.clone();
+                t.doc_mut().buf = Buffer::from_text(&sql);
+            }
+            t.doc_mut().buf.mark_saved();
         }
-        t.doc_mut().buf.mark_saved();
         t.query_name = t.doc().name.clone();
         if t.state.conn_id.is_some() {
             t.connect(services);
@@ -5654,6 +5674,16 @@ impl Tool for DbTool {
     fn save_state(&self) -> serde_json::Value {
         let mut st = self.state.clone();
         st.sql = self.doc().buf.text();
+        st.queries = self.docs.iter().map(|d| d.file.clone()).collect();
+        st.texts = self
+            .docs
+            .iter()
+            .map(|d| {
+                (d.file.is_none() || d.buf.dirty())
+                    .then(|| d.buf.text())
+                    .filter(|t| !t.is_empty() && t.len() <= KEPT_TEXT_MAX)
+            })
+            .collect();
         serde_json::to_value(&st).unwrap_or_default()
     }
 

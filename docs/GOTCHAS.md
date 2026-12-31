@@ -1018,6 +1018,12 @@ Known mistakes and their fixes. Read the section for your area before starting w
   for `commit`, whose hooks would inherit it.
 - **`git status` runs `core.fsmonitor` from the repository's own config**
   (BUG-0202). Every command the app starts passes `-c core.fsmonitor=false`.
+- **git has no switch that turns every filter off** (BUG-0221). Each one
+  the repository's own config names is overridden by name, with empty
+  `clean`, `smudge` and `process` and `required=false`; without the last
+  a required filter that is empty ends the command. A verb that writes
+  through a filter is refused rather than run that way, or a git-crypt
+  file is committed in plain text.
 
 ## Tool-Specific: NoSQL (tool-nosql)
 

@@ -874,3 +874,52 @@ fn a_pinned_result_is_compared_with_the_next_run() {
         .collect();
     assert!(!kept.contains("pinned10@x"), "a row is not on the disk");
 }
+
+/// Every query tab's unsaved text comes back after a restart, not only the
+/// front one's; a layout from before keeps its one text in front (BUG-0224).
+#[test]
+fn three_unsaved_query_tabs_come_back_with_their_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let boot = boot(tmp.path());
+    let s = &boot.services;
+    let texts = |v: &serde_json::Value| -> Vec<String> {
+        v["texts"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|t| t.as_str().unwrap_or_default().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let before = serde_json::json!({
+        "queries": [null, null, null],
+        "active_query": 1,
+        "texts": ["SELECT 1;", "SELECT 2;", "SELECT 3;"],
+    });
+    let first = tool_db::DbFactory.create(s, Some(before)).save_state();
+    assert_eq!(texts(&first), ["SELECT 1;", "SELECT 2;", "SELECT 3;"]);
+    assert_eq!(first["sql"], "SELECT 2;", "the front tab's text");
+    // Over a second restart too: what was written is what is read.
+    let second = tool_db::DbFactory.create(s, Some(first)).save_state();
+    assert_eq!(texts(&second), ["SELECT 1;", "SELECT 2;", "SELECT 3;"]);
+
+    // A layout written before this kept one text, the front tab's.
+    let old = serde_json::json!({
+        "queries": [null, null],
+        "active_query": 1,
+        "sql": "SELECT 9;",
+    });
+    let got = tool_db::DbFactory.create(s, Some(old)).save_state();
+    assert_eq!(texts(&got), ["", "SELECT 9;"]);
+
+    // A text over the limit is not written; the tab comes back empty.
+    let big = "x".repeat(tool_db::KEPT_TEXT_MAX + 1);
+    let over = serde_json::json!({
+        "queries": [null, null],
+        "active_query": 0,
+        "texts": ["SELECT 1;", big],
+    });
+    let got = tool_db::DbFactory.create(s, Some(over)).save_state();
+    assert_eq!(texts(&got), ["SELECT 1;", ""]);
+}

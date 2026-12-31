@@ -361,11 +361,13 @@ editor uses for its files. Owner's requirement, 2026-10-17.
   it rather than removing it, because a connection tab with no query in it
   has nothing to show.
 - The layout remembers which saved query each tab held and which was in
-  front (`State::queries`, `State::active_query`). The layout keeps one
-  buffer's text, and it is the **front tab's** — a saved tab comes back
-  from its file, an unsaved one comes back empty unless it was the tab in
-  front. Putting that text into the first tab instead of the active one
-  was the one thing this had to get right.
+  front (`State::queries`, `State::active_query`), and every tab's text
+  the file would not give back (`State::texts`, BUG-0224): a tab never
+  saved, and a saved one with changes, which comes back still marked as
+  changed. A saved tab without changes comes back from its file. Up to
+  1 MiB a tab is kept (`KEPT_TEXT_MAX`); a longer text in a tab that is
+  not in front is not kept. A layout written before this holds one text,
+  the **front tab's**, and it goes back into that tab.
 - Running, completion, Explain, history and Save Query all act on the tab
   in front; `DbTool::doc()`/`doc_mut()` is the one place that decides which
   that is.

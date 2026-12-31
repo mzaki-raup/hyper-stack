@@ -617,3 +617,30 @@ refused address is not logged, since it may carry a token.
 - An imported connection brings no secret: the DBeaver import
   (FEAT-0264) reads `data-sources.json` only, takes no password from
   it, and never opens DBeaver's `credentials-config.json`.
+
+## Addendum (2026-12-31): a repository's own filter commands wait for trust (BUG-0221)
+
+- `filter.<name>.clean`, `.smudge` and `.process` named by a repository's
+  own config (`.git/config`, what it includes, and a worktree's config)
+  are commands git runs when it compares, stages or checks out a file. A
+  repository received as a zip or opened from a share brings them along.
+  Filters from the user's own global or system config (Git LFS set up
+  for the account) are the user's and are not asked about.
+- Until the repository is trusted, every git the app starts there turns
+  those filters off (`-c filter.<name>.clean=` and so on), so opening,
+  comparing and reading history run nothing. A file under such a filter
+  can show as changed meanwhile.
+- The verbs that would write a file or the index without the filter -
+  stage, commit, checkout, switch, restore, reset, stash, merge, rebase,
+  pull, cherry-pick, revert, apply, bisect, worktree, submodule - are
+  refused until then. They are not run with the filter off, because an
+  encrypted file would then be committed in plain text.
+- The Git activity and the Editor's Commit column show a bar over such a
+  repository; **Review Commands** lists each config key with its command,
+  and **Trust Repository** keeps the answer in `settings.toml`
+  (`git.trusted_repos`: the folder and the commands). Another or a
+  changed command is another question.
+- The commands are read with `git config`, which runs nothing, and read
+  again when the config file's time or size changes. A file it includes
+  that changes on its own is seen at the next start.
+- Not covered: a git the user starts themself in a terminal.

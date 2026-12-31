@@ -852,6 +852,9 @@ pub fn apply_hunk(root: &Path, path: &str, hunk: &crate::Hunk, op: HunkOp) -> Re
         HunkOp::Discard => args.push("-R"),
     }
     args.push("-");
+    if crate::trust::waits(root, &["apply"]) {
+        return Err(crate::GitError::Untrusted);
+    }
     let mut child = hs_core::paths::background_command("git")
         .arg("-C")
         .arg(root)

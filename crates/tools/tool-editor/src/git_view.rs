@@ -146,6 +146,8 @@ struct Repo {
     generation: u64,
     /// The write side: commit box, stashes, branches, operations.
     ops: crate::git_ops::Ops,
+    /// The dialog that shows the repository's own filter commands.
+    trust_open: bool,
 }
 
 impl Repo {
@@ -159,6 +161,7 @@ impl Repo {
             again: false,
             generation: 0,
             ops: crate::git_ops::Ops::default(),
+            trust_open: false,
         }
     }
 
@@ -933,6 +936,7 @@ impl Git {
         let mut history: Option<PathBuf> = None;
         let mut refresh = false;
         let mut requests: Vec<(PathBuf, crate::git_ops::Request, bool)> = Vec::new();
+        let mut trust_error: Option<String> = None;
         let selected = self.selected_change().cloned();
         for (level, text) in self.toasts.drain(..) {
             actions.push(GitAction::Toast(level, text));
@@ -950,6 +954,30 @@ impl Git {
                         repo_header(ui, s, theme, r, &mut history, &mut refresh);
                         r.ops.ensure_lists(s, &r.root);
                         r.ops.ensure_operation(s, &r.root);
+                        // Its own filter commands, off until trusted
+                        // (BUG-0221).
+                        if let Some(st) = &r.status
+                            && !st.untrusted.is_empty()
+                        {
+                            let commands: Vec<(String, String)> = st
+                                .untrusted
+                                .iter()
+                                .map(|c| (c.key.clone(), c.command.clone()))
+                                .collect();
+                            let labels = hs_ui::repo_trust::Labels::fluent(|k| s.t(k));
+                            if hs_ui::repo_trust::bar(
+                                ui,
+                                theme,
+                                &labels,
+                                &commands,
+                                &mut r.trust_open,
+                            ) {
+                                if let Err(e) = hs_git::trust::keep(s, &r.root, &st.untrusted) {
+                                    trust_error = Some(e.to_string());
+                                }
+                                r.due = Some(Instant::now());
+                            }
+                        }
                         if let Some(st) = &r.status {
                             let protected = {
                                 let settings = s.settings.read();
@@ -1245,6 +1273,9 @@ impl Git {
                 }
             });
         self.queued.extend(requests);
+        if let Some(e) = trust_error {
+            actions.push(GitAction::Toast(hs_core::tool::ToastLevel::Error, e));
+        }
         if refresh {
             self.refresh_all();
         }

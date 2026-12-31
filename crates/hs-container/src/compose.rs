@@ -493,7 +493,7 @@ mod tests {
         );
         assert_eq!(
             line,
-            "wsl.exe -d Ubuntu-24.04 -- docker compose -f /srv/shop/compose.yaml -p shop up -d"
+            "wsl.exe -d Ubuntu-24.04 --exec docker compose -f /srv/shop/compose.yaml -p shop up -d"
         );
     }
 

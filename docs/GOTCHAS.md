@@ -580,10 +580,12 @@ Known mistakes and their fixes. Read the section for your area before starting w
 - **"could not reach the engine" against a WSL host leaves three
   suspects** - `wsl.exe`, the distro name, `docker` on that distro's
   PATH - and the pane used to name none of them. A read error carries
-  the exact command line now (`Command: wsl.exe -d Ubuntu-24.04 --
-  docker ps ...`), which can be pasted into a terminal. The same
+  the exact command line now (`Command: wsl.exe -d Ubuntu-24.04
+  --exec docker ps ...`), which can be pasted into a terminal. The same
   profile the owner reported as failing (WSL, Ubuntu-24.04) lists 14
   containers here, so the next report needs that line.
+
+- **`wsl.exe -- cmd` is a shell line, `wsl.exe --exec cmd` is not.** The arguments look like an argv, yet after `--` the distribution's shell reads them: `--profile *` became the names of the files in the current folder, and a `$(…)` in a Compose file's path - which comes from a container label, so from any image - ran as a command on Up or Config. An argument that comes from a server goes through `--exec`, or is quoted for the shell it meets (SSH: `shell_quote`). The check needs a real distribution (`HS_WSL`); a test of the argv alone passed for weeks (BUG-0230, 2026-12-31).
 
 - **Compose and the container list** share the verb-click risk (see Double layout passes under Shell and UI Layout).
 - **Output must be cleared** when the selected item changes.

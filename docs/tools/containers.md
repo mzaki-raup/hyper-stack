@@ -184,8 +184,11 @@ changed the answer, and the reasons are worth keeping:
   engine usually is - without someone first exposing a socket, and it
   cannot reach one over SSH without forwarding a socket through the
   tunnel manager. The CLI reaches all four by construction, because
-  `wsl.exe -d <d> -- docker …` and `ssh host docker …` are just
-  prefixes.
+  `wsl.exe -d <d> --exec docker …` and `ssh host docker …` are just
+  prefixes. `--exec`, never `--`: that one gives the line to the
+  distribution's shell, which runs a `$(…)` it finds in an argument
+  (BUG-0230). The engine must therefore be on the distribution's own
+  `PATH`, not only on one a shell profile sets.
 - **One parser, both engines.** `docker` and `podman` accept the same
   `--format '{{json .}}'`, so one code path serves both. Two API
   clients would not.

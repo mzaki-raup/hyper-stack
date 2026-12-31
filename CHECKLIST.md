@@ -994,6 +994,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Browser: send a captured request to the API client (FEAT-0257) | Completed | |
 | Devtools: chains (FEAT-0258) | Completed | |
 | Graphics: a diagram from Compose or a namespace (FEAT-0259) | Pending | |
+| Containers: a value from a container's label is run by the shell in WSL (BUG-0230) | Completed | |
 
 ### v0.39.0 — Shell comfort (`batch/v0.39.0`)
 

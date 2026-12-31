@@ -309,7 +309,21 @@ Change Request : CR-0125
 - [ ] App: `--data-dir` on a scratch folder — the bench's own Compose file
 - [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
+### BUG-0230 · Containers: a value from a container's label is run by the shell in WSL
+
+- **State:** Completed · **Spec:** docs/tools/containers.md §2
+- **Branch:** batch/v0.38.0
+- **Source:** the app check of FEAT-0259, 2026-12-31; the owner: "Yes, change them", for the three tests that named the old form
+- **Scope:** `wsl.exe -- docker …` gives the line to the distribution's shell. A `$(…)` in a Compose file's path, which comes from a label an image can set, ran as a command on Up, Pull or Config, and a `*` became file names.
+- [x] Spec first
+- [x] The engine is started with `--exec`, which no shell reads; found the same way
+- [x] Test: a `$(…)` and a `*` reach the engine as they are, on a real distribution; fails before the fix
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — an engine in WSL
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
 ---
+- **Notes:** App: Docker in WSL: its lists, a Compose project and its diagram. SSH was not affected: its values are quoted. An engine that only a shell profile puts on the `PATH` is no longer found. README: nothing to change, the feature is as it was described. Speed: one process less for each call.
 
 ## v0.37.0 — Done 2026-12-30
 

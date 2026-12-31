@@ -11,7 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- (nothing yet)
+- Fixed: Database - every query tab's unsaved text comes back after a restart, not only the front tab's (BUG-0224).
+- Security: Git and Editor - filter commands a repository's own config names stay off, and the verbs that need them wait, until the repository is trusted (BUG-0221).
 
 ## 0.202.0 — 2026-12-31
 

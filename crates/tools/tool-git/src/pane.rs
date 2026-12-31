@@ -87,6 +87,8 @@ pub struct RepoPane {
     /// The search for a bad commit that is under way (FEAT-0255).
     bisect: Option<hs_git::bisect::Bisect>,
     bisect_slot: Slot<Result<Option<hs_git::bisect::Bisect>, String>>,
+    /// The dialog that shows the repository's own filter commands.
+    trust_open: bool,
     verbs: Verbs,
     /// The saved credential the network verbs hand to git, by id.
     credential: String,
@@ -832,6 +834,7 @@ impl RepoPane {
                 });
         }
         self.confirm_bar(ui, theme, cx);
+        self.trust_bar(ui, theme, cx);
         self.operation_bar(ui, theme, cx);
         self.bisect_bar(ui, theme, cx);
         let facts_branches = self.tree.refs.branches.clone();
@@ -1085,6 +1088,32 @@ impl RepoPane {
             self.message_from_ai = Some(block.trim().to_string());
             self.tree.view = View::Status;
             cx.toast(ToastLevel::Success, s.t("git-ai-message-set"));
+        }
+    }
+
+    /// The repository's own filter commands, off until they are trusted
+    /// (BUG-0221).
+    fn trust_bar(&mut self, ui: &mut egui::Ui, theme: &Theme, cx: &mut ToolContext) {
+        let (Some(root), Some(st)) = (self.root.clone(), self.status.clone()) else {
+            return;
+        };
+        if st.untrusted.is_empty() {
+            return;
+        }
+        let s = cx.services;
+        let commands: Vec<(String, String)> = st
+            .untrusted
+            .iter()
+            .map(|c| (c.key.clone(), c.command.clone()))
+            .collect();
+        let labels = hs_ui::repo_trust::Labels::fluent(|k| s.t(k));
+        if hs_ui::repo_trust::bar(ui, theme, &labels, &commands, &mut self.trust_open) {
+            if let Err(e) = hs_git::trust::keep(s, &root, &st.untrusted) {
+                cx.toast(hs_core::tool::ToastLevel::Error, e.to_string());
+            }
+            // A refusal from before the answer is no longer true.
+            self.output = None;
+            self.refresh_all(s);
         }
     }
 

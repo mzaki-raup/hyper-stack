@@ -158,7 +158,52 @@ Change Request : CR-0125
 
 ---
 
+## v0.41.0 — In-Progress
+
+> Filed 2026-12-31: the two items still Pending, moved here from v0.31.1 so that batch is not left open by them.
+
+### BUG-0224 · Database: only the query tab in front keeps its unsaved text over a restart
+
+- **State:** Completed · **Spec:** docs/tools/database.md
+- **Branch:** batch/v0.41.0
+- **Source:** found while checking FEAT-0240 in the app, 2026-12-29
+- **Scope:** Medium. The query tabs come back after a restart, but `save_state` writes only the front one's text, so the others are empty and nothing asked before it was lost.
+- [x] Spec first: which text is kept, and up to what size
+- [x] Test: three unsaved query tabs come back with their text
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: `--data-dir` on a scratch folder — three query tabs over a restart
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** `State::texts` holds, per query tab, the text its file would not give back; `save_state` fills it and the tab list. The fix was written before the test was first run, so the test was not seen failing; it reads a key the old code never wrote. **App (debug build, scratch folder, 2026-12-31):** three Untitled tabs on a connection that could not connect, a line typed in each, the second in front; after closing and starting the app all three were back with their lines and the second in front. Not checked in the app or by a test: a saved query with unsaved changes coming back marked as changed, and a tab over 1 MiB (the test covers the limit). No GOTCHAS entry: no new trap. **Security:** the layout already held the front tab's SQL as typed; it now holds every tab's, in the same workspace file, and nothing from the vault. **Speed:** the texts are copied when the layout is saved, not per frame, 1 MiB a tab at most.
+
+### BUG-0221 · Git: a repository's own filter commands run without a question
+
+- **State:** Completed · **Spec:** docs/06-security.md §1, docs/tools/git-activity.md
+- **Branch:** batch/v0.41.0
+- **Source:** split from BUG-0202, 2026-12-29
+- **Scope:** Medium. `filter.<name>.clean` and `.smudge` set in the `.git/config` of a repository received as a zip or from a share are run by git when it compares, stages or checks out a file. They cannot be turned off for everyone: git-crypt and LFS are such filters, and without them an encrypted file would be committed in plain text.
+- [x] Spec first: a trust question for a repository whose own config names a command, and what works before the answer
+- [x] Test: an untrusted repository's filter does not run; a trusted one's does
+- [x] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [x] App: such a repository in the Git and Editor activities
+- [x] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+- **Notes:** `hs_git::trust` reads the filter commands of the local and worktree config with `git config --show-scope`, which runs nothing; every git the app starts in an untrusted repository gets them turned off by name, and the verbs that write through a filter return `GitError::Untrusted`. The answer is kept in `settings.toml` (`git.trusted_repos`) with the commands it was given for. **App (debug build, scratch folder, 2026-12-31):** a scratch repository with a clean filter that leaves a file behind when it runs: the Git activity showed the bar, the changes were listed and the filter had not run; Stage All was refused with the reason and the filter had still not run; Review Commands listed both keys with their commands; after Trust Repository the bar went, Stage All ran the filter and the index held its output. A command changed afterwards brought the bar back, in the Git activity and in the Editor's Commit column, where the dialog showed the new command and Trust Repository cleared it. Not checked in the app: a narrow window, a linked worktree, a real git-crypt or LFS repository. **Security:** filters only - hooks, `core.sshCommand`, `credential.helper`, `gpg.program` and merge drivers of a received repository still run on the user's own commit, push and merge, filed as BUG-0232; a file the config includes that changes on its own is seen at the next start; a git the user runs in a terminal is theirs. The commands are shown as text, never run to be shown. **Speed:** one `git config` per repository per change of its config file (time and size), otherwise a file stamp and a map lookup before each git; nothing per frame but the bar while it shows.
+
+### BUG-0232 · Git: a received repository's hooks and other config commands run on the user's own verbs
+
+- **State:** Pending · **Spec:** docs/06-security.md §1, docs/tools/git-activity.md
+- **Source:** found while fixing BUG-0221, 2026-12-31
+- **Scope:** Medium. BUG-0221 covers `filter.*` only. A repository received as a zip or from a share can also carry `.git/hooks/*`, `core.hooksPath`, `core.sshCommand`, `credential.helper`, `gpg.program`, `merge.<driver>.driver` and `diff.external` in its own config; git runs them when the user commits, pushes, fetches, signs or merges from the app. Not built: the owner decides whether the trust question of BUG-0221 should cover these too, and what an untrusted repository may still do.
+- [ ] Spec first: which of these the trust question covers, and what runs before the answer
+- [ ] Test: an untrusted repository's hook does not run on a commit; a trusted one's does
+- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
+- [ ] App: such a repository in the Git and Editor activities
+- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+
+---
+
 ## v0.40.0 — In-Progress
+
+> **Shipped in:** app v0.202.0, 2026-12-31
 
 > Filed 2026-12-31 from the work on v0.39.0.
 
@@ -1118,28 +1163,6 @@ Change Request : CR-0125
 - [x] App: the panel after an export and a query
 - [x] Docs: CHANGELOG · CHECKLIST · GOTCHAS
 - **Notes:** in the app (2026-12-29): opened with one entry, then with four: all four show. Read for security and speed: a height, nothing else.
-
-### BUG-0221 · Git: a repository's own filter commands run without a question
-
-- **State:** Pending · **Spec:** docs/06-security.md §1, docs/tools/git-activity.md
-- **Source:** split from BUG-0202, 2026-12-29
-- **Scope:** Medium. `filter.<name>.clean` and `.smudge` set in the `.git/config` of a repository received as a zip or from a share are run by git when it compares, stages or checks out a file. They cannot be turned off for everyone: git-crypt and LFS are such filters, and without them an encrypted file would be committed in plain text.
-- [ ] Spec first: a trust question for a repository whose own config names a command, and what works before the answer
-- [ ] Test: an untrusted repository's filter does not run; a trusted one's does
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: such a repository in the Git and Editor activities
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
-
-### BUG-0224 · Database: only the query tab in front keeps its unsaved text over a restart
-
-- **State:** Pending · **Spec:** docs/tools/database.md
-- **Source:** found while checking FEAT-0240 in the app, 2026-12-29
-- **Scope:** Medium. The query tabs come back after a restart, but `save_state` writes only the front one's text, so the others are empty and nothing asked before it was lost.
-- [ ] Spec first: which text is kept, and up to what size
-- [ ] Test: three unsaved query tabs come back with their text
-- [ ] Gate: fmt · clippy -D warnings · test --workspace -j 4 · deny · --self-test
-- [ ] App: `--data-dir` on a scratch folder — three query tabs over a restart
-- [ ] Docs: spec · README · CHANGELOG · CHECKLIST · GOTCHAS
 
 ---
 

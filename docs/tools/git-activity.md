@@ -901,3 +901,11 @@ A guided search for the commit that broke something, over `git bisect`.
 - **Keys** while a Git tab is in front: Ctrl+Alt+B start, Ctrl+Alt+G good,
   Ctrl+Alt+N bad, Ctrl+Alt+K skip, Ctrl+Alt+Shift+B stop.
 - Not there: running a script at each step (`git bisect run`).
+
+## Addendum (2026-12-31): a repository's own filter commands (BUG-0221)
+
+A repository whose own config names `filter.*` commands shows a bar over
+its changes until it is trusted: the commands are off, reading works, and
+the verbs that write through a filter wait. **Review Commands** shows
+them; **Trust Repository** turns them on for that folder. The Editor's
+Commit column shows the same bar. The rule is in docs/06-security.md.

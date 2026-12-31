@@ -911,7 +911,7 @@ tabs, and the Linux and macOS delivery rows (on hold).
 | Analytics: Superset SQL Lab checks only the first word (BUG-0211) | In-Progress | |
 | Small gaps found by the review (BUG-0212) | In-Progress | |
 | Shell: the notifications panel hides all but one entry (BUG-0222) | Completed | |
-| Git: a repository's own filter commands run without a question (BUG-0221) | Pending | Not in this batch: needs a trust question |
+| Git: a repository's own filter commands run without a question (BUG-0221) | Completed | Moved to task batch v0.41.0 |
 
 ### v0.31.2 — Speed review (`batch/v0.31.2`)
 
@@ -1010,3 +1010,11 @@ tabs, and the Linux and macOS delivery rows (on hold).
 |---|---|---|
 | Shell: import connections from DBeaver (FEAT-0264) | Completed | a made-up file of six connections imported in the app; no password is read |
 | API Client: a deleted request leaves its secrets in the vault (BUG-0231) | In-Progress | fixed with tests; the delete is only in a right-click menu, so it was run as a UI test; the App box waits for a check by hand |
+
+### v0.41.0 — The two items left Pending
+
+| Item | State | Notes |
+|---|---|---|
+| Database: only the query tab in front keeps its unsaved text over a restart (BUG-0224) | Completed | three tabs seen over a restart in the app |
+| Git: a repository's own filter commands run without a question (BUG-0221) | Completed | off until trusted; the verbs that write through a filter wait |
+| Git: a received repository's hooks and other config commands run on the user's own verbs (BUG-0232) | Pending | Filed from BUG-0221; waits for the owner's decision on how far trust goes |

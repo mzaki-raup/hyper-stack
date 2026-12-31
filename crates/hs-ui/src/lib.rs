@@ -25,6 +25,7 @@ pub mod mic;
 pub mod palette;
 pub mod palette8;
 pub mod reorder;
+pub mod repo_trust;
 pub mod scroll;
 pub mod stripe;
 pub mod table;

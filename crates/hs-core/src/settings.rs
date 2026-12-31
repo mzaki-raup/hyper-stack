@@ -446,6 +446,20 @@ pub struct Git {
     /// The terminal profile Open Terminal starts in the repository root;
     /// empty means the Terminal activity's default shell.
     pub terminal_profile: String,
+    /// The repositories whose own filter commands the user has seen and
+    /// trusted, each with the commands it was trusted with (BUG-0221).
+    pub trusted_repos: Vec<TrustedRepo>,
+}
+
+/// A repository trusted to run the filter commands its own config names.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct TrustedRepo {
+    /// The work tree's root.
+    pub path: String,
+    /// The commands, as `hs_git::trust::text` writes them: another
+    /// command is another question.
+    pub commands: String,
 }
 
 impl Default for Git {
@@ -459,6 +473,7 @@ impl Default for Git {
             shallow_clones: false,
             flow: GitFlow::default(),
             terminal_profile: String::new(),
+            trusted_repos: Vec::new(),
         }
     }
 }

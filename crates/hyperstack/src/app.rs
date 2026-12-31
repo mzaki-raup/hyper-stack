@@ -5941,6 +5941,7 @@ impl eframe::App for HyperStackApp {
             }
             self.pending_actions.extend(actions);
             if events.iter().any(|e| matches!(e, Event::SettingsChanged)) {
+                hs_git::trust::load(&self.services.settings.read());
                 let zoom = self.services.settings.read().appearance.ui_zoom;
                 ctx.set_zoom_factor(zoom);
             }
